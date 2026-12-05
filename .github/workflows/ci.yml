@@ -1,0 +1,229 @@
+name: CI
+
+# IMPORTANT: Never add top-level `paths:` or `paths-ignore:` here.
+# All path filtering happens internally via `changes` so the single aggregate
+# job `ci-gate` ALWAYS runs and reports status to GitHub.
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs: ${{ steps.filter.outputs.docs }}
+      backend: ${{ steps.filter.outputs.backend }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect changed areas on pull_request
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            docs:
+              - 'docs/**'
+              - 'README.md'
+              - '.gitattributes'
+              - '.github/workflows/ci.yml'
+            backend:
+              - 'api/**'
+              - 'cmd/**'
+              - 'internal/**'
+              - 'docs/arch/**'
+              - 'go.mod'
+              - 'go.sum'
+              - 'tools.mod'
+              - 'tools.sum'
+              - 'deploy/**'
+              - 'scripts/**'
+              - 'Makefile'
+              - '.gitattributes'
+              - '.github/workflows/ci.yml'
+
+  docs-check:
+    name: Docs link and hygiene check
+    needs: [changes]
+    if: github.event_name == 'push' || needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check docs hygiene and live relative links
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/task.ps1 -Task docs-check -BackendDir . -VerifyDocTargets
+
+  backend-fast:
+    name: Backend fast gates (fmt, archmap, vet, staticcheck, contracts, archguard, unit)
+    needs: [changes]
+    if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for frozen archmap baseline)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go 1.25.0
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: |
+            go.sum
+            tools.sum
+
+      - name: Format check (strict LF)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/task.ps1 -Task fmt-check -BackendDir . -StrictLF
+
+      - name: Verify frozen architecture inventory
+        run: go run -mod=readonly ./cmd/archmap -check
+
+      - name: Go vet
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/task.ps1 -Task vet -BackendDir .
+
+      - name: Pinned staticcheck (U1000)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/task.ps1 -Task lint -BackendDir .
+
+      - name: OpenAPI, route, permission, and CLI contract checks
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/task.ps1 -Task check-contracts -BackendDir .
+
+      - name: Strict architecture dependency and table-ownership guard
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/task.ps1 -Task check-arch -BackendDir . -StrictArch
+
+      - name: Non-DB unit tests
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/task.ps1 -Task test-unit -BackendDir .
+
+  backend-pg-integration:
+    name: Backend PostgreSQL 17 schema and full integration regression
+    needs: [changes, backend-fast]
+    if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ones
+          POSTGRES_PASSWORD: ones_ci_password
+          POSTGRES_DB: ones_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ones -d ones_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.25.0
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: |
+            go.sum
+            tools.sum
+
+      - name: Install PostgreSQL client tools and record versions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+          psql --version
+          psql "postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable" -At -c "SELECT version();"
+
+      - name: Schema baseline, structural fingerprint, 71 function bodies, and runtime role check
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/task.ps1 -Task check-schema -BackendDir . `
+            -DatabaseUrl "postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable"
+
+      - name: Full PostgreSQL regression with exact skip guard (exclusive template-filecopy)
+        shell: pwsh
+        env:
+          ONES_TEST_DB_PROFILE: '1'
+        run: |
+          pwsh -NoProfile -File scripts/task.ps1 -Task test-all -BackendDir . -NoLock -StrictArch `
+            -TestDbMode template-filecopy `
+            -DatabaseUrl "postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable"
+
+  ci-gate:
+    name: CI Gate (Required Status Check)
+    needs: [changes, docs-check, backend-fast, backend-pg-integration]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate aggregate CI gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          NEED_DOCS: ${{ needs.changes.outputs.docs }}
+          NEED_BACKEND: ${{ needs.changes.outputs.backend }}
+          DOCS_RESULT: ${{ needs.docs-check.result }}
+          BACKEND_FAST_RESULT: ${{ needs.backend-fast.result }}
+          BACKEND_PG_RESULT: ${{ needs.backend-pg-integration.result }}
+        run: |
+          set -euo pipefail
+          echo "Event: $EVENT_NAME"
+          echo "changes=$CHANGES_RESULT (docs=$NEED_DOCS, backend=$NEED_BACKEND)"
+          echo "docs-check=$DOCS_RESULT | backend-fast=$BACKEND_FAST_RESULT | backend-pg-integration=$BACKEND_PG_RESULT"
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ "$CHANGES_RESULT" != "success" ]; then
+              echo "::error::changes job did not succeed: $CHANGES_RESULT"
+              exit 1
+            fi
+            for kv in "NEED_DOCS:$NEED_DOCS" "NEED_BACKEND:$NEED_BACKEND"; do
+              k="${kv%%:*}"
+              v="${kv#*:}"
+              if [ "$v" != "true" ] && [ "$v" != "false" ]; then
+                echo "::error::Invalid path-filter output $k='$v' (expected 'true' or 'false')"
+                exit 1
+              fi
+            done
+          fi
+
+          check_required() {
+            local job_name="$1"
+            local required="$2"
+            local result="$3"
+            if [ "$EVENT_NAME" != "pull_request" ] || [ "$required" = "true" ]; then
+              if [ "$result" != "success" ]; then
+                echo "::error::Required job '$job_name' did not succeed (result='$result')"
+                return 1
+              fi
+            fi
+            return 0
+          }
+
+          failed=0
+          check_required "docs-check" "$NEED_DOCS" "$DOCS_RESULT" || failed=1
+          check_required "backend-fast" "$NEED_BACKEND" "$BACKEND_FAST_RESULT" || failed=1
+          check_required "backend-pg-integration" "$NEED_BACKEND" "$BACKEND_PG_RESULT" || failed=1
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          echo "CI Gate passed."

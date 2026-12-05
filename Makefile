@@ -1,0 +1,82 @@
+# Unified cross-platform engineering task entrypoint for Ones.
+# Supports both PowerShell 7+ (pwsh) and Windows PowerShell 5.1 fallback.
+# Override BACKEND_DIR when testing a worktree, e.g.:
+#   make check-contracts BACKEND_DIR=backend-eng
+
+BACKEND_DIR ?= .
+PKG ?= ./internal/authz
+RUN ?=
+DATABASE_URL ?=
+TEST_DB_MODE ?=
+STRICT_ARCH ?= 1
+IMAGE_TAG ?= ones-backend:local
+
+ifeq ($(OS),Windows_NT)
+  PS := $(shell where pwsh >NUL 2>&1 && echo pwsh || echo powershell)
+else
+  PS := pwsh
+endif
+
+TASK_SCRIPT := scripts/task.ps1
+COMMON_ARGS := -NoProfile -ExecutionPolicy Bypass -File $(TASK_SCRIPT) -BackendDir "$(BACKEND_DIR)"
+
+.PHONY: help fmt fmt-check vet lint lint-all docs-check check-contracts check-schema check-arch test-unit test-pkg test-all bench-fast docker-build
+
+help:
+	@echo "Ones unified engineering targets:"
+	@echo "  make fmt              Format Go files with active Go toolchain gofmt"
+	@echo "  make fmt-check        Verify Go files are gofmt-clean"
+	@echo "  make vet              Run go vet"
+	@echo "  make lint             Run pinned staticcheck (U1000)"
+	@echo "  make lint-all         Audit pinned staticcheck (all rules)"
+	@echo "  make docs-check       Verify docs hygiene and relative links"
+	@echo "  make check-contracts  Verify OpenAPI, routes, permission catalog, and process catalog"
+	@echo "  make check-schema     Verify template0 double empty-DB baseline load, structural fingerprint, 71 function bodies, audit SQL, and provision-runtime.sql"
+	@echo "  make check-arch       Run strict architecture dependency and table-ownership guard tests (STRICT_ARCH=1 default)"
+	@echo "  make test-unit        Run fast non-DB Go unit tests"
+	@echo "  make test-pkg         Run package tests against Postgres (PKG=./internal/... RUN=Regex)"
+	@echo "  make test-all         Run full isolated Postgres regression + skip guard + vet + lint + contracts + arch"
+	@echo "  make bench-fast       Run S-scale fast performance benchmark against ones_bench"
+	@echo "  make docker-build     Build multi-stage backend Docker image (deploy/docker/backend.Dockerfile)"
+
+fmt:
+	$(PS) $(COMMON_ARGS) -Task fmt
+
+fmt-check:
+	$(PS) $(COMMON_ARGS) -Task fmt-check
+
+vet:
+	$(PS) $(COMMON_ARGS) -Task vet
+
+lint:
+	$(PS) $(COMMON_ARGS) -Task lint
+
+lint-all:
+	$(PS) $(COMMON_ARGS) -Task lint-all
+
+docs-check:
+	$(PS) $(COMMON_ARGS) -Task docs-check -VerifyDocTargets
+
+check-contracts:
+	$(PS) $(COMMON_ARGS) -Task check-contracts
+
+check-schema:
+	$(PS) $(COMMON_ARGS) -Task check-schema $(if $(DATABASE_URL),-DatabaseUrl "$(DATABASE_URL)")
+
+check-arch:
+	$(PS) $(COMMON_ARGS) -Task check-arch $(if $(filter 1,$(STRICT_ARCH)),-StrictArch)
+
+test-unit:
+	$(PS) $(COMMON_ARGS) -Task test-unit
+
+test-pkg:
+	$(PS) $(COMMON_ARGS) -Task test-pkg -Pkg "$(PKG)" $(if $(RUN),-Run "$(RUN)") $(if $(DATABASE_URL),-DatabaseUrl "$(DATABASE_URL)") $(if $(TEST_DB_MODE),-TestDbMode "$(TEST_DB_MODE)")
+
+test-all:
+	$(PS) $(COMMON_ARGS) -Task test-all $(if $(DATABASE_URL),-DatabaseUrl "$(DATABASE_URL)") $(if $(TEST_DB_MODE),-TestDbMode "$(TEST_DB_MODE)") $(if $(filter 1,$(STRICT_ARCH)),-StrictArch)
+
+bench-fast:
+	$(PS) $(COMMON_ARGS) -Task bench-fast $(if $(DATABASE_URL),-DatabaseUrl "$(DATABASE_URL)")
+
+docker-build:
+	$(PS) $(COMMON_ARGS) -Task docker-build -ImageTag "$(IMAGE_TAG)"

@@ -1,7 +1,11 @@
-bin/
 .env
 .env.local
+.regress.lock/
+.tools-bin/
+bin/
 *.log
+*.pending.*
+*.tmp.*
 *.exe
-*.test
 *.out
+*.test
