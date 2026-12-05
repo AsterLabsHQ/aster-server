@@ -160,8 +160,8 @@ func checkResidualResourcesForRun(ctx context.Context, baseCfg *pgx.ConnConfig, 
 
 	var residualDBs []string
 	rows, err := db.QueryContext(ctx,
-		`SELECT datname FROM pg_database WHERE datname LIKE $1 OR datname LIKE $2 ORDER BY datname`,
-		"ones_t_"+runID+"_%", "ones_tpl_"+runID+"%")
+		`SELECT datname FROM pg_database WHERE datname LIKE $1 ESCAPE '\' OR datname LIKE $2 ESCAPE '\' ORDER BY datname`,
+		`ones\_t\_`+runID+`\_%`, `ones\_tpl\_`+runID+`%`)
 	if err != nil {
 		return fmt.Errorf("audit residual test databases: %w", err)
 	}
@@ -181,8 +181,8 @@ func checkResidualResourcesForRun(ctx context.Context, baseCfg *pgx.ConnConfig, 
 
 	var residualRoles []string
 	roleRows, err := db.QueryContext(ctx,
-		`SELECT rolname FROM pg_roles WHERE rolname LIKE $1 ORDER BY rolname`,
-		"ones_rt_"+runID+"_%")
+		`SELECT rolname FROM pg_roles WHERE rolname LIKE $1 ESCAPE '\' ORDER BY rolname`,
+		`ones\_rt\_`+runID+`\_%`)
 	if err != nil {
 		return fmt.Errorf("audit residual test roles: %w", err)
 	}
@@ -396,9 +396,9 @@ func (tm *e4TemplateManager) ensureInitialized(baseCfg *pgx.ConnConfig) error {
 			return
 		}
 
-		// Seal the template: disallow new connections, terminate any straggler sessions,
-		// wait until zero backends remain, then mark IS_TEMPLATE true.
-		if _, err := tm.adminDB.ExecContext(ctx, "ALTER DATABASE "+tplIdent+" ALLOW_CONNECTIONS false"); err != nil {
+		// Seal the template: disallow new connections and keep IS_TEMPLATE false so
+		// only the owner (or superuser) can clone it, then terminate straggler sessions.
+		if _, err := tm.adminDB.ExecContext(ctx, "ALTER DATABASE "+tplIdent+" ALLOW_CONNECTIONS false IS_TEMPLATE false"); err != nil {
 			cleanupFailedInit(fmt.Errorf("seal template db connections: %w", err))
 			return
 		}
@@ -409,10 +409,6 @@ func (tm *e4TemplateManager) ensureInitialized(baseCfg *pgx.ConnConfig) error {
 		}
 		if err := waitZeroActiveSessions(ctx, tm.adminDB, tplName); err != nil {
 			cleanupFailedInit(err)
-			return
-		}
-		if _, err := tm.adminDB.ExecContext(ctx, "ALTER DATABASE "+tplIdent+" IS_TEMPLATE true"); err != nil {
-			cleanupFailedInit(fmt.Errorf("mark template db: %w", err))
 			return
 		}
 
@@ -453,16 +449,10 @@ func (tm *e4TemplateManager) dropTemplateDB(ctx context.Context) error {
 		return tm.teardownHook(ctx, tm.adminDB, name)
 	}
 	tplIdent := pgx.Identifier{name}.Sanitize()
-	var errs []error
-	if _, err := tm.adminDB.ExecContext(ctx, "ALTER DATABASE "+tplIdent+" IS_TEMPLATE false"); err != nil {
-		if !strings.Contains(err.Error(), "does not exist") {
-			errs = append(errs, fmt.Errorf("unmark template db %s: %w", name, err))
-		}
-	}
 	if _, err := tm.adminDB.ExecContext(ctx, "DROP DATABASE IF EXISTS "+tplIdent+" WITH (FORCE)"); err != nil {
-		errs = append(errs, fmt.Errorf("drop template db %s: %w", name, err))
+		return fmt.Errorf("drop template db %s: %w", name, err)
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 func (tm *e4TemplateManager) teardown() error {
@@ -740,9 +730,11 @@ func TestBaselineMigrateAndSeedIdempotencyOnPostgres(t *testing.T) {
 	}
 }
 
-// TestHarnessLifecycleCleanupAndConcurrencyOnPostgres verifies Blocker #3 requirements
-// directly against the production schema and template harness functions.
-func TestHarnessLifecycleCleanupAndConcurrencyOnPostgres(t *testing.T) {
+// TestSchemaHarnessLifecycleAndResidualAuditOnPostgres verifies schema-mode LIFO
+// cleanup and residual role auditing without triggering CREATE DATABASE / FILE_COPY,
+// so external PostgreSQL runs using the default schema mode never incur instance-wide
+// FILE_COPY checkpoints.
+func TestSchemaHarnessLifecycleAndResidualAuditOnPostgres(t *testing.T) {
 	dsn := os.Getenv("ONES_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set ONES_TEST_DATABASE_URL to enable the PostgreSQL integration test")
@@ -786,6 +778,56 @@ func TestHarnessLifecycleCleanupAndConcurrencyOnPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("residual role audit detects leaked runtime role", func(t *testing.T) {
+		ctx := t.Context()
+		subRunID := "r" + strings.ReplaceAll(uuid.NewString(), "-", "")[:7]
+		admin := stdlib.OpenDB(*cloneConnConfigForDatabase(baseCfg, "", "", nil))
+		t.Cleanup(func() { must(t, admin.Close()) })
+
+		var superuser bool
+		must(t, admin.QueryRowContext(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname = CURRENT_USER`).Scan(&superuser))
+		if !superuser {
+			t.Fatalf("expected isolated test server superuser for residual role audit")
+		}
+		leakedRole := fmt.Sprintf("ones_rt_%s_leak_runtime", subRunID)
+		roleIdent := pgx.Identifier{leakedRole}.Sanitize()
+		_, err := admin.ExecContext(ctx, "CREATE ROLE "+roleIdent+" NOLOGIN")
+		must(t, err)
+		t.Cleanup(func() {
+			_, _ = admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+roleIdent)
+		})
+		auditErr := checkResidualResourcesForRun(ctx, baseCfg, subRunID)
+		if auditErr == nil || !strings.Contains(auditErr.Error(), leakedRole) {
+			t.Fatalf("expected residual role audit to report %s, got %v", leakedRole, auditErr)
+		}
+		if code := finalizeTestMainExitCode(0, auditErr, nil); code == 0 {
+			t.Fatal("expected non-zero exit code when residual audit returns an error")
+		}
+		_, err = admin.ExecContext(ctx, "DROP ROLE "+roleIdent)
+		must(t, err)
+		must(t, checkResidualResourcesForRun(ctx, baseCfg, subRunID))
+	})
+}
+
+// TestTemplateHarnessLifecycleAndConcurrencyOnPostgres verifies template0 creation,
+// owner-only sealing (ALLOW_CONNECTIONS false, IS_TEMPLATE false), LIFO cleanup on
+// failure, teardown error propagation, and parallel clone isolation. It runs ONLY
+// when an exclusive template mode (template-filecopy / template-wal) is explicitly
+// enabled via ONES_TEST_DB_MODE so external shared databases using schema mode never
+// execute CREATE DATABASE / FILE_COPY checkpoints.
+func TestTemplateHarnessLifecycleAndConcurrencyOnPostgres(t *testing.T) {
+	dsn := os.Getenv("ONES_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set ONES_TEST_DATABASE_URL to enable the PostgreSQL integration test")
+	}
+	mode := currentTestDBMode()
+	if mode != testDBModeTemplateFileCopy && mode != testDBModeTemplateWAL {
+		t.Skip("template clone lifecycle tests require ONES_TEST_DB_MODE=template-filecopy (or template-wal) on an exclusive PostgreSQL instance")
+	}
+	baseCfg, err := pgx.ParseConfig(dsn)
+	must(t, err)
+	recordBaseConnConfig(baseCfg)
+
 	t.Run("template init cleans up on migrate or seed failure", func(t *testing.T) {
 		for _, stage := range []string{"migrate", "seed"} {
 			t.Run(stage, func(t *testing.T) {
@@ -819,7 +861,7 @@ func TestHarnessLifecycleCleanupAndConcurrencyOnPostgres(t *testing.T) {
 
 		injected := errors.New("injected post-create failure")
 		fakeT := &recordedCleanupT{}
-		_, cloneName, err := openProjectModelTestDBTemplateCore(fakeT, ctx, tm, baseCfg, testDBModeTemplateFileCopy, nil,
+		_, cloneName, err := openProjectModelTestDBTemplateCore(fakeT, ctx, tm, baseCfg, mode, nil,
 			func(context.Context, *sql.DB, string) error { return injected })
 		if !errors.Is(err, injected) {
 			t.Fatalf("expected injected post-create error, got %v", err)
@@ -849,7 +891,6 @@ func TestHarnessLifecycleCleanupAndConcurrencyOnPostgres(t *testing.T) {
 		injected := errors.New("injected template drop failure")
 		tm.teardownHook = func(ctx context.Context, adminDB *sql.DB, name string) error {
 			ident := pgx.Identifier{name}.Sanitize()
-			_, _ = adminDB.ExecContext(ctx, "ALTER DATABASE "+ident+" IS_TEMPLATE false")
 			_, _ = adminDB.ExecContext(ctx, "DROP DATABASE IF EXISTS "+ident+" WITH (FORCE)")
 			return injected
 		}
@@ -863,33 +904,6 @@ func TestHarnessLifecycleCleanupAndConcurrencyOnPostgres(t *testing.T) {
 		must(t, checkResidualResourcesForRun(t.Context(), baseCfg, subRunID))
 	})
 
-	t.Run("residual role audit detects leaked runtime role", func(t *testing.T) {
-		ctx := t.Context()
-		subRunID := "r" + strings.ReplaceAll(uuid.NewString(), "-", "")[:7]
-		admin := stdlib.OpenDB(*cloneConnConfigForDatabase(baseCfg, "", "", nil))
-		t.Cleanup(func() { must(t, admin.Close()) })
-
-		var superuser bool
-		must(t, admin.QueryRowContext(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname = CURRENT_USER`).Scan(&superuser))
-		if !superuser {
-			t.Fatalf("expected isolated test server superuser for residual role audit")
-		}
-		leakedRole := fmt.Sprintf("ones_rt_%s_leak_runtime", subRunID)
-		roleIdent := pgx.Identifier{leakedRole}.Sanitize()
-		_, err := admin.ExecContext(ctx, "CREATE ROLE "+roleIdent+" NOLOGIN")
-		must(t, err)
-		t.Cleanup(func() {
-			_, _ = admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+roleIdent)
-		})
-		auditErr := checkResidualResourcesForRun(ctx, baseCfg, subRunID)
-		if auditErr == nil || !strings.Contains(auditErr.Error(), leakedRole) {
-			t.Fatalf("expected residual role audit to report %s, got %v", leakedRole, auditErr)
-		}
-		_, err = admin.ExecContext(ctx, "DROP ROLE "+roleIdent)
-		must(t, err)
-		must(t, checkResidualResourcesForRun(ctx, baseCfg, subRunID))
-	})
-
 	t.Run("concurrent template clones are isolated and use unique roles", func(t *testing.T) {
 		ctx := t.Context()
 		subRunID := "c" + strings.ReplaceAll(uuid.NewString(), "-", "")[:7]
@@ -900,11 +914,41 @@ func TestHarnessLifecycleCleanupAndConcurrencyOnPostgres(t *testing.T) {
 		})
 		must(t, tm.ensureInitialized(baseCfg))
 
-		// Verify sealed template database refuses direct connections.
+		// Verify sealed template database has ALLOW_CONNECTIONS false AND IS_TEMPLATE false,
+		// refuses direct connections, and rejects cloning by a non-owner CREATEDB role.
+		var allowConn, isTemplate bool
+		must(t, tm.adminDB.QueryRowContext(ctx,
+			`SELECT datallowconn, datistemplate FROM pg_database WHERE datname = $1`,
+			tm.templateName).Scan(&allowConn, &isTemplate))
+		if allowConn || isTemplate {
+			t.Fatalf("expected sealed owner-only template (allowconn=false, istemplate=false), got allowconn=%v istemplate=%v", allowConn, isTemplate)
+		}
 		sealedDB := stdlib.OpenDB(*cloneConnConfigForDatabase(tm.adminCfg, tm.templateName, "", nil))
 		t.Cleanup(func() { must(t, sealedDB.Close()) })
 		if err := sealedDB.PingContext(ctx); err == nil {
 			t.Fatal("expected sealed template database to refuse direct connections")
+		}
+
+		nonOwnerRole := fmt.Sprintf("ones_rt_%s_nonowner", subRunID)
+		nonOwnerPass := "nonowner_pass_" + subRunID
+		nonOwnerIdent := pgx.Identifier{nonOwnerRole}.Sanitize()
+		_, err := tm.adminDB.ExecContext(ctx,
+			"CREATE ROLE "+nonOwnerIdent+" LOGIN CREATEDB PASSWORD '"+nonOwnerPass+"'")
+		must(t, err)
+		t.Cleanup(func() {
+			_, _ = tm.adminDB.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+nonOwnerIdent)
+		})
+		nonOwnerCfg := cloneConnConfigForDatabase(tm.adminCfg, "", "", nil)
+		nonOwnerCfg.User = nonOwnerRole
+		nonOwnerCfg.Password = nonOwnerPass
+		nonOwnerDB := stdlib.OpenDB(*nonOwnerCfg)
+		t.Cleanup(func() { must(t, nonOwnerDB.Close()) })
+		forbiddenClone := fmt.Sprintf("ones_t_%s_forbid", subRunID)
+		forbiddenIdent := pgx.Identifier{forbiddenClone}.Sanitize()
+		tplIdent := pgx.Identifier{tm.templateName}.Sanitize()
+		if _, err := nonOwnerDB.ExecContext(ctx, "CREATE DATABASE "+forbiddenIdent+" WITH TEMPLATE "+tplIdent); err == nil {
+			_, _ = tm.adminDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+forbiddenIdent+" WITH (FORCE)")
+			t.Fatal("expected non-owner CREATEDB role to be denied cloning IS_TEMPLATE=false template")
 		}
 
 		var mu sync.Mutex
@@ -916,7 +960,7 @@ func TestHarnessLifecycleCleanupAndConcurrencyOnPostgres(t *testing.T) {
 				t.Run(fmt.Sprintf("clone_%d", worker), func(t *testing.T) {
 					t.Parallel()
 					wctx := t.Context()
-					db, cloneName, err := openProjectModelTestDBTemplateCore(t, wctx, tm, baseCfg, testDBModeTemplateFileCopy, nil, nil)
+					db, cloneName, err := openProjectModelTestDBTemplateCore(t, wctx, tm, baseCfg, mode, nil, nil)
 					must(t, err)
 					var dbName string
 					must(t, db.QueryRowContext(wctx, `SELECT current_database()`).Scan(&dbName))
