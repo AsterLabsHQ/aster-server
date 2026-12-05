@@ -3,6 +3,8 @@ package store
 import (
 	"encoding/json"
 	"time"
+
+	"ones.local/backend/internal/platform/errs"
 )
 
 const (
@@ -24,14 +26,9 @@ func (p Principal) IsApplication() bool {
 	return p.AppID != "" || p.InstallationID != "" || p.appTokenDigest != [32]byte{}
 }
 
-type Error struct {
-	Code    string
-	Message string
-	Status  int
-	Details any
-}
-
-func (e *Error) Error() string { return e.Message }
+// Error aliases platform/errs.Error so legacy store code and extracted domain
+// packages share one canonical public error representation.
+type Error = errs.Error
 
 type Project struct {
 	ID                string `json:"id"`

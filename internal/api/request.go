@@ -2,8 +2,6 @@ package api
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +13,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/store"
 )
 
@@ -93,11 +92,7 @@ func readIdempotencyKey(ctx kratoshttp.Context) (string, bool) {
 }
 
 func newRequestID() (string, error) {
-	var data [16]byte
-	if _, err := rand.Read(data[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(data[:]), nil
+	return platformid.NewRequestID()
 }
 
 func ensureRequestID(ctx kratoshttp.Context) (string, error) {

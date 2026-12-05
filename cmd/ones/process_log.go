@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/twmb/franz-go/pkg/kerr"
 
+	platformconfig "ones.local/backend/internal/platform/config"
 	"ones.local/backend/internal/store"
 )
 
@@ -29,6 +30,19 @@ func logProcessFailure(err error) {
 	var input operatorInputError
 	if errors.As(err, &input) {
 		slog.Error("invalid command or configuration", "event", "process.failed", "error_code", "invalid_configuration", "detail", string(input))
+		return
+	}
+	var configErr *platformconfig.ValidationError
+	if errors.As(err, &configErr) {
+		attrs := []slog.Attr{
+			slog.String("event", "process.failed"),
+			slog.String("error_code", "invalid_configuration"),
+			slog.String("detail", configErr.Error()),
+		}
+		if configErr.Role != "" {
+			attrs = append(attrs, slog.String("role", string(configErr.Role)))
+		}
+		slog.LogAttrs(context.Background(), slog.LevelError, "invalid command or configuration", attrs...)
 		return
 	}
 	attrs := []slog.Attr{slog.String("event", "process.failed")}

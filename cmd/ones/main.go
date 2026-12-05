@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"strconv"
@@ -22,6 +21,8 @@ import (
 
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/kafkaevents"
+	platformconfig "ones.local/backend/internal/platform/config"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
 
@@ -78,22 +79,11 @@ func run(args []string) (runErr error) {
 		}
 	}()
 
-	var inlineWorkflowJobs bool
-	if command == "serve" {
-		var err error
-		inlineWorkflowJobs, err = workflowJobsRunInline(os.Getenv("ONES_WORKFLOW_JOBS"))
-		if err != nil {
-			return err
-		}
+	role, ok := platformconfig.RoleForCommand(command)
+	if !ok {
+		return usage
 	}
-	var migrationTimeout time.Duration
-	if command == "migrate" {
-		var err error
-		migrationTimeout, err = parseMigrationTimeout(os.Getenv("ONES_MIGRATION_TIMEOUT"))
-		if err != nil {
-			return err
-		}
-	}
+
 	processContext := context.Background()
 	switch command {
 	case "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
@@ -112,23 +102,26 @@ func run(args []string) (runErr error) {
 		}
 	}
 
-	dsn := os.Getenv("ONES_DATABASE_URL")
-	if dsn == "" {
-		return operatorInputError("ONES_DATABASE_URL is required")
+	cfg, err := platformconfig.Load(role, os.Getenv)
+	if err != nil {
+		return err
 	}
 	if command == "bench-seed" || command == "bench-run" || command == "bench-write" || command == "bench-fast" {
-		return runBenchCommand(processContext, command, dsn, args[1:])
+		return runBenchCommand(processContext, command, cfg.Database.URL.Value(), args[1:])
 	}
-	db, err := sql.Open("pgx", dsn)
+
+	db, err := platformdb.Open("pgx", cfg.Database.URL.Value(), platformdb.PoolConfig{
+		MaxOpenConns:    cfg.Database.MaxOpenConns,
+		MaxIdleConns:    cfg.Database.MaxIdleConns,
+		ConnMaxLifetime: cfg.Database.ConnMaxLifetime,
+		ConnMaxIdleTime: cfg.Database.ConnMaxIdleTime,
+	})
 	if err != nil {
 		return operatorInputError("invalid ONES_DATABASE_URL")
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(16)
-	db.SetMaxIdleConns(8)
-	db.SetConnMaxLifetime(30 * time.Minute)
 
-	ctx, cancel := context.WithTimeout(processContext, 30*time.Second)
+	ctx, cancel := context.WithTimeout(processContext, cfg.Database.ConnectTimeout)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
 		if processContext.Err() != nil && command != "migrate" {
@@ -146,7 +139,7 @@ func run(args []string) (runErr error) {
 	}
 	switch command {
 	case "migrate":
-		migrationContext, cancelMigration := context.WithTimeout(processContext, migrationTimeout)
+		migrationContext, cancelMigration := context.WithTimeout(processContext, cfg.Migrate.Timeout)
 		defer cancelMigration()
 		return store.Migrate(migrationContext, db)
 	case "seed-demo":
@@ -182,7 +175,7 @@ func run(args []string) (runErr error) {
 	case "bind-member-oidc":
 		return store.New(db).BindMemberOIDC(ctx, args[1], args[2], args[3], args[4])
 	case "deliver-events":
-		return deliverEvents(db)
+		return deliverEvents(db, cfg)
 	case "relay-events":
 		return runEventRelay(processContext, store.New(db), eventConfig)
 	case "project-events":
@@ -192,14 +185,14 @@ func run(args []string) (runErr error) {
 	case "inspect-event-pipeline":
 		return inspectEventPipeline(ctx, store.New(db), eventConfig, os.Stdout)
 	case "run-automation":
-		return runAutomation(store.New(db))
+		return runAutomation(store.New(db), cfg.Worker)
 	case "run-workflow-jobs":
 		stopWorkers := startWorkflowJobs(processContext, store.New(db))
 		<-processContext.Done()
 		stopWorkers()
 		return nil
 	default:
-		return serve(db, inlineWorkflowJobs)
+		return serve(db, cfg)
 	}
 }
 
@@ -250,69 +243,28 @@ func requiresRuntimeSchema(command string) bool {
 	}
 }
 
-func parseMigrationTimeout(value string) (time.Duration, error) {
-	if value == "" {
-		return 30 * time.Second, nil
-	}
-	timeout, err := time.ParseDuration(value)
-	if err != nil || timeout <= 0 {
-		return 0, operatorInputError("ONES_MIGRATION_TIMEOUT must be a positive Go duration")
-	}
-	return timeout, nil
-}
-
-func serve(db *sql.DB, inlineWorkflowJobs bool) error {
-	webhookSigningKey, err := readWebhookSigningKey()
-	if err != nil {
-		return err
-	}
-	address := os.Getenv("ONES_HTTP_ADDR")
-	if address == "" {
-		address = "127.0.0.1:8080"
-	}
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return operatorInputError("invalid ONES_HTTP_ADDR")
-	}
-	plainHTTP, err := plainHTTPListener(os.Getenv("ONES_PLAIN_HTTP"), host)
-	if err != nil {
-		return err
-	}
-	memberLogin, err := loadMemberOIDC(plainHTTP)
+func serve(db *sql.DB, cfg platformconfig.Config) error {
+	webhookSigningKey := cfg.Webhook.SigningKey.Bytes()
+	memberLogin, err := loadMemberOIDC(cfg.OIDC, cfg.HTTP.PlainHTTP)
 	if err != nil {
 		return processFailure{operation: "configure_member_oidc", cause: err}
 	}
-	channelOption, err := readNotificationChannelOption(webhookSigningKey)
+	channelOption, err := readNotificationChannelOption(webhookSigningKey, cfg.Webhook.NotificationWorkItemURLTemplate)
 	if err != nil {
 		return err
 	}
-	config := api.Config{PlainHTTP: plainHTTP, WebhookSigningKey: webhookSigningKey, MemberOIDC: memberLogin}
+	apiConfig := api.Config{PlainHTTP: cfg.HTTP.PlainHTTP, WebhookSigningKey: webhookSigningKey, MemberOIDC: memberLogin}
 
-	server := kratoshttp.NewServer(kratoshttp.Address(address), kratoshttp.Timeout(10*time.Second),
+	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	repo := store.New(db, channelOption)
-	if err := api.Register(server, repo, config); err != nil {
+	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}
-	if inlineWorkflowJobs {
+	if cfg.Serve.InlineWorkflowJobs {
 		stopWorkers := startWorkflowJobs(context.Background(), repo)
 		defer stopWorkers()
 	}
+	slog.LogAttrs(context.Background(), slog.LevelInfo, "process configured", cfg.LogAttrs()...)
 	return kratos.New(kratos.Name("ones-api"), kratos.Server(server)).Run()
-}
-
-// Ones expects TLS in front of it. A developer may run it bare on a loopback address, where
-// browsers would otherwise refuse the Secure session cookie.
-func plainHTTPListener(value, host string) (bool, error) {
-	switch value {
-	case "":
-		return false, nil
-	case "1":
-		if !net.ParseIP(host).IsLoopback() {
-			return false, operatorInputError("ONES_PLAIN_HTTP=1 requires a loopback IP in ONES_HTTP_ADDR")
-		}
-		return true, nil
-	default:
-		return false, operatorInputError("ONES_PLAIN_HTTP must be 1 or unset")
-	}
 }

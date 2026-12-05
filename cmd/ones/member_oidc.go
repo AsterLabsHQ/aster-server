@@ -11,36 +11,41 @@ import (
 
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/memberoidc"
+	platformconfig "ones.local/backend/internal/platform/config"
 )
 
-func loadMemberOIDC(plainHTTP bool) (api.MemberOIDC, error) {
-	config := memberoidc.Config{
-		Issuer:            os.Getenv("ONES_OIDC_ISSUER"),
-		ClientID:          os.Getenv("ONES_OIDC_CLIENT_ID"),
-		ClientSecret:      os.Getenv("ONES_OIDC_CLIENT_SECRET"),
-		RedirectURL:       os.Getenv("ONES_OIDC_REDIRECT_URL"),
+func loadMemberOIDC(cfg platformconfig.OIDCConfig, plainHTTP bool) (api.MemberOIDC, error) {
+	oidcConfig := memberoidc.Config{
+		Issuer:            cfg.Issuer,
+		ClientID:          cfg.ClientID,
+		ClientSecret:      cfg.ClientSecret.Value(),
+		RedirectURL:       cfg.RedirectURL,
 		AllowLoopbackHTTP: plainHTTP,
 	}
-	caFile := os.Getenv("ONES_OIDC_CA_FILE")
-	if caFile != "" && (config.Issuer == "" || config.ClientID == "" || config.ClientSecret == "" || config.RedirectURL == "") {
+	caFile := cfg.CAFile
+	if caFile != "" && (oidcConfig.Issuer == "" || oidcConfig.ClientID == "" || oidcConfig.ClientSecret == "" || oidcConfig.RedirectURL == "") {
 		return nil, operatorInputError("ONES_OIDC_CA_FILE requires issuer, client ID, client secret and redirect URL")
 	}
-	if config.Issuer == "" && config.ClientID == "" && config.ClientSecret == "" && config.RedirectURL == "" {
+	if oidcConfig.Issuer == "" && oidcConfig.ClientID == "" && oidcConfig.ClientSecret == "" && oidcConfig.RedirectURL == "" {
 		return nil, nil
 	}
-	redirect, err := url.Parse(config.RedirectURL)
+	redirect, err := url.Parse(oidcConfig.RedirectURL)
 	if err != nil || redirect.EscapedPath() != api.MemberOIDCCallbackPath {
 		return nil, operatorInputError("ONES_OIDC_REDIRECT_URL must use the Ones member login callback path")
 	}
 	if caFile != "" {
-		config.HTTPClient, err = memberOIDCHTTPClientWithCA(caFile)
+		oidcConfig.HTTPClient, err = memberOIDCHTTPClientWithCA(caFile)
 		if err != nil {
 			return nil, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	discoveryTimeout := cfg.DiscoveryTimeout
+	if discoveryTimeout <= 0 {
+		discoveryTimeout = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), discoveryTimeout)
 	defer cancel()
-	return memberoidc.New(ctx, config)
+	return memberoidc.New(ctx, oidcConfig)
 }
 
 func memberOIDCHTTPClientWithCA(path string) (*http.Client, error) {

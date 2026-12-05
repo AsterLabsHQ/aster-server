@@ -1,0 +1,92 @@
+package errs
+
+import (
+	"context"
+	"errors"
+	"net/http"
+)
+
+// ResponseBody is the canonical JSON wire envelope frozen by api/openapi.yaml
+// (components.schemas.Error) and the E6 error contract.
+type ResponseBody struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	RequestID string `json:"requestId,omitempty"`
+	Details   any    `json:"details,omitempty"`
+}
+
+// HTTPResponse captures the complete HTTP projection of an error: status code,
+// machine code, safe message, optional details, optional WWW-Authenticate header,
+// and whether the underlying error is an unexpected internal failure to log.
+type HTTPResponse struct {
+	Status          int
+	Code            string
+	Message         string
+	Details         any
+	WWWAuthenticate string
+	Internal        bool
+}
+
+// Body builds the JSON wire envelope with the active request correlation ID.
+func (r HTTPResponse) Body(requestID string) ResponseBody {
+	return ResponseBody{
+		Code:      r.Code,
+		Message:   r.Message,
+		RequestID: requestID,
+		Details:   r.Details,
+	}
+}
+
+// MapHTTP converts any Go error into the frozen E6 HTTP representation.
+//
+// Only *Error values with a 4xx HTTP status are exposed directly to clients;
+// 5xx or unclassified errors are always masked as 500 internal (Internal: true)
+// so internal details and wrapped causes never leak across the HTTP boundary.
+func MapHTTP(err error) HTTPResponse {
+	if public, ok := As(err); ok && public.Status >= http.StatusBadRequest && public.Status < http.StatusInternalServerError {
+		wwwAuth := wwwAuthenticateFor(public.Status, public.Code)
+		return HTTPResponse{
+			Status:          public.Status,
+			Code:            public.Code,
+			Message:         public.Message,
+			Details:         public.Details,
+			WWWAuthenticate: wwwAuth,
+		}
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return HTTPResponse{
+			Status:  http.StatusGatewayTimeout,
+			Code:    CodeTimeout,
+			Message: "the request timed out",
+		}
+	case errors.Is(err, context.Canceled):
+		return HTTPResponse{
+			Status:  http.StatusServiceUnavailable,
+			Code:    CodeCancelled,
+			Message: "the request was cancelled",
+		}
+	default:
+		return HTTPResponse{
+			Status:   http.StatusInternalServerError,
+			Code:     CodeInternal,
+			Message:  "an internal error occurred",
+			Internal: true,
+		}
+	}
+}
+
+func wwwAuthenticateFor(status int, code string) string {
+	switch {
+	case status == http.StatusUnauthorized && code == CodeUnauthenticated:
+		return WWWAuthenticateBearer
+	case status == http.StatusUnauthorized && code == CodeInvalidClient:
+		return WWWAuthenticateBasicApplications
+	case status == http.StatusUnauthorized:
+		return WWWAuthenticateInvalidToken
+	case code == CodeInsufficientScope:
+		return WWWAuthenticateInsufficientScope
+	default:
+		return ""
+	}
+}

@@ -5,17 +5,6 @@ import (
 	"sync"
 )
 
-func workflowJobsRunInline(value string) (bool, error) {
-	switch value {
-	case "", "inline":
-		return true, nil
-	case "external":
-		return false, nil
-	default:
-		return false, operatorInputError("ONES_WORKFLOW_JOBS must be inline or external")
-	}
-}
-
 type workflowJobRepository interface {
 	RunNextCrossProjectNodeStart(context.Context) (bool, error)
 	RunNextCrossSpaceSync(context.Context) (bool, error)

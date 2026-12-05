@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,41 +13,35 @@ import (
 	"syscall"
 	"time"
 
+	platformconfig "ones.local/backend/internal/platform/config"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/webhook"
 )
 
-func readWebhookSigningKey() ([]byte, error) {
-	raw := os.Getenv("ONES_WEBHOOK_SIGNING_KEY")
-	if raw == "" {
-		return nil, nil
-	}
-	key, err := base64.StdEncoding.Strict().DecodeString(raw)
-	if err != nil || len(key) != 32 {
-		return nil, operatorInputError("ONES_WEBHOOK_SIGNING_KEY must be a base64 encoded 32-byte key")
-	}
-	return key, nil
-}
-
-func readNotificationChannelOption(signingKey []byte) (store.StoreOption, error) {
-	option, err := store.WithNotificationChannels(signingKey, os.Getenv("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE"))
+func readNotificationChannelOption(signingKey []byte, urlTemplate string) (store.StoreOption, error) {
+	option, err := store.WithNotificationChannels(signingKey, urlTemplate)
 	if err != nil {
 		return nil, operatorInputError("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE must be a trusted HTTPS URL template with projectId and workItemId")
 	}
 	return option, nil
 }
 
-func deliverEvents(db *sql.DB) error {
-	key, err := readWebhookSigningKey()
-	if err != nil {
-		return err
-	}
+func deliverEvents(db *sql.DB, cfg platformconfig.Config) error {
+	key := cfg.Webhook.SigningKey.Bytes()
 	if len(key) == 0 {
-		return errors.New("ONES_WEBHOOK_SIGNING_KEY is required to deliver events")
+		return operatorInputError("ONES_WEBHOOK_SIGNING_KEY is required to deliver events")
 	}
-	channelOption, err := readNotificationChannelOption(key)
+	channelOption, err := readNotificationChannelOption(key, cfg.Webhook.NotificationWorkItemURLTemplate)
 	if err != nil {
 		return err
+	}
+	attemptTimeout := cfg.Worker.AttemptTimeout
+	if attemptTimeout <= 0 {
+		attemptTimeout = 20 * time.Second
+	}
+	pollInterval := cfg.Worker.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = time.Second
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -56,8 +49,8 @@ func deliverEvents(db *sql.DB) error {
 	client := webhook.NewClient()
 	channelSender := store.NewNotificationChannelSender()
 	for ctx.Err() == nil {
-		webhookWorked, webhookErr := deliverNextWebhook(ctx, data, client, key)
-		attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
+		webhookWorked, webhookErr := deliverNextWebhook(ctx, data, client, key, attemptTimeout)
+		attempt, cancel := context.WithTimeout(ctx, attemptTimeout)
 		channelWorked, channelErr := data.RunNextNotificationChannelDelivery(attempt, channelSender)
 		cancel()
 		if webhookErr == nil && channelErr == nil && (webhookWorked || channelWorked) {
@@ -71,14 +64,14 @@ func deliverEvents(db *sql.DB) error {
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(time.Second):
+		case <-time.After(pollInterval):
 		}
 	}
 	return nil
 }
 
-func deliverNextWebhook(ctx context.Context, data *store.Store, client webhookSender, master []byte) (bool, error) {
-	attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
+func deliverNextWebhook(ctx context.Context, data *store.Store, client webhookSender, master []byte, attemptTimeout time.Duration) (bool, error) {
+	attempt, cancel := context.WithTimeout(ctx, attemptTimeout)
 	defer cancel()
 	job, err := data.LeaseWebhookDelivery(attempt)
 	if err != nil || job == nil {

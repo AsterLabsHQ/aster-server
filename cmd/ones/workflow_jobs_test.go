@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	platformconfig "ones.local/backend/internal/platform/config"
 )
 
 func TestWorkflowJobsMode(t *testing.T) {
@@ -17,7 +19,7 @@ func TestWorkflowJobsMode(t *testing.T) {
 		{"external", false, false},
 		{"disabled", false, true},
 	} {
-		inline, err := workflowJobsRunInline(test.value)
+		inline, err := platformconfig.ParseWorkflowJobsInline(test.value)
 		if inline != test.inline || (err != nil) != test.invalid {
 			t.Errorf("workflow job mode %q returned inline=%t, err=%v", test.value, inline, err)
 		}
