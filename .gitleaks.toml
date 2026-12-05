@@ -1,0 +1,10 @@
+title = "Aster Server gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Ignore Go secondary tool lockfile checksums (same format as go.sum)"
+paths = [
+  '''^tools\.sum$''',
+]

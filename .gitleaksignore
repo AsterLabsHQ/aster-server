@@ -1,0 +1,9 @@
+# Audited historical false positives (zero real secrets; every entry manually inspected).
+#
+# 1. Go secondary tool lockfile checksum for golang.org/x/oauth2 (matches go.sum format)
+0c1366b965daa79163172936a56db03a4019ed50:tools.sum:generic-api-key:113
+# 2-3. Go variable identifier `mutationPrefix` adjacent to test token variable names in unit test
+1d6abe6cbf44259ee4c7ee93864c6bf65b8c6dce:internal/api/record_node_tasks_test.go:generic-api-key:90
+1d6abe6cbf44259ee4c7ee93864c6bf65b8c6dce:internal/api/record_node_tasks_test.go:generic-api-key:94
+# 4. Synthetic UUIDv4 lease fixture in PostgreSQL integration test
+f62f90ac351990bea7a536d8e54f5e320eedca9a:internal/store/event_pipeline_inspection_integration_test.go:generic-api-key:34
