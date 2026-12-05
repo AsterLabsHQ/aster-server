@@ -9,12 +9,21 @@ import (
 	"syscall"
 	"time"
 
+	platformconfig "ones.local/backend/internal/platform/config"
 	"ones.local/backend/internal/store"
 )
 
-func runAutomation(data *store.Store) error {
+func runAutomation(data *store.Store, workerCfg platformconfig.WorkerConfig) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	attemptTimeout := workerCfg.AttemptTimeout
+	if attemptTimeout <= 0 {
+		attemptTimeout = 15 * time.Second
+	}
+	pollInterval := workerCfg.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = time.Second
+	}
 	queues := []struct {
 		name string
 		run  func(context.Context) (bool, error)
@@ -42,7 +51,7 @@ func runAutomation(data *store.Store) error {
 			if ctx.Err() != nil {
 				break
 			}
-			attempt, cancel := context.WithTimeout(ctx, 15*time.Second)
+			attempt, cancel := context.WithTimeout(ctx, attemptTimeout)
 			advanced, err := queue.run(attempt)
 			cancel()
 			progressed = progressed || advanced
@@ -56,7 +65,7 @@ func runAutomation(data *store.Store) error {
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(time.Second):
+		case <-time.After(pollInterval):
 		}
 	}
 	return nil

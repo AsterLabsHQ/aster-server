@@ -1,25 +1,17 @@
 package store
 
 import (
-	"fmt"
-
 	"github.com/google/uuid"
+
+	platformid "ones.local/backend/internal/platform/id"
 )
 
 func newSystemID() (string, error) {
-	id, err := newSystemUUID()
-	if err != nil {
-		return "", err
-	}
-	return id.String(), nil
+	return platformid.NewString()
 }
 
 func newSystemUUID() (uuid.UUID, error) {
-	id, err := uuid.NewV7()
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("generate system ID: %w", err)
-	}
-	return id, nil
+	return platformid.NewUUIDv7()
 }
 
 // ValidWorkItemID accepts the canonical form stored and exposed for work items.
@@ -28,8 +20,7 @@ func ValidWorkItemID(value string) bool {
 }
 
 func validSystemID(value string) bool {
-	id, err := uuid.Parse(value)
-	return err == nil && id.Version() == 7 && id.Variant() == uuid.RFC4122 && id.String() == value
+	return platformid.IsValidUUIDv7(value)
 }
 
 func validRecordIDs(values []string, limit int) bool {

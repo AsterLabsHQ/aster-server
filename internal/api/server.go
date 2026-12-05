@@ -10,6 +10,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	contract "ones.local/backend/api"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/webhook"
 )
@@ -709,25 +710,14 @@ func (s service) deleteLink(ctx kratoshttp.Context, actor store.Principal) error
 }
 
 func (s service) storeError(ctx kratoshttp.Context, requestID string, err error) error {
-	var public *store.Error
-	if errors.As(err, &public) && public.Status >= 400 && public.Status < 500 {
-		switch {
-		case public.Status == http.StatusUnauthorized:
-			ctx.Response().Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
-		case public.Code == "insufficient_scope":
-			ctx.Response().Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
-		}
-		return writeErrorWithDetails(ctx, public.Status, public.Code, public.Message, public.Details)
+	mapped := errs.MapHTTP(err)
+	if mapped.WWWAuthenticate != "" {
+		ctx.Response().Header().Set("WWW-Authenticate", mapped.WWWAuthenticate)
 	}
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return writeError(ctx, http.StatusGatewayTimeout, "timeout", "the request timed out")
-	case errors.Is(err, context.Canceled):
-		return writeError(ctx, http.StatusServiceUnavailable, "cancelled", "the request was cancelled")
-	default:
+	if mapped.Internal {
 		logRequestFailure(ctx, "API request failed", requestID, err)
-		return writeError(ctx, http.StatusInternalServerError, "internal", "an internal error occurred")
 	}
+	return writeErrorWithDetails(ctx, mapped.Status, mapped.Code, mapped.Message, mapped.Details)
 }
 
 type projectList struct {
@@ -738,12 +728,7 @@ type healthResult struct {
 	Status string `json:"status"`
 }
 
-type errorResponse struct {
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	RequestID string `json:"requestId,omitempty"`
-	Details   any    `json:"details,omitempty"`
-}
+type errorResponse = errs.ResponseBody
 
 func writeError(ctx kratoshttp.Context, status int, code, message string) error {
 	return writeErrorWithDetails(ctx, status, code, message, nil)

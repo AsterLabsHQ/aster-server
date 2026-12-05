@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	platformconfig "ones.local/backend/internal/platform/config"
 	"ones.local/backend/internal/store"
 )
 
@@ -27,13 +28,13 @@ func TestWorkflowJobsCommandIgnoresServeMode(t *testing.T) {
 
 func TestMigrationTimeoutSetting(t *testing.T) {
 	for value, want := range map[string]time.Duration{"": 30 * time.Second, "2m15s": 2*time.Minute + 15*time.Second} {
-		got, err := parseMigrationTimeout(value)
+		got, err := platformconfig.ParseMigrationTimeout(value)
 		if err != nil || got != want {
-			t.Fatalf("parseMigrationTimeout(%q) = %v, %v, want %v", value, got, err, want)
+			t.Fatalf("ParseMigrationTimeout(%q) = %v, %v, want %v", value, got, err, want)
 		}
 	}
 	for _, value := range []string{"0s", "-1s", "15"} {
-		if _, err := parseMigrationTimeout(value); err == nil {
+		if _, err := platformconfig.ParseMigrationTimeout(value); err == nil {
 			t.Errorf("accepted invalid migration timeout %q", value)
 		}
 	}
@@ -48,6 +49,50 @@ func TestMigrationTimeoutSetting(t *testing.T) {
 		if err := run([]string{command}); err == nil || !strings.Contains(err.Error(), "ONES_DATABASE_URL") {
 			t.Errorf("%s should ignore migration configuration, got %v", command, err)
 		}
+	}
+}
+
+func TestServeRejectsInvalidHTTPTimeoutAndPoolBeforeConnecting(t *testing.T) {
+	t.Setenv("ONES_DATABASE_URL", "")
+	t.Setenv("ONES_HTTP_TIMEOUT", "0s")
+	if err := run([]string{"serve"}); err == nil || !strings.Contains(err.Error(), "ONES_HTTP_TIMEOUT") {
+		t.Fatalf("serve should reject invalid ONES_HTTP_TIMEOUT before connecting, got %v", err)
+	}
+
+	t.Setenv("ONES_HTTP_TIMEOUT", "15s")
+	t.Setenv("ONES_DB_MAX_OPEN_CONNS", "0")
+	if err := run([]string{"serve"}); err == nil || !strings.Contains(err.Error(), "ONES_DB_MAX_OPEN_CONNS") {
+		t.Fatalf("serve should reject invalid ONES_DB_MAX_OPEN_CONNS before connecting, got %v", err)
+	}
+}
+
+func TestConfigValidationProcessLogIsSecretSafe(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+
+	rawBadKey := "fixture-invalid-signing-key-should-not-log"
+	_, err := platformconfig.Load(platformconfig.RoleDeliverEvents, func(k string) string {
+		if k == "ONES_WEBHOOK_SIGNING_KEY" {
+			return rawBadKey
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("expected deliver-events config validation error")
+	}
+	logProcessFailure(processFailure{operation: "deliver-events", cause: err})
+
+	var event map[string]any
+	if err := json.Unmarshal(output.Bytes(), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event["event"] != "process.failed" || event["error_code"] != "invalid_configuration" || event["role"] != "deliver-events" {
+		t.Fatalf("unexpected validation failure log: %s", &output)
+	}
+	if strings.Contains(output.String(), rawBadKey) {
+		t.Fatalf("validation failure log leaked raw secret: %s", &output)
 	}
 }
 

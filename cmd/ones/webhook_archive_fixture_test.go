@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	platformconfig "ones.local/backend/internal/platform/config"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/webhook"
 )
@@ -84,7 +85,7 @@ func TestWebhookArchiveRecoveryFixture(t *testing.T) {
 	if !active {
 		t.Fatal("the archive fixture requires its active recovery administrator")
 	}
-	key, err := readWebhookSigningKey()
+	key, err := platformconfig.ParseWebhookSigningKey(os.Getenv("ONES_WEBHOOK_SIGNING_KEY"))
 	if err != nil || len(key) != 32 {
 		t.Fatal("the archive fixture requires its dedicated signing key")
 	}
