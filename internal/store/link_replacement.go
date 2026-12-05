@@ -3,8 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-
-	"ones.local/backend/internal/authzsql"
 )
 
 type ReplaceLinkInput struct {
@@ -53,34 +51,22 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 		previous.SourceID, previous.TargetID = previous.TargetID, previous.SourceID
 		replacement.SourceID, replacement.TargetID = replacement.TargetID, replacement.SourceID
 	}
+	receiptScope := newIdempotencyReceiptScope(actor, projectID, replaceLinkOperation, key)
 	var result Link
 	err := s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, configRevision int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
 		}
-		replay, found, err := loadLinkReplacementReceipt(ctx, tx, actor, projectID, key, digest, func(link Link) error {
-			definition, err := validateLink(ctx, access, link, false)
+		if key != "" {
+			replay, found, err := replayLinkReplacement(ctx, access, receiptScope, digest)
 			if err != nil {
 				return err
 			}
-			if err := requireLinkReplayRead(ctx, access); err != nil {
-				return err
+			if found {
+				result = replay
+				return nil
 			}
-			if definition.Hierarchy && !access.admin {
-				if err := access.checkRecordVisibility(ctx, link.SourceID, authzsql.Active); err != nil {
-					return err
-				}
-				return access.checkRecordVisibility(ctx, link.TargetID, authzsql.Active)
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		if found {
-			result = replay
-			return nil
 		}
 		if input.ExpectedConfigRevision != configRevision {
 			return conflict("stale_config_revision", "项目配置已更新，请重新读取关系后重试")
@@ -141,10 +127,10 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 				return err
 			}
 		}
-		if err := saveLinkReplacementReceipt(ctx, tx, actor, projectID, key, digest, replacement); err != nil {
-			return err
-		}
 		result = replacement
+		if key != "" {
+			return saveIdempotencyReceipt(ctx, tx, receiptScope, digest, replacement)
+		}
 		return nil
 	})
 	if err != nil {

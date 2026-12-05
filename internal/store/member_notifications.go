@@ -350,7 +350,10 @@ func lockMemberNotificationWrite(ctx context.Context, authorization authz.Contex
 				AND (g.space_id IS NULL OR g.space_id=project.space_id)
 				AND g.id=ANY(kind.read_group_ids || `+recordAudienceGroupIDsSQL+`))
 		ORDER BY g.id FOR SHARE OF g`, tenantID, memberID, notificationID, scopes.projects)
-	return scopes, err
+	if err != nil {
+		return scopes, err
+	}
+	return scopes, lockMemberNotificationRecipients(ctx, tx, tenantID, scopes.projects, []string{memberID})
 }
 
 func scanMemberNotificationScopeID(row scanner) (string, error) {

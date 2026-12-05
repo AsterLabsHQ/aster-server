@@ -60,17 +60,22 @@ type createRecordDateRuleReader interface {
 func hasCreateRecordDateRuleDefaults(ctx context.Context, reader createRecordDateRuleReader, actor Principal, projectID, key string) (bool, error) {
 	// The write transaction rechecks the selected pinned workflow, defaults and
 	// every needed current read permission. This probe only skips empty preflights.
-	query := `SELECT EXISTS (SELECT 1 FROM project_cross_project_date_rule_bindings
+	const hasDefaultsSQL = `SELECT EXISTS (SELECT 1 FROM project_cross_project_date_rule_bindings
 		WHERE (tenant_id, project_id)=($1,$2) AND bindings <> '[]'::jsonb)`
-	args := []any{actor.TenantID, projectID}
-	if key != "" {
-		column, identity := createRecordIdempotencyIdentity(actor)
-		query += ` AND NOT EXISTS (SELECT 1 FROM idempotency_keys
-			WHERE tenant_id = $1 AND project_id = $2 AND ` + column + ` = $3 AND operation = 'create_record' AND key = $4)`
-		args = append(args, identity, key)
+	scope := newIdempotencyReceiptScope(actor, projectID, createRecordOperation, key)
+	var row *sql.Row
+	switch {
+	case key == "":
+		row = reader.QueryRowContext(ctx, hasDefaultsSQL, scope.tenantID, scope.projectID)
+	case scope.installationID != "":
+		row = reader.QueryRowContext(ctx, hasDefaultsSQL+` AND NOT EXISTS (`+idempotencyReceiptExistsSQL+installationReceiptSQL+`)`,
+			scope.tenantID, scope.projectID, scope.operation, scope.key, scope.installationID)
+	default:
+		row = reader.QueryRowContext(ctx, hasDefaultsSQL+` AND NOT EXISTS (`+idempotencyReceiptExistsSQL+memberProjectReceiptSQL+`)`,
+			scope.tenantID, scope.projectID, scope.operation, scope.key, scope.memberID)
 	}
 	var enabled bool
-	err := reader.QueryRowContext(ctx, query, args...).Scan(&enabled)
+	err := row.Scan(&enabled)
 	return enabled, err
 }
 

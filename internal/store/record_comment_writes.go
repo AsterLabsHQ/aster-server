@@ -1,16 +1,20 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 )
 
 const createRecordCommentOperation = "create_record_comment"
+
+type recordCommentCreateReceipt struct {
+	CommentID string `json:"commentId"`
+}
 
 func (s *Store) CreateRecordComment(ctx context.Context, actor Principal, projectID, recordID string,
 	input CreateRecordCommentInput, idempotencyKey string,
@@ -27,23 +31,25 @@ func (s *Store) CreateRecordComment(ctx context.Context, actor Principal, projec
 		return RecordComment{}, invalid("invalid_idempotency_key", "幂等键须使用 1 至 128 个有效字符")
 	}
 	digest := sha256.Sum256([]byte(recordID + "\x00" + body + "\x00" + strings.Join(mentions, "\x00")))
+	receiptScope := newIdempotencyReceiptScope(actor, projectID, createRecordCommentOperation, idempotencyKey)
+	receiptScope.recordID = recordID
 	var result RecordComment
 	err = s.writeRecordComment(ctx, actor, projectID, recordID, func(access recordAccess) error {
 		tx := access.tx
 		if idempotencyKey != "" {
-			var hash []byte
-			var commentID string
-			err := tx.QueryRowContext(ctx, `SELECT request_hash,response->>'commentId' FROM idempotency_keys
-				WHERE (tenant_id,project_id,member_id,operation,key,record_id)=($1,$2,$3,$4,$5,$6::uuid)`,
-				actor.TenantID, projectID, actor.MemberID, createRecordCommentOperation, idempotencyKey, recordID).Scan(&hash, &commentID)
-			if err == nil {
-				if !bytes.Equal(hash, digest[:]) {
-					return conflict("idempotency_conflict", "该幂等键已用于不同的请求")
-				}
-				result, err = access.findRecordComment(ctx, recordID, commentID)
+			receipt, err := lookupIdempotencyReceipt(ctx, tx, receiptScope)
+			if err != nil {
 				return err
 			}
-			if !errors.Is(err, sql.ErrNoRows) {
+			if receipt != nil {
+				if err := receipt.requireHash(digest, idempotencyConflictMessage); err != nil {
+					return err
+				}
+				var previous recordCommentCreateReceipt
+				if err := json.Unmarshal(receipt.response, &previous); err != nil {
+					return err
+				}
+				result, err = access.findRecordComment(ctx, recordID, previous.CommentID)
 				return err
 			}
 		}
@@ -73,12 +79,9 @@ func (s *Store) CreateRecordComment(ctx context.Context, actor Principal, projec
 			return err
 		}
 		if idempotencyKey != "" {
-			_, err = tx.ExecContext(ctx, `INSERT INTO idempotency_keys
-				(tenant_id,project_id,member_id,operation,key,record_id,request_hash,response)
-				VALUES ($1,$2,$3,$4,$5,$6::uuid,$7,jsonb_build_object('commentId',$8::text))`,
-				actor.TenantID, projectID, actor.MemberID, createRecordCommentOperation, idempotencyKey, recordID, digest[:], result.ID)
+			return saveIdempotencyReceipt(ctx, tx, receiptScope, digest, recordCommentCreateReceipt{CommentID: result.ID})
 		}
-		return err
+		return nil
 	})
 	if err != nil {
 		return RecordComment{}, err

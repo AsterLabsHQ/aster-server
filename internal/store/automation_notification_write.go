@@ -24,8 +24,11 @@ func writeAutomationNotifications(ctx context.Context, access recordAccess, sour
 	if err != nil {
 		return err
 	}
-	// The worker holds the project lock and the new run receipt already
-	// exists inside this transaction. Insert only undelivered recipients.
+	if err := lockMemberNotificationRecipients(ctx, access.tx, access.actor.TenantID, []string{access.projectID}, recipients); err != nil {
+		return err
+	}
+	// The new run receipt already exists in this transaction.
+	// Insert only undelivered recipients.
 	_, err = access.tx.ExecContext(ctx, `WITH candidates AS MATERIALIZED (
 		SELECT run.tenant_id,run.project_id,run.source_record_id AS record_id,run.id AS source_id,run.rule_id,
 			run.processed_at AS source_at,recipient.member_id,recipient.notification_id,recipient.action_seed,

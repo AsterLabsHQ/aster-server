@@ -1,6 +1,10 @@
 package store
 
-import "crypto/rand"
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+)
 
 func newMemberNotificationAddresses(count int, nodeLinked bool) ([]string, [][]byte, error) {
 	ids := make([]string, count)
@@ -21,9 +25,31 @@ func newMemberNotificationAddresses(count int, nodeLinked bool) ([]string, [][]b
 	return ids, seeds, nil
 }
 
+// Writers take the same transaction locks for each project/recipient pair,
+// before taking any notification-header locks. The two-integer advisory key
+// space uses prefix 0x4e for notifications, with the remaining 56 bits derived
+// from the scope. Sort and deduplicate the actual keys, including hash collisions.
+func lockMemberNotificationRecipients(ctx context.Context, tx *sql.Tx, tenantID string, projectIDs, memberIDs []string) error {
+	if len(projectIDs) == 0 || len(memberIDs) == 0 {
+		return nil
+	}
+	// Keep acquisition in a separate statement so READ COMMITTED sees a fresh
+	// snapshot when the caller evaluates the next statement after waiting.
+	_, err := tx.ExecContext(ctx, `WITH hashes AS (
+		SELECT hashtextextended(jsonb_build_array('member_notifications'::regclass::oid, $1::text, project.id, recipient.id)::text, 0) AS hash
+		FROM unnest($2::text[]) project(id) CROSS JOIN unnest($3::text[]) recipient(id)
+	), keys AS (
+		SELECT DISTINCT ((hash >> 32)::integer & x'00ffffff'::integer) | x'4e000000'::integer AS high,
+			hash::bit(32)::integer AS low
+		FROM hashes
+	)
+	SELECT pg_advisory_xact_lock(high, low) FROM keys ORDER BY high, low`, tenantID, projectIDs, memberIDs)
+	return err
+}
+
 // Each producer supplies one candidate per recipient and excludes duplicate
-// source receipts before this step. Locking the producer's project for update
-// serializes matching and insertion with deliveries and mark-read commands.
+// source receipts. The project/recipient transaction locks protect both merge
+// matches and first heads, even when there is no header row to lock.
 const memberNotificationMergeCTEs = `
 merge_candidates AS MATERIALIZED (
 	SELECT candidate.*, previous.id AS merge_into
