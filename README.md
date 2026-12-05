@@ -27,3 +27,4 @@ make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001
 
 - Web client: [AsterLabsHQ/aster-web](https://github.com/AsterLabsHQ/aster-web)
 - Compose stack, observability, acceptance & cross-cutting docs: [AsterLabsHQ/aster-infra](https://github.com/AsterLabsHQ/aster-infra)
+<!-- CI gate docs-only PR verification probe -->
