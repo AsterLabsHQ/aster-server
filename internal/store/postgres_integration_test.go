@@ -5,14 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/store"
 )
@@ -30,34 +28,7 @@ func openProjectModelTestDB(t *testing.T, ctx context.Context) *sql.DB {
 
 func openProjectModelTestDBWithTracer(t *testing.T, ctx context.Context, tracer pgx.QueryTracer) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("ONES_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set ONES_TEST_DATABASE_URL to enable the PostgreSQL integration test")
-	}
-	cfg, err := pgx.ParseConfig(dsn)
-	must(t, err)
-	admin := stdlib.OpenDB(*cfg)
-	t.Cleanup(func() { must(t, admin.Close()) })
-	schema := testSchemaIdentifier("ones_test_")
-	_, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema)
-	must(t, err)
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		defer stop()
-		if _, err := admin.ExecContext(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	})
-	cfg.RuntimeParams["search_path"] = schema
-	cfg.Tracer = tracer
-	db := stdlib.OpenDB(*cfg)
-	t.Cleanup(func() { must(t, db.Close()) })
-
-	for range 2 {
-		must(t, store.Migrate(ctx, db))
-		must(t, store.SeedDemo(ctx, db))
-	}
-	return db
+	return openProjectModelTestDBHarness(t, ctx, tracer)
 }
 
 func TestProjectModelOnPostgres(t *testing.T) {
