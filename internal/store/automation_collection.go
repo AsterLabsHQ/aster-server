@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const automationCollectionChunkSize = 50
@@ -229,7 +231,7 @@ func automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automatio
 		WHERE (tenant_id,project_id,type_id) = ($1,$2,$3)
 		AND collection_position > $4 AND collection_position <= $5 ORDER BY collection_position LIMIT $6
 	) SELECT item.collection_position, CASE WHEN matched.visible THEN item.id::text ELSE '' END FROM page item
-	CROSS JOIN LATERAL (SELECT `+publicRecordVisibilitySQL("item", recordLifecycleActive)+`
+	CROSS JOIN LATERAL (SELECT `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
 		AND `+automationConditionsMatchSQL("item", "$7::jsonb")+`
 		AND `+automationCollectionFiltersMatchSQL("$8::jsonb", "$9::date", "$10::text")+` AS visible) matched
 	ORDER BY item.collection_position`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, after, cutoff, limit,

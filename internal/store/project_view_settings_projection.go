@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type projectViewSettingsProjection struct {
@@ -195,7 +197,7 @@ func lockProjectViewReadableGroups(ctx context.Context, access recordAccess, fie
 		err := row.Scan(&id)
 		return id, err
 	}, `SELECT g.id FROM tenant_permission_groups g WHERE g.tenant_id=$1 AND g.id=ANY($3::text[])
-		AND `+activePermissionGroupSQL("$1", "$4", "$2", "ARRAY[g.id]")+`
+		AND `+authzsql.ActivePermissionGroup(authzsql.Param(1), authzsql.Param(4), authzsql.Param(2), authzsql.OneGroupID(authzsql.Ref("g.id")))+`
 		ORDER BY g.id FOR SHARE OF g`, access.actor.TenantID, access.memberID(), slices.Sorted(maps.Keys(needed)), access.projectID)
 	if err != nil || len(locked) == 0 {
 		return nil, err

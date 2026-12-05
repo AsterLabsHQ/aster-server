@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordLinkQueryInput struct {
@@ -81,7 +83,7 @@ func (s *Store) ListRecordLinks(ctx context.Context, actor Principal, projectID,
 	var anchored bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
 		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $5) AND r.archived_at IS NULL AND `+
-		recordVisibilitySQL("r", "$3", "$4")+`)`, args...).Scan(&anchored)
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+`)`, args...).Scan(&anchored)
 	if err != nil {
 		return RecordLinkPage{}, err
 	}
@@ -204,7 +206,7 @@ func parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn stri
 		JOIN %[10]s %[2]s ON (%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, %[2]s.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
 		WHERE l.tenant_id = %[6]s AND l.project_id = %[7]s AND l.%[3]s = %[8]s AND anchor.archived_at IS NULL AND r.archived_at IS NULL
 		AND %[4]s
-		AND %[5]s`, sourceAlias, targetAlias, anchorColumn, recordVisibilitySQL("r", params.member, params.admin),
+		AND %[5]s`, sourceAlias, targetAlias, anchorColumn, authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref(params.member), authzsql.Ref(params.admin), authzsql.NotDeleted),
 		recordLinkSelectorReadableSQL("definition", targetAlias, params.member, params.admin), params.tenant, params.project, params.anchor,
 		sourceTable, targetTable, linkTable)
 }
@@ -214,7 +216,7 @@ func recordLinkSelectorReadableSQL(definitionAlias, targetAlias, memberExpressio
 		SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
 			(%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, %[1]s.target_field_id)
 		AND %[4]s))`, definitionAlias, targetAlias, adminExpression,
-		recordFieldReadableSQL(targetAlias, "selector", memberExpression, adminExpression))
+		authzsql.FieldReadable(authzsql.Table(targetAlias), authzsql.Table("selector"), authzsql.Ref(memberExpression), authzsql.Ref(adminExpression)))
 }
 
 func recordLinkKeysetSQL(anchorID string, position Link, outbound bool, bind func(any) string) string {

@@ -1,0 +1,44 @@
+# 限界上下文与交互关系
+
+以 `0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5` 为基线。本页规定 Wave B 的拆分目标。冻结版的大多数调用仍在 `internal/store` 内，按真实跨界调用查看 [依赖图](dependency-map.md)，实际表所有者查看 [写归属登记](table-ownership.yaml)。
+
+| 上下文 | 独占的业务事实 | 给其他上下文的契约 |
+|---|---|---|
+| `identity` | 全局账户、租户成员、组织目录、权限组、平台/租户管理资格、会话与 OIDC 绑定 | 提供主体与实时目录事实。组织成员关系的读取不授予项目或记录访问。 [主体](../../internal/authz/subject.go) · [目录](../../internal/store/tenant_directory.go) |
+| `definition` | 空间/项目、发布配置和模板生命周期、类型及不可变流程快照 | 向工作项提供发布版本、类型和固定工作流，向所有查询提供范围和可用配置坐标。 [定义](../../internal/store/project_definition.go) |
+| `workitem` | 工作项、任务、普通关联、角色与指派、节点执行台账、附件绑定、工作项生命周期 | 给计划/评审提供窄工作项与节点命令，公开按主体投影的节点和工作项数据。 [写路径](../../internal/store/records.go) · [节点](../../internal/store/record_node_runtime.go) |
+| `planning` | 排期、依赖、草稿/发布、基线、区域节假日、计划团队和生成交付物关系 | 提供可用时段、节点计划门禁和图依赖事实。变更工作项或节点运行态经用例协调。 [排期](../../internal/store/record_plan_schedule.go) · [交付物](../../internal/store/record_plan_deliverable_generation.go) |
+| `review` | 评审要素与问题关系、轮次结论、问题闭合门禁 | 提供可阻断节点完成的计划与评审事实。新问题的工作项和评审绑定在同一用例事务。 [问题写入](../../internal/store/record_review_issues.go) · [问题门禁](../../internal/store/record_review_issue_gates.go) |
+| `crossspace` | 空间关系、双端方向授权、字段/流转/节点同步规则、同步任务和收据 | 以双端授权与当前版本证明调用目标域命令。收据可供当前端授权查看。 [同步领取](../../internal/store/cross_space_sync_queue.go) |
+| `automation` | 规则版本、触发器、运行记录、消费水位与定时事件 | 规则执行发布者和应用安装需有当前业务权限。经用例触发工作项、通知等动作。 [事件 worker](../../internal/store/automation_worker.go) |
+| `notification` | 成员收件、未读归并、标读、渠道配置和渠道发件 | 接收域事件作为来源并生成按受众呈现的内容。标读与是否可读都使用当前作用域权限。 [收件事实](../../internal/store/member_notifications.go) · [归并](../../internal/store/member_notification_merge.go) |
+| `openplatform` | 应用、安装、项目授权、订阅、Webhook 投递与管理审计 | 项目业务授权仍走域的权限点。订阅和投递按授权代际与当前可披露事实裁剪。 [安装授权](../../internal/store/application_grants.go) · [订阅](../../internal/store/event_subscriptions.go) |
+| `importexport` | 导入配置与会话、行映射/错误、运行态批次与回执 | 调用共享工作项创建用例，支持逐行保存点与成员或安装的范围证明。 [导入执行](../../internal/store/record_import_execution.go) |
+| `search` / `views` | 搜索文档和最近访问；视图配置、度量/全景等投影定义 | 搜索和分析按只读查询层组织，行/字段权限、受众与排序在查询前收拢。视图/索引的业务维护由本域写路径承担。 [搜索](../../internal/store/global_search.go) · [全景](../../internal/store/panorama_view_query.go) |
+| `eventkit` / `platform` | 事务发件、审计信封、relay 和技术投影；迁移及平台基础能力 | `authz` 与事件协议为共享内核。业务回调的拆出归各业务上下文，事务与公共规则由下层提供。 [发件入口](../../internal/store/events.go#L57) · [中继](../../internal/store/event_relay.go) |
+
+## 三条交互通道
+
+| 通道 | 方向和边界 | 冻结版锚点 |
+|---|---|---|
+| 同步命令编排 | 接入层 → `usecase` → 各域窄命令。编排明确租户、应用或成员权限、事务、锁和保存点。域拥有自己的写表，编排多个域在同一 PG 事务完成需要原子的动作。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/store/record_import_execution.go#L892) · [节点](../../internal/store/record_node_runtime.go#L224) · [写回](../../internal/store/cross_space_sync_queue.go#L340) |
+| 只读查询投影 | 接入层 → `query` → 登记的只读事实与共享 SQL 谓词。按主体和范围合并数据，排序前裁剪，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索及跨项目查询。 [列表](../../internal/store/record_query.go#L171) · [树形](../../internal/store/record_tree_query.go#L243) · [搜索](../../internal/store/global_search.go#L381) |
+| 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。先描绘真实原子性，再迁出同步回调；任何受众或排序调整单独验收。 | 当前 `appendEventWithChanges` 在同事务调用多个业务生产器；项目/空间 relay 已有分区序号；补拉与自动化仍依赖项目出箱位置。 [同步回调](../../internal/store/events.go#L142) · [取号](../../internal/store/migrations/0001_baseline.sql#L406) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
+
+拆分后的方向为 L5 接入/组装 → L4 用例与查询 → L3 业务域 → L2 共享授权、事件协议 → L1 技术平台。同层读取依赖登记为单向契约。业务跨域写需要通过域命令，由上层协同事务和事件，不通过直接 SQL 越过写归属。数据库旧触发器与外键按已登记存量保持原子性，Tier C 迁回时逐项对照。 [写归属登记](table-ownership.yaml)
+
+## Wave B 首个端到端切片建议
+
+选 `planning` 域的**区域节假日维护**。冻结版仅涉及 `platform_holiday_calendars` 和 `platform_holiday_calendar_days` 两张写表。两条相关外键分别是日历维护者关联 `users` 的 `SET NULL` 和日历头到明细的 `CASCADE`。没有入站工作项或项目外键。对照切片 `tenant_planning_teams` 至少有自身到租户及四张表到团队的五条基线外键，影响成员、部门、空间、事件的关联。 [节假日 DDL](../../internal/store/migrations/0001_baseline.sql#L6713) · [团队外键](../../internal/store/migrations/0001_baseline.sql#L6434)
+
+该切片已有四个会员 HTTP 入口、一个受信 CLI 导入入口、迁移种子入口，以及租户工作日历的两个查询调用点。写路径通过头表 UPSERT 稳定 `(region, year)` 后替换日期行；保留平台管理员检查、CLI 独立权限入口、种子幂等性和未来排期重新计算时的读约束。建议一次交付窄领域接口和 API/CLI/种子/查询调用迁移，再移除旧 Store 方法。验收复用现有节假日维护、排期预览及既有排期不会被自动重排的集成用例。 [HTTP](../../internal/api/authorization_http_routes.go#L103) · [CLI](../../cmd/ones/main.go#L213) · [种子](../../internal/store/migrate.go#L66) · [查询](../../internal/store/tenant_work_calendar.go#L110) · [写事务](../../internal/store/platform_holiday_calendar.go#L404) · [排期回归](../../internal/store/platform_holiday_calendar_integration_test.go#L165)
+
+**首切片事务契约（M3）**。由启动和测试组装入口接入 `planning` 的专用种子操作，保持迁移 advisory 锁、迁移账本和内置种子在同一事务中。重复迁移跳过已存在的区域年份。租户日历的两个查询入口沿用调用方事务和快照。种子迁出时同步修改活跃维护写路径扫描和归属登记，保留冻结清单的复现能力。验收包括空库首次迁移、重复迁移、种子失败回滚和既有排期不自动重排。 [迁移锁和事务](../../internal/store/migrate.go#L22) · [种子实现](../../internal/store/platform_holiday_calendar.go#L187) · [写路径扫描](../../internal/archmap/sql_paths.go#L28)
+
+## Wave B · 核心域单一写入归属（M4）
+
+拆分 `workitem` 与 `planning` 时，将 `tasks` 的单一写入归属收口到 `workitem`。工作项创建与节点绑定修订走领域命令，规划域保有依赖和排期表。需要原子跨域变更时，由用例在同一事务调用窄命令。切片内同步修改当前归属登记，并验证创建、节点绑定、排期与事件一起提交或回滚。 [工作项创建](../../internal/store/records.go#L675) · [节点绑定修订](../../internal/store/record_node_task_binding_revision.go#L76)
+
+`idempotency_keys` 先统一为事务内共享的幂等收据操作，再更新表归属。共享接口保留操作、成员或应用安装、项目与适用的工作项范围，收据与业务结果同事务提交。验收覆盖重复键、不同操作和主体的隔离，以及事务失败时收据回滚。 [工作项收据](../../internal/store/records.go#L218) · [工时收据](../../internal/store/work_time_entries.go#L420) · [收据约束](../../internal/store/migrations/0001_baseline.sql#L2574)
+
+Wave B 的查询层和 `platform/db` 接入按 [架构门禁的 SQL 契约](architecture-guard.md#wave-b--sql-与平台依赖契约m5) 验收。

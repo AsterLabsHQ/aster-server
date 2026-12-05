@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const deliverableAutomaticNodeActorID = "plan-deliverable-auto-complete"
@@ -299,7 +301,7 @@ func (command deliverableNodeCompletion) persist(ctx context.Context, access rec
 	state recordNodeState, mutation *recordNodeMutation) error {
 	err := command.tx.QueryRowContext(ctx, `UPDATE records r SET status=$4, revision=revision+1
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND (r.revision,r.flow_key)=($5,$6) AND `+
-		recordLifecycleSQL("r", recordLifecycleActive)+` RETURNING r.revision`,
+		authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active)+` RETURNING r.revision`,
 		command.tenantID, command.projectID, command.recordID, mutation.record.Status, command.recordRevision, command.workflowID).
 		Scan(&mutation.record.Revision)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 func loadPanoramaRecordWorkloads(ctx context.Context, tx *sql.Tx, actor Principal, sources []panoramaQuerySource,
@@ -117,8 +119,8 @@ func loadPanoramaRecordWorkloadSchedules(ctx context.Context, tx *sql.Tx, source
 			AND COALESCE(r.attributes->estimate_field.id,'null'::jsonb)='null'::jsonb`
 		// Both current field definitions must be readable, even if the item
 		// has not yet populated either value.
-		predicates = append(predicates, `NOT kind.is_task`, recordFieldReadableSQL("r", "date_field", "$4", "$5"),
-			recordFieldReadableSQL("r", "estimate_field", "$4", "$5"), `NOT EXISTS (SELECT 1 FROM project_record_flows flow
+		predicates = append(predicates, `NOT kind.is_task`, authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("date_field"), authzsql.Param(4), authzsql.Param(5)),
+			authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("estimate_field"), authzsql.Param(4), authzsql.Param(5)), `NOT EXISTS (SELECT 1 FROM project_record_flows flow
 				WHERE (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 				=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key) AND jsonb_typeof(flow.snapshot->'nodeFlow')='object')`)
 	}
@@ -132,7 +134,7 @@ func loadPanoramaRecordWorkloadSchedules(ctx context.Context, tx *sql.Tx, source
 		unscheduled = `(` + blankValues + ` AND ` + panoramaRecordWorkloadOpenStatusSQL + `)`
 	}
 	// Load the schedule only within the caller's current record visibility.
-	predicates = append(predicates, recordVisibilitySQL("r", "$4", "$5"))
+	predicates = append(predicates, authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted))
 	statement := `SELECT r.id,` + projection + `,` + unscheduled + panoramaRecordWorkloadActionSQL(team) + joins + ` WHERE ` + strings.Join(predicates, ` AND `)
 	candidates, err := queryRows(ctx, tx, func(row scanner) (panoramaRecordWorkloadSchedule, error) {
 		return scanPanoramaRecordWorkloadSchedule(row)

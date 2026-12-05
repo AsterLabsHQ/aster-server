@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -218,7 +220,7 @@ func checkFixedViewRecords(ctx context.Context, tx *sql.Tx, actor Principal, pro
 		}
 	}
 	var count int
-	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM records r WHERE`+scope+` AND `+recordVisibilitySQL("r", "$6", "$7"),
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM records r WHERE`+scope+` AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.NotDeleted),
 		append(args, access.memberID(), access.admin)...).Scan(&count)
 	if err != nil {
 		return err

@@ -10,6 +10,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -238,9 +240,9 @@ func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, pro
 			ids = append(ids, row.id)
 		}
 		// A later row can change the audience or contents of an earlier row.
-		lifecycle := recordLifecycleActive
+		lifecycle := authzsql.Active
 		if plan.operation == recordBatchTransitionOperation {
-			lifecycle = recordLifecycleNotDeleted
+			lifecycle = authzsql.NotDeleted
 		}
 		items, err := access.workItemBatchRevisions(ctx, ids, lifecycle)
 		if err != nil {

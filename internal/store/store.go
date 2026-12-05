@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type Store struct {
@@ -198,7 +200,7 @@ func (s *Store) Workspace(ctx context.Context, principal Principal, projectID st
 	}
 	result.Records, err = queryRows(ctx, tx, scanRecord, recordQuery+
 		` WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.archived_at IS NULL AND `+
-		recordVisibilitySQL("r", "$3", "$4")+` ORDER BY r.created_at, r.id`,
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+` ORDER BY r.created_at, r.id`,
 		principal.TenantID, projectID, principal.MemberID, role == "admin")
 	if err != nil {
 		return Workspace{}, err
@@ -229,7 +231,7 @@ func (s *Store) Workspace(ctx context.Context, principal Principal, projectID st
 			SELECT 1 FROM field_defs selector
 			WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
 				(b.tenant_id, b.project_id, b.type_id, definition.target_field_id)
-			AND `+recordFieldReadableSQL("b", "selector", "$3", "$4")+`))
+			AND `+authzsql.FieldReadable(authzsql.Table("b"), authzsql.Table("selector"), authzsql.Param(3), authzsql.Param(4))+`))
 		ORDER BY l.relation_id, l.source_id, l.target_id`, principal.TenantID, projectID, principal.MemberID, role == "admin")
 	if err != nil {
 		return Workspace{}, err
@@ -476,7 +478,7 @@ func lookupRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID
 		return Record{}, invisibleRecord()
 	}
 	query := recordQuery + ` WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND ` +
-		recordLifecycleSQL("r", recordReadLifecycle(!includeArchived))
+		authzsql.RecordLifecycle(authzsql.Table("r"), recordReadLifecycle(!includeArchived))
 	result, err := scanRecord(tx.QueryRowContext(ctx, query, tenantID, projectID, recordID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, invisibleRecord()

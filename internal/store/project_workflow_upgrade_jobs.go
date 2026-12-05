@@ -10,6 +10,8 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const maxWorkflowUpgradeAttempts = 10
@@ -63,7 +65,7 @@ func listWorkflowUpgradeCandidates(ctx context.Context, scope recordWorkflowMigr
 		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.config_revision<$5 AND r.archived_at IS NULL
 			AND r.id>COALESCE(NULLIF($6,'')::uuid,'00000000-0000-0000-0000-000000000000'::uuid)
 			AND ($8='' OR r.type_id=$8)
-			AND `+recordVisibilitySQL("r", "$3", "$4")+`
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+`
 		ORDER BY r.id LIMIT $7`, access.actor.TenantID, access.projectID, access.memberID(), access.admin,
 		targetRevision, after, maxRecordWorkflowMigrationBatch, typeID)
 }
@@ -122,7 +124,7 @@ func assessWorkflowUpgradeCandidates(ctx context.Context, scope recordWorkflowMi
 	for _, item := range selected {
 		ids = append(ids, item.RecordID)
 	}
-	revisions, err := scope.access.loadWorkItemRevisions(ctx, ids, recordLifecycleActive)
+	revisions, err := scope.access.loadWorkItemRevisions(ctx, ids, authzsql.Active)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -433,7 +435,7 @@ func (s *Store) ProjectWorkflowUpgrade(ctx context.Context, actor Principal, pro
 	scope := ` FROM project_workflow_upgrade_results outcome JOIN records r
 		ON (r.tenant_id,r.project_id,r.id)=(outcome.tenant_id,outcome.project_id,outcome.record_id)
 		WHERE (outcome.tenant_id,outcome.project_id,outcome.definition_revision)=($1,$2,$3)
-		AND ` + recordVisibilitySQL("r", "$4", "$5")
+		AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted)
 	args := []any{actor.TenantID, projectID, revision, actor.MemberID, role == "admin"}
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE outcome.status='upgraded'),
 		count(*) FILTER (WHERE outcome.status='needs_confirmation'),

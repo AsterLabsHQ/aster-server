@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 func projectDetailRelatedRows(ctx context.Context, anchor crossSpaceLinkReadAnchor, definitions []ProjectRelatedViewColumn,
@@ -63,7 +65,7 @@ func projectDetailRelatedSummaries(ctx context.Context, anchor crossSpaceLinkRea
 		JOIN project_config_revisions config ON (config.tenant_id,config.project_id,config.revision) = (r.tenant_id,r.project_id,r.config_revision)
 		LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key) =
 			(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
-		WHERE r.archived_at IS NULL AND `+recordVisibilitySQL("r", member, "project.admin"), anchor.access.actor.TenantID, identity, projectIDs, recordIDs)
+		WHERE r.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref(member), authzsql.Ref("project.admin"), authzsql.NotDeleted), anchor.access.actor.TenantID, identity, projectIDs, recordIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +91,7 @@ func projectDetailRelatedSummaries(ctx context.Context, anchor crossSpaceLinkRea
 	if err := result.Err(); err != nil {
 		return nil, err
 	}
-	revisions, err := loadWorkItemRevisionScope(ctx, anchor.access.tx, anchor.access.actor, targets, recordLifecycleActive)
+	revisions, err := loadWorkItemRevisionScope(ctx, anchor.access.tx, anchor.access.actor, targets, authzsql.Active)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +155,7 @@ func projectDetailRelatedCells(ctx context.Context, access recordAccess, columns
 		JOIN field_defs field ON (field.tenant_id,field.project_id,field.type_id) = (r.tenant_id,r.project_id,r.type_id)
 			AND field.kind = wanted.field_kind
 			AND ((wanted.field_id <> '' AND field.id = wanted.field_id) OR (wanted.field_key <> '' AND field.key = wanted.field_key))
-		WHERE `+recordFieldReadableSQL("r", "field", member, "project.admin")+` ORDER BY wanted.ordinality`, access.actor.TenantID,
+		WHERE `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Ref(member), authzsql.Ref("project.admin"))+` ORDER BY wanted.ordinality`, access.actor.TenantID,
 		identity, selected.positions, selected.projectIDs, selected.recordIDs, selected.columnIDs, selected.fieldIDs, selected.fieldKeys, selected.fieldKinds)
 	if err != nil {
 		return nil, err

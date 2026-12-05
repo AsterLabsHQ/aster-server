@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordPlan struct {
@@ -431,7 +433,7 @@ func recordPlanRowsSQL(root string) string {
 			SELECT r.id
 			FROM tasks t JOIN records r ON (r.tenant_id,r.project_id,r.id)=(t.tenant_id,t.project_id,t.id)
 			WHERE (t.tenant_id,t.project_id,t.owner_id)=($1,$2,parent.id)
-				AND r.id <> ` + root + ` AND ` + recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleActive) + `
+				AND r.id <> ` + root + ` AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active) + `
 			ORDER BY t.id
 			LIMIT $6
 		) child

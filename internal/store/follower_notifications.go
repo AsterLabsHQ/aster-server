@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const followerNotificationKind = "followed_work_item"
@@ -110,8 +112,8 @@ var followerNotificationRecipientsQuery = `SELECT followed.member_id FROM record
 			WHERE (mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id,mention.member_id)=
 				(followed.tenant_id,followed.project_id,followed.record_id,NULLIF($6::text,'')::uuid,followed.member_id)
 				AND mention.removed_at IS NULL)
-		AND CASE WHEN $5::boolean THEN ` + recordVisibilityInLifecycleSQL("item", "recipient.member_id", "recipient.role='admin'", recordLifecycleDeleted) +
-	` ELSE ` + recordVisibilitySQL("item", "recipient.member_id", "recipient.role='admin'") + ` END
+		AND CASE WHEN $5::boolean THEN ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) +
+	` ELSE ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + ` END
 	ORDER BY followed.member_id COLLATE "C"`
 
 // The event and the new notifications commit under the caller's project lock.
@@ -231,7 +233,7 @@ func followerPreviousNodeAssignableEditors(ctx context.Context, tx *sql.Tx, tena
 		WHERE (pm.tenant_id,pm.project_id)=($1,$2) AND pm.member_id=ANY($4::text[])
 			AND pm.role IN ('admin','editor') AND member.disabled_at IS NULL AND r.deleted_at IS NULL
 			AND (pm.role='admin' OR (
-				(cardinality(kind.read_group_ids)=0 OR `+activePermissionGroupSQL("r.tenant_id", "r.project_id", "pm.member_id", "kind.read_group_ids")+`)
+				(cardinality(kind.read_group_ids)=0 OR `+authzsql.ActivePermissionGroup(authzsql.Ref("r.tenant_id"), authzsql.Ref("r.project_id"), authzsql.Ref("pm.member_id"), authzsql.GroupIDsColumn(authzsql.Table("kind")))+`)
 				AND (kind.visibility='project' OR candidate.participant)
 				AND project_record_audience_path_allows_with_candidate(r.tenant_id,r.project_id,r.id,r.created_by_member_id,
 					$5::jsonb,kind.visibility_rules,pm.member_id,ARRAY[r.id],candidate.participant,$6::text[],$7::jsonb)))`,

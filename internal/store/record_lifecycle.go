@@ -8,6 +8,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordPageQuery struct {
@@ -80,7 +82,7 @@ func (s *Store) ArchivedRecords(ctx context.Context, actor Principal, projectID 
 	items, err := queryRows(ctx, tx, scanRecord, recordQuery+`
 		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.archived_at IS NOT NULL
 		  AND ($3::timestamptz IS NULL OR (r.archived_at, r.id) < ($3, $4)) AND `+
-		recordVisibilitySQL("r", "$6", "$7")+` ORDER BY r.archived_at DESC, r.id DESC LIMIT $5`,
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.NotDeleted)+` ORDER BY r.archived_at DESC, r.id DESC LIMIT $5`,
 		actor.TenantID, projectID, position.ArchivedAt, sql.NullString{String: position.ID, Valid: position.ID != ""},
 		limit+1, actor.MemberID, role == "admin")
 	if err != nil {
@@ -100,7 +102,7 @@ func (s *Store) ArchivedRecords(ctx context.Context, actor Principal, projectID 
 	for _, record := range page.Items {
 		ids = append(ids, record.ID)
 	}
-	revisions, err := access.loadWorkItemRevisions(ctx, ids, recordLifecycleNotDeleted)
+	revisions, err := access.loadWorkItemRevisions(ctx, ids, authzsql.NotDeleted)
 	if err != nil {
 		return ArchivedRecordPage{}, err
 	}
@@ -354,6 +356,6 @@ func (access recordAccess) projectLifecycleResult(ctx context.Context, record Re
 	if err != nil {
 		return Record{}, err
 	}
-	result.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, recordLifecycleNotDeleted)
+	result.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.NotDeleted)
 	return result, err
 }

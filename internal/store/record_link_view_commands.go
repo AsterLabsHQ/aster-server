@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"slices"
 	"strconv"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordLinkViewAttachGuard struct {
@@ -155,7 +157,7 @@ func recordLinkViewMatches(ctx context.Context, access recordAccess, view *recor
 	condition, err := view.fieldFilterPredicateWithReadAccess(func(value any) string {
 		args = append(args, value)
 		return "$" + strconv.Itoa(len(args))
-	}, recordQueryFieldReadableSQL("filter_field"))
+	}, authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(3), authzsql.Param(4)))
 	if err != nil {
 		return false, err
 	}

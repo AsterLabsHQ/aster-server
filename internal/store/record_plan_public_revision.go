@@ -1,6 +1,10 @@
 package store
 
-import "context"
+import (
+	"context"
+
+	"ones.local/backend/internal/authzsql"
+)
 
 func projectRecordPlanPublicRevisions(ctx context.Context, access recordAccess, rootID string, rows []RecordPlanRow) (WorkItemRevision, error) {
 	records := make([]string, 0, len(rows))
@@ -13,7 +17,7 @@ func projectRecordPlanPublicRevisions(ctx context.Context, access recordAccess, 
 			targets = append(targets, planActivityEndpoint{recordID: row.RecordID, nodeID: row.NodeID})
 		}
 	}
-	workItems, err := access.loadWorkItemRevisions(ctx, records, recordLifecycleActive)
+	workItems, err := access.loadWorkItemRevisions(ctx, records, authzsql.Active)
 	if err != nil {
 		return "", err
 	}

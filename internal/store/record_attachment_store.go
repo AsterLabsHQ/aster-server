@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const MaxWorkItemAttachmentBytes = 10 << 20
@@ -93,7 +95,7 @@ func (s *Store) DownloadWorkItemAttachment(ctx context.Context, actor Principal,
 		WHERE (attachment.tenant_id, attachment.project_id, attachment.id) = ($1, $2, $5)
 			AND r.id = $6 AND field.kind = 'attachment'
 			AND jsonb_typeof(r.attributes->field.id) = 'array' AND (r.attributes->field.id) ? attachment.id
-			AND `+recordVisibilityInLifecycleSQL("r", "$3", "$4", recordLifecycleActive)+` AND `+recordQueryFieldReadableSQL("field"),
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+` AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4)),
 		actor.TenantID, projectID, access.memberID(), access.admin, attachmentID, recordID).
 		Scan(&result.ID, &result.FileName, &result.SizeBytes, &digest, &result.ExpiresAt, &content)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const crossSpaceFlowPrerequisiteUnmetCode = "cross_space_flow_prerequisite_unmet"
@@ -244,7 +246,7 @@ CROSS JOIN LATERAL (
 		AND source_adopted.item IS NOT NULL AND source_flow.snapshot IS NOT NULL
 		AND EXISTS (SELECT 1 FROM entity_types kind WHERE (kind.tenant_id,kind.project_id,kind.id)=($1,origin.project_id,origin.type_id)
 			AND NOT kind.disabled)
-		AND ` + recordVisibilitySQL("origin", "NULL::text", "false") + `
+		AND ` + authzsql.RowVisible(authzsql.Table("origin"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted) + `
 		AND CASE trigger_rule.source->>'kind'
 			WHEN 'status_transition' THEN origin.status=trigger_rule.source->>'toStatusId' AND motion.id IS NOT NULL
 			WHEN 'node_activated' THEN attempt.state IN ('active','completed')

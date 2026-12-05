@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordForm struct {
@@ -153,7 +155,7 @@ func visiblePlanTaskRoot(ctx context.Context, access recordAccess, recordID stri
 		FROM owners JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,owners.owner_id)
 		LEFT JOIN tasks t ON (t.tenant_id,t.project_id,t.id)=(r.tenant_id,r.project_id,r.id)
 		WHERE r.archived_at IS NULL AND NOT r.id=ANY(owners.path) AND cardinality(owners.path)<$6
-			AND `+recordVisibilitySQL("r", "$4", "$5")+`
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted)+`
 	) SELECT id FROM owners WHERE owner_id IS NULL`, access.actor.TenantID, access.projectID, recordID,
 		access.memberID(), access.admin, maxRecordPlanDescendants+1).Scan(&rootID)
 	if errors.Is(err, sql.ErrNoRows) {

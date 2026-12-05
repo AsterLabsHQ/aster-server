@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordHierarchyParent struct {
@@ -62,14 +64,14 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, actor Princip
 			JOIN `+recordTreeRecordSeek("link.tenant_id", "link.project_id", "link.source_id")+`
 				ON (r.tenant_id, r.project_id, r.id) = (link.tenant_id, link.project_id, link.source_id)
 			WHERE (link.tenant_id, link.project_id, link.target_id) = ($1, requested.project_id, requested.id)
-				AND `+recordVisibilityInLifecycleSQL("r", "$5", "requested.admin", recordLifecycleActive)+`
+				AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Ref("requested.admin"), authzsql.Active)+`
 		) parent ON true
 		CROSS JOIN LATERAL (
 			SELECT count(*) FROM record_links link
 			JOIN `+recordTreeRecordSeek("link.tenant_id", "link.project_id", "link.target_id")+`
 				ON (r.tenant_id, r.project_id, r.id) = (link.tenant_id, link.project_id, link.target_id)
 			WHERE (link.tenant_id, link.project_id, link.source_id) = ($1, requested.project_id, requested.id)
-				AND link.hierarchy AND `+recordVisibilityInLifecycleSQL("r", "$5", "requested.admin", recordLifecycleActive)+`
+				AND link.hierarchy AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Ref("requested.admin"), authzsql.Active)+`
 		) children
 		ORDER BY requested.position`, actor.TenantID, projects, ids, admins, memberID)
 }

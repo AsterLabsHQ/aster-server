@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const invalidCrossProjectDateRulePresetBindingsCode = "invalid_cross_project_date_rule_preset_bindings"
@@ -135,7 +137,7 @@ func applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access r
 	if expected == nil {
 		return result, nil
 	}
-	result.WorkItemRevision, err = access.workItemRevision(ctx, root.ID, recordLifecycleActive)
+	result.WorkItemRevision, err = access.workItemRevision(ctx, root.ID, authzsql.Active)
 	return result, err
 }
 

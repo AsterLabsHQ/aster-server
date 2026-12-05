@@ -7,6 +7,8 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 func (s *Store) CreateLink(ctx context.Context, principal Principal, projectID string, input CreateLinkInput) (Link, error) {
@@ -260,7 +262,7 @@ func requireLinkEndpoints(ctx context.Context, access recordAccess, link Link) e
 		var bothActiveAndVisible bool
 		err := access.tx.QueryRowContext(ctx, `SELECT count(*) = 2 FROM records r
 			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.id IN ($3, $4) AND r.archived_at IS NULL
-			AND `+recordVisibilitySQL("r", "''", "false"), access.actor.TenantID, access.projectID, link.SourceID, link.TargetID).Scan(&bothActiveAndVisible)
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("''"), authzsql.Ref("false"), authzsql.NotDeleted), access.actor.TenantID, access.projectID, link.SourceID, link.TargetID).Scan(&bothActiveAndVisible)
 		if err == nil && !bothActiveAndVisible {
 			return missing("record_not_found", "工作项不存在或无法访问")
 		}

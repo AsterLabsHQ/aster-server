@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type crossSpaceFlowEvent struct {
@@ -91,8 +93,8 @@ func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, envelope eventEnvelo
 		AND (($5=$6 AND configured.item#>>'{source,fromStatusId}'=$7 AND configured.item#>>'{source,toStatusId}'=$8
 			AND origin.status=$8 AND origin.status_entered_revision=$4)
 			OR ($5<>$6 AND origin.flow_key=$9 AND configured.item#>>'{source,nodeId}'=$10))
-		AND `+recordVisibilitySQL("origin", "NULL::text", "false")+`
-		AND `+recordVisibilitySQL("receiver", "NULL::text", "false"), tenantID, projectID, resource.ID,
+		AND `+authzsql.RowVisible(authzsql.Table("origin"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted)+`
+		AND `+authzsql.RowVisible(authzsql.Table("receiver"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted), tenantID, projectID, resource.ID,
 		resource.Revision, kind, CrossSpaceFlowStatusTransition, event.PreviousStatus, event.Status, event.WorkflowID, event.NodeID, internalOrigin)
 	if err != nil || len(candidates) == 0 {
 		return err

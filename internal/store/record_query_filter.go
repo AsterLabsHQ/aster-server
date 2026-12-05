@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordQueryFilter struct {
@@ -198,7 +200,7 @@ func loadRecordFilterFields(ctx context.Context, access recordAccess, typeIDs []
 		FROM field_defs f JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (f.tenant_id, f.project_id, f.type_id)
 		WHERE (f.tenant_id, f.project_id, f.type_id) = ($1, $2, $3) AND f.id = ANY($4::text[])
 		AND ($6::boolean OR cardinality(kind.read_group_ids) = 0 OR `+
-		activePermissionGroupSQL("kind.tenant_id", "kind.project_id", "$5", "kind.read_group_ids")+`)`,
+		authzsql.ActivePermissionGroup(authzsql.Ref("kind.tenant_id"), authzsql.Ref("kind.project_id"), authzsql.Param(5), authzsql.GroupIDsColumn(authzsql.Table("kind")))+`)`,
 		access.actor.TenantID, access.projectID, typeIDs[0], fieldIDs, access.memberID(), access.admin)
 	if err != nil {
 		return nil, err
@@ -277,7 +279,7 @@ func cloneRecordFilter(filter *RecordQueryFilter, rewriteField func(string) stri
 }
 
 func recordFilterPredicate(filter RecordQueryFilter, fields map[string]recordFilterField, bind func(any) string) (string, error) {
-	return recordFilterPredicateWithReadAccess(filter, fields, bind, recordQueryFieldReadableSQL("filter_field"))
+	return recordFilterPredicateWithReadAccess(filter, fields, bind, authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(3), authzsql.Param(4)))
 }
 
 func recordFilterPredicateWithReadAccess(filter RecordQueryFilter, fields map[string]recordFilterField, bind func(any) string, readableSQL string) (string, error) {

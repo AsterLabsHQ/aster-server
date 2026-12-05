@@ -7,6 +7,8 @@ import (
 	"errors"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // Editable rows and readable dependency endpoints have distinct scopes.
@@ -173,7 +175,7 @@ func (draft recordPlanDraftAccess) loadVisibleDraftValues(ctx context.Context, s
 	if len(recordIDs) != 0 {
 		items, err := queryRows(ctx, access.tx, scanRecord, recordQuery+`
 			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])
-			AND `+recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleActive),
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active),
 			access.actor.TenantID, access.projectID, slices.Collect(maps.Keys(recordIDs)), access.memberID(), access.admin)
 		if err != nil {
 			return visibleDraftValues{}, err
@@ -321,12 +323,12 @@ func (draft recordPlanDraftAccess) visibleDraftLinks(ctx context.Context, candid
 		JOIN relation_defs definition ON (definition.tenant_id,definition.project_id,definition.id)=($1,$2,requested.relation_id)
 		JOIN records src ON (src.tenant_id,src.project_id,src.id,src.type_id)=($1,$2,requested.source_id,definition.source_type_id)
 		JOIN records dst ON (dst.tenant_id,dst.project_id,dst.id,dst.type_id)=($1,$2,requested.target_id,definition.target_type_id)
-		WHERE `+recordVisibilityInLifecycleSQL("src", "$6", "$7", recordLifecycleActive)+`
-		AND `+recordVisibilityInLifecycleSQL("dst", "$6", "$7", recordLifecycleActive)+`
+		WHERE `+authzsql.RowVisible(authzsql.Table("src"), authzsql.Param(6), authzsql.Param(7), authzsql.Active)+`
+		AND `+authzsql.RowVisible(authzsql.Table("dst"), authzsql.Param(6), authzsql.Param(7), authzsql.Active)+`
 		AND (definition.target_field_id IS NULL OR $7::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector
 			WHERE (selector.tenant_id,selector.project_id,selector.type_id,selector.id)=(dst.tenant_id,dst.project_id,dst.type_id,definition.target_field_id)
-			AND `+recordFieldReadableSQL("dst", "selector", "$6", "$7")+`))`,
+			AND `+authzsql.FieldReadable(authzsql.Table("dst"), authzsql.Table("selector"), authzsql.Param(6), authzsql.Param(7))+`))`,
 		access.actor.TenantID, access.projectID, relations, sources, targets, access.memberID(), access.admin)
 	if err != nil {
 		return nil, err

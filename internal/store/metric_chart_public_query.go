@@ -70,17 +70,6 @@ func metricSnapshotProofLimit() error {
 	return invalid("metric_snapshot_proof_limit", "快照最多记录 10000 条参与统计的工作项，请缩小查询范围")
 }
 
-// New public aggregates select active work items.
-func metricPublicRecordVisibilitySQL(record string) string {
-	return publicRecordVisibilitySQL(record, recordLifecycleActive)
-}
-
-// A historical result can still use an archived item while its public read
-// access holds. Removing an item from ordinary reads invalidates that proof.
-func metricSnapshotRecordVisibilitySQL(record string) string {
-	return publicRecordVisibilitySQL(record, recordLifecycleNotDeleted)
-}
-
 func preparePublicMetricPlan(ctx context.Context, tx *sql.Tx, authorized panoramaMetricPlan, captureProof bool) (panoramaMetricPlan, error) {
 	bound := authorized.publicMetricScope
 	input := authorized.input

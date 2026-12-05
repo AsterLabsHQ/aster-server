@@ -11,6 +11,8 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 func loadTaskTemplates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) ([]TaskTemplate, error) {
@@ -55,7 +57,7 @@ func filterVisibleTaskTemplates(ctx context.Context, tx *sql.Tx, actor Principal
 		return id, err
 	}, `SELECT id FROM entity_types WHERE tenant_id = $1 AND project_id = $2
 		AND (NOT $4::boolean OR visibility = 'project')
-		AND (cardinality(read_group_ids) = 0 OR `+activePermissionGroupSQL("entity_types.tenant_id", "entity_types.project_id", "$3", "read_group_ids")+`)`,
+		AND (cardinality(read_group_ids) = 0 OR `+authzsql.ActivePermissionGroup(authzsql.Ref("entity_types.tenant_id"), authzsql.Ref("entity_types.project_id"), authzsql.Param(3), authzsql.UnqualifiedGroupIDsColumn())+`)`,
 		actor.TenantID, projectID, access.memberID(), actor.IsApplication())
 	if err != nil {
 		return nil, err

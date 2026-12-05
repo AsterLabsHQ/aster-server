@@ -9,6 +9,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordHistoryChange struct {
@@ -132,7 +134,7 @@ func recordHistoryLinkVisibleSQL(peerAlias string) string {
 		WHERE (source.tenant_id, source.project_id) = (audit_events.tenant_id, audit_events.project_id)
 		AND source.id = ` + recordHistoryEndpointUUIDSQL("sourceId") + `
 		AND target.id = ` + recordHistoryEndpointUUIDSQL("targetId") + `
-		AND ` + recordVisibilitySQL(peerAlias, "$7", "$8") + `
+		AND ` + authzsql.RowVisible(authzsql.Table(peerAlias), authzsql.Param(7), authzsql.Param(8), authzsql.NotDeleted) + `
 		AND ($8::boolean OR EXISTS (
 			SELECT 1 FROM relation_defs definition
 			WHERE (definition.tenant_id, definition.project_id, definition.id) =

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // All expressions are fixed SQL fragments chosen by the query, not caller data.
@@ -129,7 +131,7 @@ func crossSpaceSharedPathSQL(scope, relation, tenant, member, canRead string, so
 			WHERE %[9]s
 		)
 	))`, scope, canRead, relation, sourceHop, targetHop, source.mediators(tenant, sourceHop), target.mediators(tenant, targetHop), tenant,
-		recordVisibilitySQL("mediator", member, "mediator_grant.admin"))
+		authzsql.RowVisible(authzsql.Table("mediator"), authzsql.Ref(member), authzsql.Ref("mediator_grant.admin"), authzsql.NotDeleted))
 }
 
 type crossSpacePathCheck struct {

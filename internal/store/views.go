@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type ViewInput struct {
@@ -428,7 +430,7 @@ func findView(ctx context.Context, tx *sql.Tx, actor Principal, projectID, viewI
 }
 
 func savedViewTypeVisibleSQL(memberExpression, adminExpression string) string {
-	grant := activePermissionGroupSQL("kind.tenant_id", "kind.project_id", memberExpression, "kind.read_group_ids")
+	grant := authzsql.ActivePermissionGroup(authzsql.Ref("kind.tenant_id"), authzsql.Ref("kind.project_id"), authzsql.Ref(memberExpression), authzsql.GroupIDsColumn(authzsql.Table("kind")))
 	// An administrator can repair a stale view. Other readers of a typed
 	// view must still have access to its type, including disabled types.
 	return fmt.Sprintf(`(%s::boolean OR NULLIF(project_views.settings->>'typeId', '') IS NULL OR EXISTS (

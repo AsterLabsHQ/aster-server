@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordLinkCandidateQuery struct {
@@ -77,7 +79,7 @@ func (s *Store) ListRecordLinkCandidates(ctx context.Context, actor Principal, p
 	if err != nil {
 		return RecordLinkCandidatePage{}, err
 	}
-	if err := access.checkRecordVisibility(ctx, recordID, recordLifecycleActive); err != nil {
+	if err := access.checkRecordVisibility(ctx, recordID, authzsql.Active); err != nil {
 		return RecordLinkCandidatePage{}, err
 	}
 	configured, err := findConfiguredDetailLinkView(ctx, access, recordID, revision, input.ViewID)
@@ -247,7 +249,7 @@ func queryRecordLinkCandidates(ctx context.Context, access recordAccess, anchorI
 		args = append(args, value)
 		return "$" + strconv.Itoa(len(args))
 	}
-	predicates, err := view.fieldFilterPredicateWithReadAccess(bind, recordQueryFieldReadableSQL("filter_field"))
+	predicates, err := view.fieldFilterPredicateWithReadAccess(bind, authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(3), authzsql.Param(4)))
 	if err != nil {
 		return nil, err
 	}
@@ -275,13 +277,13 @@ func queryRecordLinkCandidates(ctx context.Context, access recordAccess, anchorI
 		JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.id) = (definition.tenant_id, definition.project_id, $5::uuid)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id) = (definition.tenant_id, definition.project_id, `+peerType+`)
 		WHERE (definition.tenant_id, definition.project_id, definition.id) = ($1, $2, $6)
-		AND r.id <> $5 AND r.archived_at IS NULL AND `+recordVisibilitySQL("r", "$3", "$4")+`
+		AND r.id <> $5 AND r.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+`
 		AND (definition.target_field_id IS NULL OR (
 			`+classifiedRecord+`.attributes->definition.target_field_id = to_jsonb(definition.target_option_id)
 			AND ($4::boolean OR EXISTS (SELECT 1 FROM field_defs selector
 				WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
 					(`+classifiedRecord+`.tenant_id, `+classifiedRecord+`.project_id, `+classifiedRecord+`.type_id, definition.target_field_id)
-				AND `+recordFieldReadableSQL(classifiedRecord, "selector", "$3", "$4")+`))))
+				AND `+authzsql.FieldReadable(authzsql.Table(classifiedRecord), authzsql.Table("selector"), authzsql.Param(3), authzsql.Param(4))+`))))
 		AND NOT EXISTS (SELECT 1 FROM record_links l WHERE (l.tenant_id, l.project_id, l.relation_id, l.source_id, l.target_id) =
 			(definition.tenant_id, definition.project_id, definition.id, `+sourceID+`, `+targetID+`))`+predicates+`
 		ORDER BY r.created_at DESC, r.id DESC LIMIT $7`, args...)

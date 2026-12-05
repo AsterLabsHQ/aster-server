@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -95,7 +97,7 @@ const accessibleViewColumns = `project_views.id, project_views.revision, project
 	COALESCE(view_grant.role, ''), COALESCE(view_grant.is_direct, false), project_views.active_generation`
 
 func projectViewGrantJoinSQL(memberExpression string) string {
-	groupGrant := activePermissionGroupSQL("group_grant.tenant_id", "group_grant.project_id", memberExpression, "ARRAY[group_grant.group_id]")
+	groupGrant := authzsql.ActivePermissionGroup(authzsql.Ref("group_grant.tenant_id"), authzsql.Ref("group_grant.project_id"), authzsql.Ref(memberExpression), authzsql.OneGroupID(authzsql.Ref("group_grant.group_id")))
 	return ` LEFT JOIN LATERAL (
 		SELECT ` + memberExpression + `::text AS member_id, candidate.role, candidate.is_direct
 		FROM (

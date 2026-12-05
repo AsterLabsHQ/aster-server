@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type panoramaSubtaskWorkloadScope struct {
@@ -113,7 +115,7 @@ func queryPanoramaSubtaskWorkloadBatch(ctx context.Context, tx *sql.Tx, access r
 	WHERE (owner.tenant_id,owner.project_id)=($1,$2) AND owner.id=ANY($3::uuid[]) AND owner.archived_at IS NULL
 	AND NOT (r.id=ANY($3::uuid[])) AND r.archived_at IS NULL AND ($6::uuid IS NULL OR r.id > $6::uuid)
 	AND ` + hasSchedule + `
-	AND ` + panoramaTaskWorkloadUnboundSQL + ` AND ` + recordVisibilitySQL("r", "$4", "$5") + permission + `
+	AND ` + panoramaTaskWorkloadUnboundSQL + ` AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted) + permission + `
 	AND EXISTS (
 		SELECT 1 FROM record_assignees assigned
 		JOIN project_members pm ON (pm.tenant_id,pm.project_id,pm.member_id)=(assigned.tenant_id,assigned.project_id,assigned.member_id)

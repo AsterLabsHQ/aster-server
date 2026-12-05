@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type PanoramaMetricObjectItem struct {
@@ -108,7 +110,7 @@ func drilldownMetricObjects[V metricViewRevision](plan panoramaMetricPlan, ctx c
 		}
 		targets[i] = plan.sources[object.SourceIndex].workItemRevisionTarget(object.RecordID)
 	}
-	revisions, err := loadWorkItemRevisionScope(ctx, tx, actor, targets, recordLifecycleActive)
+	revisions, err := loadWorkItemRevisionScope(ctx, tx, actor, targets, authzsql.Active)
 	if err != nil {
 		return metricDrilldownPage[V]{}, err
 	}

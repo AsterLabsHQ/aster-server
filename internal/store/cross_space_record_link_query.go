@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type CrossSpaceLinkQueryInput struct {
@@ -264,7 +266,7 @@ func parameterizedCrossSpaceLinkReadFrom(member string, params crossSpaceLinkRea
 		AND (cardinality(CASE WHEN opposite.outbound THEN definition.target_workflow_ids ELSE definition.source_workflow_ids END) = 0
 			OR r.flow_key = ANY(CASE WHEN opposite.outbound THEN definition.target_workflow_ids ELSE definition.source_workflow_ids END))
 		AND %[7]s`, params.tenant, params.project, params.anchor, params.workflow,
-		params.relation, params.direction, recordVisibilitySQL("r", member, "project.admin"), peerTable, linkTable)
+		params.relation, params.direction, authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref(member), authzsql.Ref("project.admin"), authzsql.NotDeleted), peerTable, linkTable)
 }
 
 func crossSpaceLinkOptions(ctx context.Context, tx *sql.Tx, actor Principal, anchor crossSpaceLinkRecord) ([]CrossSpaceRelation, error) {
@@ -287,7 +289,7 @@ func crossSpaceLinkOptionsForAccess(ctx context.Context, tx *sql.Tx, actor Princ
 			AND kind.id = CASE WHEN relation.source_space_id = $3 THEN relation.target_type_id ELSE relation.source_type_id END
 			AND ($6 = false OR kind.visibility = 'project')
 			AND (project.admin OR cardinality(kind.read_group_ids) = 0 OR `+
-		activePermissionGroupSQL("kind.tenant_id", "kind.project_id", member, "kind.read_group_ids")+`))
+		authzsql.ActivePermissionGroup(authzsql.Ref("kind.tenant_id"), authzsql.Ref("kind.project_id"), authzsql.Ref(member), authzsql.GroupIDsColumn(authzsql.Table("kind")))+`))
 		ORDER BY id COLLATE "C"`, actor.TenantID, identity, anchor.SpaceID, anchor.TypeID, anchor.flowKey, actor.IsApplication(), requireEditor, anchor.ProjectID)
 }
 
@@ -423,7 +425,7 @@ func crossSpaceCandidateItems(ctx context.Context, tx *sql.Tx, actor Principal, 
 			$1, $12, $13, anchor_record.attributes, r.project_id, r.type_id, r.attributes)
 		AND `+crossSpaceSharedPathSQL("anchor_binding.candidate_scope", "$14", "$1", member, "true", anchorPath, candidatePath)+`
 		AND `+crossSpaceSharedPathSQL("peer_binding.candidate_scope", "$14", "$1", member, "true", candidatePath, anchorPath)+`
-		AND `+recordVisibilitySQL("r", member, "project.admin")+clause+`
+		AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref(member), authzsql.Ref("project.admin"), authzsql.NotDeleted)+clause+`
 		ORDER BY project.id COLLATE "C",r.id LIMIT $10`, args...)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err

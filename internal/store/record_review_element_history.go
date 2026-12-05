@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 func projectRecordReviewElementHistory(ctx context.Context, access recordAccess, source Record, entry *RecordHistoryEntry) error {
@@ -87,7 +89,7 @@ func canReadReviewHistoryRecord(ctx context.Context, access recordAccess, record
 	if deleted {
 		return followerRecycleLinkVisible(ctx, access, recordID)
 	}
-	err := access.checkRecordVisibility(ctx, recordID, recordLifecycleNotDeleted)
+	err := access.checkRecordVisibility(ctx, recordID, authzsql.NotDeleted)
 	var problem *Error
 	if errors.As(err, &problem) && problem.Code == "record_not_found" {
 		return false, nil

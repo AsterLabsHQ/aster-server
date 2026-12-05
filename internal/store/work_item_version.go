@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // WorkItemRevision compares the current work item facts the caller can read.
@@ -55,7 +57,7 @@ type workItemRevisionTarget struct {
 	admin bool
 }
 
-func (access recordAccess) loadWorkItemRevisions(ctx context.Context, ids []string, lifecycle recordRowLifecycle) (map[string]WorkItemRevision, error) {
+func (access recordAccess) loadWorkItemRevisions(ctx context.Context, ids []string, lifecycle authzsql.Lifecycle) (map[string]WorkItemRevision, error) {
 	targets := make([]workItemRevisionTarget, 0, len(ids))
 	for _, id := range ids {
 		targets = append(targets, workItemRevisionTarget{workItemRevisionKey{access.projectID, id}, access.admin})
@@ -74,7 +76,7 @@ func (access recordAccess) loadWorkItemRevisions(ctx context.Context, ids []stri
 // Only ids in the already authorized page are collected. The current field
 // policies run in a single indexed read even for several projects.
 func loadWorkItemRevisionScope(ctx context.Context, tx *sql.Tx, actor Principal, targets []workItemRevisionTarget,
-	lifecycle recordRowLifecycle) (map[workItemRevisionKey]WorkItemRevision, error) {
+	lifecycle authzsql.Lifecycle) (map[workItemRevisionKey]WorkItemRevision, error) {
 	revisions := make(map[workItemRevisionKey]WorkItemRevision, len(targets))
 	if len(targets) == 0 {
 		return revisions, nil
@@ -97,7 +99,7 @@ func loadWorkItemRevisionScope(ctx context.Context, tx *sql.Tx, actor Principal,
 			LEFT JOIN record_field_clocks clock ON (clock.tenant_id,clock.project_id,clock.record_id,clock.field_id)
 				=(r.tenant_id,r.project_id,r.id,field.id)
 			WHERE (field.tenant_id,field.project_id,field.type_id)=(r.tenant_id,r.project_id,r.type_id)
-				AND field.kind<>'formula' AND `+recordFieldReadableSQL("r", "field", "$5", "target.admin")+`), '[]'::jsonb),
+				AND field.kind<>'formula' AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(5), authzsql.Ref("target.admin"))+`), '[]'::jsonb),
 		CASE WHEN $5::text<>'' THEN COALESCE(assignee_clock.generation,0) ELSE 0 END,
 		CASE WHEN $5::text<>'' THEN COALESCE((
 			SELECT jsonb_agg(jsonb_build_array(role.item->>'id',COALESCE(role_clock.generation,0)) ORDER BY (role.item->>'id') COLLATE "C")
@@ -112,7 +114,7 @@ func loadWorkItemRevisionScope(ctx context.Context, tx *sql.Tx, actor Principal,
 			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 		LEFT JOIN record_assignment_clocks assignee_clock ON (assignee_clock.tenant_id,assignee_clock.project_id,assignee_clock.record_id,assignee_clock.role_id)
 			=(r.tenant_id,r.project_id,r.id,'')
-		WHERE `+recordVisibilityInLifecycleSQL("r", "$5", "target.admin", lifecycle),
+		WHERE `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Ref("target.admin"), lifecycle),
 		actor.TenantID, projects, ids, admins, member)
 	if err != nil {
 		return nil, err
@@ -127,7 +129,7 @@ func loadWorkItemRevisionScope(ctx context.Context, tx *sql.Tx, actor Principal,
 	return revisions, nil
 }
 
-func (access recordAccess) workItemRevision(ctx context.Context, recordID string, lifecycle recordRowLifecycle) (WorkItemRevision, error) {
+func (access recordAccess) workItemRevision(ctx context.Context, recordID string, lifecycle authzsql.Lifecycle) (WorkItemRevision, error) {
 	revisions, err := access.loadWorkItemRevisions(ctx, []string{recordID}, lifecycle)
 	if err != nil {
 		return "", err
@@ -140,7 +142,7 @@ func (access recordAccess) workItemRevision(ctx context.Context, recordID string
 }
 
 func (access recordAccess) requireWorkItemRevision(ctx context.Context, recordID string, expected WorkItemRevision) error {
-	actual, err := access.workItemRevision(ctx, recordID, recordLifecycleActive)
+	actual, err := access.workItemRevision(ctx, recordID, authzsql.Active)
 	if err != nil {
 		return err
 	}
@@ -150,7 +152,7 @@ func (access recordAccess) requireWorkItemRevision(ctx context.Context, recordID
 	return nil
 }
 
-func (access recordAccess) workItemBatchRevisions(ctx context.Context, ids []string, lifecycle recordRowLifecycle) ([]WorkItemBatchItem, error) {
+func (access recordAccess) workItemBatchRevisions(ctx context.Context, ids []string, lifecycle authzsql.Lifecycle) ([]WorkItemBatchItem, error) {
 	revisions, err := access.loadWorkItemRevisions(ctx, ids, lifecycle)
 	if err != nil {
 		return nil, err

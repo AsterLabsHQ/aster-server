@@ -3,10 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type recordQueryOrder struct {
@@ -67,13 +68,13 @@ func newRecordQueryStatementWithVisibility(access recordAccess, offset int, unre
 	query.tenantParam, query.projectParam = query.bind(access.actor.TenantID), query.bind(access.projectID)
 	if access.publicMetricRead {
 		query.boundMemberParam, query.adminParam = "NULL::text", "false"
-		query.predicates = []string{"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam, metricPublicRecordVisibilitySQL("r")}
+		query.predicates = []string{"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam, authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active)}
 		return query
 	}
 	if access.admin || unrestrictedType {
 		query.predicates = []string{
 			"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam,
-			recordLifecycleSQL("r", recordLifecycleActive),
+			authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active),
 		}
 		if access.admin {
 			query.boundMemberParam, query.adminParam = "NULL::text", "true"
@@ -85,7 +86,7 @@ func newRecordQueryStatementWithVisibility(access recordAccess, offset int, unre
 	query.boundMemberParam, query.adminParam = query.bind(access.memberID()), "false"
 	query.predicates = []string{
 		"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam,
-		recordVisibilityInLifecycleSQL("r", query.boundMemberParam, query.adminParam, recordLifecycleActive),
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref(query.boundMemberParam), authzsql.Ref(query.adminParam), authzsql.Active),
 	}
 	return query
 }
@@ -106,7 +107,7 @@ func (query *recordQueryStatement) fieldReadableSQL(fieldAlias string) string {
 	if query.admin {
 		return "true"
 	}
-	return recordFieldReadableSQL("r", fieldAlias, query.memberExpr(), query.adminParam)
+	return authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table(fieldAlias), authzsql.Ref(query.memberExpr()), authzsql.Ref(query.adminParam))
 }
 
 func (query *recordQueryStatement) addCriteria(ctx context.Context, access recordAccess, input RecordQueryInput, view SavedView) error {
@@ -240,19 +241,6 @@ func (query *recordQueryStatement) statusCategory(category string) string {
 		WHERE (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 			= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
 			AND status_definition->>'id' = r.status AND status_definition->>'category' = ` + query.bind(category) + `)`
-}
-
-// The field alias is internal SQL; both field filters and projection use this
-// condition so filtering on a restricted field cannot disclose its value or presence.
-func recordQueryFieldReadableSQL(fieldAlias string) string {
-	return recordFieldReadableSQL("r", fieldAlias, "$3", "$4")
-}
-
-func recordFieldReadableSQL(recordAlias, fieldAlias, memberExpression, adminExpression string) string {
-	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", memberExpression, fieldAlias+".read_group_ids")
-	roleGrant := recordRoleGrantSQL(recordAlias, memberExpression, "role_grant.role_id = ANY("+fieldAlias+".read_role_ids)")
-	return fmt.Sprintf(`((%[3]s)::boolean OR (cardinality(%[1]s.read_role_ids) = 0 AND cardinality(%[1]s.read_group_ids) = 0)
-		OR %[4]s OR (NULLIF((%[2]s)::text, '') IS NOT NULL AND %[5]s))`, fieldAlias, memberExpression, adminExpression, groupGrant, roleGrant)
 }
 
 func recordQueryFields(input RecordQueryInput, view SavedView) *[]string {

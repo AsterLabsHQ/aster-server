@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // ProjectViewReadRevision describes a caller's current readable saved view.
@@ -31,7 +33,7 @@ func projectViewReadRevision(ctx context.Context, access recordAccess, view Save
 	var members json.RawMessage
 	if view.Scope == viewScopeFixed {
 		var err error
-		members, err = projectViewVisibleFixedMembers(ctx, access, view, recordLifecycleActive, false)
+		members, err = projectViewVisibleFixedMembers(ctx, access, view, authzsql.Active, false)
 		if err != nil {
 			return "", err
 		}
@@ -47,7 +49,7 @@ func projectViewReadRevision(ctx context.Context, access recordAccess, view Save
 	return ProjectViewReadRevision(hex.EncodeToString(sum[:])), nil
 }
 
-func projectViewVisibleFixedMembers(ctx context.Context, access recordAccess, view SavedView, lifecycle recordRowLifecycle,
+func projectViewVisibleFixedMembers(ctx context.Context, access recordAccess, view SavedView, lifecycle authzsql.Lifecycle,
 	bindEdgeIdentity bool,
 ) (json.RawMessage, error) {
 	var members json.RawMessage
@@ -59,7 +61,7 @@ func projectViewVisibleFixedMembers(ctx context.Context, access recordAccess, vi
 		FROM project_view_records member JOIN records r
 			ON (r.tenant_id,r.project_id,r.id)=(member.tenant_id,member.project_id,member.record_id)
 		WHERE (member.tenant_id,member.project_id,member.view_id)=($1,$2,$3)
-			AND r.type_id=$4 AND `+recordVisibilityInLifecycleSQL("r", "$5", "$6", lifecycle),
+			AND r.type_id=$4 AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), lifecycle),
 		access.actor.TenantID, access.projectID, view.ID, view.TypeID, access.memberID(), access.admin, bindEdgeIdentity).Scan(&members)
 	return members, err
 }

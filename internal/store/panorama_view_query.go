@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type PanoramaViewQueryInput struct {
@@ -188,7 +190,7 @@ func projectPanoramaWorkItemSnapshots(ctx context.Context, tx *sql.Tx, actor Pri
 	for i, row := range rows {
 		targets[i] = sources[row.source].workItemRevisionTarget(row.ID)
 	}
-	revisions, err := loadWorkItemRevisionScope(ctx, tx, actor, targets, recordLifecycleActive)
+	revisions, err := loadWorkItemRevisionScope(ctx, tx, actor, targets, authzsql.Active)
 	if err != nil {
 		return nil, err
 	}

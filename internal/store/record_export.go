@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -514,15 +516,16 @@ func newRecordExportQuery(access recordAccess) *recordQueryStatement {
 	if access.admin {
 		return query
 	}
-	const rule = `(export_type.action_policy->'export')`
-	grant := rule + `->'applications'='true'::jsonb`
+	rule := authzsql.ActionPolicy(authzsql.Table("export_type"), authzsql.Export).Parenthesized()
+	ruleSQL := rule.SQL()
+	grant := ruleSQL + `->'applications'='true'::jsonb`
 	if !access.actor.IsApplication() {
 		grant = recordMemberActionGrantSQL("r", rule, query.memberExpr(), query.bind(access.projectEditor))
 	}
 	query.predicates = append(query.predicates, `EXISTS (
 		SELECT 1 FROM entity_types export_type
 		WHERE (export_type.tenant_id,export_type.project_id,export_type.id)=(r.tenant_id,r.project_id,r.type_id)
-		AND (NULLIF(`+rule+`,'null'::jsonb) IS NULL OR `+grant+`))`)
+		AND (NULLIF(`+ruleSQL+`,'null'::jsonb) IS NULL OR `+grant+`))`)
 	return query
 }
 
@@ -601,12 +604,12 @@ func loadRecordExportMetadata(ctx context.Context, access recordAccess, rows []r
 			FROM unnest($3::uuid[]) AS req(id)
 			LEFT JOIN tasks t ON (t.tenant_id, t.project_id, t.id) = ($1, $2, req.id)
 			LEFT JOIN records task_parent ON (task_parent.tenant_id, task_parent.project_id, task_parent.id) = ($1, $2, t.owner_id)
-				AND task_parent.archived_at IS NULL AND `+recordVisibilitySQL("task_parent", "$4", "$5")+`
+				AND task_parent.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("task_parent"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted)+`
 			LEFT JOIN LATERAL (
 				SELECT p.id FROM record_links l
 				JOIN records p ON (p.tenant_id, p.project_id, p.id) = (l.tenant_id, l.project_id, l.source_id)
 				WHERE (l.tenant_id, l.project_id, l.target_id) = ($1, $2, req.id)
-					AND l.hierarchy AND p.archived_at IS NULL AND `+recordVisibilitySQL("p", "$4", "$5")+`
+					AND l.hierarchy AND p.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("p"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted)+`
 				LIMIT 1
 			) link_parent ON task_parent.id IS NULL`,
 			access.actor.TenantID, access.projectID, ids, access.memberID(), access.admin)
@@ -634,7 +637,7 @@ func loadRecordExportMetadata(ctx context.Context, access recordAccess, rows []r
 				JOIN records peer ON (peer.tenant_id, peer.project_id, peer.id) = (l.tenant_id, l.project_id, l.target_id)
 				WHERE (l.tenant_id, l.project_id, l.relation_id) = ($1, $2, $3)
 					AND l.source_id = ANY($4::uuid[])
-					AND peer.archived_at IS NULL AND ` + recordVisibilitySQL("peer", "$5", "$6") + `
+					AND peer.archived_at IS NULL AND ` + authzsql.RowVisible(authzsql.Table("peer"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted) + `
 				ORDER BY l.source_id, peer.id`
 		} else {
 			query = `SELECT l.target_id::text, peer.id::text
@@ -642,7 +645,7 @@ func loadRecordExportMetadata(ctx context.Context, access recordAccess, rows []r
 				JOIN records peer ON (peer.tenant_id, peer.project_id, peer.id) = (l.tenant_id, l.project_id, l.source_id)
 				WHERE (l.tenant_id, l.project_id, l.relation_id) = ($1, $2, $3)
 					AND l.target_id = ANY($4::uuid[])
-					AND peer.archived_at IS NULL AND ` + recordVisibilitySQL("peer", "$5", "$6") + `
+					AND peer.archived_at IS NULL AND ` + authzsql.RowVisible(authzsql.Table("peer"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted) + `
 				ORDER BY l.target_id, peer.id`
 		}
 		edges, err := queryRows(ctx, access.tx, func(row scanner) (edge, error) {

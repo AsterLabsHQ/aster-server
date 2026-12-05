@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -349,7 +351,7 @@ func loadAutomationNotificationEligibility(ctx context.Context, access recordAcc
 	}, `SELECT selected.record_id,selected.member_id,CASE
 			WHEN membership.member_id IS NULL OR member.id IS NULL THEN 'not_project_member'
 			WHEN member.disabled_at IS NOT NULL THEN 'member_disabled'
-			WHEN item.archived_at IS NOT NULL OR NOT `+recordVisibilitySQL("item", "member.id", "membership.role='admin'")+`
+			WHEN item.archived_at IS NOT NULL OR NOT `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("member.id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted)+`
 				THEN 'work_item_not_readable'
 			ELSE '' END,COALESCE(membership.role,'')
 		FROM jsonb_to_recordset($3::jsonb) selected(record_id uuid,member_id text)

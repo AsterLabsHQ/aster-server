@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const recordNodeAssigneesChangedEvent = "work_item.node_assignees_changed"
@@ -13,7 +15,7 @@ const maxRecordNodeAssignees = 50
 const activeRecordNodeEditorSQL = `pm.role IN ('admin','editor') AND m.disabled_at IS NULL`
 
 func eligibleRecordNodeEditorSQL() string {
-	return activeRecordNodeEditorSQL + ` AND ` + recordVisibilitySQL("r", "pm.member_id", "pm.role='admin'")
+	return activeRecordNodeEditorSQL + ` AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted)
 }
 
 type SetRecordNodeAssigneesInput struct {

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RaiseRecordReviewIssueInput struct {
@@ -84,7 +86,7 @@ func (s *Store) RaiseRecordReviewIssue(ctx context.Context, actor Principal, pro
 		}
 		result.Issue, err = scanRecordReviewIssue(tx.QueryRowContext(ctx, recordReviewIssuesSelect+`
 			WHERE (q.tenant_id,q.project_id,q.source_record_id,q.source_node_id,q.issue_record_id)=($1,$2,$3,$4,$7)
-				AND `+recordVisibilitySQL("issue", "$5", "$6"), actor.TenantID, projectID, recordID, nodeID,
+				AND `+authzsql.RowVisible(authzsql.Table("issue"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted), actor.TenantID, projectID, recordID, nodeID,
 			access.memberID(), access.admin, issueID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return invisibleRecord()
@@ -239,7 +241,7 @@ func (s *Store) RecordReviewIssues(ctx context.Context, actor Principal, project
 	items, err := queryRows(ctx, tx, scanRecordReviewIssue, recordReviewIssuesSelect+`
 		WHERE (q.tenant_id,q.project_id,q.source_record_id,q.source_node_id,q.source_node_attempt)=($1,$2,$3,$4,$7)
 			AND ($8::timestamptz IS NULL OR (q.raised_at,q.issue_record_id)<($8,$9::uuid))
-			AND `+recordVisibilitySQL("issue", "$5", "$6")+`
+			AND `+authzsql.RowVisible(authzsql.Table("issue"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
 		ORDER BY q.raised_at DESC,q.issue_record_id DESC LIMIT $10`, actor.TenantID, projectID, recordID, nodeID, access.memberID(), access.admin,
 		attempt, position.At, sql.NullString{String: position.ID, Valid: position.ID != ""}, limit+1)
 	if err != nil {
@@ -293,7 +295,7 @@ func (access recordAccess) canReadReviewIssueRound(ctx context.Context, recordID
 		CROSS JOIN LATERAL jsonb_array_elements(origin.snapshot #> '{nodeFlow,nodes}') AS configured(item)
 		WHERE (q.tenant_id,q.project_id,q.source_record_id,q.source_node_id,q.source_node_attempt)=($1,$2,$3,$4,$5)
 			AND configured.item->>'id'=q.source_node_id
-			AND ($8::boolean OR `+recordVisibilitySQL("issue", "$6", "$7")+`) LIMIT 1`,
+			AND ($8::boolean OR `+authzsql.RowVisible(authzsql.Table("issue"), authzsql.Param(6), authzsql.Param(7), authzsql.NotDeleted)+`) LIMIT 1`,
 		tenantID, projectID, recordID, nodeID, attempt, access.memberID(), access.admin, current != nil || access.admin).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		if current == nil {
@@ -323,7 +325,7 @@ var recordReviewIssuesSelect = `SELECT issue.id,issue.type_id,issue.title,issue.
 	COALESCE(issue_status.item->>'name',''),COALESCE(issue_status.item->>'category',''),
 	COALESCE((SELECT jsonb_agg(assignee.member_id ORDER BY assignee.member_id) FROM record_assignees assignee
 		WHERE (assignee.tenant_id,assignee.project_id,assignee.record_id)=(issue.tenant_id,issue.project_id,issue.id)), '[]'::jsonb),
-	CASE WHEN q.element_record_id IS NOT NULL AND ` + recordVisibilitySQL("element", "$5", "$6") + ` THEN element.id::text ELSE '' END,
+	CASE WHEN q.element_record_id IS NOT NULL AND ` + authzsql.RowVisible(authzsql.Table("element"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted) + ` THEN element.id::text ELSE '' END,
 	q.source_workflow_id,q.source_node_attempt,q.raised_at,
 	issue.archived_at IS NOT NULL OR issue.deleted_at IS NOT NULL OR COALESCE(issue_status.item->>'category'='done',false)
 	FROM record_review_issues q

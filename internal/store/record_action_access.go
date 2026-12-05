@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type recordActionAccess struct {
@@ -169,16 +171,14 @@ func (action recordActionAccess) allowsActionWithGroups(access recordAccess, rec
 // recordMemberActionGrantSQL projects a member rule after the caller checks
 // record visibility, the rule's default and any administrator or app grant.
 // Like member read actions in Go, the group selector also accepts viewers.
-func recordMemberActionGrantSQL(recordAlias, rule, member, editor string) string {
-	groupIDs := `ARRAY(SELECT requested.value #>> '{}' FROM jsonb_array_elements(
-		CASE WHEN jsonb_typeof(` + rule + `->'groupIds')='array' THEN ` + rule + `->'groupIds' ELSE '[]'::jsonb END
-	) requested(value) WHERE jsonb_typeof(requested.value)='string')`
-	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", member, groupIDs)
+func recordMemberActionGrantSQL(recordAlias string, rule authzsql.Rule, member, editor string) string {
+	record := authzsql.Table(recordAlias)
+	groupGrant := authzsql.ActivePermissionGroup(authzsql.Column(record, "tenant_id"), authzsql.Column(record, "project_id"), authzsql.Ref(member), authzsql.ActionGroupIDs(rule))
 	return recordMemberActionGrantWithGroupsSQL(recordAlias, rule, member, editor, groupGrant)
 }
 
-func recordMemberActionGrantWithGroupsSQL(recordAlias, rule, member, editor, groupGrant string) string {
-	roleGrant := recordRoleGrantSQL(recordAlias, member, `(`+rule+`->'roleIds') ? role_grant.role_id`)
+func recordMemberActionGrantWithGroupsSQL(recordAlias string, rule authzsql.Rule, member, editor, groupGrant string) string {
+	roleGrant := authzsql.ActionRoleGrant(authzsql.Table(recordAlias), authzsql.Ref(member), rule)
 	return fmt.Sprintf(`(NULLIF((%[3]s)::text,'') IS NOT NULL AND COALESCE((
 		(%[2]s->'projectEditors'='true'::jsonb AND (%[4]s)::boolean)
 		OR (%[2]s->'creator'='true'::jsonb AND %[1]s.created_by_member_id=%[3]s)
@@ -188,7 +188,7 @@ func recordMemberActionGrantWithGroupsSQL(recordAlias, rule, member, editor, gro
 			=(%[1]s.tenant_id,%[1]s.project_id,%[1]s.id,%[3]s)))
 		OR (jsonb_typeof(%[2]s->'roleIds')='array' AND %[6]s)
 		OR %[5]s
-	), false))`, recordAlias, rule, member, editor, groupGrant, roleGrant)
+	), false))`, recordAlias, rule.SQL(), member, editor, groupGrant, roleGrant)
 }
 
 func matchesPermissionGroup(ctx context.Context, tx *sql.Tx, actor Principal, scope permissionGroupScope, ids []string, lock bool) (bool, error) {

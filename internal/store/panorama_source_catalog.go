@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authz"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type panoramaSourceCatalogEntry struct {
@@ -52,7 +54,7 @@ func loadAuthorizedPanoramaSourceCatalog(ctx context.Context, tx *sql.Tx, actor 
 	role, grant, visibility := "grant_row.role", `
 		JOIN project_members grant_row ON (grant_row.tenant_id,grant_row.project_id,grant_row.member_id)=(p.tenant_id,p.id,$2)`,
 		tenantMemberActiveSQL+` AND (grant_row.role='admin' OR cardinality(t.read_group_ids)=0 OR `+
-			activePermissionGroupSQL("t.tenant_id", "t.project_id", "$2", "t.read_group_ids")+`)`
+			authzsql.ActivePermissionGroup(authzsql.Ref("t.tenant_id"), authzsql.Ref("t.project_id"), authzsql.Param(2), authzsql.GroupIDsColumn(authzsql.Table("t")))+`)`
 	if authorization.Subject().Kind() == authz.Installation {
 		installationScope := authorization.Permission().InstallationScope
 		if err := appInstallationAccess(ctx, authorization.Transaction(), actor, installationScope, false); err != nil {

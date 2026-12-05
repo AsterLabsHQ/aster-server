@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"math/big"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type MyWorkTimeOverview struct {
@@ -46,7 +48,7 @@ var myWorkTimeVisibleEntries = ` FROM work_time_entries e
 	JOIN project_members m ON (m.tenant_id,m.project_id,m.member_id)=(e.tenant_id,e.project_id,e.member_id)
 	WHERE (e.tenant_id,e.member_id)=($1,$2) AND e.voided_at IS NULL
 	AND e.work_date BETWEEN $3::text::date AND $4::text::date AND ` +
-	recordVisibilitySQL("r", "m.member_id", "m.role='admin'")
+	authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("m.member_id"), authzsql.Ref("m.role='admin'"), authzsql.NotDeleted)
 
 func (s *Store) MyWorkTime(ctx context.Context, actor Principal, input WorkTimeEntryListInput) (MyWorkTimeOverview, error) {
 	if actor.IsApplication() {

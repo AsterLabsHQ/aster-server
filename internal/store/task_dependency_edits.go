@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -168,7 +170,7 @@ func (access recordAccess) readablePlanTaskEndpoints(ctx context.Context, rootID
 	), visible_ancestors AS MATERIALIZED (
 		SELECT r.id FROM ancestor_ids needed
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,needed.id)
-		WHERE r.archived_at IS NULL AND `+recordVisibilitySQL("r", "$5", "$6")+`
+		WHERE r.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
 	)
 	SELECT a.endpoint FROM ancestry a LEFT JOIN visible_ancestors visible ON visible.id=a.id
 	GROUP BY a.endpoint HAVING bool_or(a.id=$3) AND bool_and(a.id=$3 OR visible.id IS NOT NULL)`,
@@ -234,7 +236,7 @@ func (access recordAccess) requirePlanTaskAncestorsVisible(ctx context.Context, 
 		}
 	}
 	var count int
-	if err := access.tx.QueryRowContext(ctx, `SELECT count(*)`+visible+recordVisibilitySQL("r", "$4", "$5"), args...).Scan(&count); err != nil {
+	if err := access.tx.QueryRowContext(ctx, `SELECT count(*)`+visible+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted), args...).Scan(&count); err != nil {
 		return err
 	}
 	if count != len(ids) {

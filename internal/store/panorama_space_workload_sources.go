@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const maxSpaceWorkloadSources = 200
@@ -49,13 +51,13 @@ func loadSpaceWorkloadSources(ctx context.Context, tx *sql.Tx, actor Principal, 
 		WHERE kind.tenant_id=$1 AND kind.project_id=ANY($3::text[]) AND project.current_config_revision>0
 		AND active_caller.disabled_at IS NULL AND NOT kind.disabled AND `+panoramaTeamWorkloadEnabledSQL+`
 		AND (caller.role='admin' OR cardinality(kind.read_group_ids)=0 OR `+
-		activePermissionGroupSQL("kind.tenant_id", "kind.project_id", "$2", "kind.read_group_ids")+`)
+		authzsql.ActivePermissionGroup(authzsql.Ref("kind.tenant_id"), authzsql.Ref("kind.project_id"), authzsql.Param(2), authzsql.GroupIDsColumn(authzsql.Table("kind")))+`)
 		AND EXISTS (
 			SELECT 1 FROM records record
 			LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 				=(record.tenant_id,record.project_id,record.flow_config_revision,record.type_id,record.flow_key)
 			WHERE (record.tenant_id,record.project_id,record.type_id)=(kind.tenant_id,kind.project_id,kind.id)
-			AND record.archived_at IS NULL AND `+recordVisibilitySQL("record", "$2", "caller.role='admin'")+`
+			AND record.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("record"), authzsql.Param(2), authzsql.Ref("caller.role='admin'"), authzsql.NotDeleted)+`
 			AND (kind.is_task OR CASE WHEN jsonb_typeof(kind.overall_schedule->'roleIds')='array'
 				THEN jsonb_array_length(kind.overall_schedule->'roleIds')>0 ELSE false END OR EXISTS (
 				SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(flow.snapshot->'nodeFlow'->'nodes')='array'

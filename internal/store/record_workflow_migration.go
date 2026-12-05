@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const maxRecordWorkflowMigrationBatch = 50
@@ -338,7 +340,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	if err != nil {
 		return entry, err
 	}
-	revision, err := scope.access.workItemRevision(ctx, before.ID, recordLifecycleActive)
+	revision, err := scope.access.workItemRevision(ctx, before.ID, authzsql.Active)
 	if err != nil {
 		return entry, err
 	}
@@ -598,7 +600,7 @@ func (scope recordWorkflowMigrationScope) apply(ctx context.Context, entries []r
 			continue
 		}
 		if !scope.access.admin {
-			if err := scope.access.checkRecordVisibility(ctx, entry.after.ID, recordLifecycleActive); err != nil {
+			if err := scope.access.checkRecordVisibility(ctx, entry.after.ID, authzsql.Active); err != nil {
 				var domain *Error
 				if errors.As(err, &domain) && domain.Code == "record_not_found" {
 					continue
@@ -621,7 +623,7 @@ func (scope recordWorkflowMigrationScope) apply(ctx context.Context, entries []r
 	for _, item := range result.Items {
 		ids = append(ids, item.ID)
 	}
-	revisions, err := scope.access.loadWorkItemRevisions(ctx, ids, recordLifecycleActive)
+	revisions, err := scope.access.loadWorkItemRevisions(ctx, ids, authzsql.Active)
 	if err != nil {
 		return RecordWorkflowMigrationResult{}, err
 	}

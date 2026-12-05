@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -439,7 +441,7 @@ func projectStoredPlanBaselineRows(ctx context.Context, access recordAccess, roo
 			var tr titleRow
 			err := r.Scan(&tr.id, &tr.title, &tr.visible)
 			return tr, err
-		}, `SELECT r.id::text, r.title, `+recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleHistorical)+`
+		}, `SELECT r.id::text, r.title, `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Historical)+`
 			FROM records r
 			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])`,
 			access.actor.TenantID, access.projectID, recordIDs, access.memberID(), access.admin)

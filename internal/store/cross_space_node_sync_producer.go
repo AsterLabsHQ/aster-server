@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type crossSpaceNodeSyncTrigger struct {
@@ -80,8 +82,8 @@ func enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, event eventEnvel
 		AND ($5='' OR configured.item#>>'{source,nodeId}'=$5)
 		AND (NOT $6 OR configured.item->>'mode'='assignees_and_schedule')
 		AND epoch.source_revision > 0 AND epoch.target_revision > 0
-		AND `+recordVisibilitySQL("origin", "NULL::text", "false")+`
-		AND `+recordVisibilitySQL("receiver", "NULL::text", "false"),
+		AND `+authzsql.RowVisible(authzsql.Table("origin"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted)+`
+		AND `+authzsql.RowVisible(authzsql.Table("receiver"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted),
 		tenantID, projectID, resource.ID, trigger.recordRevision, trigger.nodeID, trigger.planRevision > 0)
 	if err != nil || len(candidates) == 0 {
 		return err

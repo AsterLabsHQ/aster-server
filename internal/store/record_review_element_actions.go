@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type TrimRecordReviewElementInput struct {
@@ -265,9 +267,9 @@ func (scope recordReviewNodeScope) add(ctx context.Context, elementKey string) (
 		WHERE (g.tenant_id,g.project_id,g.source_id,g.source_workflow_epoch,g.source_node_id,g.element_key)=($1,$2,$3,$4,$5,$6)`,
 		tenantID, projectID, scope.source.ID, scope.workflowEpoch, scope.node.ID, elementKey).Scan(&existingID, &deleted)
 	if err == nil {
-		lifecycle := recordLifecycleNotDeleted
+		lifecycle := authzsql.NotDeleted
 		if deleted {
-			lifecycle = recordLifecycleDeleted
+			lifecycle = authzsql.Deleted
 		}
 		if err := scope.checkRecordVisibility(ctx, existingID, lifecycle); err != nil {
 			var problem *Error

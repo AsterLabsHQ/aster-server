@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // A related audience can depend on a group bound to another type. The project
@@ -77,7 +79,7 @@ func (access recordAccess) requireRecordAudienceAfterWrite(ctx context.Context, 
 func (access recordAccess) checkRecordAudience(ctx context.Context, audienceSnapshot string, args []any) error {
 	var denied bool
 	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+audienceSnapshot+
-		` AND NOT `+recordAudienceSQL("r", "kind", "$4")+`)`, args...).Scan(&denied)
+		` AND NOT `+authzsql.TypeAudience(authzsql.Table("r"), authzsql.Table("kind"), authzsql.Param(4))+`)`, args...).Scan(&denied)
 	if err == nil && denied {
 		return recordAudienceForbidden()
 	}
@@ -111,7 +113,7 @@ func recordAudienceForbidden() error {
 func (access recordAccess) describeRecordAudienceDenial(ctx context.Context, recordID string, requiresParticipant bool) (string, error) {
 	var participant, allowed bool
 	err := access.tx.QueryRowContext(ctx, `SELECT (NOT $5 OR project_record_is_participant(
-		r.tenant_id, r.project_id, r.id, r.created_by_member_id, $4)), `+recordAudienceSQL("r", "kind", "$4")+`
+		r.tenant_id, r.project_id, r.id, r.created_by_member_id, $4)), `+authzsql.TypeAudience(authzsql.Table("r"), authzsql.Table("kind"), authzsql.Param(4))+`
 		FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
 		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`,
 		access.actor.TenantID, access.projectID, recordID, access.memberID(), requiresParticipant).Scan(&participant, &allowed)

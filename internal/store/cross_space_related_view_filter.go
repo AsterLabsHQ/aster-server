@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type CrossSpaceRelatedViewFilter struct {
@@ -195,7 +197,7 @@ func crossSpaceRelatedViewFilterPredicateWithFieldKey(filter *CrossSpaceRelatedV
 	return `EXISTS (SELECT 1 FROM field_defs portable_field` + joins + `
 		WHERE (portable_field.tenant_id, portable_field.project_id, portable_field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 		AND portable_field.key = ` + key + ` AND portable_field.kind = ` + kind + `
-		AND ` + recordFieldReadableSQL("r", "portable_field", memberExpression, adminExpression) + dataCheck + `
+		AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("portable_field"), authzsql.Ref(memberExpression), authzsql.Ref(adminExpression)) + dataCheck + `
 		AND (` + test + `))`, nil
 }
 

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordDetailMetricChartResult struct {
@@ -112,7 +114,7 @@ func (s *Store) QueryRecordDetailMetricChart(ctx context.Context, actor Principa
 }
 
 func (detail recordDetailMetricContext) evaluateChart(ctx context.Context, chartID string, chart ProjectDetailMetricChart) (RecordDetailMetricChartResult, error) {
-	revision, err := detail.access.workItemRevision(ctx, detail.record.ID, recordLifecycleActive)
+	revision, err := detail.access.workItemRevision(ctx, detail.record.ID, authzsql.Active)
 	if err != nil {
 		return RecordDetailMetricChartResult{}, err
 	}
@@ -168,7 +170,7 @@ func (s *Store) DrilldownRecordDetailMetricChart(ctx context.Context, actor Prin
 	if input.DefinitionRevision != detail.definitionRevision {
 		return RecordDetailMetricChartDrilldownPage{}, conflict("stale_definition_revision", "项目定义已更新，请重新查询图表")
 	}
-	revision, err := detail.access.workItemRevision(ctx, detail.record.ID, recordLifecycleActive)
+	revision, err := detail.access.workItemRevision(ctx, detail.record.ID, authzsql.Active)
 	if err != nil {
 		return RecordDetailMetricChartDrilldownPage{}, err
 	}

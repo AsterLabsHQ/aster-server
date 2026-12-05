@@ -5,102 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
-
-type recordRowLifecycle uint8
-
-const (
-	recordLifecycleActive recordRowLifecycle = iota + 1
-	recordLifecycleNotDeleted
-	recordLifecycleDeleted
-	recordLifecycleHistorical // Retained rows still require the current audience decision.
-)
-
-// These SQL expressions come from static queries; caller input is supplied as separate parameters.
-func recordLifecycleSQL(recordAlias string, lifecycle recordRowLifecycle) string {
-	switch lifecycle {
-	case recordLifecycleActive:
-		return recordAlias + ".deleted_at IS NULL AND " + recordAlias + ".archived_at IS NULL"
-	case recordLifecycleNotDeleted:
-		return recordAlias + ".deleted_at IS NULL"
-	case recordLifecycleDeleted:
-		return recordAlias + ".deleted_at IS NOT NULL"
-	case recordLifecycleHistorical:
-		return "true"
-	default:
-		return "false"
-	}
-}
-
-func recordVisibilityInLifecycleSQL(recordAlias, memberExpression, adminExpression string, lifecycle recordRowLifecycle) string {
-	audience := recordRowAudienceSQL(recordAlias, memberExpression, adminExpression)
-	if lifecycle == recordLifecycleHistorical {
-		return audience
-	}
-	return "(" + recordLifecycleSQL(recordAlias, lifecycle) + " AND " + audience + ")"
-}
-
-// Ordinary read visibility includes archived work items when the caller does not require activity.
-func recordVisibilitySQL(recordAlias, memberExpression, adminExpression string) string {
-	return recordVisibilityInLifecycleSQL(recordAlias, memberExpression, adminExpression, recordLifecycleNotDeleted)
-}
 
 // entityTypeUnrestricted reports whether a live entity type loaded in the same
 // transaction has project-wide read visibility with no group or rule filters.
 // projectTypeColumns normalizes visibility='project' to "".
 func entityTypeUnrestricted(kind Type) bool {
 	return (kind.Visibility == "" || kind.Visibility == "project") && len(kind.ReadGroupIDs) == 0 && len(kind.VisibilityRules) == 0
-}
-
-// recordRowAudienceSQL applies the current record and type policy to a row.
-func recordRowAudienceSQL(recordAlias, memberExpression, adminExpression string) string {
-	return fmt.Sprintf(`(COALESCE((%[2]s), false) OR EXISTS (
-		SELECT 1 FROM entity_types visibility_type
-		WHERE (visibility_type.tenant_id, visibility_type.project_id, visibility_type.id)
-			= (%[1]s.tenant_id, %[1]s.project_id, %[1]s.type_id)
-		AND %[3]s))`, recordAlias, adminExpression, recordTypeVisibilitySQL(recordAlias, "visibility_type", memberExpression))
-}
-
-// The type row must be the record's type in the same tenant and project.
-func recordTypeVisibilitySQL(recordAlias, typeAlias, memberExpression string) string {
-	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", memberExpression, typeAlias+".read_group_ids")
-	return fmt.Sprintf(`((cardinality(%[2]s.read_group_ids) = 0 OR %[4]s)
-		AND (%[2]s.visibility = 'project' OR project_record_is_participant(
-			%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, %[1]s.created_by_member_id, (%[3]s)::text))
-		AND %[5]s)`, recordAlias, typeAlias, memberExpression, groupGrant,
-		recordAudienceSQL(recordAlias, typeAlias, memberExpression))
-}
-
-func recordAudienceSQL(recordAlias, typeAlias, memberExpression string) string {
-	return fmt.Sprintf(`(%[2]s.visibility_rules = '[]'::jsonb OR project_record_audience_allows(
-		%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, %[1]s.created_by_member_id,
-		%[1]s.attributes, %[2]s.visibility_rules, (%[3]s)::text))`, recordAlias, typeAlias, memberExpression)
-}
-
-func activePermissionGroupSQL(tenantExpression, projectExpression, memberExpression, groupIDsExpression string) string {
-	return fmt.Sprintf(`(NULLIF((%[3]s)::text, '') IS NOT NULL AND EXISTS (
-		SELECT 1 FROM tenant_permission_groups access_group
-		JOIN tenant_permission_group_effective_members access_group_member
-			ON (access_group_member.tenant_id, access_group_member.group_id) = (access_group.tenant_id, access_group.id)
-		JOIN tenant_members access_member
-			ON (access_member.tenant_id, access_member.id) = (access_group_member.tenant_id, access_group_member.member_id)
-		WHERE access_group.tenant_id = %[1]s AND access_group_member.member_id = (%[3]s)::text
-			AND access_group.active AND access_member.disabled_at IS NULL
-			AND access_group.id = ANY(%[4]s)
-			AND permission_group_space_allows(access_group.tenant_id, access_group.space_id,
-				%[2]s, NULL, access_group_member.member_id)))`, tenantExpression, projectExpression, memberExpression, groupIDsExpression)
-}
-
-// recordRoleGrantSQL matches an actual assignment on this record. The
-// predicate uses role_grant.role_id and can match either SQL or JSON role sets.
-func recordRoleGrantSQL(recordAlias, memberExpression, rolePredicate string) string {
-	return fmt.Sprintf(`EXISTS (
-		SELECT 1 FROM record_role_assignments role_grant
-		WHERE (role_grant.tenant_id, role_grant.project_id, role_grant.record_id, role_grant.member_id)
-			= (%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, (%[2]s)::text)
-			AND (%[3]s))`, recordAlias, memberExpression, rolePredicate)
 }
 
 type permissionGroupScope struct {
@@ -195,11 +109,11 @@ func (access recordAccess) requireVisible(ctx context.Context, recordID string) 
 	return access.requireRecordVisibility(ctx, recordID, false)
 }
 
-func recordReadLifecycle(activeOnly bool) recordRowLifecycle {
+func recordReadLifecycle(activeOnly bool) authzsql.Lifecycle {
 	if activeOnly {
-		return recordLifecycleActive
+		return authzsql.Active
 	}
-	return recordLifecycleNotDeleted
+	return authzsql.NotDeleted
 }
 
 func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID string, activeOnly bool) error {
@@ -210,21 +124,21 @@ func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID
 	return access.checkRecordVisibility(ctx, recordID, lifecycle)
 }
 
-func (access recordAccess) checkRecordVisibility(ctx context.Context, recordID string, lifecycle recordRowLifecycle) error {
+func (access recordAccess) checkRecordVisibility(ctx context.Context, recordID string, lifecycle authzsql.Lifecycle) error {
 	if !ValidWorkItemID(recordID) {
 		return invisibleRecord()
 	}
 	var visible bool
 	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
 		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND `+
-		recordVisibilityInLifecycleSQL("r", "$4", "$5", lifecycle)+`)`, access.actor.TenantID, access.projectID, recordID, access.memberID(), access.admin).Scan(&visible)
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), lifecycle)+`)`, access.actor.TenantID, access.projectID, recordID, access.memberID(), access.admin).Scan(&visible)
 	if err == nil && !visible {
 		return invisibleRecord()
 	}
 	return err
 }
 
-func (access recordAccess) requireWritableRecordVisibility(ctx context.Context, recordID string, lifecycle recordRowLifecycle) error {
+func (access recordAccess) requireWritableRecordVisibility(ctx context.Context, recordID string, lifecycle authzsql.Lifecycle) error {
 	if !ValidWorkItemID(recordID) {
 		return invisibleRecord()
 	}
@@ -232,7 +146,7 @@ func (access recordAccess) requireWritableRecordVisibility(ctx context.Context, 
 	err := access.tx.QueryRowContext(ctx, `SELECT to_jsonb(kind.read_group_ids || `+recordAudienceGroupIDsSQL+`) FROM records r
 		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)
-		AND `+recordVisibilityInLifecycleSQL("r", "$4", "false", lifecycle), access.actor.TenantID, access.projectID,
+		AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Ref("false"), lifecycle), access.actor.TenantID, access.projectID,
 		recordID, access.memberID()).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return invisibleRecord()
@@ -540,7 +454,7 @@ func (access recordAccess) projectRecordReferences(ctx context.Context, record R
 		err := row.Scan(&id)
 		return id, err
 	}, `SELECT r.id FROM records r WHERE r.tenant_id = $1 AND r.project_id = $2 AND `+
-		recordVisibilitySQL("r", "$3", "false")+` AND r.id = ANY($4::uuid[])`, access.actor.TenantID, access.projectID, access.memberID(), references)
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Ref("false"), authzsql.NotDeleted)+` AND r.id = ANY($4::uuid[])`, access.actor.TenantID, access.projectID, access.memberID(), references)
 	if err != nil {
 		return Record{}, err
 	}

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 func normalizeCreateRecordInput(principal Principal, projectID string, input CreateRecordInput) (CreateRecordInput, error) {
@@ -201,7 +203,7 @@ func (s *Store) createRecordCommand(ctx context.Context, principal Principal, pr
 			return err
 		}
 		if public || key != "" {
-			result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, recordLifecycleNotDeleted)
+			result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, authzsql.NotDeleted)
 			if err != nil {
 				return err
 			}
@@ -282,7 +284,7 @@ func (s *Store) Record(ctx context.Context, principal Principal, projectID, reco
 	}
 	summary := hierarchy[0]
 	record.Parent, record.ChildCount = summary.parent, &summary.childCount
-	record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, recordLifecycleActive)
+	record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.Active)
 	if err != nil {
 		return Record{}, err
 	}
@@ -862,7 +864,7 @@ func (s *Store) updateRecordCommand(ctx context.Context, principal Principal, pr
 		}
 		result, err = updateRecordInTransaction(ctx, access, configRevision, recordID, update, false)
 		if err == nil && update.workItemRevision != "" {
-			result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, recordLifecycleNotDeleted)
+			result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, authzsql.NotDeleted)
 		}
 		return err
 	})
