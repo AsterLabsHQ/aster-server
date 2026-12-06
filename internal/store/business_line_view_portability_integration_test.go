@@ -84,7 +84,7 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		_, err := repo.CreateRecord(ctx, admin, newProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "目标事项", BusinessLineID: line}, "")
 		must(t, err)
 	}
-	hits, err := repo.QueryRecords(ctx, admin, newProject.ID, store.RecordQueryInput{ViewID: views[0].ID})
+	hits, err := queryRecords(repo, ctx, admin, newProject.ID, store.RecordQueryInput{ViewID: views[0].ID})
 	must(t, err)
 	found := make(map[string]bool, len(hits.Items))
 	for _, item := range hits.Items {

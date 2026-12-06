@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/importexportkit"
 )
 
 // A proof is minted from the current installation in this transaction. The
@@ -70,36 +71,89 @@ func recordImportApplicationExecutionFrom(ctx context.Context) *recordImportAppl
 	return execution
 }
 
-func bindRecordImportApplicationExecution(ctx context.Context, tx *sql.Tx, row recordImportSessionRow, actor Principal,
-	projects map[string]bool, proof recordImportInstallationProof,
+func bindImportExportApplicationExecution(ctx context.Context, tx *sql.Tx, queued importexportkit.QueuedAuthorization,
+	actor Principal, projects map[string]bool, proof recordImportInstallationProof,
 ) (context.Context, error) {
 	if recordImportApplicationExecutionFrom(ctx) != nil || !proof.matches(tx, actor) ||
-		row.actorMemberID != "" || row.actorApplicationID != proof.subject.ApplicationID() ||
-		row.actorInstallationID != proof.subject.InstallationID() ||
-		row.session.ID == "" || row.session.QueuedAt == nil ||
-		(row.session.Status != RecordImportStatusPending && row.session.Status != RecordImportStatusRunning) {
+		queued.MemberID != "" || queued.ApplicationID != proof.subject.ApplicationID() ||
+		queued.InstallationID != proof.subject.InstallationID() ||
+		queued.ImportID == "" || !queued.Queued ||
+		(queued.Status != "pending" && queued.Status != "running") {
 		return nil, invalidApplicationToken()
 	}
-	grantID, err := recordImportApplicationGrantID(ctx, tx, actor, row.session.ProjectID)
+	grantID, err := recordImportApplicationGrantID(ctx, tx, actor, queued.ProjectID)
 	if err != nil {
 		return nil, err
 	}
-	if !row.actorAuthorizationID.Valid || row.actorAuthorizationID.Int64 != grantID {
+	if !queued.GrantID.Valid || queued.GrantID.Int64 != grantID {
 		return nil, &Error{Code: "record_import_authorization_changed", Message: "导入所用的项目授权已变更，请重新提交导入", Status: 403}
 	}
-	if !projects[row.session.ProjectID] {
+	if !projects[queued.ProjectID] {
 		return nil, missing("project_not_found", "项目不存在或无法访问")
 	}
 	var scopes []string
 	for _, scope := range []string{ApplicationScopeWorkItemsRead, ApplicationScopeWorkItemsWrite} {
-		if slices.Contains(row.actorScopes, scope) && slices.Contains(proof.scopes, scope) {
+		if slices.Contains(queued.Scopes, scope) && slices.Contains(proof.scopes, scope) {
 			scopes = append(scopes, scope)
 		}
 	}
 	execution := &recordImportApplicationExecution{
-		proof: proof, sessionID: row.session.ID, projects: maps.Clone(projects), scopes: scopes,
+		proof: proof, sessionID: queued.ImportID, projects: maps.Clone(projects), scopes: scopes,
 	}
 	return context.WithValue(ctx, recordImportApplicationExecutionKey{}, execution), nil
+}
+
+func snapshotImportExportApplicationAuthorization(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (importexportkit.ApplicationAuthorization, error) {
+	principal, err := importExportPrincipal(actor)
+	if err != nil {
+		return importexportkit.ApplicationAuthorization{}, err
+	}
+	identity, err := liveApplicationIdentityForActor(ctx, tx, principal)
+	if err != nil {
+		return importexportkit.ApplicationAuthorization{}, err
+	}
+	grantID, err := recordImportApplicationGrantID(ctx, tx, principal, projectID)
+	if err != nil {
+		return importexportkit.ApplicationAuthorization{}, err
+	}
+	return importexportkit.ApplicationAuthorization{Scopes: identity.Scopes, GrantID: grantID}, nil
+}
+
+func bindImportExportApplicationDiscovery(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, queued importexportkit.QueuedAuthorization) (context.Context, error) {
+	principal, err := importExportPrincipal(actor)
+	if err != nil {
+		return nil, err
+	}
+	proof, err := loadRecordImportInstallationProof(ctx, tx, principal, false)
+	if err != nil {
+		return nil, err
+	}
+	projects, err := recordImportApplicationDiscoveryProjects(ctx, tx, principal)
+	if err != nil {
+		return nil, err
+	}
+	return bindImportExportApplicationExecution(ctx, tx, queued, principal, projects, proof)
+}
+
+func lockImportExportApplicationInstallation(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor) (importexportkit.LockedInstallation, error) {
+	principal, err := importExportPrincipal(actor)
+	if err != nil {
+		return nil, err
+	}
+	proof, err := loadRecordImportInstallationProof(ctx, tx, principal, true)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, tx *sql.Tx, queued importexportkit.QueuedAuthorization, projects map[string]bool) (context.Context, error) {
+		return bindImportExportApplicationExecution(ctx, tx, queued, principal, projects, proof)
+	}, nil
+}
+
+func requireImportExportExecutionSession(ctx context.Context, sessionID string) error {
+	if execution := recordImportApplicationExecutionFrom(ctx); execution != nil && execution.sessionID != sessionID {
+		return invalidApplicationToken()
+	}
+	return nil
 }
 
 func (execution *recordImportApplicationExecution) requireInstallation(tx *sql.Tx, actor Principal, scope string, lock bool) error {

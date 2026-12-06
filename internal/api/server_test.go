@@ -12,6 +12,7 @@ import (
 	automationapi "ones.local/backend/internal/api/automation"
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
 	identityapi "ones.local/backend/internal/api/identity"
+	importexportapi "ones.local/backend/internal/api/importexport"
 	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/api/openplatform"
 	panoramaapi "ones.local/backend/internal/api/panorama"
@@ -19,6 +20,7 @@ import (
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
@@ -240,14 +242,16 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	planningTeams, _ := data.(planningapi.PlanningTeamStore)
 	workTime, _ := data.(planningapi.WorkTimeStore)
 	planningSvc, _ := data.(planningapi.Service)
+	workItemQueryReader, _ := data.(workitemqueryapi.Reader)
 	automations, _ := data.(automationapi.Service)
 	crossSpace, _ := data.(crossspaceapi.Service)
 	notifications, _ := data.(notificationapi.Service)
+	imports, _ := data.(importexportapi.Service)
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data),
 		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime, Planning: planningSvc,
-		Views: viewsReader, Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader,
-		Automation: automations, CrossSpace: crossSpace, Notifications: notifications,
+		Views: viewsReader, Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, WorkItemQuery: workItemQueryReader,
+		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports,
 	}); err != nil {
 		t.Fatal(err)
 	}

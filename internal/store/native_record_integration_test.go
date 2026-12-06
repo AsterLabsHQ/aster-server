@@ -125,7 +125,7 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 		query := store.RecordQueryInput{Search: "Native identity", Sort: "title_asc", Limit: 1}
 		var ids []string
 		for range 3 {
-			page, err := repo.QueryRecords(ctx, admin, project.ID, query)
+			page, err := queryRecords(repo, ctx, admin, project.ID, query)
 			must(t, err)
 			if len(page.Items) != 1 {
 				t.Fatalf("unexpected work item page: %+v", page)
@@ -135,7 +135,7 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 		if !slices.Equal(ids, []string{child.ID, bug.ID, root.ID}) || query.Cursor != "" {
 			t.Fatalf("native cursor changed query membership or ordering: %v", ids)
 		}
-		exported, err := repo.ExportRecords(ctx, admin, project.ID, store.RecordExportInput{RecordIDs: ids, Columns: []string{"__id"}})
+		exported, err := exportRecords(repo, ctx, admin, project.ID, recordExportInput{RecordIDs: ids, Columns: []string{"__id"}})
 		must(t, err)
 		if exported.Count != len(ids) {
 			t.Fatalf("native UUID array export returned %d records, want %d", exported.Count, len(ids))

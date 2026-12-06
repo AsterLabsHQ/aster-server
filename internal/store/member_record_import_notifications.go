@@ -23,7 +23,7 @@ func appendRecordImportCompletedNotification(ctx context.Context, tx *sql.Tx, ev
 		return nil
 	}
 	data, ok := event.Data.(recordImportCompletedEventData)
-	if !ok || event.Resource.Type != "record_import" || !ValidRecordImportID(event.Resource.ID) || data.ImportID != event.Resource.ID {
+	if !ok || event.Resource.Type != "record_import" || !ValidWorkItemID(event.Resource.ID) || data.ImportID != event.Resource.ID {
 		return errors.New("invalid record import completion notification event")
 	}
 

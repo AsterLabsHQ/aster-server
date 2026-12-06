@@ -7,12 +7,15 @@ import (
 	"strings"
 	"testing"
 
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type businessLineHTTPStore struct {
 	Store
+	workitemqueryapi.Reader
 	resource                  string
 	actor                     store.Principal
 	directory                 store.ReplaceBusinessLineDirectoryInput
@@ -66,9 +69,9 @@ func (s *businessLineHTTPStore) UpdateWorkItem(_ context.Context, _ store.Princi
 	return store.Record{ID: recordID}, nil
 }
 
-func (s *businessLineHTTPStore) QueryRecords(_ context.Context, _ store.Principal, projectID string, input store.RecordQueryInput) (store.RecordQueryPage, error) {
+func (s *businessLineHTTPStore) QueryRecords(_ context.Context, _ queryworkitem.Caller, projectID string, input queryworkitem.RecordQueryInput) (queryworkitem.RecordQueryPage, error) {
 	s.resource, s.query = projectID, input.BusinessLineID
-	return store.RecordQueryPage{Items: []store.RecordQueryItem{{ID: "item", BusinessLineID: input.BusinessLineID}}}, nil
+	return queryworkitem.RecordQueryPage{Items: []queryworkitem.RecordQueryItem{{ID: "item", BusinessLineID: input.BusinessLineID}}}, nil
 }
 
 func (s *businessLineHTTPStore) CreateRecordForm(_ context.Context, actor store.Principal, projectID, typeID string) (store.RecordForm, error) {

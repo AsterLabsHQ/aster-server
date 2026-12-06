@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -26,11 +27,11 @@ func TestAuthorizationProjectViewCursorIgnoresProtectedSettingsOnPostgres(t *tes
 			}
 		})
 	}
-	page := func(response testworld.Response, id string) store.WorkItemQueryPage {
+	page := func(response testworld.Response, id string) queryworkitem.RecordQueryPage {
 		t.Helper()
-		var result store.WorkItemQueryPage
+		var result queryworkitem.RecordQueryPage
 		if err := json.Unmarshal(response.Body, &result); err != nil || len(result.Items) != 1 || result.Items[0].ID != id ||
-			!store.ValidProjectViewReadRevision(result.ViewRevision) {
+			!queryworkitem.ValidProjectViewReadRevision(result.ViewRevision) {
 			t.Fatalf("unexpected saved-view result for %s: %s (%v)", id, response.Body, err)
 		}
 		return result
@@ -44,7 +45,7 @@ func TestAuthorizationProjectViewCursorIgnoresProtectedSettingsOnPostgres(t *tes
 		result := page(response, first.ID)
 		raw := authzWorldResult(base64.RawURLEncoding.DecodeString(result.NextCursor)).require(t)
 		var cursor struct {
-			ViewRevision store.ProjectViewReadRevision `json:"viewRevision"`
+			ViewRevision queryworkitem.ProjectViewReadRevision `json:"viewRevision"`
 		}
 		if err := json.Unmarshal(raw, &cursor); err != nil || cursor.ViewRevision != result.ViewRevision {
 			t.Fatalf("cursor does not carry the scoped proof: %s (%v)", raw, err)

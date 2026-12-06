@@ -10,6 +10,7 @@ import (
 	automationapi "ones.local/backend/internal/api/automation"
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
 	identityapi "ones.local/backend/internal/api/identity"
+	importexportapi "ones.local/backend/internal/api/importexport"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	panoramaapi "ones.local/backend/internal/api/panorama"
@@ -17,11 +18,14 @@ import (
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
+	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -136,6 +140,25 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		scheduleapi.WithErrorCodeObserver(captureAccessLogErrorCode),
 		scheduleapi.WithFailureLogger(logRequestFailure),
 	)
+	workItemQueryHandler := workitemqueryapi.NewHandler(
+		svc.workItemQuery,
+		workitemqueryapi.WithErrorCodeObserver(captureAccessLogErrorCode),
+		workitemqueryapi.WithFailureLogger(logRequestFailure),
+	)
+	mountWorkItemQuery := func(route workitemqueryapi.Route) authorizationHTTPBinding {
+		return authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+				var caller queryworkitem.Caller
+				if authenticated.credential == authz.CredentialInstallationToken {
+					caller = queryworkitem.InstallationCaller(subject, authenticated.installationTokenDigest)
+				} else {
+					caller = queryworkitem.MemberCaller(subject)
+				}
+				return route.Handler(ctx, caller, authenticated.actor.RequestID)
+			}),
+		}
+	}
 	mountSchedule := func(route scheduleapi.Route) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
 			entry: route.Entry,
@@ -241,6 +264,22 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		WriteError:         writeError,
 		HandleError:        svc.storeError,
 	}, automationAuthoringValidation())
+	importHandler := importexportapi.NewHandler(svc.importExport, importexportapi.Hooks{
+		ReadJSON: func(ctx kratoshttp.Context, target any, validate func([]byte) error) bool {
+			return readJSONInto(ctx, maxJSONBody, validate, target)
+		},
+		ValidateObjectMembers:    validateObjectMembers,
+		ValidateObjectProperties: validateObjectProperties,
+		ValidIdentifier:          validIdentifier,
+		LimitRequestBody:         limitRequestBody,
+		RequestHasBody:           requestHasBody,
+		ReadIdempotencyKey:       readIdempotencyKey,
+		WriteAttachment: func(ctx kratoshttp.Context, content []byte, contentType, filename string) error {
+			return writeExportAttachment(ctx, content, contentType, filename, "", 0)
+		},
+		WriteError:  writeError,
+		HandleError: svc.storeError,
+	})
 	bindings := []authorizationHTTPBinding{
 		raw(http.MethodGet, "/healthz", authz.CredentialAnonymous, svc.health),
 		raw(http.MethodGet, "/open/v1/openapi.yaml", authz.CredentialAnonymous, serveOpenAPI),
@@ -535,11 +574,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare", svc.compareRecordPlanBaselines, workItemsRead),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/plan-baselines:batch-create", svc.batchCreateRecordPlanBaselines),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records", svc.createRecord, workItemsReadWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records", svc.listRecords, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records:query", svc.queryRecords, workItemsRead),
+		mountWorkItemQuery(workItemQueryHandler.ListRecordsRoute()),
+		mountWorkItemQuery(workItemQueryHandler.QueryRecordsRoute()),
 		mountViews(viewsHandler.QueryProjectViewTreeRoute()),
 		mountSchedule(scheduleHandler.QueryProjectViewScheduleRoute()),
-		memberOrInstallation(http.MethodPost, "/open/v1/records:query", svc.queryRecordsAcrossProjects, workItemsRead),
+		mountWorkItemQuery(workItemQueryHandler.QueryRecordsAcrossProjectsRoute()),
 		mountSearch(searchHandler.GlobalSearchRoute()),
 		mountSearch(searchHandler.SuggestSearchRoute()),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-update:preview", svc.previewRecordBatchUpdate, workItemsReadWrite),
@@ -550,15 +589,25 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-node-action:apply", svc.applyRecordBatchNodeAction),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:preview", svc.previewRecordBatchLifecycle),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:apply", svc.applyRecordBatchLifecycle),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records:export", svc.exportRecords, workItemsRead),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/record-import-template", svc.recordImportTemplate, workItemsWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/record-imports", svc.createRecordImport, workItemsWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/record-imports/{importId}", svc.recordImport, workItemsWrite),
-		memberOrInstallation(http.MethodPut, "/open/v1/projects/{projectId}/record-imports/{importId}/mapping", svc.updateRecordImportMapping, workItemsWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/record-imports/{importId}:preview", svc.previewRecordImport, workItemsWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/record-imports/{importId}:apply", svc.applyRecordImport, workItemsWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/record-imports/{importId}:cancel", svc.cancelRecordImport, workItemsWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/record-imports/{importId}/errors", svc.recordImportErrors, workItemsWrite),
+		mountWorkItemQuery(workItemQueryHandler.ExportRecordsRoute()),
+	)
+	for _, route := range importHandler.Routes(workItemsWrite) {
+		bindings = append(bindings, authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
+				actor := domainimportexport.Actor{Subject: subject, RequestID: request.actor.RequestID}
+				if subject.Kind() == authz.Installation {
+					bearer, err := request.actor.InstallationBearer()
+					if err != nil {
+						return svc.storeError(ctx, actor.RequestID, err)
+					}
+					actor.Bearer = bearer
+				}
+				return route.Handler(ctx, actor)
+			}),
+		})
+	}
+	bindings = append(bindings,
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/workflow-migrations:preview", svc.previewRecordWorkflowMigration),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/workflow-migrations:apply", svc.applyRecordWorkflowMigration),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/record-schema", svc.projectRecordSchema, workItemsRead),

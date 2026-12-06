@@ -1,4 +1,4 @@
-package store
+package importexport
 
 import (
 	"context"
@@ -14,11 +14,11 @@ type recordImportOutputVisibility struct {
 
 // Project a historical session using the current catalog. Ownership of the
 // upload permits seeing its cells and header text, not its old catalog grants.
-func projectRecordImportSession(ctx context.Context, access recordAccess, revision int64, session RecordImportSession) (RecordImportSession, recordImportOutputVisibility, error) {
-	visibility := recordImportOutputVisibility{admin: access.admin}
+func (s *Service) projectRecordImportSession(ctx context.Context, actor Actor, access recordAccess, revision int64, session RecordImportSession) (RecordImportSession, recordImportOutputVisibility, error) {
+	visibility := recordImportOutputVisibility{admin: access.Admin}
 	var schema recordImportSchemaContext
 	if revision > 0 {
-		definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
+		definition, err := access.Definition(ctx, revision, session.TypeID)
 		if err != nil {
 			return RecordImportSession{}, visibility, err
 		}
@@ -29,12 +29,12 @@ func projectRecordImportSession(ctx context.Context, access recordAccess, revisi
 				return RecordImportSession{}, visibility, err
 			}
 		} else {
-			readable, err := canReadImportPeerType(ctx, access, kind)
+			readable, err := access.CanReadPeerType(ctx, kind)
 			if err != nil {
 				return RecordImportSession{}, visibility, err
 			}
 			if readable {
-				schema, err = buildRecordImportSchemaContext(ctx, access, definition, kind)
+				schema, err = s.buildRecordImportSchemaContext(ctx, actor, access, definition, kind)
 				if err != nil {
 					return RecordImportSession{}, visibility, err
 				}
@@ -88,16 +88,6 @@ func recordImportColumnErrors(columns []RecordImportColumn) []RecordImportColumn
 		}
 	}
 	return errs
-}
-
-func recordImportMappingsWritable(columns []RecordImportColumn) bool {
-	return !slices.ContainsFunc(columns, func(col RecordImportColumn) bool {
-		return !col.Ignored && col.Status != "matched"
-	})
-}
-
-func staleRecordImportPreview() error {
-	return conflict("stale_import_preview", "项目配置、列映射或预览结果已变化，请重新预览后再执行导入")
 }
 
 const unavailableImportRowDescription = "此行未导入，部分错误详情当前不可用"
