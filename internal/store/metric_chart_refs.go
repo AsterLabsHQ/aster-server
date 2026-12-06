@@ -1,13 +1,8 @@
 package store
 
-type MetricChartRef struct {
-	Kind      string `json:"kind"`
-	ChartID   string `json:"chartId"`
-	ProjectID string `json:"projectId,omitempty"`
-	ViewID    string `json:"viewId,omitempty"`
-	BoardID   string `json:"boardId,omitempty"`
-	RecordID  string `json:"recordId,omitempty"`
-}
+import "ones.local/backend/internal/notificationkit"
+
+type MetricChartRef = notificationkit.MetricChartRef
 
 const (
 	metricChartDetailOwner  = "work_item_type_detail"

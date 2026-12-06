@@ -133,6 +133,7 @@ type automationRecurringDeadlineCandidate struct {
 // RunNextRecurringDeadlineAutomation advances a single current series. The
 // series high-water mark and the action receipt commit in the same transaction.
 func (s *Store) RunNextRecurringDeadlineAutomation(ctx context.Context, now time.Time) (bool, error) {
+	ctx = s.withNotificationChannelWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err

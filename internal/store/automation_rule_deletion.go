@@ -32,13 +32,10 @@ func (s *Store) DeleteAutomationRule(ctx context.Context, actor Principal, proje
 		WHERE (tenant_id,project_id,rule_id)=($1,$2,$3) AND status='running'`, actor.TenantID, projectID, ruleID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE notification_channel_deliveries d
-		SET status='canceled',failure_reason='rule_deleted',finished_at=statement_timestamp(),
-			next_attempt_at=NULL,lease_token=NULL,lease_expires_at=NULL
-		FROM automation_runs run
-		WHERE (run.tenant_id,run.project_id,run.rule_id)=($1,$2,$3)
-			AND (d.tenant_id,d.project_id,d.run_id)=(run.tenant_id,run.project_id,run.id)
-			AND d.status IN ('pending','retrying','leased')`, actor.TenantID, projectID, ruleID); err != nil {
+	if s.cancelRuleChannelDeliveries == nil {
+		return errMissingNotificationChannelWriter
+	}
+	if err := s.cancelRuleChannelDeliveries(ctx, tx, actor.TenantID, projectID, ruleID); err != nil {
 		return err
 	}
 	rule.Enabled = false // The audit records the effective state; the last revision is immutable.

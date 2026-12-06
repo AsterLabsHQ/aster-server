@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
@@ -510,13 +512,15 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	}
 
 	// Notification & webhook delivery worker goroutine
-	channelSender := store.NewNotificationChannelSender()
-	platform := openplatform.NewService(platformdb.NewTxManager(db))
+	txManager := platformdb.NewTxManager(db)
+	channels := api.NewNotificationService(txManager, notification.ChannelConfig{}, benchRegionalHolidayReader)
+	channelSender := notification.NewNotificationChannelSender()
+	platform := openplatform.NewService(txManager)
 	workerWG.Add(1)
 	go func() {
 		defer workerWG.Done()
 		for workerCtx.Err() == nil {
-			chanAdv, _ := repo.RunNextNotificationChannelDelivery(workerCtx, channelSender)
+			chanAdv, _ := channels.RunNextNotificationChannelDelivery(workerCtx, channelSender)
 			job, _ := platform.LeaseWebhookDelivery(workerCtx)
 			if !chanAdv && job == nil {
 				select {

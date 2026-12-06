@@ -11,9 +11,12 @@ import (
 )
 
 type Store struct {
-	db               *sql.DB
-	channels         notificationChannelConfig
-	regionalHolidays RegionalHolidayReader
+	db                          *sql.DB
+	channels                    notificationChannels
+	notificationWorkItemURL     string
+	enqueueChannelDelivery      notificationChannelEnqueuer
+	cancelRuleChannelDeliveries notificationChannelCanceler
+	regionalHolidays            RegionalHolidayReader
 }
 
 type StoreOption func(*Store)

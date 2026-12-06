@@ -7,11 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/webhook"
+	"ones.local/backend/internal/notificationkit"
 )
-
-const maxNotificationChannelAttempts = 10
 
 type NotificationChannelDeliveryReceipt struct {
 	ID             string     `json:"id"`
@@ -27,10 +24,26 @@ type NotificationChannelDeliveryReceipt struct {
 	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
 }
 
-type NotificationChannelSender interface {
-	SendNotificationChannel(ctx context.Context, kind, endpoint string, secret []byte, deliveryID string,
-		content NotificationContent) webhook.DeliveryResult
+type notificationChannelEnqueuer func(context.Context, *sql.Tx, notificationkit.ChannelDelivery) error
+type notificationChannelCanceler func(context.Context, *sql.Tx, string, string, string) error
+type notificationChannelWriterKey struct{}
+
+// WithNotificationChannelWriter supplies channel commands for automation's existing transactions.
+func WithNotificationChannelWriter(enqueue notificationChannelEnqueuer, cancel notificationChannelCanceler) StoreOption {
+	return func(s *Store) {
+		s.enqueueChannelDelivery = enqueue
+		s.cancelRuleChannelDeliveries = cancel
+	}
 }
+
+func (s *Store) withNotificationChannelWriter(ctx context.Context) context.Context {
+	if s.enqueueChannelDelivery == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, notificationChannelWriterKey{}, s.enqueueChannelDelivery)
+}
+
+var errMissingNotificationChannelWriter = errors.New("notification channel writer is required")
 
 func enqueueNotificationChannelDelivery(ctx context.Context, access recordAccess, source Record, action AutomationAction, dryRun bool) error {
 	command, err := requireAutomationAction(ctx, access, source, automationSendChannelMessage, dryRun)
@@ -48,360 +61,27 @@ func enqueueNotificationChannelDelivery(ctx context.Context, access recordAccess
 	if err != nil {
 		return err
 	}
-	id, err := newSystemID()
-	if err != nil {
-		return err
+	enqueue, _ := ctx.Value(notificationChannelWriterKey{}).(notificationChannelEnqueuer)
+	if enqueue == nil {
+		return errMissingNotificationChannelWriter
 	}
-	_, err = access.tx.ExecContext(ctx, `INSERT INTO notification_channel_deliveries
-		(tenant_id,project_id,run_id,record_id,space_id,channel_id,channel_kind,channel_generation,id,notification_template)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) ON CONFLICT (tenant_id,project_id,run_id) DO NOTHING`,
-		access.actor.TenantID, access.projectID, command.runID, source.ID, reference.spaceID, action.ChannelID,
-		reference.kind, reference.generation, id, string(metadata))
-	return err
+	return enqueue(ctx, access.tx, notificationkit.ChannelDelivery{
+		TenantID: access.actor.TenantID, ProjectID: access.projectID, RunID: command.runID, RecordID: source.ID,
+		SpaceID: reference.spaceID, ChannelID: action.ChannelID, ChannelKind: reference.kind,
+		Generation: reference.generation, Template: metadata,
+	})
 }
 
-func enqueueChannelMetricDigest(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, runID string) error {
+func (s *Store) enqueueChannelMetricDigest(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, runID string) error {
 	reference, err := requireProjectNotificationChannel(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.ChannelID, true)
 	if err != nil {
 		return err
 	}
-	id, err := newSystemID()
-	if err != nil {
-		return err
+	if s.enqueueChannelDelivery == nil {
+		return errMissingNotificationChannelWriter
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO notification_channel_deliveries
-		(tenant_id,project_id,run_id,space_id,channel_id,channel_kind,channel_generation,id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (tenant_id,project_id,run_id) DO NOTHING`,
-		rule.TenantID, rule.ProjectID, runID, reference.spaceID, rule.Action.ChannelID, reference.kind, reference.generation, id)
-	return err
-}
-
-type notificationChannelDeliveryLease struct {
-	notificationChannelScope
-	id, projectID, recordID, runID  string
-	token, kind, status, originKind string
-	generation                      int64
-	attemptCount                    int
-	deadline, expiresAt             time.Time
-}
-
-const notificationChannelLeaseEligibleSQL = `status IN ('pending','retrying','leased')
-	AND COALESCE(next_attempt_at,lease_expires_at)<=statement_timestamp()`
-
-func (s *Store) leaseNotificationChannelDelivery(ctx context.Context) (notificationChannelDeliveryLease, error) {
-	var job notificationChannelDeliveryLease
-	token, err := newSystemID()
-	if err != nil {
-		return job, err
-	}
-	job.token = token
-	err = s.db.QueryRowContext(ctx, `WITH due AS MATERIALIZED (
-		SELECT tenant_id,id,CASE
-			WHEN attempt_count>=$3 THEN 'retry_limit_reached'
-			WHEN deadline_at<=statement_timestamp() THEN 'retry_window_exhausted' END AS terminal_reason
-		FROM notification_channel_deliveries WHERE `+notificationChannelLeaseEligibleSQL+`
-		ORDER BY COALESCE(next_attempt_at,lease_expires_at),id LIMIT 1 FOR UPDATE SKIP LOCKED
-	)
-	UPDATE notification_channel_deliveries d SET
-		status=CASE WHEN due.terminal_reason IS NULL THEN 'leased' ELSE 'failed' END,
-		attempt_count=attempt_count+(due.terminal_reason IS NULL)::integer,
-		last_attempt_at=CASE WHEN due.terminal_reason IS NULL THEN statement_timestamp() ELSE last_attempt_at END,
-		deadline_at=COALESCE(deadline_at,statement_timestamp()+interval '24 hours'),
-		lease_token=CASE WHEN due.terminal_reason IS NULL THEN $1::uuid END,
-		lease_expires_at=CASE WHEN due.terminal_reason IS NULL THEN statement_timestamp()+$2::integer*interval '1 second' END,
-		next_attempt_at=NULL,
-		failure_reason=due.terminal_reason,
-		finished_at=CASE WHEN due.terminal_reason IS NOT NULL THEN statement_timestamp() END
-	FROM due WHERE (d.tenant_id,d.id)=(due.tenant_id,due.id)
-	RETURNING d.tenant_id,d.space_id,d.channel_id,d.channel_kind,d.channel_generation,d.id,d.project_id,COALESCE(d.record_id::text,''),d.run_id,
-		d.origin_kind,d.status,d.attempt_count,d.deadline_at,COALESCE(d.lease_expires_at,statement_timestamp())`,
-		token, int(webhook.DeliveryLeaseDuration/time.Second), maxNotificationChannelAttempts).
-		Scan(&job.tenantID, &job.spaceID, &job.channelID, &job.kind, &job.generation, &job.id, &job.projectID, &job.recordID,
-			&job.runID, &job.originKind, &job.status, &job.attemptCount, &job.deadline, &job.expiresAt)
-	return job, err
-}
-
-// RunNextNotificationChannelDelivery advances one due delivery. Acquiring a
-// lease consumes an attempt, including processes that fail before sending.
-// A request authorized by preflight may be in flight when a rule or channel is
-// canceled. Cancellation clears the lease and takes precedence in the receipt.
-func (s *Store) RunNextNotificationChannelDelivery(ctx context.Context, sender NotificationChannelSender) (bool, error) {
-	if sender == nil {
-		return false, errors.New("notification channel sender is required")
-	}
-	job, err := s.leaseNotificationChannelDelivery(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if job.status == "failed" {
-		return true, nil
-	}
-	return true, s.deliverNotificationChannel(ctx, job, sender)
-}
-
-type notificationChannelCredentials struct {
-	enabled        bool
-	kind           string
-	generation     int64
-	endpointCipher []byte
-	webhookSeed    []byte
-	feishuCipher   []byte
-}
-
-func lockNotificationDeliveryChannel(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease) (notificationChannelCredentials, error) {
-	var credentials notificationChannelCredentials
-	err := tx.QueryRowContext(ctx, `SELECT enabled AND deleted_at IS NULL,kind,generation,
-		endpoint_ciphertext,webhook_signing_seed,feishu_secret_ciphertext
-		FROM notification_channels WHERE (tenant_id,space_id,id)=($1,$2,$3) FOR SHARE`,
-		job.tenantID, job.spaceID, job.channelID).Scan(&credentials.enabled, &credentials.kind, &credentials.generation,
-		&credentials.endpointCipher, &credentials.webhookSeed, &credentials.feishuCipher)
-	return credentials, err
-}
-
-func (s *Store) deliverNotificationChannel(ctx context.Context, job notificationChannelDeliveryLease, sender NotificationChannelSender) error {
-	dispatch, err := s.prepareNotificationChannelDelivery(ctx, job)
-	if err != nil || dispatch == nil {
-		return err
-	}
-	send, cancel := context.WithTimeout(ctx, min(20*time.Second, time.Until(dispatch.deadline)))
-	defer cancel()
-	if send.Err() != nil {
-		return ctx.Err()
-	}
-	result := sender.SendNotificationChannel(send, job.kind, dispatch.endpoint, dispatch.secret, job.id, dispatch.content)
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var now time.Time
-	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-		return err
-	}
-	status, reason, next := notificationChannelOutcome(result, job, now)
-	return finishNotificationChannelDelivery(ctx, tx, job, status, reason, result.StatusCode, next)
-}
-
-type notificationChannelDispatch struct {
-	endpoint string
-	secret   []byte
-	content  NotificationContent
-	deadline time.Time
-}
-
-func (s *Store) prepareNotificationChannelDelivery(ctx context.Context, job notificationChannelDeliveryLease) (*notificationChannelDispatch, error) {
-	// All rendered fields and charts share one authorization and data snapshot. Retry
-	// serialization conflicts under the same lease, before contacting the sender.
-	options := &sql.TxOptions{Isolation: sql.LevelRepeatableRead}
-	for attempts := 1; ; attempts++ {
-		dispatch, err := s.prepareNotificationChannelDeliveryOnce(ctx, job, options)
-		var postgresErr interface{ SQLState() string }
-		if attempts == 3 || !errors.As(err, &postgresErr) || postgresErr.SQLState() != "40001" {
-			return dispatch, err
-		}
-	}
-}
-
-func (s *Store) prepareNotificationChannelDeliveryOnce(ctx context.Context, job notificationChannelDeliveryLease,
-	options *sql.TxOptions,
-) (*notificationChannelDispatch, error) {
-	tx, err := s.db.BeginTx(ctx, options)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	// Read authorization and render against the same project and channel state.
-	// Release these locks before invoking the sender.
-	var spaceID string
-	err = tx.QueryRowContext(ctx, `SELECT space_id FROM projects
-		WHERE (tenant_id,id)=($1,$2) AND project_scope_is_active(tenant_id,id) FOR SHARE`,
-		job.tenantID, job.projectID).Scan(&spaceID)
-	switch {
-	case errors.Is(err, sql.ErrNoRows), err == nil && spaceID != job.spaceID:
-		return nil, finishNotificationChannelDelivery(ctx, tx, job, "canceled", "authorization_revoked", 0, nil)
-	case err != nil:
-		return nil, err
-	}
-	credentials, err := lockNotificationDeliveryChannel(ctx, tx, job)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil, finishNotificationChannelDelivery(ctx, tx, job, "canceled", "channel_changed", 0, nil)
-	case err != nil:
-		return nil, err
-	case !credentials.enabled || credentials.generation != job.generation || credentials.kind != job.kind:
-		return nil, finishNotificationChannelDelivery(ctx, tx, job, "canceled", "channel_changed", 0, nil)
-	}
-	delivery, authorized, err := loadNotificationDeliveryAuthority(ctx, tx, job)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !authorized {
-		return nil, finishNotificationChannelDelivery(ctx, tx, job, "canceled", "authorization_revoked", 0, nil)
-	}
-	endpoint, secret, failure := s.notificationDeliveryEndpoint(job, credentials)
-	if failure != "" {
-		return nil, finishNotificationChannelDelivery(ctx, tx, job, "failed", failure, 0, nil)
-	}
-	content, err := s.renderNotificationChannelDelivery(ctx, tx, job, delivery)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, finishNotificationChannelDelivery(ctx, tx, job, "canceled", "authorization_revoked", 0, nil)
-	}
-	if err != nil {
-		return nil, err
-	}
-	checkedAt := time.Now()
-	var now time.Time
-	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-		return nil, err
-	}
-	if !job.expiresAt.After(now) {
-		return nil, nil
-	}
-	if job.attemptCount > 1 && !job.deadline.After(now) {
-		return nil, finishNotificationChannelDelivery(ctx, tx, job, "failed", "retry_window_exhausted", 0, nil)
-	}
-	dispatchUntil := job.expiresAt
-	if job.attemptCount > 1 && job.deadline.Before(dispatchUntil) {
-		dispatchUntil = job.deadline
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return &notificationChannelDispatch{
-		endpoint: string(endpoint), secret: secret, content: content, deadline: checkedAt.Add(dispatchUntil.Sub(now)),
-	}, nil
-}
-
-type notificationChannelDeliveryData struct {
-	raw          []byte
-	title        string
-	scheduledFor sql.NullTime
-	digest       metricDigestChannelAuthority
-}
-
-func loadNotificationDeliveryAuthority(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease) (notificationChannelDeliveryData, bool, error) {
-	var data notificationChannelDeliveryData
-	var installationID, publisherID string
-	var authorizationID int64
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(d.notification_template,rule.action),rule.name,run.scheduled_for,
-		rule.installation_id,rule.authorization_id,rule.created_by_member_id
-		FROM notification_channel_deliveries d
-		JOIN automation_runs run ON (run.tenant_id,run.project_id,run.id)=(d.tenant_id,d.project_id,d.run_id)
-		JOIN automation_rule_revisions rule ON (rule.tenant_id,rule.project_id,rule.rule_id,rule.revision)=
-			(run.tenant_id,run.project_id,run.rule_id,run.rule_revision)
-		WHERE (d.tenant_id,d.id,d.lease_token)=($1,$2,$3) AND d.status='leased'
-			AND d.lease_expires_at>clock_timestamp() AND run.status='succeeded' FOR UPDATE OF d`,
-		job.tenantID, job.id, job.token).Scan(&data.raw, &data.title, &data.scheduledFor, &installationID, &authorizationID, &publisherID)
-	if err != nil {
-		return data, false, err
-	}
-	if job.originKind == metricDigestNotificationKind {
-		var action AutomationAction
-		if err := json.Unmarshal(data.raw, &action); err != nil {
-			return data, false, err
-		}
-		data.digest, err = loadMetricDigestChannelAuthority(ctx, tx, job.tenantID, job.projectID, job.spaceID,
-			installationID, publisherID, authorizationID, action.Charts)
-	} else {
-		_, err = readAutomationGrant(ctx, tx, job.tenantID, job.projectID, installationID, authorizationID, true)
-	}
-	if automationDomainCode(err) == "automation_authority_unavailable" {
-		return data, false, nil
-	}
-	return data, err == nil, err
-}
-
-func (s *Store) renderNotificationChannelDelivery(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease,
-	data notificationChannelDeliveryData,
-) (NotificationContent, error) {
-	if job.originKind == metricDigestNotificationKind {
-		if !data.digest.matches(tx, job.tenantID, job.projectID, job.spaceID) {
-			return NotificationContent{}, automationAuthorityUnavailable()
-		}
-		data.digest.holidays = s.regionalHolidays
-		return renderMetricDigest(data.title, data.digest.charts, data.scheduledFor.Time,
-			notificationMetricDigestBaseURL(s.channels.workItemURL), func(ref MetricChartRef) (savedMetricChartData, error) {
-				return data.digest.readChart(ctx, tx, ref)
-			})
-	}
-	var template NotificationTemplate
-	if err := json.Unmarshal(data.raw, &template); err != nil {
-		return NotificationContent{}, err
-	}
-	link := notificationWorkItemURL(s.channels.workItemURL, job.projectID, job.recordID)
-	audience, err := authz.NewProjectPublicAudience(job.tenantID, []string{job.projectID})
-	if err != nil {
-		return NotificationContent{}, err
-	}
-	return renderChannelNotification(ctx, tx, job.tenantID, job.projectID, job.recordID, job.runID, audience, template, link)
-}
-
-func (s *Store) notificationDeliveryEndpoint(job notificationChannelDeliveryLease,
-	credentials notificationChannelCredentials,
-) ([]byte, []byte, string) {
-	endpoint, err := s.channels.open(job.notificationChannelScope, "endpoint", credentials.endpointCipher)
-	if err != nil {
-		return nil, nil, "signing_unavailable"
-	}
-	if job.kind == notificationChannelWebhook {
-		return endpoint, s.channels.deriveWebhookSecret(job.notificationChannelScope, credentials.webhookSeed), ""
-	}
-	if s.channels.workItemURL == "" {
-		return nil, nil, "link_unavailable"
-	}
-	if len(credentials.feishuCipher) == 0 {
-		return endpoint, nil, ""
-	}
-	secret, err := s.channels.open(job.notificationChannelScope, "feishu-signing", credentials.feishuCipher)
-	if err != nil {
-		return nil, nil, "signing_unavailable"
-	}
-	return endpoint, secret, ""
-}
-
-func notificationChannelOutcome(result webhook.DeliveryResult, job notificationChannelDeliveryLease, now time.Time) (string, string, *time.Time) {
-	if result.FailureReason == "provider_rejected" {
-		return "failed", result.FailureReason, nil
-	}
-	rateLimited := result.FailureReason == "provider_rate_limited"
-	if rateLimited {
-		result.StatusCode = 429
-	} else if result.FailureReason != "" && result.StatusCode >= 200 && result.StatusCode < 300 {
-		result.StatusCode = 0
-	}
-	status, reason, next := webhook.DeliveryOutcome(result, true, now, job.deadline, job.attemptCount)
-	if status == "retrying" && job.attemptCount >= maxNotificationChannelAttempts {
-		return "failed", "retry_limit_reached", nil
-	}
-	if status == "retrying" && rateLimited {
-		reason = "provider_rate_limited"
-	}
-	return status, reason, next
-}
-
-func finishNotificationChannelDelivery(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease,
-	status, reason string, statusCode int, next *time.Time,
-) error {
-	var code any
-	if statusCode >= 100 && statusCode <= 599 {
-		code = statusCode
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE notification_channel_deliveries
-		SET status=$4,failure_reason=NULLIF($5,''),last_status_code=COALESCE($6,last_status_code),
-			next_attempt_at=$7,lease_token=NULL,lease_expires_at=NULL,
-			finished_at=CASE WHEN $7::timestamptz IS NULL THEN statement_timestamp() END
-		WHERE (tenant_id,id,lease_token)=($1,$2,$3) AND status='leased' AND lease_expires_at>clock_timestamp()`,
-		job.tenantID, job.id, job.token,
-		status, reason, code, next)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.enqueueChannelDelivery(ctx, tx, notificationkit.ChannelDelivery{
+		TenantID: rule.TenantID, ProjectID: rule.ProjectID, RunID: runID,
+		SpaceID: reference.spaceID, ChannelID: rule.Action.ChannelID, ChannelKind: reference.kind, Generation: reference.generation,
+	})
 }

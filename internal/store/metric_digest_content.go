@@ -4,31 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
 	"time"
-	"unicode/utf8"
+
+	"ones.local/backend/internal/notificationkit"
 )
 
 const (
 	maxMetricDigestTableRows = 3
-	maxMetricDigestCellBytes = 128
 )
 
-type MetricDigestContent struct {
-	ScheduledFor time.Time           `json:"scheduledFor"`
-	Charts       []MetricDigestChart `json:"charts"`
-}
-
-type MetricDigestChart struct {
-	Available bool                        `json:"available"`
-	Chart     *MetricChartRef             `json:"chart,omitempty"`
-	Name      string                      `json:"name"`
-	URL       string                      `json:"url,omitempty"`
-	Columns   []string                    `json:"columns,omitempty"`
-	Rows      [][]*string                 `json:"rows,omitempty"`
-	Truncated bool                        `json:"truncated,omitempty"`
-	Snapshot  *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
-}
+type MetricDigestContent = notificationkit.MetricDigestContent
+type MetricDigestChart = notificationkit.MetricDigestChart
 
 func renderMemberMetricDigest(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, title string, refs []MetricChartRef,
 	scheduledFor time.Time, baseURL string,
@@ -59,8 +45,8 @@ func renderMetricDigest(title string, refs []MetricChartRef, scheduledFor time.T
 		for _, bucket := range values.buckets[:min(len(values.buckets), maxMetricDigestTableRows)] {
 			row := metricChartDataRow(values.query, bucket)
 			for i, cell := range row {
-				if cell != nil && len(*cell) > maxMetricDigestCellBytes {
-					value := trimMetricDigestText(*cell, maxMetricDigestCellBytes)
+				if cell != nil && len(*cell) > notificationkit.MaxMetricDigestCellBytes {
+					value := notificationkit.TrimMetricDigestText(*cell, notificationkit.MaxMetricDigestCellBytes)
 					row[i], section.Truncated = &value, true
 				}
 			}
@@ -69,27 +55,4 @@ func renderMetricDigest(title string, refs []MetricChartRef, scheduledFor time.T
 		digest.Charts = append(digest.Charts, section)
 	}
 	return NotificationContent{Title: title, MetricDigest: digest}, nil
-}
-
-func trimMetricDigestText(value string, maxBytes int) string {
-	if len(value) <= maxBytes {
-		return value
-	}
-	const ellipsis = "…"
-	end := maxBytes - len(ellipsis)
-	for end > 0 && !utf8.RuneStart(value[end]) {
-		end--
-	}
-	return value[:end] + ellipsis
-}
-
-func notificationMetricDigestBaseURL(workItemPattern string) string {
-	workItemURL, err := url.Parse(notificationWorkItemURL(workItemPattern, "project", "record"))
-	if err != nil || workItemURL == nil {
-		return ""
-	}
-	if workItemURL.Scheme != "https" || workItemURL.Host == "" || len(workItemURL.Host) > 260 {
-		return ""
-	}
-	return "https://" + workItemURL.Host
 }

@@ -1,18 +1,19 @@
-package store
+package notification
 
 import (
 	"context"
 	"strings"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/webhook"
 )
 
-func (s *Store) UpdateSpaceNotificationChannel(ctx context.Context, actor Principal, spaceID, channelID string,
+func (s *Service) UpdateSpaceNotificationChannel(ctx context.Context, actor authz.Subject, requestID, spaceID, channelID string,
 	input UpdateNotificationChannelInput,
 ) (NotificationChannelResult, error) {
 	if input.ExpectedRevision < 1 {
-		return NotificationChannelResult{}, invalid("invalid_revision", "请提供当前通知渠道修订号")
+		return NotificationChannelResult{}, errs.Invalid("invalid_revision", "请提供当前通知渠道修订号")
 	}
 	enabling := input.Enabled != nil && *input.Enabled
 	var storedEndpoint []byte
@@ -34,7 +35,7 @@ func (s *Store) UpdateSpaceNotificationChannel(ctx context.Context, actor Princi
 	name := current.Name
 	if input.Name != nil {
 		name = strings.TrimSpace(*input.Name)
-		if !configText(name, 120) {
+		if !validChannelName(name, 120) {
 			return NotificationChannelResult{}, invalidNotificationChannel()
 		}
 	}
@@ -43,7 +44,7 @@ func (s *Store) UpdateSpaceNotificationChannel(ctx context.Context, actor Princi
 			return NotificationChannelResult{}, err
 		}
 	}
-	scope := notificationChannelScope{tenantID: actor.TenantID, spaceID: spaceID, channelID: channelID}
+	scope := notificationChannelScope{tenantID: actor.TenantID(), spaceID: spaceID, channelID: channelID}
 	var endpoint, host string
 	if input.EndpointURL != nil {
 		endpoint, host, err = s.channels.endpoint(ctx, *input.EndpointURL)
@@ -112,7 +113,7 @@ func (s *Store) UpdateSpaceNotificationChannel(ctx context.Context, actor Princi
 				return err
 			}
 		}
-		return appendNotificationChannelAudit(ctx, tx, actor, result.Channel, "updated", invalidated)
+		return s.collaborators.AppendAudit(ctx, tx, actor, requestID, result.Channel, "updated", invalidated)
 	})
 	if err != nil {
 		return NotificationChannelResult{}, err
@@ -120,7 +121,7 @@ func (s *Store) UpdateSpaceNotificationChannel(ctx context.Context, actor Princi
 	return result, nil
 }
 
-func (s *Store) updateChannelEndpoint(scope notificationChannelScope, item *notificationChannelRow, endpoint, host string) (bool, error) {
+func (s *Service) updateChannelEndpoint(scope notificationChannelScope, item *notificationChannelRow, endpoint, host string) (bool, error) {
 	previous, err := s.channels.open(scope, "endpoint", item.endpointCipher)
 	if err != nil || string(previous) == endpoint {
 		return false, err
@@ -130,7 +131,7 @@ func (s *Store) updateChannelEndpoint(scope notificationChannelScope, item *noti
 	return err == nil, err
 }
 
-func (s *Store) updateFeishuChannelSecret(scope notificationChannelScope, item *notificationChannelRow, secret string) (bool, error) {
+func (s *Service) updateFeishuChannelSecret(scope notificationChannelScope, item *notificationChannelRow, secret string) (bool, error) {
 	var previous []byte
 	var err error
 	if len(item.feishuCipher) != 0 {
@@ -146,12 +147,12 @@ func (s *Store) updateFeishuChannelSecret(scope notificationChannelScope, item *
 	return err == nil, err
 }
 
-func (s *Store) DeleteSpaceNotificationChannel(ctx context.Context, actor Principal, spaceID, channelID string, revision int64) error {
+func (s *Service) DeleteSpaceNotificationChannel(ctx context.Context, actor authz.Subject, requestID, spaceID, channelID string, revision int64) error {
 	if !ValidNotificationChannelID(channelID) {
 		return notificationChannelMissing()
 	}
 	if revision < 1 {
-		return invalid("invalid_revision", "请提供当前通知渠道修订号")
+		return errs.Invalid("invalid_revision", "请提供当前通知渠道修订号")
 	}
 	return s.writeSpaceNotificationChannels(ctx, actor, spaceID, func(authorization authz.Context) error {
 		tx := authorization.Transaction()
@@ -170,6 +171,6 @@ func (s *Store) DeleteSpaceNotificationChannel(ctx context.Context, actor Princi
 		if err := cancelChannelDeliveries(ctx, tx, scope); err != nil {
 			return err
 		}
-		return appendNotificationChannelAudit(ctx, tx, actor, item, "deleted", true)
+		return s.collaborators.AppendAudit(ctx, tx, actor, requestID, item, "deleted", true)
 	})
 }

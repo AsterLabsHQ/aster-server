@@ -159,7 +159,7 @@ func (s *Store) RunNextMetricDigestAutomation(ctx context.Context, now time.Time
 		}
 		return false, err
 	}
-	advanced, err := runMetricDigestOccurrence(ctx, tx, rule, date, scheduledFor)
+	advanced, err := s.runMetricDigestOccurrence(ctx, tx, rule, date, scheduledFor)
 	if err != nil {
 		return false, err
 	}
@@ -169,7 +169,7 @@ func (s *Store) RunNextMetricDigestAutomation(ctx context.Context, now time.Time
 	return advanced, nil
 }
 
-func runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, date, scheduledFor time.Time) (bool, error) {
+func (s *Store) runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, date, scheduledFor time.Time) (bool, error) {
 	runID, err := newSystemID()
 	if err != nil {
 		return false, err
@@ -193,7 +193,7 @@ func runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rule automationR
 	err = validateMetricDigestAutomation(rule.Trigger, rule.Conditions, rule.Action)
 	if err == nil {
 		if rule.Action.ChannelID != "" {
-			err = enqueueChannelMetricDigest(ctx, tx, rule, runID)
+			err = s.enqueueChannelMetricDigest(ctx, tx, rule, runID)
 		} else {
 			var count int
 			count, err = enqueueMemberMetricDigest(ctx, tx, rule, runID)

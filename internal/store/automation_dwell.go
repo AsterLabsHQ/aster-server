@@ -112,6 +112,7 @@ type automationDwellCandidate struct {
 // RunNextDwellAutomation executes one current dwell occurrence after obtaining
 // the same project lock as a status change or node action.
 func (s *Store) RunNextDwellAutomation(ctx context.Context, now time.Time) (bool, error) {
+	ctx = s.withNotificationChannelWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err

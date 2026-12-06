@@ -20,6 +20,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/kafkaevents"
@@ -231,8 +232,9 @@ func printPasswordSetup(output io.Writer, setup store.PasswordSetup) {
 }
 
 func newStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+1)
-	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader))
+	all := make([]store.StoreOption, 0, len(opts)+2)
+	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
+		store.WithNotificationChannelWriter(notification.EnqueueChannelDeliveryTx, notification.CancelRuleChannelDeliveriesTx))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -330,7 +332,7 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 	if err != nil {
 		return processFailure{operation: "configure_member_oidc", cause: err}
 	}
-	channelOption, err := readNotificationChannelOption(webhookSigningKey, cfg.Webhook.NotificationWorkItemURLTemplate)
+	channelConfig, err := readNotificationChannelConfig(webhookSigningKey, cfg.Webhook.NotificationWorkItemURLTemplate)
 	if err != nil {
 		return err
 	}
@@ -353,7 +355,8 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
-	repo := newStore(db, channelOption)
+	channels := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader)
+	repo := newStore(db, store.WithNotificationChannelsService(channels, channelConfig.WorkItemURL()))
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}

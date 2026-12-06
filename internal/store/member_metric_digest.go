@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"ones.local/backend/internal/notificationkit"
 	"time"
 )
 
@@ -77,7 +78,7 @@ func (s *Store) MemberMetricDigest(ctx context.Context, actor Principal, notific
 	if err := json.Unmarshal(raw, &action); err != nil {
 		return NotificationContent{}, err
 	}
-	content, err := renderMemberMetricDigest(ctx, tx, s.regionalHolidays, actor, title, action.Charts, scheduledFor, notificationMetricDigestBaseURL(s.channels.workItemURL))
+	content, err := renderMemberMetricDigest(ctx, tx, s.regionalHolidays, actor, title, action.Charts, scheduledFor, notificationkit.MetricDigestBaseURL(s.notificationWorkItemURL))
 	if err != nil {
 		return NotificationContent{}, err
 	}

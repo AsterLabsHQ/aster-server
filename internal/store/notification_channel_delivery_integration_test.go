@@ -13,13 +13,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
-type deliveryChannelTestSender func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult
+type deliveryChannelTestSender func(context.Context, string, string, []byte, string, notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult
 
 func (send deliveryChannelTestSender) SendNotificationChannel(ctx context.Context, kind, endpoint string, secret []byte, id string,
-	content store.NotificationContent,
+	content notificationfixture.NotificationContent,
 ) openplatformfixture.WebhookDeliveryResult {
 	return send(ctx, kind, endpoint, secret, id, content)
 }
@@ -27,22 +28,20 @@ func (send deliveryChannelTestSender) SendNotificationChannel(ctx context.Contex
 func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	config, err := store.WithNotificationChannels(bytes.Repeat([]byte{7}, 32), "https://ones.example/#/projects/{projectId}/work/{workItemId}")
-	must(t, err)
 	var unsafeEndpoint bool
 	var lastValidatedEndpoint string
-	repo := store.New(db, config, store.WithTestNotificationChannelEndpointValidator(func(_ context.Context, endpoint string) error {
+	repo, channels := store.NewTestNotificationChannelStore(t, db, bytes.Repeat([]byte{7}, 32), "https://ones.example/#/projects/{projectId}/work/{workItemId}", func(_ context.Context, endpoint string) error {
 		lastValidatedEndpoint = endpoint
 		if unsafeEndpoint {
 			return errors.New("simulated unsafe DNS resolution")
 		}
 		return nil
-	}))
+	})
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	definition := batchWorkflowMigrationConfiguration()
 	project := notificationMergeProject(t, repo, admin, "通知渠道投递", definition)
 	const endpoint, secret = "https://feishu.example/hooks/body-credential", "fixture-private-signing-secret"
-	created, err := repo.CreateSpaceNotificationChannel(ctx, admin, project.SpaceID, store.CreateNotificationChannelInput{
+	created, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, store.CreateNotificationChannelInput{
 		Name: "评审群", Kind: "feishu_bot", EndpointURL: endpoint, SigningSecret: secret,
 	})
 	must(t, err)
@@ -57,7 +56,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		bytes.Contains(endpointCipher, []byte("body-credential")) || bytes.Contains(secretCipher, []byte(secret)) {
 		t.Fatal("channel credentials were persisted in plaintext")
 	}
-	listed, err := repo.ListSpaceNotificationChannels(ctx, admin, project.SpaceID)
+	listed, err := channels.ListSpaceNotificationChannels(ctx, openPlatformSubject(admin), project.SpaceID)
 	must(t, err)
 	public, err := json.Marshal(listed)
 	must(t, err)
@@ -92,13 +91,13 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	}
 	runWorker := func(send deliveryChannelTestSender) {
 		t.Helper()
-		advanced, err := repo.RunNextNotificationChannelDelivery(ctx, send)
+		advanced, err := channels.RunNextNotificationChannelDelivery(ctx, send)
 		must(t, err)
 		if !advanced {
 			t.Fatal("worker did not advance the due delivery")
 		}
 	}
-	unexpectedSend := deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	unexpectedSend := deliveryChannelTestSender(func(context.Context, string, string, []byte, string, notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		t.Fatal("worker attempted an unauthorized or expired delivery")
 		return openplatformfixture.WebhookDeliveryResult{}
 	})
@@ -116,7 +115,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	}
 
 	ready := enqueue(t, "群通知成功")
-	runWorker(func(_ context.Context, kind, target string, signing []byte, id string, content store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	runWorker(func(_ context.Context, kind, target string, signing []byte, id string, content notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		if kind != "feishu_bot" || target != endpoint || string(signing) != secret || id != ready.ID ||
 			content.Link == nil || content.Link.URL != "https://ones.example/#/projects/"+project.ID+"/work/"+item.ID ||
 			content.Title != "群通知成功" {
@@ -133,7 +132,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE notification_channel_deliveries SET created_at=statement_timestamp()-interval '48 hours'
 		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, retrying.ID)
 	must(t, err)
-	runWorker(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	runWorker(func(context.Context, string, string, []byte, string, notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		return openplatformfixture.WebhookDeliveryResult{StatusCode: 200, FailureReason: "provider_rate_limited", RetryAfter: 10 * time.Second}
 	})
 	if waiting := receipt(t, retrying.ID); waiting.Status != "retrying" || waiting.AttemptCount != 1 ||
@@ -148,7 +147,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	}
 
 	overdue := enqueue(t, "重试窗口过期")
-	runWorker(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	runWorker(func(context.Context, string, string, []byte, string, notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		return openplatformfixture.WebhookDeliveryResult{StatusCode: 503}
 	})
 	_, err = db.ExecContext(ctx, `UPDATE notification_channel_deliveries
@@ -162,7 +161,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	}
 
 	shortWindow := enqueue(t, "重试窗口即将过期")
-	sendUnavailable := deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	sendUnavailable := deliveryChannelTestSender(func(context.Context, string, string, []byte, string, notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusServiceUnavailable}
 	})
 	runWorker(sendUnavailable)
@@ -170,7 +169,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		SET deadline_at=statement_timestamp()+interval '15 seconds',next_attempt_at=statement_timestamp()-interval '1 second'
 		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, shortWindow.ID)
 	must(t, err)
-	runWorker(func(send context.Context, kind, target string, signing []byte, id string, content store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	runWorker(func(send context.Context, kind, target string, signing []byte, id string, content notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		if deadline, ok := send.Deadline(); !ok || time.Until(deadline) > 16*time.Second {
 			t.Fatal("retry could outlive its remaining delivery window")
 		}
@@ -204,8 +203,8 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		var workerErr error
 		go func() {
 			defer close(finished)
-			advanced, workerErr = repo.RunNextNotificationChannelDelivery(t.Context(), deliveryChannelTestSender(
-				func(send context.Context, _ string, _ string, _ []byte, id string, _ store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+			advanced, workerErr = channels.RunNextNotificationChannelDelivery(t.Context(), deliveryChannelTestSender(
+				func(send context.Context, _ string, _ string, _ []byte, id string, _ notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 					started <- id
 					select {
 					case <-release:
@@ -235,7 +234,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		_, err := repo.CreateRecord(bounded, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "并发新建工作项"}, "")
 		must(t, err)
 		off, on := false, true
-		disabled, err := repo.UpdateSpaceNotificationChannel(bounded, admin, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+		disabled, err := channels.UpdateSpaceNotificationChannel(bounded, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
 			ExpectedRevision: channel.Revision, Enabled: &off,
 		})
 		must(t, err)
@@ -244,7 +243,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 				t.Fatalf("disabling did not cancel the delivery: %+v", got)
 			}
 		}
-		if advanced, err := repo.RunNextNotificationChannelDelivery(bounded, unexpectedSend); err != nil || advanced {
+		if advanced, err := channels.RunNextNotificationChannelDelivery(bounded, unexpectedSend); err != nil || advanced {
 			t.Fatalf("disabled channel retained a deliverable job: advanced=%v, error=%v", advanced, err)
 		}
 		release <- struct{}{}
@@ -260,7 +259,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		if got := receipt(t, inFlight.ID); got.Status != "canceled" || got.FailureReason != "channel_changed" || got.LastStatusCode != 0 {
 			t.Fatalf("in-flight HTTP success overwrote cancellation: %+v", got)
 		}
-		recovered, err := repo.UpdateSpaceNotificationChannel(bounded, admin, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+		recovered, err := channels.UpdateSpaceNotificationChannel(bounded, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
 			ExpectedRevision: disabled.Channel.Revision, Enabled: &on,
 		})
 		must(t, err)
@@ -273,29 +272,29 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	if canceled := receipt(t, revoked.ID); canceled.Status != "canceled" || canceled.FailureReason != "authorization_revoked" {
 		t.Fatalf("revoked grant did not cancel delivery: %+v", canceled)
 	}
-	advanced, err := repo.RunNextNotificationChannelDelivery(ctx, unexpectedSend)
+	advanced, err := channels.RunNextNotificationChannelDelivery(ctx, unexpectedSend)
 	must(t, err)
 	if advanced {
 		t.Fatal("settled deliveries kept retrying")
 	}
 
 	off, on := false, true
-	disabled, err := repo.UpdateSpaceNotificationChannel(ctx, admin, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+	disabled, err := channels.UpdateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
 		ExpectedRevision: channel.Revision, Enabled: &off,
 	})
 	must(t, err)
 	unsafeEndpoint, lastValidatedEndpoint = true, ""
-	_, err = repo.UpdateSpaceNotificationChannel(ctx, admin, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+	_, err = channels.UpdateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
 		ExpectedRevision: disabled.Channel.Revision, Enabled: &on,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_notification_channel_endpoint")
-	unchanged, err := repo.GetSpaceNotificationChannel(ctx, admin, project.SpaceID, channel.ID)
+	unchanged, err := channels.GetSpaceNotificationChannel(ctx, openPlatformSubject(admin), project.SpaceID, channel.ID)
 	must(t, err)
 	if lastValidatedEndpoint != endpoint || unchanged.Enabled || unchanged.Revision != disabled.Channel.Revision {
 		t.Fatal("re-enabling did not validate the stored address or changed the rejected channel")
 	}
 	unsafeEndpoint = false
-	recovered, err := repo.UpdateSpaceNotificationChannel(ctx, admin, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+	recovered, err := channels.UpdateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
 		ExpectedRevision: unchanged.Revision, Enabled: &on,
 	})
 	must(t, err)

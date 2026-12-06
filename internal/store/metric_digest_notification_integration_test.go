@@ -10,15 +10,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	config, err := store.WithNotificationChannels(bytes.Repeat([]byte{7}, 32), "https://ones.example/#/projects/{projectId}/work/{workItemId}")
-	must(t, err)
-	repo := store.New(db, config, store.WithTestNotificationChannelEndpointValidator(func(context.Context, string) error { return nil }))
+	repo, channels := store.NewTestNotificationChannelStore(t, db, bytes.Repeat([]byte{7}, 32), "https://ones.example/#/projects/{projectId}/work/{workItemId}", func(context.Context, string) error { return nil })
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "定时摘要通知验收"})
@@ -55,7 +54,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	refs := []store.MetricChartRef{newChart("shared", "事项统计"), newChart("private", privateName)}
 	installation := installStatusAutomationApp(t, repo, admin, project)
 	const endpoint = "https://bot.example/hooks/digest"
-	channel, err := repo.CreateSpaceNotificationChannel(ctx, admin, project.SpaceID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, store.CreateNotificationChannelInput{
 		Name: "例会群", Kind: "feishu_bot", EndpointURL: endpoint,
 	})
 	must(t, err)
@@ -133,12 +132,16 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 		t.Fatalf("count still reports read digest: %d", count)
 	}
 
-	advanced, err := repo.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(
-		func(_ context.Context, kind, target string, _ []byte, _ string, content store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	advanced, err := channels.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(
+		func(_ context.Context, kind, target string, _ []byte, _ string, content notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 			if kind != "feishu_bot" || target != endpoint {
 				t.Fatalf("wrong channel transport: %s %s", kind, target)
 			}
-			assertMetricDigestNotification(t, content, privateName, 1, false)
+			body, err := json.Marshal(content)
+			must(t, err)
+			var delivered store.NotificationContent
+			must(t, json.Unmarshal(body, &delivered))
+			assertMetricDigestNotification(t, delivered, privateName, 1, false)
 			return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusOK}
 		}))
 	must(t, err)
@@ -157,8 +160,8 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 		t.Fatalf("project mark-all should settle two separate digest receipts, marked %d", count)
 	}
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID))
-	advanced, err = repo.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(
-		func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	advanced, err = channels.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(
+		func(context.Context, string, string, []byte, string, notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 			t.Fatal("revoked channel authority reached the network sender")
 			return openplatformfixture.WebhookDeliveryResult{}
 		}))

@@ -89,6 +89,7 @@ func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRe
 
 // RunNextAutomation processes one candidate and reports whether the cursor advanced.
 func (s *Store) RunNextAutomation(ctx context.Context) (bool, error) {
+	ctx = s.withNotificationChannelWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err

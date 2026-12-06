@@ -9,13 +9,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
-type channelContentSender func(store.NotificationContent) openplatformfixture.WebhookDeliveryResult
+type channelContentSender func(notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult
 
 func (send channelContentSender) SendNotificationChannel(_ context.Context, _, _ string, _ []byte, _ string,
-	content store.NotificationContent,
+	content notificationfixture.NotificationContent,
 ) openplatformfixture.WebhookDeliveryResult {
 	return send(content)
 }
@@ -24,13 +25,11 @@ func TestNotificationChannelRendersOnlyLiveProjectPublicValues(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	const urlTemplate = "https://workspace.example.test/projects/{projectId}/items/{workItemId}"
-	channelConfig, err := store.WithNotificationChannels(bytes.Repeat([]byte{3}, 32), urlTemplate)
-	must(t, err)
-	repo := store.New(db, channelConfig, store.WithTestNotificationChannelEndpointValidator(func(context.Context, string) error { return nil }))
+	repo, channels := store.NewTestNotificationChannelStore(t, db, bytes.Repeat([]byte{3}, 32), urlTemplate, func(context.Context, string) error { return nil })
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "外发通知空间")
 	must(t, err)
-	channel, err := repo.CreateSpaceNotificationChannel(ctx, admin, space.ID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, space.ID, store.CreateNotificationChannelInput{
 		Name: "提醒", Kind: "webhook", EndpointURL: "https://receiver.example.test/hook",
 	})
 	must(t, err)
@@ -83,8 +82,8 @@ func TestNotificationChannelRendersOnlyLiveProjectPublicValues(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids=ARRAY['lead']
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'delivery','evidence')`, admin.TenantID, project.ID)
 	must(t, err)
-	var deliveries []store.NotificationContent
-	processed, err := repo.RunNextNotificationChannelDelivery(ctx, channelContentSender(func(item store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	var deliveries []notificationfixture.NotificationContent
+	processed, err := channels.RunNextNotificationChannelDelivery(ctx, channelContentSender(func(item notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		deliveries = append(deliveries, item)
 		return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusNoContent}
 	}))
@@ -93,15 +92,20 @@ func TestNotificationChannelRendersOnlyLiveProjectPublicValues(t *testing.T) {
 		t.Fatalf("expected one authorized outbound send, got %+v", deliveries)
 	}
 	content := deliveries[0]
-	wantFields := []store.NotificationContentField{
+	public, err := json.Marshal(content)
+	must(t, err)
+	var payload map[string]json.RawMessage
+	must(t, json.Unmarshal(public, &payload))
+	_, hasActions := payload["actions"]
+	wantFields := []notificationfixture.NotificationContentField{
 		{Label: "联系人", Value: "***"}, {Label: "内部链接", Value: "***"}, {Label: "验证摘要", Value: "***"},
 	}
-	wantLink := store.NotificationLink{
+	wantLink := notificationfixture.NotificationLink{
 		ProjectID: project.ID, WorkItemID: item.ID,
 		URL: "https://workspace.example.test/projects/" + project.ID + "/items/" + item.ID,
 	}
 	if content.Title != "待交付 ***" || !slices.Equal(content.Paragraphs, []string{"节点 ***", "摘要 项目可见", "验证 ***"}) ||
-		!slices.Equal(content.Fields, wantFields) || content.Link == nil || *content.Link != wantLink || len(content.Actions) != 0 {
+		!slices.Equal(content.Fields, wantFields) || content.Link == nil || *content.Link != wantLink || hasActions {
 		t.Fatalf("incorrect outward message: %+v link=%+v", content, content.Link)
 	}
 }

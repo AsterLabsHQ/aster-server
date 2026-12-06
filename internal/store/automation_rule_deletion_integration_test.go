@@ -10,19 +10,18 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	channelOption, err := store.WithNotificationChannels(bytes.Repeat([]byte{5}, 32), "")
-	must(t, err)
-	repo := store.New(db, channelOption, store.WithTestNotificationChannelEndpointValidator(func(context.Context, string) error { return nil }))
+	repo, channels := store.NewTestNotificationChannelStore(t, db, bytes.Repeat([]byte{5}, 32), "", func(context.Context, string) error { return nil })
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "delete-rule"}
 	project := notificationMergeProject(t, repo, admin, "自动化规则删除", batchWorkflowMigrationConfiguration())
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err := repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	installationID := credential.Installation.ID
@@ -167,7 +166,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 		t.Fatal("deleted rule can still open or advance a collection batch")
 	}
 
-	channel, err := repo.CreateSpaceNotificationChannel(ctx, admin, project.SpaceID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, store.CreateNotificationChannelInput{
 		Name: "待发送通知", Kind: "webhook", EndpointURL: "https://notifications.example/receiver",
 	})
 	must(t, err)
@@ -188,7 +187,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	if delivery := externalHistory.Items[0].ChannelDelivery; delivery == nil || delivery.Status != "canceled" || delivery.FailureReason != "rule_deleted" {
 		t.Fatalf("deleted rule's channel delivery was not canceled: %+v", delivery)
 	}
-	worked, err = repo.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	worked, err = channels.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(func(context.Context, string, string, []byte, string, notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		t.Fatal("worker tried to send a delivery for a deleted rule")
 		return openplatformfixture.WebhookDeliveryResult{}
 	}))

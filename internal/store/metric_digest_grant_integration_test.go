@@ -5,12 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -22,9 +24,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 		t.Helper()
 		requireMetricSnapshotStorageOK(t, err)
 	}
-	config, err := WithNotificationChannels(bytes.Repeat([]byte{9}, 32), "")
-	ok(err)
-	repo := New(db, config, WithTestNotificationChannelEndpointValidator(func(context.Context, string) error { return nil }))
+	repo, channels := NewTestNotificationChannelStore(t, db, bytes.Repeat([]byte{9}, 32), "", func(context.Context, string) error { return nil })
 	admin := Principal{TenantID: DemoTenantID, MemberID: DemoMemberID}
 	var homeSpaceID string
 	ok(db.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, DemoProjectID).Scan(&homeSpaceID))
@@ -57,8 +57,8 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	var authorizationID int64
 	ok(db.QueryRowContext(ctx, `SELECT authorization_id FROM application_project_grants
 		WHERE (tenant_id,project_id,installation_id)=($1,$2,$3)`, admin.TenantID, DemoProjectID, installationID).Scan(&authorizationID))
-	channel, err := repo.CreateSpaceNotificationChannel(ctx, admin, homeSpaceID, CreateNotificationChannelInput{
-		Name: "摘要授权测试频道", Kind: notificationChannelWebhook, EndpointURL: "https://hooks.example/digest",
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, subject, admin.RequestID, homeSpaceID, CreateNotificationChannelInput{
+		Name: "摘要授权测试频道", Kind: "webhook", EndpointURL: "https://hooks.example/digest",
 	})
 	ok(err)
 	date := time.Now().UTC().AddDate(0, 0, 2).Truncate(24 * time.Hour)
@@ -175,37 +175,46 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	assertSerializationRetry(err)
 	ok(sourceStale.Rollback())
 
-	job, err := repo.leaseNotificationChannelDelivery(ctx)
+	var content notificationfixture.NotificationContent
+	var firstDeliveryID string
+	advanced, err := channels.RunNextNotificationChannelDelivery(ctx, notificationfixture.SenderFunc(
+		func(_ context.Context, _, _ string, _ []byte, deliveryID string, payload notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+			firstDeliveryID, content = deliveryID, payload
+			return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusNoContent}
+		}))
 	ok(err)
-	dispatch, err := repo.prepareNotificationChannelDelivery(ctx, job)
-	ok(err)
-	if dispatch == nil || dispatch.content.MetricDigest == nil || len(dispatch.content.MetricDigest.Charts) != 2 {
-		t.Fatalf("fresh preflight did not preserve the digest's available sections: %+v", dispatch)
+	if !advanced || content.MetricDigest == nil || len(content.MetricDigest.Charts) != 2 {
+		t.Fatalf("fresh preflight did not preserve the digest's available sections: %+v", content)
 	}
-	visible, revoked := dispatch.content.MetricDigest.Charts[0], dispatch.content.MetricDigest.Charts[1]
+	visible, revoked := content.MetricDigest.Charts[0], content.MetricDigest.Charts[1]
 	if !visible.Available || visible.Chart == nil || visible.Chart.ChartID != refs[0].ChartID ||
 		revoked.Available || revoked.Chart != nil || revoked.URL != "" || len(revoked.Columns) != 0 || len(revoked.Rows) != 0 || revoked.Snapshot != nil {
 		t.Fatalf("fresh preflight exposed a revoked source or lost the home chart: %+v / %+v", visible, revoked)
 	}
 
 	queue(firstSlot.AddDate(0, 0, 1))
-	homeJob, err := repo.leaseNotificationChannelDelivery(ctx)
-	ok(err)
-	if homeJob.id == job.id {
-		t.Fatal("the second occurrence did not get its own delivery lease")
+	var homeDeliveryID string
+	ok(db.QueryRowContext(ctx, `SELECT id FROM notification_channel_deliveries
+		WHERE (tenant_id,project_id)=($1,$2) AND status='pending'`, admin.TenantID, DemoProjectID).Scan(&homeDeliveryID))
+	if homeDeliveryID == firstDeliveryID {
+		t.Fatal("the second occurrence did not get its own delivery")
 	}
 	homeStale := beginBeforeRevocation(DemoProjectID)
 	_, err = loadAuthority(homeStale)
 	assertSerializationRetry(err)
 	ok(homeStale.Rollback())
-	dispatch, err = repo.prepareNotificationChannelDelivery(ctx, homeJob)
+	advanced, err = channels.RunNextNotificationChannelDelivery(ctx, notificationfixture.SenderFunc(
+		func(context.Context, string, string, []byte, string, notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+			t.Fatal("fresh preflight authorized dispatch after the home grant was revoked")
+			return openplatformfixture.WebhookDeliveryResult{}
+		}))
 	ok(err)
-	if dispatch != nil {
-		t.Fatal("fresh preflight authorized dispatch after the home grant was revoked")
+	if !advanced {
+		t.Fatal("worker did not process the unauthorized delivery")
 	}
 	var status, reason string
 	ok(db.QueryRowContext(ctx, `SELECT status,failure_reason FROM notification_channel_deliveries WHERE (tenant_id,id)=($1,$2)`,
-		admin.TenantID, homeJob.id).Scan(&status, &reason))
+		admin.TenantID, homeDeliveryID).Scan(&status, &reason))
 	if status != "canceled" || reason != "authorization_revoked" {
 		t.Fatalf("fresh preflight did not settle the unauthorized delivery: %s / %s", status, reason)
 	}

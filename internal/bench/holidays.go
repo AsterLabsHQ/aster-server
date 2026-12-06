@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 )
@@ -13,8 +14,9 @@ func migrateBenchDB(ctx context.Context, db *sql.DB) error {
 }
 
 func newBenchStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+1)
-	all = append(all, store.WithRegionalHolidays(benchRegionalHolidayReader))
+	all := make([]store.StoreOption, 0, len(opts)+2)
+	all = append(all, store.WithRegionalHolidays(benchRegionalHolidayReader),
+		store.WithNotificationChannelWriter(notification.EnqueueChannelDeliveryTx, notification.CancelRuleChannelDeliveriesTx))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
