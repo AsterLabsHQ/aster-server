@@ -259,7 +259,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "回收站依赖", TemplateID: "software"})
 	must(t, err)

@@ -1,0 +1,136 @@
+package crossspace
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+
+	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/platform/errs"
+)
+
+type CrossSpaceFieldCandidateQueryInput = crossspacekit.CrossSpaceFieldCandidateQueryInput
+type CrossSpaceCandidatePage = crossspacekit.CrossSpaceCandidatePage
+
+func (s *Service) CrossSpaceFieldCandidates(ctx context.Context, actor actor, projectID, typeID, fieldID string,
+	input CrossSpaceFieldCandidateQueryInput) (CrossSpaceCandidatePage, error) {
+	limit, err := crossSpacePageLimit(input.Limit)
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	input.Search = strings.TrimSpace(input.Search)
+	input.SourceTitle = strings.TrimSpace(input.SourceTitle)
+	draftValues, validDraft := s.collaborators.Bindings.NormalizeDraftValues(input.SourceValues)
+	if !crossspacekit.ValidIdentifier(projectID) || !crossspacekit.ValidIdentifier(typeID) || !crossspacekit.ValidIdentifier(fieldID) ||
+		(input.WorkflowID != "" && !crossspacekit.ValidIdentifier(input.WorkflowID)) ||
+		(input.BusinessLineID != "" && !crossspacekit.ValidIdentifier(input.BusinessLineID)) ||
+		!crossspacekit.ValidCandidateSearch(input.Search) || !crossspacekit.ValidCandidateSearch(input.SourceTitle) ||
+		!validDraft {
+		return CrossSpaceCandidatePage{}, invalid("invalid_cross_space_link_query", "请选择有效的字段、工作流、业务线和搜索条件")
+	}
+	draftLinks, err := crossspacekit.NormalizeFieldValues(projectID, input.SourceLinks)
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	if automationkit.InstallationExecutionForActor(ctx, automationkit.Actor{
+		TenantID: actor.TenantID, MemberID: actor.MemberID, RequestID: actor.RequestID,
+		AppID: actor.AppID, InstallationID: actor.InstallationID, TokenDigest: actor.TokenDigest,
+	}) != nil {
+		return CrossSpaceCandidatePage{}, errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	defer tx.Rollback()
+	form, err := s.collaborators.Bindings.PrepareDraftForm(ctx, tx, actor, projectID, typeID)
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	workflowID := input.WorkflowID
+	if workflowID == "" {
+		workflowID = form.DefaultWorkflowID
+	}
+	if workflowID != "" && !slices.Contains(form.WorkflowIDs, workflowID) {
+		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
+	}
+	if !slices.ContainsFunc(form.Fields, func(field crossspacekit.ProjectCrossSpaceFieldDefinition) bool {
+		return field.ID == fieldID && field.Applies("create", workflowID)
+	}) {
+		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
+	}
+	snapshot, err := loadCrossSpaceFieldBindings(ctx, tx, actor.TenantID, projectID)
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	bindings := crossspacekit.FieldRelationIDs(snapshot.Bindings, typeID)
+	relationID := bindings[fieldID]
+	if relationID == "" {
+		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
+	}
+	anchor, err := form.PrepareSource(ctx, workflowID, input.BusinessLineID, input.SourceTitle, draftValues)
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	options, err := s.collaborators.Bindings.ListDraftRelations(ctx, tx, actor, anchor)
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	index := slices.IndexFunc(options, func(relation CrossSpaceRelation) bool { return relation.ID == relationID })
+	if index < 0 {
+		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
+	}
+	relation := options[index]
+	target := relation.Source
+	if draftMatchesRelation(anchor, relation.Source) {
+		target = relation.Target
+	} else if !draftMatchesRelation(anchor, relation.Target) {
+		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
+	}
+	anchor.DraftPathLinks, err = form.LoadPathLinks(ctx, anchor, bindings, relationID, draftLinks)
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	payload, err := json.Marshal([]string{"cross_space_field_candidates", actor.TenantID, actor.MemberID, actor.AppID, actor.InstallationID,
+		projectID, typeID, fieldID, relationID, workflowID, input.Search, anchor.BusinessLineID, anchor.Title, string(anchor.DraftValues), string(anchor.DraftPathLinks),
+		strconv.FormatInt(form.Revision, 10), strconv.FormatInt(snapshot.Revision, 10), strconv.FormatInt(relation.Revision, 10)})
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	scope := crossspacekit.CursorChecksum(payload)
+	position, err := crossspacekit.DecodeCursor(input.Cursor, scope, true)
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	page, err := s.collaborators.Bindings.QueryDraftCandidates(ctx, tx, actor, crossspacekit.DraftCandidateQuery{
+		Source: anchor, RelationID: relation.ID, Target: target, Search: input.Search,
+		Position: position, Limit: limit, Scope: scope,
+	})
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
+	return page, tx.Commit()
+}
+
+func draftMatchesRelation(source crossspacekit.DraftCandidateSource, endpoint CrossSpaceRelationEndpoint) bool {
+	return source.SpaceID == endpoint.SpaceID && source.ProjectID == endpoint.ProjectID && source.TypeID == endpoint.TypeID &&
+		(len(endpoint.WorkflowIDs) == 0 || slices.Contains(endpoint.WorkflowIDs, source.WorkflowID))
+}
+
+func crossSpacePageLimit(limit int) (int, error) {
+	if limit == 0 {
+		return 50, nil
+	}
+	if limit < 1 || limit > 100 {
+		return 0, invalid("invalid_limit", "每页工作项数量须为 1 至 100")
+	}
+	return limit, nil
+}
+
+func crossSpaceLinkUnavailable() error {
+	return missing("cross_space_link_not_found", "跨空间关联不存在或无法访问")
+}

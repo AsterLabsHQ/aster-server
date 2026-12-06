@@ -10,7 +10,7 @@ import (
 func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	definition := sampleProjectDefinition()
 	definition.Revision = 1

@@ -360,7 +360,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 
 func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := store.CrossSpaceStoreForTest(openProjectModelTestDB(t, ctx))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	const direction = store.CrossSpaceSyncSourceToTarget

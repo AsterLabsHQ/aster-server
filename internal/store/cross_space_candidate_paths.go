@@ -24,7 +24,7 @@ func crossSpaceDraftPathLinks(ctx context.Context, access recordAccess, anchor c
 	for _, field := range kind.CrossSpaceFields {
 		inputs := values[field.ID]
 		relationID := bindings[field.ID]
-		if len(inputs) == 0 || relationID == "" || relationID == queriedRelation || !field.applies("create", anchor.flowKey) {
+		if len(inputs) == 0 || relationID == "" || relationID == queriedRelation || !field.Applies("create", anchor.flowKey) {
 			continue
 		}
 		relation, err := loadCrossSpaceRelation(ctx, access.tx, access.actor.TenantID, relationID, false)

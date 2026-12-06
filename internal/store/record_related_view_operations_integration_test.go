@@ -19,7 +19,7 @@ import (
 func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	trace := &relatedViewCapabilityTracer{}
-	repo := store.New(openProjectModelTestDBWithTracer(t, ctx, trace))
+	repo := store.CrossSpaceStoreForTest(openProjectModelTestDBWithTracer(t, ctx, trace))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))

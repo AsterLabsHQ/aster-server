@@ -55,7 +55,7 @@ func loadAuthorizedCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, job cross
 		return work, "definition_unavailable", nil
 	}
 	rule := state.Rule.Rules[index]
-	work = crossSpaceNodeSyncWork{relation: relation, rule: rule, sourceAssignment: sourceCatalog.byRef[rule.Source].assignment}
+	work = crossSpaceNodeSyncWork{relation: relation, rule: rule, sourceAssignment: sourceCatalog.byRef[rule.Source].Assignment}
 	return work, "", nil
 }
 
@@ -114,7 +114,7 @@ func applyCrossSpaceNodeSyncJob(ctx context.Context, tx *sql.Tx, job crossSpaceS
 		}
 		return nodeSyncEndpointOutcome(err)
 	}
-	if !reflect.DeepEqual(source.Assignment, work.sourceAssignment) || !reflect.DeepEqual(target.Assignment, work.rule.targetAssignment) {
+	if !reflect.DeepEqual(source.Assignment, work.sourceAssignment) || !reflect.DeepEqual(target.Assignment, work.rule.TargetAssignment) {
 		return crossSpaceSyncSkipped, "workflow_not_authorized", nil
 	}
 	origin, err := matchesCrossSpaceNodeSyncOrigin(ctx, tx, job, work.rule, source.Assignment)

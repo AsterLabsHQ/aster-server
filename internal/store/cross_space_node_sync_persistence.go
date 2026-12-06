@@ -20,7 +20,7 @@ func loadCrossSpaceNodeSyncDirections(ctx context.Context, tx *sql.Tx, tenantID,
 		if err != nil {
 			return state, err
 		}
-		if err := json.Unmarshal(grants, &state.Grant.scopes); err != nil {
+		if err := json.Unmarshal(grants, &state.Grant.Scopes); err != nil {
 			return state, err
 		}
 		var stored []crossSpaceNodeSyncStoredRule
@@ -28,7 +28,7 @@ func loadCrossSpaceNodeSyncDirections(ctx context.Context, tx *sql.Tx, tenantID,
 			return state, err
 		}
 		for _, rule := range stored {
-			rule.CrossSpaceNodeSyncRule.targetAssignment = rule.TargetAssignment
+			rule.CrossSpaceNodeSyncRule.TargetAssignment = rule.TargetAssignment
 			state.Rule.Rules = append(state.Rule.Rules, rule.CrossSpaceNodeSyncRule)
 		}
 		return state, nil
@@ -38,47 +38,4 @@ func loadCrossSpaceNodeSyncDirections(ctx context.Context, tx *sql.Tx, tenantID,
 		return nil, err
 	}
 	return indexBy(rows, func(row CrossSpaceNodeSyncDirection) string { return row.Direction }), nil
-}
-
-func persistCrossSpaceNodeSyncDirection(ctx context.Context, tx *sql.Tx, tenantID, relationID string, state CrossSpaceNodeSyncDirection) error {
-	grants, err := json.Marshal(sliceOrEmpty(state.Grant.scopes))
-	if err != nil {
-		return err
-	}
-	stored := make([]crossSpaceNodeSyncStoredRule, 0, len(state.Rule.Rules))
-	for _, rule := range state.Rule.Rules {
-		stored = append(stored, crossSpaceNodeSyncStoredRule{CrossSpaceNodeSyncRule: rule, TargetAssignment: rule.targetAssignment})
-	}
-	rules, err := json.Marshal(stored)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO cross_space_node_sync_directions (tenant_id, relation_id, direction,
-		grant_revision, grant_enabled, grant_nodes, rule_revision, rule_grant_revision, rule_enabled, rules)
-		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10::jsonb)
-		ON CONFLICT (tenant_id, relation_id, direction) DO UPDATE SET grant_revision = excluded.grant_revision,
-		grant_enabled = excluded.grant_enabled, grant_nodes = excluded.grant_nodes,
-		rule_revision = excluded.rule_revision, rule_grant_revision = excluded.rule_grant_revision,
-		rule_enabled = excluded.rule_enabled, rules = excluded.rules`, tenantID, relationID, state.Direction,
-		state.Grant.Revision, state.Grant.Enabled, string(grants), state.Rule.Revision, state.Rule.GrantRevision, state.Rule.Enabled, string(rules))
-	return err
-}
-
-func auditCrossSpaceNodeSyncChange(ctx context.Context, tx *sql.Tx, actor Principal, initiator string, relation CrossSpaceRelation,
-	state CrossSpaceNodeSyncDirection, grant bool) error {
-	eventType, resourceType := "project.cross_space_node_sync_rules_updated", "cross_space_node_sync_rule"
-	revision, enabled := state.Rule.Revision, state.Rule.Enabled
-	if grant {
-		eventType, resourceType = "project.cross_space_node_sync_grant_updated", "cross_space_node_sync_grant"
-		revision, enabled = state.Grant.Revision, state.Grant.Enabled
-	}
-	resource := eventResource{Type: resourceType, ID: relation.ID, Revision: revision}
-	for _, endpoint := range []CrossSpaceRelationEndpoint{relation.Source, relation.Target} {
-		metadata := map[string]any{"relationId": relation.ID, "direction": state.Direction, "revision": revision,
-			"enabled": enabled, "initiatedHere": endpoint.SpaceID == initiator}
-		if err := appendEvent(ctx, tx, actor, endpoint.ProjectID, eventType, resource, metadata); err != nil {
-			return err
-		}
-	}
-	return nil
 }

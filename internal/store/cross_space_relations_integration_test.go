@@ -16,7 +16,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := newIdentityStoreForTest(db)
+	repo := store.AttachCrossSpaceForTest(newIdentityStoreForTest(db))
 	sourceAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	targetAdmin := store.Principal{TenantID: sourceAdmin.TenantID, MemberID: "zhou"}
 	source, err := repo.CreateSpace(ctx, sourceAdmin, "需求空间")

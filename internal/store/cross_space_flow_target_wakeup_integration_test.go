@@ -9,7 +9,7 @@ import (
 func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	const flowID, gateID = "target-flow", "automatic-gate"

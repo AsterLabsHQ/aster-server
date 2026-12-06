@@ -10,7 +10,7 @@ import (
 func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
 	sourceAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	targetAdmin := store.Principal{TenantID: sourceAdmin.TenantID, MemberID: "zhou"}
 	source, err := repo.CreateSpace(ctx, sourceAdmin, "研发需求")

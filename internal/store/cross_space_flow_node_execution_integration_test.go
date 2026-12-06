@@ -10,7 +10,7 @@ import (
 func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	const automaticID = "auto-check"

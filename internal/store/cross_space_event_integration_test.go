@@ -15,7 +15,7 @@ import (
 func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	source := createLinkTestProject(t, repo, owner, "跨空间订阅来源")
 	target := createLinkTestProject(t, repo, owner, "跨空间订阅目标")

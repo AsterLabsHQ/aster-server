@@ -236,9 +236,10 @@ func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 }
 
 func newStore(db *sql.DB, identities *identity.Service, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+3)
+	all := make([]store.StoreOption, 0, len(opts)+4)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
-		store.WithNotificationWriter(notification.Writer()), store.WithSpacePermissionGroupMutations(identities))
+		store.WithNotificationWriter(notification.Writer()), store.WithSpacePermissionGroupMutations(identities),
+		store.WithCrossSpaceConfiguration(api.NewCrossSpaceService(db)))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -11,6 +10,8 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
 type CrossSpaceLinkQueryInput struct {
@@ -39,18 +40,9 @@ type CrossSpaceLinkPage struct {
 	SourceID       string                 `json:"sourceId,omitempty"`
 }
 
-type CrossSpaceCandidatePage struct {
-	Items                     []CrossSpaceRecordEndpoint  `json:"items"`
-	NextCursor                string                      `json:"nextCursor,omitempty"`
-	ViewGuard                 *CrossSpaceRelatedViewGuard `json:"viewGuard,omitempty"`
-	AdjustmentSearchAvailable bool                        `json:"adjustmentSearchAvailable"`
-}
+type CrossSpaceCandidatePage = crossspacekit.CrossSpaceCandidatePage
 
-type crossSpaceLinkPosition struct {
-	Scope     string `json:"scope"`
-	ProjectID string `json:"projectId,omitempty"`
-	ID        string `json:"id"`
-}
+type crossSpaceLinkPosition = crossspacekit.CursorPosition
 
 func crossSpaceCursorScope(actor Principal, projectID, recordID, relationID, search string, revisions ...string) string {
 	data, _ := json.Marshal(append([]string{"cross_space_record_links", actor.TenantID, actor.MemberID,
@@ -59,30 +51,11 @@ func crossSpaceCursorScope(actor Principal, projectID, recordID, relationID, sea
 }
 
 func decodeCrossSpaceCursor(value, scope string, forCandidates bool) (crossSpaceLinkPosition, error) {
-	if value == "" {
-		return crossSpaceLinkPosition{}, nil
-	}
-	invalidCursor := invalid("invalid_cursor", "跨空间关联分页标识无效")
-	if len(value) > 1024 {
-		return crossSpaceLinkPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	if err != nil {
-		return crossSpaceLinkPosition{}, invalidCursor
-	}
-	var position crossSpaceLinkPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope ||
-		!configIdentifier.MatchString(position.ID) ||
-		(forCandidates && (!configIdentifier.MatchString(position.ProjectID) || !ValidWorkItemID(position.ID))) ||
-		(!forCandidates && position.ProjectID != "") {
-		return crossSpaceLinkPosition{}, invalidCursor
-	}
-	return position, nil
+	return crossspacekit.DecodeCursor(value, scope, forCandidates)
 }
 
 func encodeCrossSpaceCursor(scope, projectID, id string) string {
-	raw, _ := json.Marshal(crossSpaceLinkPosition{Scope: scope, ProjectID: projectID, ID: id})
-	return base64.RawURLEncoding.EncodeToString(raw)
+	return crossspacekit.EncodeCursor(scope, projectID, id)
 }
 
 type crossSpaceLinkReadAnchor struct {

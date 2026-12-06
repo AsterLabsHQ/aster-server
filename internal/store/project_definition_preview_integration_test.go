@@ -216,7 +216,7 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 func TestProjectDefinitionDraftPreviewReportsBlockersOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, owner, "项目定义预检问题")
 	must(t, err)

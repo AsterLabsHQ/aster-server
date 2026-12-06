@@ -9,7 +9,7 @@ import (
 func TestCrossSpaceNodeSyncMilestoneScheduleShape(t *testing.T) {
 	source := CrossSpaceNodeSyncNodeRef{WorkflowID: "delivery", NodeID: "review"}
 	target := CrossSpaceNodeSyncNodeRef{WorkflowID: "production", NodeID: "ship"}
-	grant := CrossSpaceNodeSyncGrant{scopes: []crossSpaceNodeSyncGrantScope{{
+	grant := CrossSpaceNodeSyncGrant{Scopes: []crossSpaceNodeSyncGrantScope{{
 		CrossSpaceNodeSyncGrantNode: CrossSpaceNodeSyncGrantNode{CrossSpaceNodeSyncNodeRef: source, IncludeSchedule: true},
 		Assignment:                  crossSpaceNodeSyncAssignment{Mode: NodeAssigneeModeDirect, Milestone: true},
 	}}}
@@ -26,7 +26,7 @@ func TestCrossSpaceNodeSyncMilestoneScheduleShape(t *testing.T) {
 	}
 	rule.Mode = CrossSpaceNodeSyncAssigneesAndSchedule
 	catalog.byRef[target] = CrossSpaceNodeSyncCatalogNode{AssigneeMode: NodeAssigneeModeDirect, Milestone: true,
-		assignment: crossSpaceNodeSyncAssignment{Mode: NodeAssigneeModeDirect, Milestone: true}}
+		Assignment: crossSpaceNodeSyncAssignment{Mode: NodeAssigneeModeDirect, Milestone: true}}
 	if assignment, allowed := crossSpaceNodeSyncRuleTarget(rule, grant, catalog); !allowed || !assignment.Milestone {
 		t.Fatalf("milestone source and target should allow due-date synchronization: %+v", assignment)
 	}

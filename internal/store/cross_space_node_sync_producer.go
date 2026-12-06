@@ -195,7 +195,7 @@ func buildCrossSpaceNodeSyncCandidate(ctx context.Context, tx *sql.Tx, tenantID,
 	}) {
 		return nil, nil
 	}
-	if !slices.ContainsFunc(scope.grant.scopes, func(grant crossSpaceNodeSyncGrantScope) bool {
+	if !slices.ContainsFunc(scope.grant.Scopes, func(grant crossSpaceNodeSyncGrantScope) bool {
 		return grant.CrossSpaceNodeSyncNodeRef == rule.Source && reflect.DeepEqual(grant.Assignment, sourceSnapshot.Assignment)
 	}) {
 		return nil, nil
@@ -218,7 +218,7 @@ func buildCrossSpaceNodeSyncCandidate(ctx context.Context, tx *sql.Tx, tenantID,
 		return nil, nil
 	}
 	if err != nil || targetSnapshot.RecordRevision != candidate.TargetRevision ||
-		!reflect.DeepEqual(rule.targetAssignment, targetSnapshot.Assignment) {
+		!reflect.DeepEqual(rule.TargetAssignment, targetSnapshot.Assignment) {
 		return nil, err
 	}
 	// Do not combine a receiver's original revision with values from a

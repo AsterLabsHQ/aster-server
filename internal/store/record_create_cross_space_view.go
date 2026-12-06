@@ -5,20 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
-type CreateRecordCrossSpaceRelatedView struct {
-	AnchorProjectID string `json:"anchorProjectId"`
-	AnchorRecordID  string `json:"anchorRecordId"`
-	CrossSpaceRelatedViewGuard
-}
-
-func (input CreateRecordCrossSpaceRelatedView) ValidateForProject(projectID string) error {
-	if !configIdentifier.MatchString(input.AnchorProjectID) || !ValidWorkItemID(input.AnchorRecordID) || input.AnchorProjectID == projectID {
-		return invalid("invalid_cross_space_view_guard", "请选择其他项目的有效关联视图工作项")
-	}
-	return input.Validate()
-}
+type CreateRecordCrossSpaceRelatedView = crossspacekit.CreateRecordCrossSpaceRelatedView
 
 type resolvedCrossSpaceViewAttachment struct {
 	link             CreateCrossSpaceRecordLinkInput

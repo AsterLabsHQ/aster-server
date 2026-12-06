@@ -11,7 +11,7 @@ import (
 
 func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := store.CrossSpaceStoreForTest(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "来源条件空间")
 	must(t, err)

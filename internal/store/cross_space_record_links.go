@@ -7,17 +7,11 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
-type CrossSpaceRecordEndpoint struct {
-	RecordLinkEndpoint
-	ProjectID             string   `json:"projectId"`
-	ProjectName           string   `json:"projectName"`
-	SpaceID               string   `json:"spaceId"`
-	TypeName              string   `json:"typeName,omitempty"`
-	PathSourceRelationIDs []string `json:"pathSourceRelationIds,omitempty"`
-	RequiresAdjustment    bool     `json:"requiresAdjustment,omitempty"`
-}
+type CrossSpaceRecordEndpoint = crossspacekit.CrossSpaceRecordEndpoint
 
 type CrossSpaceRecordLink struct {
 	ID              string                   `json:"id"`

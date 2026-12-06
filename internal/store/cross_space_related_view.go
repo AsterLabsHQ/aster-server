@@ -2,36 +2,17 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"slices"
 	"strconv"
 
 	"ones.local/backend/internal/authzsql"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
-type CrossSpaceRelatedViewGuard struct {
-	ViewID                                  string `json:"viewId"`
-	SourceID                                string `json:"sourceId"`
-	Snapshot                                string `json:"snapshot"`
-	ExpectedConfigRevision                  int64  `json:"expectedConfigRevision"`
-	ExpectedCrossSpaceFieldBindingsRevision int64  `json:"expectedCrossSpaceFieldBindingsRevision"`
-	ExpectedRelationRevision                int64  `json:"expectedRelationRevision"`
-}
-
-func (guard CrossSpaceRelatedViewGuard) Validate() error {
-	if guard.ViewID == "" || !validRelatedViewSource(guard.ViewID, guard.SourceID) ||
-		len(guard.Snapshot) != base64.RawURLEncoding.EncodedLen(sha256.Size) || guard.ExpectedConfigRevision < 1 ||
-		guard.ExpectedCrossSpaceFieldBindingsRevision < 1 || guard.ExpectedRelationRevision < 1 {
-		return invalid("invalid_cross_space_view_guard", "请选择有效的跨空间关联视图及其配置版本")
-	}
-	if snapshot, err := base64.RawURLEncoding.Strict().DecodeString(guard.Snapshot); err != nil || len(snapshot) != sha256.Size {
-		return invalid("invalid_cross_space_view_guard", "请选择有效的跨空间关联视图及其配置版本")
-	}
-	return nil
-}
+type CrossSpaceRelatedViewGuard = crossspacekit.CrossSpaceRelatedViewGuard
 
 type crossSpaceResolvedRelatedView struct {
 	configured      configuredDetailLinkView
@@ -289,7 +270,7 @@ func readCrossSpaceRelatedViewPage(ctx context.Context, anchor crossSpaceLinkRea
 
 func crossSpaceRelatedViewBinding(ctx context.Context, anchor crossSpaceLinkReadAnchor, kind ProjectWorkItemType, fieldID string) (int64, CrossSpaceRelation, error) {
 	if !slices.ContainsFunc(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) bool {
-		return field.ID == fieldID && field.applies(crossSpaceFieldDetail, anchor.flowKey)
+		return field.ID == fieldID && field.Applies(crossSpaceFieldDetail, anchor.flowKey)
 	}) {
 		return 0, CrossSpaceRelation{}, nil
 	}

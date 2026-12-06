@@ -32,7 +32,7 @@ func publishCrossSpaceTestModule(t *testing.T, repo *store.Store, actor store.Pr
 func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	newProject := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
@@ -148,7 +148,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	observer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	const forward = store.CrossSpaceSyncSourceToTarget
