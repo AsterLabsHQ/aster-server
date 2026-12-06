@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 const primaryCrossSpaceViewSource = "primary"
@@ -176,15 +177,15 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		t.Fatalf("continuation exposed an endpoint after revocation: %+v", revoked)
 	}
 
-	appDefinition, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "视图读取应用", Scopes: []string{store.ApplicationScopeWorkItemsRead}})
+	appDefinition, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "视图读取应用", Scopes: []string{store.ApplicationScopeWorkItemsRead}})
 	must(t, err)
-	installation, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: appDefinition.Scopes})
+	installation, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: appDefinition.Scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, source.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, source.ID, "viewer")
 	must(t, err)
-	token, err := repo.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, appDefinition.Scopes)
+	token, err := openPlatformTestService(repo).IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, appDefinition.Scopes)
 	must(t, err)
-	app, err := repo.ResolveApplicationToken(ctx, token.AccessToken)
+	app, err := resolveOpenPlatformTestPrincipal(ctx, repo, token.AccessToken)
 	must(t, err)
 	if page := query(app, source, anchor, viewID, ""); len(page.Items) != 0 || page.NextCursor != "" {
 		t.Fatalf("application without a grant on the opposite project received its rows: %+v", page)

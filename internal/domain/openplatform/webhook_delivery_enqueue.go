@@ -1,4 +1,4 @@
-package store
+package openplatform
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 // s is always the scoped subscription row. Pull subscriptions have neither endpoint nor signing seed.
@@ -45,15 +47,14 @@ func webhookDeliveryID(tenantID, subscriptionID, eventID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)).String()
 }
 
-func (s *Store) enqueueWebhookDeliveries(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var tenantID, subscriptionID, projectID string
-	var start int64
-	err = tx.QueryRowContext(ctx, `SELECT s.tenant_id, s.id, s.project_id, s.start_position
+// EnqueueWebhookDeliveries processes at most one subscription batch. If
+// projection fails, the valid prefix commits before reporting the diagnostic.
+func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
+	var projectionErr error
+	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		var tenantID, subscriptionID, projectID string
+		var start int64
+		err := tx.QueryRowContext(ctx, `SELECT s.tenant_id, s.id, s.project_id, s.start_position
 		FROM event_subscriptions s LEFT JOIN event_webhook_dispatch_progress p
 			ON (p.tenant_id, p.subscription_id) = (s.tenant_id, s.id)
 		WHERE `+webhookSubscriptionAuthorized+`
@@ -62,75 +63,77 @@ func (s *Store) enqueueWebhookDeliveries(ctx context.Context) error {
 			WHERE (o.tenant_id, o.project_id) = (s.tenant_id, s.project_id) AND o.position > COALESCE(p.position, s.start_position))
 		ORDER BY p.scanned_at NULLS FIRST, s.activated_at, s.tenant_id, s.id
 		LIMIT 1 FOR UPDATE OF s SKIP LOCKED`).Scan(&tenantID, &subscriptionID, &projectID, &start)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	// Re-read progress after locking the selected subscription so concurrent batches never regress it.
-	var after int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT position FROM event_webhook_dispatch_progress
-		WHERE tenant_id = $1 AND subscription_id = $2), $3)`, tenantID, subscriptionID, start).Scan(&after); err != nil {
-		return err
-	}
-	rows, err := queryRows(ctx, tx, func(row scanner) (webhookOutboxRow, error) {
-		var event webhookOutboxRow
-		err := row.Scan(&event.Position, &event.EventID, &event.EventType, &event.OccurredAt, &event.Payload)
-		return event, err
-	}, `SELECT o.position, o.event_id, o.event_type, o.occurred_at,
-		CASE WHEN o.event_type = ANY(s.event_types) THEN `+subscriptionOutboxPayloadSQL("s.installation_id")+` END
-		FROM event_subscriptions s JOIN event_outbox o ON (o.tenant_id, o.project_id) = (s.tenant_id, s.project_id)
-		WHERE s.tenant_id = $1 AND s.id = $2 AND o.project_id = $3 AND o.position > $4
-		ORDER BY o.position LIMIT $5`, tenantID, subscriptionID, projectID, after, webhookEnqueueBatch)
-	if err != nil {
-		return err
-	}
-	if len(rows) == 0 {
-		return tx.Commit()
-	}
-	batch := make([]webhookQueuedEvent, 0, len(rows))
-	lastPosition := after
-	var projectionErr error
-	for _, row := range rows {
-		if row.Payload == nil {
-			lastPosition = row.Position
-			continue
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
 		}
-		projected, err := projectScopedSubscriptionEvent(row.Payload, tenantID, projectID, row.EventID, row.EventType)
-		if err != nil {
-			// Retain the unread position for diagnosis, but let other subscriptions take the next turn.
-			projectionErr = fmt.Errorf("project webhook outbox event %s: %w", row.EventID, err)
-			break
-		}
-		batch = append(batch, webhookQueuedEvent{
-			ID: webhookDeliveryID(tenantID, subscriptionID, row.EventID), Position: row.Position,
-			EventID: row.EventID, EventType: row.EventType,
-			OccurredAt: row.OccurredAt, Payload: projected,
-		})
-		lastPosition = row.Position
-	}
-	if len(batch) > 0 {
-		raw, err := json.Marshal(batch)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO event_webhook_deliveries
+		// Re-read progress after locking the selected subscription so concurrent batches never regress it.
+		var after int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT position FROM event_webhook_dispatch_progress
+		WHERE tenant_id = $1 AND subscription_id = $2), $3)`, tenantID, subscriptionID, start).Scan(&after); err != nil {
+			return err
+		}
+		rawRows, err := tx.QueryContext(ctx, `SELECT o.position, o.event_id, o.event_type, o.occurred_at,
+		CASE WHEN o.event_type = ANY(s.event_types) THEN `+webhookSubscriptionOutboxPayloadSQL+` END
+		FROM event_subscriptions s JOIN event_outbox o ON (o.tenant_id, o.project_id) = (s.tenant_id, s.project_id)
+		WHERE s.tenant_id = $1 AND s.id = $2 AND o.project_id = $3 AND o.position > $4
+		ORDER BY o.position LIMIT $5`, tenantID, subscriptionID, projectID, after, webhookEnqueueBatch)
+		if err != nil {
+			return err
+		}
+		rows, err := platformdb.ScanRows(rawRows, func(row platformdb.RowScanner) (webhookOutboxRow, error) {
+			var event webhookOutboxRow
+			err := row.Scan(&event.Position, &event.EventID, &event.EventType, &event.OccurredAt, &event.Payload)
+			return event, err
+		})
+		if err != nil || len(rows) == 0 {
+			return err
+		}
+		batch := make([]webhookQueuedEvent, 0, len(rows))
+		lastPosition := after
+		for _, row := range rows {
+			if row.Payload == nil {
+				lastPosition = row.Position
+				continue
+			}
+			projected, err := projectScopedSubscriptionEvent(row.Payload, tenantID, projectID, row.EventID, row.EventType)
+			if err != nil {
+				// Retain the unread position for diagnosis, but let other subscriptions take the next turn.
+				projectionErr = fmt.Errorf("project webhook outbox event %s: %w", row.EventID, err)
+				break
+			}
+			batch = append(batch, webhookQueuedEvent{
+				ID: webhookDeliveryID(tenantID, subscriptionID, row.EventID), Position: row.Position,
+				EventID: row.EventID, EventType: row.EventType,
+				OccurredAt: row.OccurredAt, Payload: projected,
+			})
+			lastPosition = row.Position
+		}
+		if len(batch) > 0 {
+			raw, err := json.Marshal(batch)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO event_webhook_deliveries
 			(tenant_id, subscription_id, id, event_id, event_type, outbox_position, payload, occurred_at, status, next_attempt_at)
 			SELECT $1, $2, queued.id, queued.event_id, queued.event_type, queued.position, queued.payload, queued.occurred_at,
 				'pending', statement_timestamp()
 			FROM jsonb_to_recordset($3::jsonb) AS queued(id text, event_id text, event_type text, position bigint, payload jsonb, occurred_at timestamptz)
 			ON CONFLICT (tenant_id, subscription_id, event_id) DO NOTHING`, tenantID, subscriptionID, string(raw)); err != nil {
-			return err
+				return err
+			}
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO event_webhook_dispatch_progress (tenant_id, subscription_id, position, scanned_at)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO event_webhook_dispatch_progress (tenant_id, subscription_id, position, scanned_at)
 		VALUES ($1, $2, $3, statement_timestamp()) ON CONFLICT (tenant_id, subscription_id)
 		DO UPDATE SET position = EXCLUDED.position, scanned_at = EXCLUDED.scanned_at`,
-		tenantID, subscriptionID, lastPosition); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
+			tenantID, subscriptionID, lastPosition); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	return projectionErr

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
@@ -97,14 +98,14 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		requireStatus(t, err, http.StatusForbidden)
 	}
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite,
-		store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
+		store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
 	credential := installLinkTestApplication(t, repo, admin, project, "节点联动的应用身份", "editor", scopes)
 	application := issueEventTestPrincipal(t, repo, credential, scopes)
 	_, err = repo.RecordNodeFlow(ctx, application, project.ID, item.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = set(application, "intake", "developer", start.LinkedRoleRevisions["developer"], developer.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	subscription, err := repo.CreateEventSubscription(ctx, application, store.CreateEventSubscriptionInput{
+	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(application), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID,
 		EventTypes: []string{"work_item.roles_changed"},
 	})
@@ -263,7 +264,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	if markedEvents != 1 {
 		t.Fatalf("expected one role event without a customer snapshot, marked %d", markedEvents)
 	}
-	events, err := repo.EventSubscriptionEvents(ctx, application, subscription.ID, store.EventFeedQuery{})
+	events, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(application), subscription.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	var foundScopedEvent bool
 	for _, event := range events.Items {

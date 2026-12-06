@@ -1,0 +1,113 @@
+package openplatform
+
+import (
+	"net/http"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	domain "ones.local/backend/internal/domain/openplatform"
+)
+
+func (h *Handler) applications(ctx kratoshttp.Context, actor domain.EventActor, requestID string) error {
+	items, err := h.service.Applications(ctx, actor.Subject)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	if items == nil {
+		items = []domain.Application{}
+	}
+	return ctx.JSON(http.StatusOK, itemList[domain.Application]{Items: items})
+}
+
+func (h *Handler) createApplication(ctx kratoshttp.Context, actor domain.EventActor, requestID string) error {
+	input, ok := readJSON[domain.CreateApplicationInput](h, ctx)
+	if !ok {
+		return nil
+	}
+	application, err := h.service.CreateApplication(ctx, actor.Subject, requestID, input)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusCreated, application)
+}
+
+func (h *Handler) applicationInstallations(ctx kratoshttp.Context, actor domain.EventActor, requestID string) error {
+	items, err := h.service.ApplicationInstallations(ctx, actor.Subject)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	if items == nil {
+		items = []domain.ApplicationInstallation{}
+	}
+	return ctx.JSON(http.StatusOK, itemList[domain.ApplicationInstallation]{Items: items})
+}
+
+func (h *Handler) installApplication(ctx kratoshttp.Context, actor domain.EventActor, requestID string) error {
+	input, ok := readJSON[domain.InstallApplicationInput](h, ctx)
+	if !ok {
+		return nil
+	}
+	if !h.hooks.ValidIdentifier(input.ApplicationID) {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "supply an application identifier")
+	}
+	credential, err := h.service.InstallApplication(ctx, actor.Subject, requestID, input)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	ctx.Response().Header().Set("Pragma", "no-cache")
+	return ctx.JSON(http.StatusCreated, credential)
+}
+
+func (h *Handler) rotateApplicationSecret(ctx kratoshttp.Context, actor domain.EventActor, requestID string) error {
+	credential, err := h.service.RotateApplicationSecret(ctx, actor.Subject, requestID, ctx.Vars().Get("installationId"))
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	ctx.Response().Header().Set("Pragma", "no-cache")
+	return ctx.JSON(http.StatusOK, credential)
+}
+
+func (h *Handler) uninstallApplication(ctx kratoshttp.Context, actor domain.EventActor, requestID string) error {
+	if err := h.service.UninstallApplication(ctx, actor.Subject, requestID, ctx.Vars().Get("installationId")); err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *Handler) applicationProjectGrants(ctx kratoshttp.Context, actor domain.EventActor, requestID string) error {
+	items, err := h.service.ApplicationProjectGrants(ctx, actor.Subject, ctx.Vars().Get("installationId"))
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	if items == nil {
+		items = []domain.ApplicationProjectGrant{}
+	}
+	return ctx.JSON(http.StatusOK, itemList[domain.ApplicationProjectGrant]{Items: items})
+}
+
+func (h *Handler) setApplicationProjectGrant(ctx kratoshttp.Context, actor domain.EventActor, requestID string) error {
+	input, ok := readJSON[struct {
+		Role string `json:"role"`
+	}](h, ctx)
+	if !ok {
+		return nil
+	}
+	if input.Role != "viewer" && input.Role != "editor" {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_application_project_role", "select viewer or editor")
+	}
+	vars := ctx.Vars()
+	grant, err := h.service.SetApplicationProjectGrant(ctx, actor.Subject, requestID, vars.Get("installationId"), vars.Get("projectId"), input.Role)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, grant)
+}
+
+func (h *Handler) removeApplicationProjectGrant(ctx kratoshttp.Context, actor domain.EventActor, requestID string) error {
+	vars := ctx.Vars()
+	if err := h.service.RemoveApplicationProjectGrant(ctx, actor.Subject, requestID, vars.Get("installationId"), vars.Get("projectId")); err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
+}

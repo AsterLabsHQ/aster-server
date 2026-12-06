@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -28,7 +29,7 @@ type projectCrossProjectDateRuleBindingsTestStore struct {
 	previewRequest store.CreateProjectInput
 }
 
-func (s *projectCrossProjectDateRuleBindingsTestStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *projectCrossProjectDateRuleBindingsTestStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

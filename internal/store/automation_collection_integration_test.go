@@ -223,8 +223,8 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	if !next(secondSlot) {
 		t.Fatal("new clock did not open the next local date")
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installed.Installation.ID, project.ID))
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installed.Installation.ID, project.ID, "editor")
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installed.Installation.ID, project.ID))
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installed.Installation.ID, project.ID, "editor")
 	must(t, err)
 	drain(secondSlot)
 	canceled := batches()

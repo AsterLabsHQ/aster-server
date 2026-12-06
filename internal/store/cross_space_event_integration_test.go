@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
@@ -19,20 +21,20 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	target := createLinkTestProject(t, repo, owner, "跨空间订阅目标")
 	const linkedType = "work_item.cross_space_linked"
 	const unlinkedType = "work_item.cross_space_unlinked"
-	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
+	scopes := []string{store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
 	credential := installLinkTestApplication(t, repo, owner, source, "两端事件授权应用", "viewer", scopes)
 	lateCredential := installLinkTestApplication(t, repo, owner, source, "事后获授权应用", "viewer", scopes)
 	grantTarget := func(installationID string) {
 		t.Helper()
-		_, err := repo.SetApplicationProjectGrant(ctx, owner, installationID, target.ID, "viewer")
+		_, err := openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, installationID, target.ID, "viewer")
 		must(t, err)
 	}
 	grantTarget(credential.Installation.ID)
 	customer := issueEventTestPrincipal(t, repo, credential, nil)
 	late := issueEventTestPrincipal(t, repo, lateCredential, nil)
-	subscribe := func(actor store.Principal, projectID, endpoint string) store.EventSubscription {
+	subscribe := func(actor store.Principal, projectID, endpoint string) openplatformfixture.EventSubscription {
 		t.Helper()
-		input := store.CreateEventSubscriptionInput{
+		input := openplatformfixture.CreateEventSubscriptionInput{
 			InstallationID: actor.InstallationID,
 			ProjectID:      projectID,
 			EventTypes:     []string{linkedType, unlinkedType},
@@ -41,12 +43,12 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 		if endpoint != "" {
 			input.SigningSeed = bytes.Repeat([]byte{34}, 32)
 		}
-		subscription, err := repo.CreateEventSubscription(ctx, actor, input)
+		subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(actor), input)
 		must(t, err)
 		if endpoint != "" {
-			prepared, err := repo.PrepareWebhookVerification(ctx, actor, subscription.ID)
+			prepared, err := openPlatformTestService(repo).PrepareWebhookVerification(ctx, openPlatformEventActor(actor), subscription.ID)
 			must(t, err)
-			_, err = repo.ActivateVerifiedWebhook(ctx, actor, prepared)
+			_, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(actor), prepared)
 			must(t, err)
 		}
 		return subscription
@@ -100,9 +102,9 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusConflict, "project_has_cross_space_relations")
 	}
 
-	pull := func(actor store.Principal, subscriptionID string, count int) []store.SubscriptionEvent {
+	pull := func(actor store.Principal, subscriptionID string, count int) []eventkit.SubscriptionEvent {
 		t.Helper()
-		page, err := repo.EventSubscriptionEvents(ctx, actor, subscriptionID, store.EventFeedQuery{})
+		page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(actor), subscriptionID, openplatformfixture.EventFeedQuery{})
 		must(t, err)
 		if len(page.Items) != count || page.HasMore || page.NextCursor == "" {
 			t.Fatalf("want %d visible events for %s: %+v", count, subscriptionID, page)
@@ -118,7 +120,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 		owner.TenantID, target.ID, owner.MemberID)
 	must(t, err)
 	pull(customer, sourceFeed.ID, 0)
-	_, err = repo.EventSubscriptionEvents(ctx, customer, targetFeed.ID, store.EventFeedQuery{})
+	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(customer), targetFeed.ID, openplatformfixture.EventFeedQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "event_subscription_not_found")
 	_, err = db.ExecContext(ctx, `UPDATE projects SET deleted_at = NULL, deleted_by_member_id = NULL, lifecycle_revision = 3
 		WHERE (tenant_id, id) = ($1, $2)`, owner.TenantID, target.ID)
@@ -201,7 +203,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE event_outbox SET occurred_at = $3 WHERE tenant_id = $1 AND event_id = $2`,
 		owner.TenantID, sourceEvents[0].ID, time.Now().UTC().AddDate(0, 0, -8))
 	must(t, err)
-	_, err = repo.EventSubscriptionEvents(ctx, customer, sourceFeed.ID, store.EventFeedQuery{})
+	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(customer), sourceFeed.ID, openplatformfixture.EventFeedQuery{})
 	requireDomainError(t, err, http.StatusGone, "event_cursor_expired")
 	pull(late, lateFeed.ID, 0)
 	pull(auditor, sourceFeed.ID, 0)
@@ -209,9 +211,9 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 		owner.TenantID, sourceEvents[0].ID, sourceEvents[0].OccurredAt)
 	must(t, err)
 
-	lease := func(event store.SubscriptionEvent) store.WebhookJob {
+	lease := func(event eventkit.SubscriptionEvent) openplatformfixture.WebhookJob {
 		t.Helper()
-		job, err := repo.LeaseWebhookDelivery(ctx)
+		job, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 		must(t, err)
 		if job == nil || job.Event.ID != event.ID || job.SubscriptionID != webhook.ID {
 			t.Fatalf("expected webhook to lease project event %s: %+v", event.ID, job)
@@ -226,31 +228,31 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 		return *job
 	}
 	failed := lease(sourceEvents[0])
-	must(t, repo.FinishWebhookDelivery(ctx, failed, store.WebhookDeliveryResult{StatusCode: http.StatusGone}))
+	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, failed, openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusGone}))
 	inFlight := lease(sourceEvents[1])
-	valid, err := repo.CheckWebhookDelivery(ctx, inFlight)
+	valid, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, inFlight)
 	must(t, err)
 	if !valid {
 		t.Fatal("an authorized webhook lease failed pre-send checking")
 	}
 	setWorkerSpaceRecycled(t, ctx, db, owner, target.SpaceID, true)
 	pull(customer, sourceFeed.ID, 0)
-	_, err = repo.EventSubscriptionEvents(ctx, customer, targetFeed.ID, store.EventFeedQuery{})
+	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(customer), targetFeed.ID, openplatformfixture.EventFeedQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "event_subscription_not_found")
-	valid, err = repo.CheckWebhookDelivery(ctx, inFlight)
+	valid, err = openPlatformTestService(repo).CheckWebhookDelivery(ctx, inFlight)
 	must(t, err)
 	if valid {
 		t.Fatal("cross-space webhook passed pre-send checking with a recycled counterpart space")
 	}
-	must(t, repo.FinishWebhookDelivery(ctx, inFlight, store.WebhookDeliveryResult{StatusCode: http.StatusNoContent}))
-	parked, err := repo.LeaseWebhookDelivery(ctx)
+	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, inFlight, openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusNoContent}))
+	parked, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if parked != nil {
 		t.Fatalf("recycled counterpart space yielded outbound work: %+v", parked)
 	}
 	setWorkerSpaceRecycled(t, ctx, db, owner, target.SpaceID, false)
 	pull(customer, sourceFeed.ID, 3)
-	valid, err = repo.CheckWebhookDelivery(ctx, inFlight)
+	valid, err = openPlatformTestService(repo).CheckWebhookDelivery(ctx, inFlight)
 	must(t, err)
 	if !valid {
 		t.Fatal("restoring the counterpart space did not resume the retained webhook lease")
@@ -259,27 +261,27 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	assertRevoked := func() {
 		t.Helper()
 		pull(customer, sourceFeed.ID, 0)
-		valid, err := repo.CheckWebhookDelivery(ctx, inFlight)
+		valid, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, inFlight)
 		must(t, err)
 		if valid {
 			t.Fatal("webhook passed pre-send checks with a stale counterpart grant")
 		}
-		_, err = repo.ReplayWebhookDelivery(ctx, customer, webhook.ID, failed.ID)
+		_, err = openPlatformTestService(repo).ReplayWebhookDelivery(ctx, openPlatformEventActor(customer), webhook.ID, failed.ID)
 		requireDomainError(t, err, http.StatusNotFound, "webhook_delivery_not_found")
-		history, err := repo.WebhookDeliveries(ctx, customer, webhook.ID, store.WebhookDeliveryQuery{})
+		history, err := openPlatformTestService(repo).WebhookDeliveries(ctx, openPlatformEventActor(customer), webhook.ID, openplatformfixture.WebhookDeliveryQuery{})
 		must(t, err)
 		if len(history.Items) != 0 {
 			t.Fatalf("delivery history exposed cross-space event IDs after revocation: %+v", history)
 		}
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, owner, credential.Installation.ID, target.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, credential.Installation.ID, target.ID))
 	assertRevoked()
-	_, err = repo.EventSubscriptionEvents(ctx, customer, targetFeed.ID, store.EventFeedQuery{})
+	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(customer), targetFeed.ID, openplatformfixture.EventFeedQuery{})
 	requireDomainError(t, err, http.StatusGone, "event_subscription_revoked")
 	grantTarget(credential.Installation.ID)
 	assertRevoked()
-	must(t, repo.FinishWebhookDelivery(ctx, inFlight, store.WebhookDeliveryResult{StatusCode: http.StatusNoContent}))
-	oldPending, err := repo.LeaseWebhookDelivery(ctx)
+	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, inFlight, openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusNoContent}))
+	oldPending, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if oldPending != nil {
 		t.Fatalf("counterpart re-grant revived a pending webhook: %+v", oldPending)
@@ -303,7 +305,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	_, err = repo.RevokeCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	pull(customer, sourceFeed.ID, 0)
-	valid, err = repo.CheckWebhookDelivery(ctx, revokeLease)
+	valid, err = openPlatformTestService(repo).CheckWebhookDelivery(ctx, revokeLease)
 	must(t, err)
 	if valid {
 		t.Fatal("revoked relationship remained authorized for webhook delivery")
@@ -332,7 +334,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	})
 }
 
-func assertCrossSpaceCustomerEvent(t *testing.T, event store.SubscriptionEvent, projectID, eventType string, link store.CrossSpaceRecordLink) {
+func assertCrossSpaceCustomerEvent(t *testing.T, event eventkit.SubscriptionEvent, projectID, eventType string, link store.CrossSpaceRecordLink) {
 	t.Helper()
 	if event.ID == "" || event.ProjectID != projectID || event.Type != eventType || event.SchemaVersion != 1 ||
 		event.Resource.Type != "cross_space_link" || event.Resource.ID != link.ID || event.Resource.Revision != 0 ||

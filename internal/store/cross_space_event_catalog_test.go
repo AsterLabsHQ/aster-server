@@ -5,14 +5,16 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ones.local/backend/internal/eventkit"
 )
 
 func TestCrossSpaceLinkEventCatalogAndProjection(t *testing.T) {
 	wantFields := []string{"relationId", "sourceProjectId", "sourceRecordId", "targetProjectId", "targetRecordId"}
 	for _, eventType := range []string{"work_item.cross_space_linked", "work_item.cross_space_unlinked"} {
 		t.Run(eventType, func(t *testing.T) {
-			catalog := EventCatalog()
-			index := slices.IndexFunc(catalog, func(entry EventType) bool { return entry.Type == eventType })
+			catalog := eventkit.EventCatalog()
+			index := slices.IndexFunc(catalog, func(entry eventkit.EventType) bool { return entry.Type == eventType })
 			if index < 0 {
 				t.Fatal("cross-space link event missing from catalog")
 			}
@@ -23,23 +25,23 @@ func TestCrossSpaceLinkEventCatalogAndProjection(t *testing.T) {
 				t.Fatalf("unexpected event catalog entry: %+v", entry)
 			}
 
-			event := SubscriptionEvent{
+			event := eventkit.SubscriptionEvent{
 				ID: "event-a", Type: eventType, SchemaVersion: 1, OccurredAt: time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC),
-				TenantID: "tenant-a", ProjectID: "target-project", Actor: &SubscriptionEventActor{Kind: "member", InstallationID: "private"},
-				Resource: SubscriptionEventResource{Type: "cross_space_link", ID: "link-a"},
+				TenantID: "tenant-a", ProjectID: "target-project", Actor: &eventkit.SubscriptionEventActor{Kind: "member", InstallationID: "private"},
+				Resource: eventkit.SubscriptionEventResource{Type: "cross_space_link", ID: "link-a"},
 				Data: map[string]json.RawMessage{
 					"relationId": json.RawMessage(`"relation-a"`), "sourceProjectId": json.RawMessage(`"source-project"`),
 					"sourceRecordId": json.RawMessage(`"same-id"`), "targetProjectId": json.RawMessage(`"target-project"`),
 					"targetRecordId": json.RawMessage(`"same-id"`), "targetTitle": json.RawMessage(`"private"`),
 				},
 			}
-			project := func(event SubscriptionEvent) (SubscriptionEvent, error) {
+			project := func(event eventkit.SubscriptionEvent) (eventkit.SubscriptionEvent, error) {
 				t.Helper()
 				payload, err := json.Marshal(event)
 				if err != nil {
 					t.Fatal(err)
 				}
-				return projectSubscriptionEvent(payload)
+				return eventkit.ProjectSubscriptionEvent(payload)
 			}
 			result, err := project(event)
 			if err != nil || len(result.Data) != len(wantFields) || result.Data["targetTitle"] != nil ||

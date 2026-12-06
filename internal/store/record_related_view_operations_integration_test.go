@@ -245,7 +245,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 
 	const scope = store.ApplicationScopeWorkItemsRead
 	credential := installLinkTestApplication(t, repo, admin, source, "逻辑列读取应用", "viewer", []string{scope})
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, []string{scope})
 	application := query(app, store.RecordRelatedViewQuery{SortColumnID: "rank"})
@@ -261,7 +261,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	if appPage.NextCursor == "" || appPage.Items[0].GroupKey == nil || !reflect.DeepEqual(appPage.Items[0].SourceIDs, []string{"cross"}) {
 		t.Fatalf("application did not use authorized cross-space mapped group: %+v", appPage)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, target.ID))
 	appQuery.Cursor = appPage.NextCursor
 	beforeRevoked := trace.reads.Load()
 	_, err = repo.QueryRecordRelatedView(ctx, app, source.ID, anchor.ID, viewID, appQuery)

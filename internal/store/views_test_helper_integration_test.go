@@ -13,12 +13,14 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 const (
 	testViewsMemberToken = store.MemberAccessTokenPrefix + "views_test_reader_token"
-	testViewsAppToken    = store.ApplicationTokenPrefix + "views_test_reader_token"
+	testViewsAppToken    = openplatformfixture.ApplicationTokenPrefix + "views_test_reader_token"
 )
 
 type testViewsAuthStore struct {
@@ -33,11 +35,18 @@ func (s testViewsAuthStore) ResolveMemberAccessToken(_ context.Context, token st
 	return store.Principal{}, &store.Error{Code: "unauthenticated", Status: http.StatusUnauthorized}
 }
 
-func (s testViewsAuthStore) ResolveApplicationToken(_ context.Context, token string) (store.Principal, error) {
+type testViewsOpenPlatform struct {
+	*openplatformfixture.Service
+	actor store.Principal
+}
+
+func (s testViewsOpenPlatform) ResolveApplicationToken(_ context.Context, token string) (authz.InstallationBearer, error) {
 	if token == testViewsAppToken && s.actor.IsApplication() {
-		return s.actor, nil
+		if bearer, err := s.actor.InstallationBearer(); err == nil {
+			return bearer, nil
+		}
 	}
-	return store.Principal{}, &store.Error{Code: "unauthenticated", Status: http.StatusUnauthorized}
+	return authz.InstallationBearer{}, &store.Error{Code: "unauthenticated", Status: http.StatusUnauthorized}
 }
 
 type testViewsReader struct {
@@ -54,8 +63,9 @@ func newTestViewsReader(t *testing.T, db *sql.DB, repo *store.Store) testViewsRe
 func (r testViewsReader) do(ctx context.Context, actor store.Principal, method, path string, body any) (*httptest.ResponseRecorder, error) {
 	srv := kratoshttp.NewServer()
 	if err := api.Register(srv, testViewsAuthStore{Store: r.repo, actor: actor}, api.Config{
-		PlainHTTP: true,
-		Views:     api.NewViewsReader(r.db),
+		PlainHTTP:    true,
+		OpenPlatform: testViewsOpenPlatform{Service: openplatformfixture.New(r.db), actor: actor},
+		Views:        api.NewViewsReader(r.db),
 	}); err != nil {
 		return nil, err
 	}

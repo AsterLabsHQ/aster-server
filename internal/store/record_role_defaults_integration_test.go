@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
@@ -181,15 +182,15 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 
 	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	scopes := []string{"work_items:read", "work_items:write"}
-	application, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: "验证角色配置的应用", Scopes: scopes})
+	application, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "验证角色配置的应用", Scopes: scopes})
 	must(t, err)
-	credential, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
+	credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, credential.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
-	token, err := repo.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
+	token, err := openPlatformTestService(repo).IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
 	must(t, err)
-	app, err := repo.ResolveApplicationToken(ctx, token.AccessToken)
+	app, err := resolveOpenPlatformTestPrincipal(ctx, repo, token.AccessToken)
 	must(t, err)
 	appForm, err := repo.CreateRecordForm(ctx, app, project.ID, issue.ID)
 	must(t, err)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -27,7 +28,7 @@ func (s *recordPlanScheduleScopeTestStore) DiscoverRecordPlanScheduleScope(_ con
 	return s.scope, s.err
 }
 
-func (s *recordPlanScheduleScopeTestStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *recordPlanScheduleScopeTestStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

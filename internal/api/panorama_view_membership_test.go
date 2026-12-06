@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -23,7 +24,7 @@ type panoramaMembershipHTTPStore struct {
 	membership *store.PanoramaViewMembershipInput
 }
 
-func (s *panoramaMembershipHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *panoramaMembershipHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

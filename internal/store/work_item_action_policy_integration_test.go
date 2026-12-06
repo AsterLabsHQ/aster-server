@@ -362,7 +362,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	_, err = repo.UpdateRecord(ctx, app, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Status: &closed})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "项目未授予写权限"}, "")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")

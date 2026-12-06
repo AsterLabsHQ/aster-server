@@ -17,6 +17,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -25,6 +26,7 @@ type authzWorkItemWorld struct {
 	ctx      context.Context
 	db       *sql.DB
 	repo     *store.Store
+	platform *domain.Service
 	admin    store.Principal
 	editor   store.Principal
 	project  store.Project
@@ -40,6 +42,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	t.Cleanup(cancel)
 	db := workItemConfigurationHTTPDB(t, ctx)
 	repo := store.New(db)
+	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(repo.CreateTenant(ctx, store.CreateTenantInput{
 		Slug: "noninterference", Name: "授权观察测试", AdminLogin: "world-admin", AdminName: "测试管理员",
 	})).require(t)
@@ -77,13 +80,13 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 		return "Bearer " + token.Token
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Views: api.NewViewsReader(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{OpenPlatform: platform, Views: api.NewViewsReader(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return authzWorkItemWorld{
-		ctx: ctx, db: db, repo: repo, admin: admin, editor: editor, project: project,
+		ctx: ctx, db: db, repo: repo, platform: platform, admin: admin, editor: editor, project: project,
 		owner: auth(admin), reader: auth(editor), readOnly: auth(viewer), http: configurationHTTP{t, ctx, server},
 	}
 }

@@ -29,7 +29,7 @@ type cursorSite struct {
 // WriteLockInventory locates explicit SQL lock clauses in the frozen Go source
 // and baseline DDL. The narrative map interprets transaction order, implicit
 // write locks, foreign-key locks and cursor semantics across these call sites.
-func WriteLockInventory(sourceRoot string, output io.Writer) error {
+func WriteLockInventory(sourceRoot, sourceURL string, output io.Writer) error {
 	var sites []lockSite
 	var cursors []cursorSite
 	for _, directory := range []string{"cmd", "internal"} {
@@ -64,11 +64,11 @@ func WriteLockInventory(sourceRoot string, output io.Writer) error {
 	report.WriteString("| 冻结源码 | 函数或常量 | 锁语句片段 |\n|---|---|---|\n")
 	for _, site := range sites {
 		clause := strings.NewReplacer("|", `\|`, "`", "&#96;").Replace(site.clause)
-		fmt.Fprintf(&report, "| [%s:%d](../../%s#L%d) | `%s` | `%s` |\n", site.path, site.line, site.path, site.line, site.symbol, clause)
+		fmt.Fprintf(&report, "| [%s:%d](%s%s#L%d) | `%s` | `%s` |\n", site.path, site.line, sourceURL, site.path, site.line, site.symbol, clause)
 	}
 	fmt.Fprintf(&report, "\n## 命名的游标编解码入口\n\n冻结 Go 源码共找到 %d 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。\n\n| 冻结源码 | 函数 |\n|---|---|\n", len(cursors))
 	for _, cursor := range cursors {
-		fmt.Fprintf(&report, "| [%s:%d](../../%s#L%d) | `%s` |\n", cursor.path, cursor.line, cursor.path, cursor.line, cursor.symbol)
+		fmt.Fprintf(&report, "| [%s:%d](%s%s#L%d) | `%s` |\n", cursor.path, cursor.line, sourceURL, cursor.path, cursor.line, cursor.symbol)
 	}
 	_, err = io.WriteString(output, report.String())
 	return err

@@ -10,7 +10,9 @@ import (
 	"strconv"
 	"testing"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
@@ -60,12 +62,12 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
-	application, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "目录订阅应用", Visibility: "private", Scopes: scopes})
+	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
+	application, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "目录订阅应用", Visibility: "private", Scopes: scopes})
 	must(t, err)
-	credential, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
+	credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	eventsOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeEventsRead})
@@ -127,28 +129,28 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 
 	const configPublished = "project.config_published"
 	for _, topic := range []struct{ eventType, key string }{{configPublished, "revision"}} {
-		if !slices.ContainsFunc(store.EventCatalog(), func(event store.EventType) bool {
+		if !slices.ContainsFunc(eventkit.EventCatalog(), func(event eventkit.EventType) bool {
 			return event.Type == topic.eventType && event.SchemaVersion == 1 && event.RequiredScope == store.ApplicationScopeEventsRead &&
 				slices.Equal(event.Fields, []string{topic.key})
 		}) {
 			t.Fatalf("configuration event %s does not advertise exactly its revision field", topic.eventType)
 		}
 	}
-	input := store.CreateEventSubscriptionInput{InstallationID: credential.Installation.ID, ProjectID: project.ID,
+	input := openplatformfixture.CreateEventSubscriptionInput{InstallationID: credential.Installation.ID, ProjectID: project.ID,
 		EventTypes: []string{configPublished}}
-	pull, err := repo.CreateEventSubscription(ctx, app, input)
+	pull, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), input)
 	must(t, err)
 	input.EndpointURL = "https://events.example.test/project-schema"
 	input.SigningSeed = bytes.Repeat([]byte{0x17}, 32)
-	webhook, err := repo.CreateEventSubscription(ctx, app, input)
+	webhook, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), input)
 	must(t, err)
-	proof, err := repo.PrepareWebhookVerification(ctx, app, webhook.ID)
+	proof, err := openPlatformTestService(repo).PrepareWebhookVerification(ctx, openPlatformEventActor(app), webhook.ID)
 	must(t, err)
-	_, err = repo.ActivateVerifiedWebhook(ctx, app, proof)
+	_, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(app), proof)
 	must(t, err)
 	assertEmptyFeed := func() {
 		t.Helper()
-		page, err := repo.EventSubscriptionEvents(ctx, eventsOnly, pull.ID, store.EventFeedQuery{})
+		page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(eventsOnly), pull.ID, openplatformfixture.EventFeedQuery{})
 		must(t, err)
 		if len(page.Items) != 0 || page.HasMore || page.NextCursor == "" {
 			t.Fatalf("feed exposed a non-adopted, historical, or other project event: %+v", page)
@@ -197,7 +199,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, v2.Revision)
 	must(t, err)
 	assertCatalog(adopted.Revision, true)
-	page, err := repo.EventSubscriptionEvents(ctx, eventsOnly, pull.ID, store.EventFeedQuery{})
+	page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(eventsOnly), pull.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	if len(page.Items) != 2 || page.HasMore {
 		t.Fatalf("expected only the current project's content and definition publications: %+v", page)
@@ -208,24 +210,24 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	}{{configPublished, "revision", config.Revision}, {configPublished, "revision", adopted.Revision}} {
 		event := page.Items[i]
 		if event.Type != want.eventType || event.ID == "" || event.SchemaVersion != 1 || event.TenantID != admin.TenantID || event.ProjectID != project.ID ||
-			event.Resource != (store.SubscriptionEventResource{Type: "project_config", ID: project.ID, Revision: want.revision}) ||
+			event.Resource != (eventkit.SubscriptionEventResource{Type: "project_config", ID: project.ID, Revision: want.revision}) ||
 			len(event.Data) != 1 || string(event.Data[want.key]) != strconv.FormatInt(want.revision, 10) ||
 			event.Actor == nil || event.Actor.Kind != "member" || event.Actor.ApplicationID != "" || event.Actor.InstallationID != "" {
 			t.Fatalf("wrong scope or leaked configuration payload: %+v", event)
 		}
-		job, err := repo.LeaseWebhookDelivery(ctx)
+		job, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 		must(t, err)
 		if job == nil || job.SubscriptionID != webhook.ID || !reflect.DeepEqual(job.Event, event) {
 			t.Fatalf("webhook and pull diverged for scope-limited config event: %+v vs %+v", job, event)
 		}
-		ready, err := repo.CheckWebhookDelivery(ctx, *job)
+		ready, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *job)
 		must(t, err)
 		if !ready {
 			t.Fatal("configuration event failed webhook pre-send authorization")
 		}
-		must(t, repo.FinishWebhookDelivery(ctx, *job, store.WebhookDeliveryResult{StatusCode: 204}))
+		must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *job, openplatformfixture.WebhookDeliveryResult{StatusCode: 204}))
 	}
-	job, err := repo.LeaseWebhookDelivery(ctx)
+	job, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if job != nil {
 		t.Fatalf("legacy raw-only or other project event escaped into the webhook queue: %+v", job)
@@ -234,27 +236,27 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	adopted.Modules[0].Name = "撤权前发布"
 	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(adopted))
 	must(t, err)
-	job, err = repo.LeaseWebhookDelivery(ctx)
+	job, err = openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if job == nil || job.SubscriptionID != webhook.ID {
 		t.Fatalf("expected a pending config delivery before revocation: %+v", job)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
 	_, err = repo.ProjectRecordSchema(ctx, app, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.EventSubscriptionEvents(ctx, eventsOnly, pull.ID, store.EventFeedQuery{Cursor: page.NextCursor})
+	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(eventsOnly), pull.ID, openplatformfixture.EventFeedQuery{Cursor: page.NextCursor})
 	requireDomainError(t, err, http.StatusGone, "event_subscription_revoked")
-	ready, err := repo.CheckWebhookDelivery(ctx, *job)
+	ready, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *job)
 	must(t, err)
 	if ready {
 		t.Fatal("a leased configuration event remained deliverable after grant revocation")
 	}
-	must(t, repo.FinishWebhookDelivery(ctx, *job, store.WebhookDeliveryResult{StatusCode: 204}))
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "viewer")
+	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *job, openplatformfixture.WebhookDeliveryResult{StatusCode: 204}))
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	_, err = repo.ProjectRecordSchema(ctx, app, project.ID)
 	must(t, err)
-	_, err = repo.EventSubscriptionEvents(ctx, eventsOnly, pull.ID, store.EventFeedQuery{})
+	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(eventsOnly), pull.ID, openplatformfixture.EventFeedQuery{})
 	requireDomainError(t, err, http.StatusGone, "event_subscription_revoked")
 
 	// Publication normally rejects this combination. Simulate a materialized legacy selector tightening to verify fail-closed projection.

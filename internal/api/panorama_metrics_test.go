@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -24,7 +25,7 @@ type panoramaMetricsHTTPStore struct {
 	pivot      *store.MetricChartPivotResult
 }
 
-func (s *panoramaMetricsHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *panoramaMetricsHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

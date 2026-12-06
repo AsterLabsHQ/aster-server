@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, owner store.Principal) {
@@ -33,69 +34,69 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	)
 	full := []string{projectsRead, itemsRead, itemsWrite}
 	readOnly := []string{projectsRead, itemsRead}
-	sharedInput := store.CreateApplicationInput{Name: "跨租户部署应用", Visibility: "shared", Scopes: full}
-	_, err = repo.CreateApplication(ctx, projectMember, sharedInput)
+	sharedInput := openplatformfixture.CreateApplicationInput{Name: "跨租户部署应用", Visibility: "shared", Scopes: full}
+	_, err = openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(projectMember), projectMember.RequestID, sharedInput)
 	requireStatus(t, err, http.StatusForbidden)
 	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	must(t, repo.GrantTenantAdmin(ctx, otherOwner.TenantID, otherOwner.MemberID))
-	sharedApp, err := repo.CreateApplication(ctx, owner, sharedInput)
+	sharedApp, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, sharedInput)
 	must(t, err)
-	privateApp, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: "租户内部应用", Scopes: full})
+	privateApp, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "租户内部应用", Scopes: full})
 	must(t, err)
-	foreignCatalog, err := repo.Applications(ctx, otherOwner)
+	foreignCatalog, err := openPlatformTestService(repo).Applications(ctx, openPlatformSubject(otherOwner))
 	must(t, err)
 	if len(foreignCatalog) != 0 {
 		t.Fatalf("owned application catalog listed foreign definitions: %+v", foreignCatalog)
 	}
-	_, err = repo.InstallApplication(ctx, projectMember, store.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: full})
+	_, err = openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(projectMember), projectMember.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: full})
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.InstallApplication(ctx, otherOwner, store.InstallApplicationInput{ApplicationID: privateApp.ID, Scopes: readOnly})
+	_, err = openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(otherOwner), otherOwner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: privateApp.ID, Scopes: readOnly})
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.InstallApplication(ctx, otherOwner, store.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: []string{"invalid:scope"}})
+	_, err = openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(otherOwner), otherOwner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: []string{"invalid:scope"}})
 	requireStatus(t, err, http.StatusBadRequest)
-	first, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: full})
+	first, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: full})
 	must(t, err)
-	second, err := repo.InstallApplication(ctx, otherOwner, store.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: readOnly})
+	second, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(otherOwner), otherOwner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: readOnly})
 	must(t, err)
 	if first.Installation.ID == second.Installation.ID || first.ClientID == second.ClientID || first.ClientSecret == second.ClientSecret ||
 		first.ClientID == "" || first.ClientSecret == "" || second.ClientID == "" || second.ClientSecret == "" {
 		t.Fatal("shared application did not issue independent installation credentials")
 	}
-	_, err = repo.SetApplicationProjectGrant(ctx, projectMember, first.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(projectMember), projectMember.RequestID, first.Installation.ID, project.ID, "editor")
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, first.Installation.ID, otherProject.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, otherProject.ID, "editor")
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.SetApplicationProjectGrant(ctx, otherOwner, first.Installation.ID, otherProject.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(otherOwner), otherOwner.RequestID, first.Installation.ID, otherProject.ID, "editor")
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, first.Installation.ID, project.ID, "admin")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, project.ID, "admin")
 	requireStatus(t, err, http.StatusBadRequest)
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, first.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, project.ID, "editor")
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, otherOwner, second.Installation.ID, otherProject.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(otherOwner), otherOwner.RequestID, second.Installation.ID, otherProject.ID, "editor")
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, projectMember.TenantID, projectMember.MemberID))
-	_, err = repo.SetApplicationProjectGrant(ctx, projectMember, first.Installation.ID, deniedProject.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(projectMember), projectMember.RequestID, first.Installation.ID, deniedProject.ID, "editor")
 	requireStatus(t, err, http.StatusNotFound)
-	grants, err := repo.ApplicationProjectGrants(ctx, owner, first.Installation.ID)
+	grants, err := openPlatformTestService(repo).ApplicationProjectGrants(ctx, openPlatformSubject(owner), first.Installation.ID)
 	must(t, err)
 	if len(grants) != 1 || grants[0].ProjectID != project.ID || grants[0].Role != "editor" {
 		t.Fatalf("unexpected first-tenant grants: %+v", grants)
 	}
-	_, err = repo.ApplicationProjectGrants(ctx, owner, second.Installation.ID)
+	_, err = openPlatformTestService(repo).ApplicationProjectGrants(ctx, openPlatformSubject(owner), second.Installation.ID)
 	requireDomainError(t, err, http.StatusNotFound, "application_installation_not_found")
 
-	issue := func(credential store.ApplicationInstallationCredential, scopes []string) store.ApplicationAccessToken {
+	issue := func(credential openplatformfixture.ApplicationInstallationCredential, scopes []string) openplatformfixture.ApplicationAccessToken {
 		t.Helper()
-		token, err := repo.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, scopes)
+		token, err := openPlatformTestService(repo).IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, scopes)
 		must(t, err)
 		if token.AccessToken == "" || token.AccessToken == credential.ClientSecret || token.TokenType != "Bearer" || token.ExpiresIn != 900 {
 			t.Fatal("unexpected access token metadata")
 		}
 		return token
 	}
-	resolve := func(token store.ApplicationAccessToken) store.Principal {
+	resolve := func(token openplatformfixture.ApplicationAccessToken) store.Principal {
 		t.Helper()
-		actor, err := repo.ResolveApplicationToken(ctx, token.AccessToken)
+		actor, err := resolveOpenPlatformTestPrincipal(ctx, repo, token.AccessToken)
 		must(t, err)
 		if !actor.IsApplication() || actor.MemberID != "" {
 			t.Fatal("resolved application identity contains a human member")
@@ -103,9 +104,9 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 		actor.RequestID = "application-integration"
 		return actor
 	}
-	_, err = repo.IssueApplicationToken(ctx, first.ClientID, second.ClientSecret, full)
+	_, err = openPlatformTestService(repo).IssueApplicationToken(ctx, first.ClientID, second.ClientSecret, full)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_client")
-	_, err = repo.IssueApplicationToken(ctx, second.ClientID, second.ClientSecret, full)
+	_, err = openPlatformTestService(repo).IssueApplicationToken(ctx, second.ClientID, second.ClientSecret, full)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_scope")
 	firstToken := issue(first, nil)
 	secondToken := issue(second, nil)
@@ -120,7 +121,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 		firstActor.InstallationID != first.Installation.ID || secondActor.InstallationID != second.Installation.ID {
 		t.Fatal("resolved application identities were not scoped to their installations")
 	}
-	identity, err := repo.ApplicationIdentity(ctx, narrowActor)
+	identity, err := openPlatformTestService(repo).ApplicationIdentity(ctx, openPlatformBearer(narrowActor))
 	must(t, err)
 	if identity.Kind != "application" || identity.ApplicationID != sharedApp.ID || identity.InstallationID != first.Installation.ID ||
 		identity.TenantID != owner.TenantID || !slices.Equal(identity.Scopes, []string{projectsRead}) {
@@ -167,17 +168,17 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, secondActor, otherProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "令牌不能新增"}, "app-replay")
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	_, err = repo.CreateApplication(ctx, firstActor, sharedInput)
+	_, err = openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(firstActor), firstActor.RequestID, sharedInput)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
 	mixed := firstActor
 	mixed.MemberID = owner.MemberID
-	_, err = repo.Applications(ctx, mixed)
+	_, err = openPlatformTestService(repo).Applications(ctx, openPlatformSubject(mixed))
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
 	_, err = repo.TenantMembers(ctx, mixed)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
-	_, err = repo.RotateApplicationSecret(ctx, mixed, first.Installation.ID)
+	_, err = openPlatformTestService(repo).RotateApplicationSecret(ctx, openPlatformSubject(mixed), mixed.RequestID, first.Installation.ID)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
-	err = repo.RemoveApplicationProjectGrant(ctx, mixed, first.Installation.ID, project.ID)
+	err = openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(mixed), mixed.RequestID, first.Installation.ID, project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
 	_, err = repo.MemberAccessTokens(ctx, mixed, owner.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
@@ -199,9 +200,9 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	if !bytes.Equal(replayedJSON, createdJSON) {
 		t.Fatalf("same installation could not replay its own record creation: first=%+v replay=%+v", created, replayed)
 	}
-	private, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: privateApp.ID, Scopes: full})
+	private, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: privateApp.ID, Scopes: full})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, private.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, private.Installation.ID, project.ID, "editor")
 	must(t, err)
 	privateActor := resolve(issue(private, nil))
 	privateCreated, err := repo.CreateRecord(ctx, privateActor, project.ID, creation, replayKey)
@@ -265,31 +266,31 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	narrowDigest := sha256.Sum256([]byte(narrowToken.AccessToken))
 	_, err = db.ExecContext(ctx, `UPDATE application_access_tokens SET expires_at = clock_timestamp() - interval '1 second' WHERE digest = $1`, narrowDigest[:])
 	must(t, err)
-	_, err = repo.ResolveApplicationToken(ctx, narrowToken.AccessToken)
+	_, err = resolveOpenPlatformTestPrincipal(ctx, repo, narrowToken.AccessToken)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	_, err = repo.Projects(ctx, narrowActor)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, first.Installation.ID, project.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	_, err = repo.Record(ctx, firstActor, project.ID, human.ID)
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, firstActor, project.ID, creation, replayKey)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	must(t, repo.RemoveApplicationProjectGrant(ctx, owner, first.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, project.ID))
 	_, err = repo.Record(ctx, firstActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.Record(ctx, privateActor, project.ID, human.ID)
 	must(t, err)
 	_, err = repo.Record(ctx, secondActor, otherProject.ID, otherHuman.ID)
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, first.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, project.ID, "editor")
 	must(t, err)
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE application_management_audit ADD CONSTRAINT reject_application_rotation
 	  CHECK (event_type <> 'application.secret_rotated') NOT VALID`)
 	must(t, err)
-	_, rotationErr := repo.RotateApplicationSecret(ctx, owner, first.Installation.ID)
+	_, rotationErr := openPlatformTestService(repo).RotateApplicationSecret(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID)
 	_, err = db.ExecContext(ctx, `ALTER TABLE application_management_audit DROP CONSTRAINT reject_application_rotation`)
 	must(t, err)
 	if rotationErr == nil {
@@ -299,15 +300,15 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	must(t, err)
 	issue(first, nil)
 
-	rotated, err := repo.RotateApplicationSecret(ctx, owner, first.Installation.ID)
+	rotated, err := openPlatformTestService(repo).RotateApplicationSecret(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID)
 	must(t, err)
 	if rotated.ClientID != first.ClientID || rotated.ClientSecret == first.ClientSecret ||
 		rotated.Installation.CredentialRevision != first.Installation.CredentialRevision+1 {
 		t.Fatal("secret rotation did not retain installation or increment credential revision")
 	}
-	_, err = repo.IssueApplicationToken(ctx, first.ClientID, first.ClientSecret, nil)
+	_, err = openPlatformTestService(repo).IssueApplicationToken(ctx, first.ClientID, first.ClientSecret, nil)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_client")
-	_, err = repo.ResolveApplicationToken(ctx, firstToken.AccessToken)
+	_, err = resolveOpenPlatformTestPrincipal(ctx, repo, firstToken.AccessToken)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	_, err = repo.Record(ctx, firstActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
@@ -318,16 +319,16 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	if stillReplay.ID != created.ID {
 		t.Fatal("credential rotation changed the idempotency namespace of the installation")
 	}
-	must(t, repo.UninstallApplication(ctx, owner, first.Installation.ID))
-	_, err = repo.ResolveApplicationToken(ctx, rotatedToken.AccessToken)
+	must(t, openPlatformTestService(repo).UninstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID))
+	_, err = resolveOpenPlatformTestPrincipal(ctx, repo, rotatedToken.AccessToken)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	_, err = repo.Record(ctx, rotatedActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
-	_, err = repo.IssueApplicationToken(ctx, rotated.ClientID, rotated.ClientSecret, nil)
+	_, err = openPlatformTestService(repo).IssueApplicationToken(ctx, rotated.ClientID, rotated.ClientSecret, nil)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_client")
 	_, err = repo.Record(ctx, secondActor, otherProject.ID, otherHuman.ID)
 	must(t, err)
-	reinstalled, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: full})
+	reinstalled, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: full})
 	must(t, err)
 	if reinstalled.Installation.ID == first.Installation.ID {
 		t.Fatal("reinstallation reused the revoked installation identity")
@@ -335,7 +336,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	reinstalledActor := resolve(issue(reinstalled, nil))
 	_, err = repo.Record(ctx, reinstalledActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, reinstalled.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, reinstalled.Installation.ID, project.ID, "editor")
 	must(t, err)
 	newIdentityCreated, err := repo.CreateRecord(ctx, reinstalledActor, project.ID, creation, replayKey)
 	must(t, err)
@@ -373,7 +374,7 @@ func assertApplicationAudit(t *testing.T, db *sql.DB, repo *store.Store, owner, 
 }
 
 func assertApplicationCredentialDigests(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal,
-	credential store.ApplicationInstallationCredential, token store.ApplicationAccessToken) {
+	credential openplatformfixture.ApplicationInstallationCredential, token openplatformfixture.ApplicationAccessToken) {
 	t.Helper()
 	ctx := t.Context()
 	var secretSize, tokenSize int
@@ -389,7 +390,7 @@ func assertApplicationCredentialDigests(t *testing.T, db *sql.DB, repo *store.St
 	if remaining := time.Until(expiry); secretSize != 32 || tokenSize != 32 || remaining < 14*time.Minute || remaining > 16*time.Minute {
 		t.Fatalf("unexpected stored digest sizes or token lifetime: %d/%d/%s", secretSize, tokenSize, remaining)
 	}
-	installations, err := repo.ApplicationInstallations(ctx, actor)
+	installations, err := openPlatformTestService(repo).ApplicationInstallations(ctx, openPlatformSubject(actor))
 	must(t, err)
 	listed, err := json.Marshal(installations)
 	must(t, err)

@@ -175,7 +175,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	_, err = repo.ListCrossSpaceLinkCandidates(ctx, app, source.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
 	must(t, err)
 	appPage, err := repo.ListCrossSpaceRecordLinks(ctx, app, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)

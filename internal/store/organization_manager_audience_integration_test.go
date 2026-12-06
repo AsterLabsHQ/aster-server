@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
@@ -157,15 +158,15 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	assertRead(head, either, true)
 	assertRead(worker, assigned, false)
 	credential := installLinkTestApplication(t, repo, owner, project, "组织权限应用", "editor",
-		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage})
+		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	assertRead(app, assigned, false)
-	feed, err := repo.CreateEventSubscription(ctx, app, store.CreateEventSubscriptionInput{
+	feed, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{"work_item.created"},
 	})
 	must(t, err)
 	public := create("conditional", []string{worker.MemberID}, nil, nil)
-	initialFeed, err := repo.EventSubscriptionEvents(ctx, app, feed.ID, store.EventFeedQuery{})
+	initialFeed, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), feed.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	if len(initialFeed.Items) != 1 || initialFeed.Items[0].Resource.ID != public.ID {
 		t.Fatalf("unrestricted creation was not visible to its subscriber: %+v", initialFeed)
@@ -174,7 +175,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 		Revision: public.Revision, Values: map[string]json.RawMessage{"confidential": json.RawMessage("true")},
 	})
 	must(t, err)
-	restrictedFeed, err := repo.EventSubscriptionEvents(ctx, app, feed.ID, store.EventFeedQuery{})
+	restrictedFeed, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), feed.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	if len(restrictedFeed.Items) != 0 {
 		t.Fatalf("customer feed replayed an older event after the manager rule took effect: %+v", restrictedFeed)

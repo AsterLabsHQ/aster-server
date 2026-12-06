@@ -1,4 +1,4 @@
-package store
+package openplatform
 
 import (
 	"bytes"
@@ -8,6 +8,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
 )
 
 func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
@@ -18,9 +21,21 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 		StartPosition:     200,
 		CursorKey:         bytes.Repeat([]byte{0x3c}, 32),
 	}
-	member := eventFeedReader(Principal{MemberID: "reader-a"})
-	otherMember := eventFeedReader(Principal{MemberID: "reader-b"})
-	installation := eventFeedReader(Principal{InstallationID: "reader-a"})
+	actor, err := authz.NewMemberSubject("tenant-a", "reader-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := authz.NewMemberSubject("tenant-a", "reader-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed, err := authz.NewInstallationSubject("tenant-a", "application-a", "reader-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := eventFeedReader(EventActor{Subject: actor})
+	otherMember := eventFeedReader(EventActor{Subject: other})
+	installation := eventFeedReader(EventActor{Subject: installed})
 	const position = 9876
 	const v1 = "AAAAAAAAJpQcaMPRUhF6hO49WZQCX3k6UL2be3GsiXzPVEUpMmIzvQ"
 	const v2 = "AgECAwQFBgcICQoLDEJYHkzom4YF8JTFJLvE3aoRQ3djWMalCw"
@@ -75,7 +90,7 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 	invalid := func(row eventSubscriptionRow, cursor string, audience eventFeedAudience) {
 		t.Helper()
 		_, err := decodeEventCursor(row, cursor, audience)
-		var domain *Error
+		var domain *errs.Error
 		if !errors.As(err, &domain) || domain.Code != "invalid_cursor" {
 			t.Fatalf("expected invalid cursor, got %v", err)
 		}
@@ -151,7 +166,7 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 	invalid(row, delivery, member)
 	for _, denied := range []string{cursor, legacyDelivery} {
 		_, err := webhookDeliveryCursor(denied, row)
-		var domain *Error
+		var domain *errs.Error
 		if !errors.As(err, &domain) || domain.Code != "invalid_cursor" {
 			t.Fatalf("delivery cursor decoder accepted the wrong format: %v", err)
 		}
@@ -159,7 +174,7 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 	otherSubscription := row
 	otherSubscription.ID = "subscription-b"
 	_, err = webhookDeliveryCursor(delivery, otherSubscription)
-	var domain *Error
+	var domain *errs.Error
 	if !errors.As(err, &domain) || domain.Code != "invalid_cursor" {
 		t.Fatalf("delivery cursor decoder accepted another subscription's cursor: %v", err)
 	}

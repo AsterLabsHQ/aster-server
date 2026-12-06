@@ -6,7 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
@@ -27,10 +29,10 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 		return project
 	}
 	project, sibling := createProject("控制采用范围"), createProject("固定旧版本")
-	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
+	scopes := []string{store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	install := installLinkTestApplication(t, repo, admin, project, "生命周期联动", "editor", scopes)
 	app := issueEventTestPrincipal(t, repo, install, nil)
-	subscription, err := repo.CreateEventSubscription(ctx, app, store.CreateEventSubscriptionInput{
+	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: install.Installation.ID, ProjectID: project.ID,
 		EventTypes: []string{"project.config_published"},
 	})
@@ -99,16 +101,16 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 
 	disabled := publish(true)
 	checkSchema(false, 1)
-	before, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
+	before, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	if len(before.Items) != 0 {
 		t.Fatalf("publishing a fixture changed a project's active definition: %+v", before)
 	}
 	config := adopt(disabled, 1)
 	checkSchema(true, config.Revision)
-	after, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: before.NextCursor})
+	after, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{Cursor: before.NextCursor})
 	must(t, err)
-	if !slices.ContainsFunc(after.Items, func(event store.SubscriptionEvent) bool {
+	if !slices.ContainsFunc(after.Items, func(event eventkit.SubscriptionEvent) bool {
 		return event.Type == "project.config_published" && event.Resource.Revision == config.Revision
 	}) {
 		t.Fatalf("application subscription did not receive the configuration revision: %+v", after)

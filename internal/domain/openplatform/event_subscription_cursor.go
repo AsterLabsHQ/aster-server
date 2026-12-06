@@ -1,4 +1,4 @@
-package store
+package openplatform
 
 import (
 	"crypto/aes"
@@ -8,6 +8,9 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
 )
 
 const (
@@ -53,11 +56,11 @@ func (c eventFeedCursor) position() int64 {
 
 type eventFeedAudience [sha256.Size]byte
 
-func eventFeedReader(actor Principal) eventFeedAudience {
-	if actor.IsApplication() {
-		return sha256.Sum256([]byte("installation\x00" + actor.InstallationID))
+func eventFeedReader(actor EventActor) eventFeedAudience {
+	if actor.Subject.Kind() == authz.Installation {
+		return sha256.Sum256([]byte("installation\x00" + actor.Subject.InstallationID()))
 	}
-	return sha256.Sum256([]byte("member\x00" + actor.MemberID))
+	return sha256.Sum256([]byte("member\x00" + actor.Subject.MemberID()))
 }
 
 func (row eventSubscriptionRow) startFeedCursor() eventFeedCursor {
@@ -116,7 +119,7 @@ func sealSubscriptionPosition(row eventSubscriptionRow, position int64, domain s
 }
 
 func openSubscriptionPosition(row eventSubscriptionRow, encoded []byte, domain string) (int64, error) {
-	badCursor := invalid("invalid_cursor", "事件分页标识无效或不属于此订阅")
+	badCursor := errs.Invalid("invalid_cursor", "事件分页标识无效或不属于此订阅")
 	if len(encoded) != eventCursorV2Size || encoded[0] != eventCursorVersion2 {
 		return 0, badCursor
 	}
@@ -135,7 +138,7 @@ func decodeEventCursor(row eventSubscriptionRow, cursor string, audience eventFe
 	if cursor == "" {
 		return row.startFeedCursor(), nil
 	}
-	badCursor := invalid("invalid_cursor", "事件分页标识无效或不属于此订阅")
+	badCursor := errs.Invalid("invalid_cursor", "事件分页标识无效或不属于此订阅")
 	if len(cursor) != base64.RawURLEncoding.EncodedLen(eventCursorV4Size) {
 		return eventFeedCursor{}, badCursor
 	}

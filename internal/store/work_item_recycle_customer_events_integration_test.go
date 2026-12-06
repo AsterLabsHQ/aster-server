@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
@@ -44,30 +46,30 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	}
 	project := createProject("回收客户事件项目")
 	sibling := createProject("有同一个应用授权的兄弟项目")
-	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
+	scopes := []string{store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
 	credential := installLinkTestApplication(t, repo, admin, project, "生命周期事件应用", "viewer", scopes)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, sibling.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, sibling.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	input := store.CreateEventSubscriptionInput{
+	input := openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{deletedEvent, recoveredEvent},
 	}
-	subscription, err := repo.CreateEventSubscription(ctx, app, input)
+	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), input)
 	must(t, err)
 	input.EndpointURL = "https://events.example.test/work-item-recycle"
 	input.SigningSeed = bytes.Repeat([]byte{0x35}, 32)
-	webhook, err := repo.CreateEventSubscription(ctx, app, input)
+	webhook, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), input)
 	must(t, err)
-	prepared, err := repo.PrepareWebhookVerification(ctx, app, webhook.ID)
+	prepared, err := openPlatformTestService(repo).PrepareWebhookVerification(ctx, openPlatformEventActor(app), webhook.ID)
 	must(t, err)
-	_, err = repo.ActivateVerifiedWebhook(ctx, app, prepared)
+	_, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(app), prepared)
 	must(t, err)
 	foreign := otherTenantAdmin(t, db)
 	foreignProject, err := createProjectInOwnSpace(repo, ctx, foreign, store.CreateProjectInput{Name: "外部租户事件项目", TemplateID: "content"})
 	must(t, err)
 	foreignCredential := installLinkTestApplication(t, repo, foreign, foreignProject, "外部租户应用", "viewer", scopes)
 	foreignApp := issueEventTestPrincipal(t, repo, foreignCredential, nil)
-	_, err = repo.EventSubscriptionEvents(ctx, foreignApp, subscription.ID, store.EventFeedQuery{})
+	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(foreignApp), subscription.ID, openplatformfixture.EventFeedQuery{})
 	requireStatus(t, err, http.StatusNotFound)
 
 	create := func(projectID, typeID string, restricted bool) store.Record {
@@ -84,16 +86,16 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 		must(t, err)
 		return record
 	}
-	page := func(cursor string) store.EventFeedPage {
+	page := func(cursor string) openplatformfixture.EventFeedPage {
 		t.Helper()
-		result, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: cursor})
+		result, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{Cursor: cursor})
 		must(t, err)
 		if result.HasMore {
 			t.Fatalf("fixture only expects a single page of lifecycle events: %+v", result)
 		}
 		return result
 	}
-	assertEvent := func(event store.SubscriptionEvent, record store.Record, kind, field string, timestamp time.Time) {
+	assertEvent := func(event eventkit.SubscriptionEvent, record store.Record, kind, field string, timestamp time.Time) {
 		t.Helper()
 		if event.Type != kind || event.SchemaVersion != 1 || event.TenantID != admin.TenantID || event.ProjectID != project.ID ||
 			event.Resource.Type != "work_item" || event.Resource.ID != record.ID || event.Resource.Revision != 0 ||
@@ -124,9 +126,9 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 			t.Fatalf("wrong write-time snapshot for %s/%s: visibility=%v snapshot=%v", record.ID, eventType, rawVisible, hasSnapshot)
 		}
 	}
-	claim := func(fromFeed store.SubscriptionEvent) *store.WebhookJob {
+	claim := func(fromFeed eventkit.SubscriptionEvent) *openplatformfixture.WebhookJob {
 		t.Helper()
-		job, err := repo.LeaseWebhookDelivery(ctx)
+		job, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 		must(t, err)
 		if job == nil || job.SubscriptionID != webhook.ID || job.Event.ID != fromFeed.ID {
 			t.Fatalf("webhook did not deliver the same ordered event as pull: %+v", job)
@@ -138,16 +140,16 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 		if !bytes.Equal(got, want) {
 			t.Fatalf("pull and webhook projected different lifecycle payloads: %s versus %s", want, got)
 		}
-		ready, err := repo.CheckWebhookDelivery(ctx, *job)
+		ready, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *job)
 		must(t, err)
 		if !ready {
 			t.Fatalf("authorized lifecycle event did not pass pre-send validation: %+v", job.Event)
 		}
 		return job
 	}
-	finish := func(job *store.WebhookJob) {
+	finish := func(job *openplatformfixture.WebhookJob) {
 		t.Helper()
-		must(t, repo.FinishWebhookDelivery(ctx, *job, store.WebhookDeliveryResult{StatusCode: http.StatusNoContent}))
+		must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *job, openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusNoContent}))
 	}
 
 	public := create(project.ID, publicType, false)
@@ -191,7 +193,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	}
 	assertEvent(first.Items[0], public, deletedEvent, deletedField, deletedAt)
 	finish(claim(first.Items[0]))
-	unexpected, err := repo.LeaseWebhookDelivery(ctx)
+	unexpected, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if unexpected != nil {
 		t.Fatalf("webhook fell back to an internal or legacy lifecycle envelope: %+v", unexpected.Event)
@@ -233,7 +235,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	if redacted := page(""); len(redacted.Items) != 0 {
 		t.Fatalf("policy change exposed private-at-write events or retained now-private events: %+v", redacted.Items)
 	}
-	ready, err := repo.CheckWebhookDelivery(ctx, *leased)
+	ready, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *leased)
 	must(t, err)
 	if ready {
 		t.Fatal("current type visibility did not revoke a deletion lease while the item was still tombstoned")
@@ -251,10 +253,10 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	assertSnapshot(becomesPublic, deletedEvent, false)
 	assertSnapshot(becomesPublic, recoveredEvent, true)
 	lastJob := claim(final.Items[0])
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
-	_, err = repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
+	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{})
 	requireDomainError(t, err, http.StatusGone, "event_subscription_revoked")
-	ready, err = repo.CheckWebhookDelivery(ctx, *lastJob)
+	ready, err = openPlatformTestService(repo).CheckWebhookDelivery(ctx, *lastJob)
 	must(t, err)
 	if ready {
 		t.Fatal("a leased lifecycle event was deliverable after its project authorization was revoked")

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
 
@@ -30,18 +31,18 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 		TypeID: "draft-scope-task", Title: "可读计划行", OwnerID: root.ID,
 	}, "")).require(t)
 
-	approvedScopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	app := configurationHTTPDecode[store.Application](h, http.MethodPost, "/open/v1/applications", world.owner,
-		store.CreateApplicationInput{Name: "计划草稿授权矩阵", Visibility: "private", Scopes: approvedScopes}, http.StatusCreated)
-	installation := configurationHTTPDecode[store.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", world.owner,
-		store.InstallApplicationInput{ApplicationID: app.ID, Scopes: approvedScopes}, http.StatusCreated)
+	approvedScopes := []string{domain.ApplicationScopeWorkItemsRead, domain.ApplicationScopeWorkItemsWrite}
+	app := configurationHTTPDecode[domain.Application](h, http.MethodPost, "/open/v1/applications", world.owner,
+		domain.CreateApplicationInput{Name: "计划草稿授权矩阵", Visibility: "private", Scopes: approvedScopes}, http.StatusCreated)
+	installation := configurationHTTPDecode[domain.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", world.owner,
+		domain.InstallApplicationInput{ApplicationID: app.ID, Scopes: approvedScopes}, http.StatusCreated)
 	grantPath := "/open/v1/application-installations/" + installation.Installation.ID + "/projects/" + project.ID
 	h.request(http.MethodPut, grantPath, world.owner, map[string]string{"role": "editor"}, http.StatusOK)
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(installation.ClientID+":"+installation.ClientSecret))
 	issueToken := func(scopes ...string) string {
 		t.Helper()
 		requested := strings.Join(scopes, " ")
-		token := configurationHTTPDecode[store.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic,
+		token := configurationHTTPDecode[domain.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic,
 			url.Values{"grant_type": {"client_credentials"}, "scope": {requested}}, http.StatusOK)
 		if token.AccessToken == "" || len(strings.Fields(token.Scope)) != len(scopes) {
 			t.Fatal("OAuth token did not retain the requested scope subset")
@@ -53,8 +54,8 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 		}
 		return "Bearer " + token.AccessToken
 	}
-	readOnly := issueToken(store.ApplicationScopeWorkItemsRead)
-	writeOnly := issueToken(store.ApplicationScopeWorkItemsWrite)
+	readOnly := issueToken(domain.ApplicationScopeWorkItemsRead)
+	writeOnly := issueToken(domain.ApplicationScopeWorkItemsWrite)
 	readWrite := issueToken(approvedScopes...)
 
 	planPath := "/open/v1/projects/" + project.ID + "/records/" + root.ID + "/plan"

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -188,7 +189,7 @@ func assertReplacementAudit(t *testing.T, db *sql.DB, admin store.Principal, pro
 		var detail, rawPublicEvent []byte
 		must(t, rows.Scan(&topic, &detail, &rawPublicEvent))
 		var link store.Link
-		var event store.SubscriptionEvent
+		var event eventkit.SubscriptionEvent
 		must(t, json.Unmarshal(detail, &link))
 		must(t, json.Unmarshal(rawPublicEvent, &event))
 		if i >= len(links) || topic != topics[i] || link != links[i] || event.Type != topic || len(event.Data) != 3 {
@@ -232,7 +233,7 @@ func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.St
 	}
 	_, err = command(app, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
 	_, err = command(viewer, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
@@ -312,10 +313,10 @@ func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.St
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, replacement.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, replacement.ID), false)
 	must(t, err)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
 	_, err = command(app, input, key)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
 
 	draft, err := definitionFixtureDraft(ctx, repo, admin, project.SpaceID)

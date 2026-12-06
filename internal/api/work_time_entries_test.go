@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -30,7 +31,7 @@ type workTimeEntryHTTPStore struct {
 
 const testWorkTimeEntryID = "018dd52a-7628-71dd-9000-aaaa00000001"
 
-func (s *workTimeEntryHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *workTimeEntryHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

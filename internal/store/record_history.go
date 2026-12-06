@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/eventkit"
 )
 
 type RecordHistoryChange struct {
@@ -304,7 +305,7 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 		entry.Data = json.RawMessage("{}")
 		return nil
 	}
-	if isRecordReviewElementEvent(entry.Type) {
+	if eventkit.IsRecordReviewElementEvent(entry.Type) {
 		return projectRecordReviewElementHistory(ctx, access, record, entry)
 	}
 	if entry.Type == recordReviewIssueRaisedEvent {

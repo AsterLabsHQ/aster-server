@@ -180,7 +180,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	reusedConfig, err := repo.Config(ctx, admin, reused.ID)
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, reused.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, reused.ID, "editor")
 	must(t, err)
 	activated, err := repo.ActivateProjectAutomationTemplate(ctx, admin, reused.ID, ruleID,
 		store.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: reusedConfig.Revision, InstallationID: installation.Installation.ID})
@@ -191,7 +191,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	}
 
 	blockedRecord := create("应用撤权前的未处理事件", zhou.MemberID)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID))
 	drainAutomation(t, ctx, repo)
 	if page := inbox(zhou); len(page.Items) != 1 {
 		t.Fatalf("revoked automation delivered another notification: %+v", page)

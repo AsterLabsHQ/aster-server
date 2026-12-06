@@ -131,7 +131,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	first.Revision = withFinish.ActivityRevision
 	_, err = save(app, b, first)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, second.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, second.ID, "editor")
 	must(t, err)
 	if visible := list(app, a, store.CrossProjectPlanDateRuleQuery{}); len(visible.Items) != 2 {
 		t.Fatalf("app with both readable projects did not find its rules: %+v", visible)
@@ -140,7 +140,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	if retry, err := save(app, b, first); err != nil || retry.Revision != withFinish.Revision {
 		t.Fatalf("authorized idempotent App update failed: %+v %v", retry, err)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, second.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, second.ID))
 	if len(list(app, a, store.CrossProjectPlanDateRuleQuery{}).Items) != 0 {
 		t.Fatal("revoked project grant did not hide both ends")
 	}

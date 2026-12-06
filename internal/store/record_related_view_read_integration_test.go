@@ -168,7 +168,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	const readScope = store.ApplicationScopeWorkItemsRead
 	credential := installLinkTestApplication(t, repo, admin, localProject, "多来源视图读取应用", "viewer", []string{readScope})
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, peerProject.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, peerProject.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, []string{readScope})
 	if appPage := read(app, "", 10); len(appPage.Items) != 1 || appPage.Items[0].RecordID != localLinked.ID ||

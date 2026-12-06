@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
@@ -41,21 +42,21 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 
 	credential := installLinkTestApplication(t, repo, owner, project, "Lifecycle app", "editor", []string{
 		store.ApplicationScopeProjectsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite,
-		store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage,
+		store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage,
 	})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	subscription, err := repo.CreateEventSubscription(ctx, app, store.CreateEventSubscriptionInput{
+	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID,
 		EventTypes: []string{"work_item.created"}, EndpointURL: "https://example.com/ones-hook", SigningSeed: make([]byte, 32),
 	})
 	must(t, err)
-	prepared, err := repo.PrepareWebhookVerification(ctx, app, subscription.ID)
+	prepared, err := openPlatformTestService(repo).PrepareWebhookVerification(ctx, openPlatformEventActor(app), subscription.ID)
 	must(t, err)
-	subscription, err = repo.ActivateVerifiedWebhook(ctx, app, prepared)
+	subscription, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(app), prepared)
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Pinned work"}, "")
 	must(t, err)
-	job, err := repo.LeaseWebhookDelivery(ctx)
+	job, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if job == nil || job.SubscriptionID != subscription.ID {
 		t.Fatalf("expected a leased event for the active project: %+v", job)
@@ -102,30 +103,30 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 		_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Blocked write"}, "")
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	}
-	grants, err := repo.ApplicationProjectGrants(ctx, owner, credential.Installation.ID)
+	grants, err := openPlatformTestService(repo).ApplicationProjectGrants(ctx, openPlatformSubject(owner), credential.Installation.ID)
 	must(t, err)
 	if len(grants) != 0 {
 		t.Fatalf("application grant catalog exposed a deleted project: %+v", grants)
 	}
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, credential.Installation.ID, project.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, "viewer")
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.EventSubscriptions(ctx, app, project.ID)
+	_, err = openPlatformTestService(repo).EventSubscriptions(ctx, openPlatformEventActor(app), project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: subscription.StartCursor})
+	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{Cursor: subscription.StartCursor})
 	requireDomainError(t, err, http.StatusNotFound, "event_subscription_not_found")
-	canSend, err := repo.CheckWebhookDelivery(ctx, *job)
+	canSend, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *job)
 	must(t, err)
 	if canSend {
 		t.Fatal("a previously leased event could start sending after project recycle")
 	}
-	must(t, repo.FinishWebhookDelivery(ctx, *job, store.WebhookDeliveryResult{}))
+	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *job, openplatformfixture.WebhookDeliveryResult{}))
 	var deliveryStatus string
 	must(t, db.QueryRowContext(ctx, `SELECT status FROM event_webhook_deliveries
 		WHERE (tenant_id, subscription_id, id) = ($1, $2, $3)`, job.TenantID, job.SubscriptionID, job.ID).Scan(&deliveryStatus))
 	if deliveryStatus != "leased" {
 		t.Fatalf("project recycle discarded delivery history or retry state: %q", deliveryStatus)
 	}
-	paused, err := repo.LeaseWebhookDelivery(ctx)
+	paused, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if paused != nil {
 		t.Fatalf("recycled project yielded a new outbound action: %+v", paused)
@@ -144,15 +145,15 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	if len(records.Items) != 1 || records.Items[0].Title != "Pinned work" {
 		t.Fatalf("project lifecycle did not preserve exactly the prior data: %+v", records.Items)
 	}
-	feed, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: subscription.StartCursor})
+	feed, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{Cursor: subscription.StartCursor})
 	must(t, err)
 	if len(feed.Items) != 1 || feed.Items[0].ID != job.Event.ID {
 		t.Fatalf("restoration changed the subscribed event history: %+v", feed)
 	}
-	canSend, err = repo.CheckWebhookDelivery(ctx, *job)
+	canSend, err = openPlatformTestService(repo).CheckWebhookDelivery(ctx, *job)
 	must(t, err)
 	if !canSend {
 		t.Fatal("the original delivery was not retained through restoration")
 	}
-	must(t, repo.FinishWebhookDelivery(ctx, *job, store.WebhookDeliveryResult{StatusCode: http.StatusOK}))
+	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *job, openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusOK}))
 }

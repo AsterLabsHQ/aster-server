@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func rollupFixture() store.ProjectDefinition {
@@ -168,11 +169,11 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	must(t, err)
 
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	application, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "汇总读取", Visibility: "private", Scopes: scopes})
+	application, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "汇总读取", Visibility: "private", Scopes: scopes})
 	must(t, err)
-	credential, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
+	credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	readOnlyApp := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead})
 	appResult := get(readOnlyApp, root.ID)

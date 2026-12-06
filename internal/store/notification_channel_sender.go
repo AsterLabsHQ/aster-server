@@ -23,14 +23,14 @@ func NewNotificationChannelSender() NotificationChannelSender {
 
 func (sender notificationChannelSender) SendNotificationChannel(ctx context.Context, kind, endpoint string, secret []byte,
 	deliveryID string, content NotificationContent,
-) WebhookDeliveryResult {
+) webhook.DeliveryResult {
 	var status int
 	var delay time.Duration
 	var err error
 	switch kind {
 	case notificationChannelWebhook:
 		if len(secret) == 0 {
-			return WebhookDeliveryResult{FailureReason: "signing_unavailable"}
+			return webhook.DeliveryResult{FailureReason: "signing_unavailable"}
 		}
 		message := NotificationContent{Title: content.Title, Paragraphs: content.Paragraphs, Fields: content.Fields,
 			MetricDigest: content.MetricDigest}
@@ -42,7 +42,7 @@ func (sender notificationChannelSender) SendNotificationChannel(ctx context.Cont
 		var payload []byte
 		payload, err = json.Marshal(message)
 		if err != nil {
-			return WebhookDeliveryResult{FailureReason: "delivery_error"}
+			return webhook.DeliveryResult{FailureReason: "delivery_error"}
 		}
 		status, delay, err = sender.client.Send(ctx, endpoint, deliveryID, secret, payload)
 	case notificationChannelFeishu:
@@ -52,7 +52,7 @@ func (sender notificationChannelSender) SendNotificationChannel(ctx context.Cont
 			break
 		}
 		if content.Link == nil || content.Link.URL == "" {
-			return WebhookDeliveryResult{FailureReason: "delivery_error"}
+			return webhook.DeliveryResult{FailureReason: "delivery_error"}
 		}
 		lines := slices.Clone(content.Paragraphs)
 		for _, field := range content.Fields {
@@ -60,9 +60,9 @@ func (sender notificationChannelSender) SendNotificationChannel(ctx context.Cont
 		}
 		status, delay, err = sender.client.SendFeishu(ctx, endpoint, secret, content.Title, lines, content.Link.URL)
 	default:
-		return WebhookDeliveryResult{FailureReason: "delivery_error"}
+		return webhook.DeliveryResult{FailureReason: "delivery_error"}
 	}
-	result := WebhookDeliveryResult{StatusCode: status, RetryAfter: delay}
+	result := webhook.DeliveryResult{StatusCode: status, RetryAfter: delay}
 	if err != nil {
 		var networkError net.Error
 		switch {

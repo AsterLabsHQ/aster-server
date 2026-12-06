@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
@@ -41,12 +42,12 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	scopes := []string{"events:read", "work_items:read", "work_items:write"}
 	install := func(name, role string, approved []string) string {
 		t.Helper()
-		app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: name, Scopes: scopes})
+		app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: name, Scopes: scopes})
 		must(t, err)
-		credential, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: approved})
+		credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: approved})
 		must(t, err)
 		id := credential.Installation.ID
-		_, err = repo.SetApplicationProjectGrant(ctx, admin, id, project.ID, role)
+		_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, id, project.ID, role)
 		must(t, err)
 		return id
 	}
@@ -166,7 +167,7 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	if secondWatermark <= firstWatermark {
 		t.Fatal("new project events did not follow the first activation watermark")
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, full, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, full, project.ID))
 	input.ExpectedRevision = 2
 	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
 	requireDomainError(t, err, http.StatusForbidden, "automation_authority_unavailable")
@@ -182,7 +183,7 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	if paused.Revision != 3 || readRevision(3, false, 0) != oldEpoch {
 		t.Fatal("pausing a disabled revision advanced it or changed its grant epoch")
 	}
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, full, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, full, project.ID, "editor")
 	must(t, err)
 	input.ExpectedRevision = paused.Revision
 	input.Trigger.EventType, input.Trigger.StatusID = "work_item.status_changed", "verified"

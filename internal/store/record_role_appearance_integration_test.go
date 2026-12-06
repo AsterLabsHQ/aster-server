@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
@@ -52,10 +53,10 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite,
-		store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
+		store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
 	credential := installLinkTestApplication(t, repo, admin, project, "角色变更订阅", "editor", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
-	subscription, err := repo.CreateEventSubscription(ctx, app, store.CreateEventSubscriptionInput{
+	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID,
 		EventTypes: []string{"work_item.role_appearance_changed", "work_item.node_confirmations_revoked"},
 	})
@@ -179,7 +180,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 		t.Fatalf("successful private role change wrote %d outbox events", count)
 	}
 
-	page, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
+	page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	expected := [][2]string{{`[]`, `["qa"]`}, {`[]`, `["engineering"]`}, {`["qa"]`, `[]`}}
 	var changes [][2]string

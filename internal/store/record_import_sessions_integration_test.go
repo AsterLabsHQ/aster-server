@@ -10,6 +10,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func buildTestImportXLSX(t *testing.T, rows [][]any) []byte {
@@ -597,11 +598,11 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 
 	// 5. Application principal scopes & __assignees restriction.
 	readScopes := []string{store.ApplicationScopeWorkItemsRead}
-	readApp, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "只读导入应用", Visibility: "private", Scopes: readScopes})
+	readApp, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "只读导入应用", Visibility: "private", Scopes: readScopes})
 	must(t, err)
-	readInst, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: readApp.ID, Scopes: readScopes})
+	readInst, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: readApp.ID, Scopes: readScopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, readInst.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, readInst.Installation.ID, project.ID, "editor")
 	must(t, err)
 	readAppActor := issueEventTestPrincipal(t, repo, readInst, readScopes)
 	_, err = repo.CreateRecordImport(ctx, readAppActor, project.ID, store.CreateRecordImportInput{
@@ -610,11 +611,11 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 
 	writeScopes := []string{store.ApplicationScopeWorkItemsWrite}
-	writeApp, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "可写导入应用", Visibility: "private", Scopes: writeScopes})
+	writeApp, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "可写导入应用", Visibility: "private", Scopes: writeScopes})
 	must(t, err)
-	writeInst, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: writeApp.ID, Scopes: writeScopes})
+	writeInst, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: writeApp.ID, Scopes: writeScopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, writeInst.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, writeInst.Installation.ID, project.ID, "editor")
 	must(t, err)
 	writeAppActor := issueEventTestPrincipal(t, repo, writeInst, writeScopes)
 

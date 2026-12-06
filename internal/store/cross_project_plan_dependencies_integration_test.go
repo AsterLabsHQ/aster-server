@@ -172,7 +172,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	}
 	_, err = patch(app, nodeGate)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, predecessorProject.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, predecessorProject.ID, "editor")
 	must(t, err)
 	_, err = patch(app, nodeGate)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
@@ -218,7 +218,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	if page := list(app, targetProject, targetRoot, store.CrossProjectPlanDependencyQuery{}); len(page.Items) != 3 {
 		t.Fatalf("bilaterally authorized application saw unexpected edges: %+v", page)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, predecessorProject.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, predecessorProject.ID))
 	if page := list(app, targetProject, targetRoot, store.CrossProjectPlanDependencyQuery{}); len(page.Items) != 0 || page.NextCursor != "" {
 		t.Fatalf("application retained access after removing grant: %+v", page)
 	}

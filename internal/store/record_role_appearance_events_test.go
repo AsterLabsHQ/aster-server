@@ -5,12 +5,14 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ones.local/backend/internal/eventkit"
 )
 
 func TestRecordRoleAppearanceSubscriptionEventProjection(t *testing.T) {
 	fields := []string{"activatedRoleIds", "deactivatedRoleIds"}
-	catalog := EventCatalog()
-	index := slices.IndexFunc(catalog, func(entry EventType) bool { return entry.Type == recordRoleAppearanceChangedEvent })
+	catalog := eventkit.EventCatalog()
+	index := slices.IndexFunc(catalog, func(entry eventkit.EventType) bool { return entry.Type == recordRoleAppearanceChangedEvent })
 	if index < 0 {
 		t.Fatal("role appearance event missing from catalog")
 	}
@@ -39,7 +41,7 @@ func TestRecordRoleAppearanceSubscriptionEventProjection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := projectSubscriptionEvent(payload); err == nil {
+			if _, err := eventkit.ProjectSubscriptionEvent(payload); err == nil {
 				t.Fatal("malformed role appearance event reached the subscription")
 			}
 		})
@@ -53,7 +55,7 @@ func TestRecordRoleAppearanceSubscriptionEventProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projected, err := projectSubscriptionEvent(payload)
+	projected, err := eventkit.ProjectSubscriptionEvent(payload)
 	if err != nil || len(projected.Data) != 2 || string(projected.Data["activatedRoleIds"]) != `["qa"]` ||
 		string(projected.Data["deactivatedRoleIds"]) != `[]` || projected.Actor == nil || projected.Actor.Kind != "member" {
 		t.Fatalf("unexpected role appearance subscription projection: %+v, %v", projected, err)

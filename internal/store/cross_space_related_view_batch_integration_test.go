@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
@@ -131,19 +132,19 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 
 	appAnchor := create(main, "应用需求", `"urgent"`)
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	appDefinition, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "批量关联应用", Scopes: scopes})
+	appDefinition, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "批量关联应用", Scopes: scopes})
 	must(t, err)
-	installation, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: scopes})
+	installation, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: scopes})
 	must(t, err)
 	for _, project := range []store.Project{main, left} {
-		_, err := repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID, "editor")
+		_, err := openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, "editor")
 		must(t, err)
 	}
 	application := func(scopes []string) store.Principal {
 		t.Helper()
-		token, err := repo.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, scopes)
+		token, err := openPlatformTestService(repo).IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, scopes)
 		must(t, err)
-		actor, err := repo.ResolveApplicationToken(ctx, token.AccessToken)
+		actor, err := resolveOpenPlatformTestPrincipal(ctx, repo, token.AccessToken)
 		must(t, err)
 		return actor
 	}
@@ -153,11 +154,11 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 		_, err := attach(application([]string{scope}), appAnchor, appGuard, a, b)
 		requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, left.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, left.ID))
 	_, err = attach(app, appAnchor, appGuard, a, b)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	assertPersisted(appAnchor, 0)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, left.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, left.ID, "editor")
 	must(t, err)
 	_, err = attach(app, appAnchor, appGuard, a, c)
 	must(t, err)

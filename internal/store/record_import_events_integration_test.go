@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T) {
@@ -37,23 +38,23 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 	}, release.Revision)
 	must(t, err)
 
-	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage, store.ApplicationScopeWorkItemsRead}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{
+	scopes := []string{store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage, store.ApplicationScopeWorkItemsRead}
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{
 		Name:       "导入事件订阅应用",
 		Visibility: "private",
 		Scopes:     scopes,
 	})
 	must(t, err)
-	installed, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{
+	installed, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{
 		ApplicationID: app.ID,
 		Scopes:        scopes,
 	})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installed.Installation.ID, project.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installed.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	appActor := issueEventTestPrincipal(t, repo, installed, nil)
 
-	sub, err := repo.CreateEventSubscription(ctx, appActor, store.CreateEventSubscriptionInput{
+	sub, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(appActor), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: installed.Installation.ID,
 		ProjectID:      project.ID,
 		EventTypes:     []string{"work_item.created", "work_item.import_completed"},
@@ -158,7 +159,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 	// - 2 imported work_item.created with origin="import" and importId=sess.ID
 	// - 1 manual work_item.created without origin/importId
 	// - 1 work_item.import_completed for sess.ID (and NONE for privSess.ID)
-	feed, err := repo.EventSubscriptionEvents(ctx, appActor, sub.ID, store.EventFeedQuery{})
+	feed, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(appActor), sub.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	var seenImportedCreated, seenManualCreated, seenImportCompleted int
 	for _, ev := range feed.Items {
@@ -232,19 +233,19 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	must(t, err)
 
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{
 		Name:       "自动化执行应用",
 		Visibility: "private",
 		Scopes:     scopes,
 	})
 	must(t, err)
-	installed, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{
+	installed, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{
 		ApplicationID: app.ID,
 		Scopes:        scopes,
 	})
 	must(t, err)
 	installationID := installed.Installation.ID
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installationID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installationID, project.ID, "editor")
 	must(t, err)
 
 	// Reject includeImported on non-work_item.created trigger.

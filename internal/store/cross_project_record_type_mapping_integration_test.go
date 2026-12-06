@@ -125,7 +125,7 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	assertIDs(query(app, privateInput).Items)
 	appInput := store.CrossProjectRecordQueryInput{Projects: []store.CrossRecordProjectQuery{input.Projects[1]}, Shared: input.Shared}
 	assertIDs(query(app, appInput).Items, delivery.ID, note.ID)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, mapped.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, mapped.ID))
 	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appInput)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -42,7 +43,7 @@ func (s *crossProjectScheduleTestStore) UndoCrossProjectPlanSchedule(_ context.C
 	return store.CrossProjectPlanScheduleApplyResult{CalendarRevision: 2, ChangedCount: 2}, s.undoError
 }
 
-func (s *crossProjectScheduleTestStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *crossProjectScheduleTestStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

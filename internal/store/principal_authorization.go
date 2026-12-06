@@ -21,6 +21,30 @@ func (p Principal) AuthorizationSubject() (authz.Subject, error) {
 	return authz.NewInstallationSubject(p.TenantID, p.AppID, p.InstallationID)
 }
 
+// PrincipalFromInstallationBearer builds a legacy business actor without
+// losing the live credential proof produced by OpenPlatform authentication.
+func PrincipalFromInstallationBearer(bearer authz.InstallationBearer) (Principal, error) {
+	subject := bearer.Subject()
+	digest := bearer.TokenDigest()
+	if subject.Kind() != authz.Installation || digest == [32]byte{} {
+		return Principal{}, authz.ErrInvalidSubject
+	}
+	return Principal{
+		TenantID: subject.TenantID(), AppID: subject.ApplicationID(),
+		InstallationID: subject.InstallationID(), appTokenDigest: digest,
+	}, nil
+}
+
+// InstallationBearer returns the credential proof carried by a legacy actor.
+// Ordinary members and application worker actors do not carry this proof.
+func (p Principal) InstallationBearer() (authz.InstallationBearer, error) {
+	subject, err := p.AuthorizationSubject()
+	if err != nil {
+		return authz.InstallationBearer{}, err
+	}
+	return authz.NewInstallationBearer(subject, p.appTokenDigest)
+}
+
 func recordAuthorizationSubject(actor Principal) (authz.Subject, error) {
 	subject, err := actor.AuthorizationSubject()
 	if err == nil {

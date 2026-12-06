@@ -13,13 +13,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
-type deliveryChannelTestSender func(context.Context, string, string, []byte, string, store.NotificationContent) store.WebhookDeliveryResult
+type deliveryChannelTestSender func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult
 
 func (send deliveryChannelTestSender) SendNotificationChannel(ctx context.Context, kind, endpoint string, secret []byte, id string,
 	content store.NotificationContent,
-) store.WebhookDeliveryResult {
+) openplatformfixture.WebhookDeliveryResult {
 	return send(ctx, kind, endpoint, secret, id, content)
 }
 
@@ -97,9 +98,9 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 			t.Fatal("worker did not advance the due delivery")
 		}
 	}
-	unexpectedSend := deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) store.WebhookDeliveryResult {
+	unexpectedSend := deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		t.Fatal("worker attempted an unauthorized or expired delivery")
-		return store.WebhookDeliveryResult{}
+		return openplatformfixture.WebhookDeliveryResult{}
 	})
 	receipt := func(t *testing.T, id string) store.NotificationChannelDeliveryReceipt {
 		t.Helper()
@@ -115,13 +116,13 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	}
 
 	ready := enqueue(t, "群通知成功")
-	runWorker(func(_ context.Context, kind, target string, signing []byte, id string, content store.NotificationContent) store.WebhookDeliveryResult {
+	runWorker(func(_ context.Context, kind, target string, signing []byte, id string, content store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		if kind != "feishu_bot" || target != endpoint || string(signing) != secret || id != ready.ID ||
 			content.Link == nil || content.Link.URL != "https://ones.example/#/projects/"+project.ID+"/work/"+item.ID ||
 			content.Title != "群通知成功" {
 			t.Fatal("worker delivered the wrong credentials, logical link or content")
 		}
-		return store.WebhookDeliveryResult{StatusCode: 200}
+		return openplatformfixture.WebhookDeliveryResult{StatusCode: 200}
 	})
 	if done := receipt(t, ready.ID); done.Status != "delivered" || done.AttemptCount != 1 || done.LastStatusCode != 200 || done.FinishedAt == nil {
 		t.Fatalf("successful delivery did not settle: %+v", done)
@@ -132,8 +133,8 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE notification_channel_deliveries SET created_at=statement_timestamp()-interval '48 hours'
 		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, retrying.ID)
 	must(t, err)
-	runWorker(func(context.Context, string, string, []byte, string, store.NotificationContent) store.WebhookDeliveryResult {
-		return store.WebhookDeliveryResult{StatusCode: 200, FailureReason: "provider_rate_limited", RetryAfter: 10 * time.Second}
+	runWorker(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+		return openplatformfixture.WebhookDeliveryResult{StatusCode: 200, FailureReason: "provider_rate_limited", RetryAfter: 10 * time.Second}
 	})
 	if waiting := receipt(t, retrying.ID); waiting.Status != "retrying" || waiting.AttemptCount != 1 ||
 		waiting.LastStatusCode != 200 || waiting.NextAttemptAt == nil || waiting.FailureReason != "provider_rate_limited" {
@@ -147,8 +148,8 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	}
 
 	overdue := enqueue(t, "重试窗口过期")
-	runWorker(func(context.Context, string, string, []byte, string, store.NotificationContent) store.WebhookDeliveryResult {
-		return store.WebhookDeliveryResult{StatusCode: 503}
+	runWorker(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+		return openplatformfixture.WebhookDeliveryResult{StatusCode: 503}
 	})
 	_, err = db.ExecContext(ctx, `UPDATE notification_channel_deliveries
 		SET deadline_at=statement_timestamp()-interval '1 minute',next_attempt_at=statement_timestamp()-interval '1 second'
@@ -161,15 +162,15 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	}
 
 	shortWindow := enqueue(t, "重试窗口即将过期")
-	sendUnavailable := deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) store.WebhookDeliveryResult {
-		return store.WebhookDeliveryResult{StatusCode: http.StatusServiceUnavailable}
+	sendUnavailable := deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+		return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusServiceUnavailable}
 	})
 	runWorker(sendUnavailable)
 	_, err = db.ExecContext(ctx, `UPDATE notification_channel_deliveries
 		SET deadline_at=statement_timestamp()+interval '15 seconds',next_attempt_at=statement_timestamp()-interval '1 second'
 		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, shortWindow.ID)
 	must(t, err)
-	runWorker(func(send context.Context, kind, target string, signing []byte, id string, content store.NotificationContent) store.WebhookDeliveryResult {
+	runWorker(func(send context.Context, kind, target string, signing []byte, id string, content store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		if deadline, ok := send.Deadline(); !ok || time.Until(deadline) > 16*time.Second {
 			t.Fatal("retry could outlive its remaining delivery window")
 		}
@@ -204,13 +205,13 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		go func() {
 			defer close(finished)
 			advanced, workerErr = repo.RunNextNotificationChannelDelivery(t.Context(), deliveryChannelTestSender(
-				func(send context.Context, _ string, _ string, _ []byte, id string, _ store.NotificationContent) store.WebhookDeliveryResult {
+				func(send context.Context, _ string, _ string, _ []byte, id string, _ store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 					started <- id
 					select {
 					case <-release:
-						return store.WebhookDeliveryResult{StatusCode: http.StatusOK}
+						return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusOK}
 					case <-send.Done():
-						return store.WebhookDeliveryResult{FailureReason: "timeout"}
+						return openplatformfixture.WebhookDeliveryResult{FailureReason: "timeout"}
 					}
 				},
 			))
@@ -267,7 +268,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	})
 
 	revoked := enqueue(t, "撤权前排队")
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID))
 	runWorker(unexpectedSend)
 	if canceled := receipt(t, revoked.ID); canceled.Status != "canceled" || canceled.FailureReason != "authorization_revoked" {
 		t.Fatalf("revoked grant did not cancel delivery: %+v", canceled)

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
@@ -402,7 +403,7 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 }
 
-func installStatusAutomationApp(t *testing.T, repo *store.Store, admin store.Principal, project store.Project) store.ApplicationInstallationCredential {
+func installStatusAutomationApp(t *testing.T, repo *store.Store, admin store.Principal, project store.Project) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
 	return installLinkTestApplication(t, repo, admin, project, "状态流转执行身份", "editor",
 		[]string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})

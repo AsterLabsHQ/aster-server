@@ -307,7 +307,7 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	_, err = repo.UploadWorkItemAttachment(ctx, appWrite, project.ID, "无项目编辑授权.txt", []byte("不应写入"))
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
 	_, err = repo.UploadWorkItemAttachment(ctx, appRead, project.ID, "没有写入令牌范围.txt", []byte("只读令牌"))
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
@@ -347,7 +347,7 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	assertAttachmentTestDownload(t, repo, reviewer, project.ID, item.ID, public, publicBody)
 	assertAttachmentTestMissing(t, repo, editor, project.ID, item.ID, public.ID)
 	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, appFile.ID)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
 	_, _, err = repo.DownloadWorkItemAttachment(ctx, appRead, project.ID, item.ID, appFile.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 }

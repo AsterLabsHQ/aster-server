@@ -246,8 +246,8 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	if !next(secondSlot) {
 		t.Fatal("failed to open next occurrence")
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, owner, credential.Installation.ID, project.ID))
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, credential.Installation.ID, project.ID, "editor")
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, credential.Installation.ID, project.ID))
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
 	drain(secondSlot)
 	history := batches()

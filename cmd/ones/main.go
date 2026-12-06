@@ -20,6 +20,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
@@ -199,7 +200,7 @@ func run(args []string) (runErr error) {
 	case "bind-member-oidc":
 		return newStore(db).BindMemberOIDC(ctx, args[1], args[2], args[3], args[4])
 	case "deliver-events":
-		return deliverEvents(db, cfg)
+		return deliverEvents(db, openplatform.NewService(platformdb.NewTxManager(db)), cfg)
 	case "relay-events":
 		return runEventRelay(processContext, newStore(db), eventConfig)
 	case "project-events":
@@ -333,12 +334,14 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 	}
 	txManager := platformdb.NewTxManager(db)
 	holidays := planning.NewHolidayCalendarService(txManager)
+	openPlatform := openplatform.NewService(txManager)
 	viewsReader := queryviews.NewService(txManager)
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
 		WebhookSigningKey: webhookSigningKey,
 		MemberOIDC:        memberLogin,
 		HolidayCalendars:  holidays,
+		OpenPlatform:      openPlatform,
 		Views:             viewsReader,
 	}
 

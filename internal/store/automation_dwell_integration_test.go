@@ -256,8 +256,8 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	if !migratedAt.After(secondAt) {
 		t.Fatal("migrating to a new pinned flow left the old status entry clock active")
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "editor")
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
 	next(migratedAt.Add(duration), false)
 	if len(runs("status-dwell")) != 2 {

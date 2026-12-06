@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/webhook"
 )
 
 const maxNotificationChannelAttempts = 10
@@ -28,7 +29,7 @@ type NotificationChannelDeliveryReceipt struct {
 
 type NotificationChannelSender interface {
 	SendNotificationChannel(ctx context.Context, kind, endpoint string, secret []byte, deliveryID string,
-		content NotificationContent) WebhookDeliveryResult
+		content NotificationContent) webhook.DeliveryResult
 }
 
 func enqueueNotificationChannelDelivery(ctx context.Context, access recordAccess, source Record, action AutomationAction, dryRun bool) error {
@@ -114,7 +115,7 @@ func (s *Store) leaseNotificationChannelDelivery(ctx context.Context) (notificat
 	FROM due WHERE (d.tenant_id,d.id)=(due.tenant_id,due.id)
 	RETURNING d.tenant_id,d.space_id,d.channel_id,d.channel_kind,d.channel_generation,d.id,d.project_id,COALESCE(d.record_id::text,''),d.run_id,
 		d.origin_kind,d.status,d.attempt_count,d.deadline_at,COALESCE(d.lease_expires_at,statement_timestamp())`,
-		token, int(WebhookLeaseDuration/time.Second), maxNotificationChannelAttempts).
+		token, int(webhook.DeliveryLeaseDuration/time.Second), maxNotificationChannelAttempts).
 		Scan(&job.tenantID, &job.spaceID, &job.channelID, &job.kind, &job.generation, &job.id, &job.projectID, &job.recordID,
 			&job.runID, &job.originKind, &job.status, &job.attemptCount, &job.deadline, &job.expiresAt)
 	return job, err
@@ -365,7 +366,7 @@ func (s *Store) notificationDeliveryEndpoint(job notificationChannelDeliveryLeas
 	return endpoint, secret, ""
 }
 
-func notificationChannelOutcome(result WebhookDeliveryResult, job notificationChannelDeliveryLease, now time.Time) (string, string, *time.Time) {
+func notificationChannelOutcome(result webhook.DeliveryResult, job notificationChannelDeliveryLease, now time.Time) (string, string, *time.Time) {
 	if result.FailureReason == "provider_rejected" {
 		return "failed", result.FailureReason, nil
 	}
@@ -375,7 +376,7 @@ func notificationChannelOutcome(result WebhookDeliveryResult, job notificationCh
 	} else if result.FailureReason != "" && result.StatusCode >= 200 && result.StatusCode < 300 {
 		result.StatusCode = 0
 	}
-	status, reason, next := webhookOutcome(result, true, now, job.deadline, job.attemptCount)
+	status, reason, next := webhook.DeliveryOutcome(result, true, now, job.deadline, job.attemptCount)
 	if status == "retrying" && job.attemptCount >= maxNotificationChannelAttempts {
 		return "failed", "retry_limit_reached", nil
 	}

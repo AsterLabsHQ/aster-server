@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
@@ -155,9 +156,9 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 	checkDelivery := func(title, sum string) {
 		t.Helper()
 		var deliveries []store.NotificationContent
-		processed, err := repo.RunNextNotificationChannelDelivery(ctx, channelContentSender(func(item store.NotificationContent) store.WebhookDeliveryResult {
+		processed, err := repo.RunNextNotificationChannelDelivery(ctx, channelContentSender(func(item store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 			deliveries = append(deliveries, item)
-			return store.WebhookDeliveryResult{StatusCode: http.StatusNoContent}
+			return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusNoContent}
 		}))
 		must(t, err)
 		want := []store.NotificationContentField{{Label: "金额", Value: sum}, {Label: "已有公式", Value: "***"}}

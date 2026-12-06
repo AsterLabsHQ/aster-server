@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
@@ -207,17 +208,17 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	}
 
 	scopes := []string{store.ApplicationScopeProjectsRead, store.ApplicationScopeWorkItemsRead}
-	appDef, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "关联条件读取应用", Scopes: scopes})
+	appDef, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "关联条件读取应用", Scopes: scopes})
 	must(t, err)
-	appBinding, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: appDef.ID, Scopes: scopes})
+	appBinding, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: appDef.ID, Scopes: scopes})
 	must(t, err)
 	for _, project := range []store.Project{source, north} {
-		_, err = repo.SetApplicationProjectGrant(ctx, admin, appBinding.Installation.ID, project.ID, "viewer")
+		_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, appBinding.Installation.ID, project.ID, "viewer")
 		must(t, err)
 	}
-	token, err := repo.IssueApplicationToken(ctx, appBinding.ClientID, appBinding.ClientSecret, scopes)
+	token, err := openPlatformTestService(repo).IssueApplicationToken(ctx, appBinding.ClientID, appBinding.ClientSecret, scopes)
 	must(t, err)
-	app, err := repo.ResolveApplicationToken(ctx, token.AccessToken)
+	app, err := resolveOpenPlatformTestPrincipal(ctx, repo, token.AccessToken)
 	must(t, err)
 	appPage := read(app, "", 1)
 	if appPage.NextCursor == "" || len(appPage.Items) != 1 || appPage.Items[0].RecordID != a.ID ||
@@ -228,7 +229,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		list.NextCursor != "" {
 		t.Fatalf("app continuation did not return the remaining granted rows: %+v", list)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, appBinding.Installation.ID, north.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, appBinding.Installation.ID, north.ID))
 	_, err = repo.ReadRecordRelatedView(ctx, app, source.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: appPage.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	if list := read(app, "", 10); len(list.Items) != 0 {

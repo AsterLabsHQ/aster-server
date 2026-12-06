@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"ones.local/backend/internal/domain/openplatform"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
 
@@ -21,7 +23,7 @@ var (
 	// Deterministic HTTP tokens seeded for benchmark HTTP control scenarios (valid 32-byte opaque credentials).
 	BenchAdminToken            = deterministicBenchToken(store.MemberAccessTokenPrefix, "admin")
 	BenchRestrictedMemberToken = deterministicBenchToken(store.MemberAccessTokenPrefix, "restricted-member")
-	BenchAppAccessToken        = deterministicBenchToken(store.ApplicationTokenPrefix, "app")
+	BenchAppAccessToken        = deterministicBenchToken(openplatform.ApplicationTokenPrefix, "app")
 )
 
 // Manifest holds the discovered identities and target IDs inside a seeded benchmark database.
@@ -88,9 +90,14 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	m.Admin = store.Principal{TenantID: m.TenantID, MemberID: m.MemberIDs[0]}
 	m.RestrictedMember = store.Principal{TenantID: m.TenantID, MemberID: m.MemberIDs[1]}
 
-	m.App, err = newBenchStore(db).ResolveApplicationToken(ctx, BenchAppAccessToken)
+	platform := openplatform.NewService(platformdb.NewTxManager(db))
+	bearer, err := platform.ResolveApplicationToken(ctx, BenchAppAccessToken)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("resolve bench application token: %w", err)
+	}
+	m.App, err = store.PrincipalFromInstallationBearer(bearer)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("identify bench application installation: %w", err)
 	}
 	if m.App.TenantID != m.TenantID {
 		return Manifest{}, fmt.Errorf("bench application token belongs to another tenant")

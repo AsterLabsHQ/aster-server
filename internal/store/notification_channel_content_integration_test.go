@@ -9,13 +9,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
-type channelContentSender func(store.NotificationContent) store.WebhookDeliveryResult
+type channelContentSender func(store.NotificationContent) openplatformfixture.WebhookDeliveryResult
 
 func (send channelContentSender) SendNotificationChannel(_ context.Context, _, _ string, _ []byte, _ string,
 	content store.NotificationContent,
-) store.WebhookDeliveryResult {
+) openplatformfixture.WebhookDeliveryResult {
 	return send(content)
 }
 
@@ -83,9 +84,9 @@ func TestNotificationChannelRendersOnlyLiveProjectPublicValues(t *testing.T) {
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'delivery','evidence')`, admin.TenantID, project.ID)
 	must(t, err)
 	var deliveries []store.NotificationContent
-	processed, err := repo.RunNextNotificationChannelDelivery(ctx, channelContentSender(func(item store.NotificationContent) store.WebhookDeliveryResult {
+	processed, err := repo.RunNextNotificationChannelDelivery(ctx, channelContentSender(func(item store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		deliveries = append(deliveries, item)
-		return store.WebhookDeliveryResult{StatusCode: http.StatusNoContent}
+		return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusNoContent}
 	}))
 	must(t, err)
 	if !processed || len(deliveries) != 1 {

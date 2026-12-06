@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestApplicationProjectGrantWritesSerializeActorAuthorityOnPostgres(t *testing.T) {
@@ -16,9 +17,9 @@ func TestApplicationProjectGrantWritesSerializeActorAuthorityOnPostgres(t *testi
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	scopes := []string{store.ApplicationScopeProjectsRead}
-	app, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: "授权并发测试", Scopes: scopes})
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "授权并发测试", Scopes: scopes})
 	must(t, err)
-	installation, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	installation, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
 	installationID := installation.Installation.ID
 	for index, test := range []struct {
@@ -62,7 +63,7 @@ func TestApplicationProjectGrantWritesSerializeActorAuthorityOnPostgres(t *testi
 				_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "admin")
 				must(t, err)
 				if test.removeGrant {
-					_, err = repo.SetApplicationProjectGrant(ctx, owner, installationID, project.ID, "viewer")
+					_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, installationID, project.ID, "viewer")
 					must(t, err)
 				}
 
@@ -70,10 +71,10 @@ func TestApplicationProjectGrantWritesSerializeActorAuthorityOnPostgres(t *testi
 					done := make(chan error, 1)
 					go func() {
 						if test.removeGrant {
-							done <- repo.RemoveApplicationProjectGrant(ctx, actor, installationID, project.ID)
+							done <- openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(actor), actor.RequestID, installationID, project.ID)
 							return
 						}
-						_, err := repo.SetApplicationProjectGrant(ctx, actor, installationID, project.ID, "viewer")
+						_, err := openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(actor), actor.RequestID, installationID, project.ID, "viewer")
 						done <- err
 					}()
 					return done
@@ -111,7 +112,7 @@ func TestApplicationProjectGrantWritesSerializeActorAuthorityOnPostgres(t *testi
 					requireDomainError(t, <-grant, http.StatusForbidden, "tenant_admin_required")
 				}
 
-				grants, err := repo.ApplicationProjectGrants(ctx, owner, installationID)
+				grants, err := openPlatformTestService(repo).ApplicationProjectGrants(ctx, openPlatformSubject(owner), installationID)
 				must(t, err)
 				hasGrant := false
 				for _, grant := range grants {

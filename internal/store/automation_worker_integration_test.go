@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
@@ -31,12 +32,12 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "执行身份", Visibility: "private", Scopes: scopes})
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "执行身份", Visibility: "private", Scopes: scopes})
 	must(t, err)
-	install, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	install, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
 	installationID := install.Installation.ID
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installationID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installationID, project.ID, "editor")
 	must(t, err)
 
 	makeBug := func(title, priority string) store.Record {
@@ -172,8 +173,8 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 			t.Fatalf("%s replayed an event from a previous lifecycle: %+v", ruleID, runs.Items)
 		}
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installationID, project.ID))
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installationID, project.ID, "editor")
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installationID, project.ID))
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installationID, project.ID, "editor")
 	must(t, err)
 	revoked := makeBug("旧授权代次", `"urgent"`)
 	drainAutomation(t, ctx, repo)

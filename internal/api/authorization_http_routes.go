@@ -1,13 +1,16 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"slices"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
 	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
+	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
@@ -103,12 +106,25 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	workItemsRead := []string{store.ApplicationScopeWorkItemsRead}
 	workItemsWrite := []string{store.ApplicationScopeWorkItemsWrite}
 	workItemsReadWrite := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	eventsRead := []string{store.ApplicationScopeEventsRead}
-	eventsManage := []string{store.ApplicationScopeEventsManage}
+	platformHandler := openplatformapi.NewHandler(svc.openPlatform, svc.webhookKey, openplatformapi.Hooks{
+		ReadJSON: func(ctx kratoshttp.Context, target any) bool {
+			return readJSONInto(ctx, maxJSONBody, validateObject, target)
+		},
+		ValidIdentifier:  validIdentifier,
+		LimitRequestBody: limitRequestBody,
+		RequestID:        ensureRequestID,
+		WriteOAuthError:  writeOAuthError,
+		ObserveErrorCode: captureAccessLogErrorCode,
+		ObserveInstallation: func(ctx context.Context, installationID string) {
+			captureAccessLogActor(ctx, store.Principal{InstallationID: installationID})
+		},
+		LogFailure: logRequestFailure,
+	})
+	oauthEntry, oauthHandler := platformHandler.TokenRoute()
 	bindings := []authorizationHTTPBinding{
 		raw(http.MethodGet, "/healthz", authz.CredentialAnonymous, svc.health),
 		raw(http.MethodGet, "/open/v1/openapi.yaml", authz.CredentialAnonymous, serveOpenAPI),
-		raw(http.MethodPost, "/oauth/token", authz.CredentialInstallationSecret, svc.applicationToken),
+		{entry: oauthEntry, handler: oauthHandler},
 		raw(http.MethodGet, "/open/v1/auth/oidc/start", authz.CredentialAnonymous, svc.startMemberLogin),
 		raw(http.MethodGet, "/open/v1/auth/oidc/callback", authz.CredentialOIDCBrowserExchange, svc.completeMemberLogin),
 		raw(http.MethodPost, "/open/v1/auth/oidc/backchannel-logout", authz.CredentialOIDCLogoutToken, svc.logoutMemberProviderSession),
@@ -143,7 +159,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	for _, route := range planningHandler.Routes() {
 		bindings = append(bindings, mountPlanning(route))
 	}
-	return append(bindings,
+	bindings = append(bindings,
 		member(http.MethodGet, "/open/v1/planning-teams", svc.planningTeams),
 		member(http.MethodPost, "/open/v1/planning-teams", svc.createPlanningTeam),
 		member(http.MethodGet, "/open/v1/planning-teams/{teamId}", svc.planningTeam),
@@ -157,24 +173,27 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/me/notifications/{notificationId}:read", svc.markMemberNotificationRead),
 		member(http.MethodGet, "/open/v1/me/notifications/{notificationId}/metric-digest", svc.memberMetricDigest),
 		member(http.MethodPost, "/open/v1/me/notifications:mark-all-read", svc.markAllMemberNotificationsRead),
-		member(http.MethodGet, "/open/v1/applications", svc.applications),
-		member(http.MethodPost, "/open/v1/applications", svc.createApplication),
-		member(http.MethodGet, "/open/v1/application-installations", svc.applicationInstallations),
-		member(http.MethodPost, "/open/v1/application-installations", svc.installApplication),
-		member(http.MethodPost, "/open/v1/application-installations/{installationId}:rotate-secret", svc.rotateApplicationSecret),
-		member(http.MethodDelete, "/open/v1/application-installations/{installationId}", svc.uninstallApplication),
-		member(http.MethodGet, "/open/v1/application-installations/{installationId}/projects", svc.applicationProjectGrants),
-		member(http.MethodPut, "/open/v1/application-installations/{installationId}/projects/{projectId}", svc.setApplicationProjectGrant),
-		member(http.MethodDelete, "/open/v1/application-installations/{installationId}/projects/{projectId}", svc.removeApplicationProjectGrant),
-		memberOrInstallation(http.MethodGet, "/open/v1/event-types", svc.eventCatalog, nil),
-		memberOrInstallation(http.MethodGet, "/open/v1/subscriptions", svc.eventSubscriptions, eventsManage),
-		memberOrInstallation(http.MethodPost, "/open/v1/subscriptions", svc.createEventSubscription, eventsManage),
-		memberOrInstallation(http.MethodDelete, "/open/v1/subscriptions/{subscriptionId}", svc.deleteEventSubscription, eventsManage),
-		memberOrInstallation(http.MethodGet, "/open/v1/subscriptions/{subscriptionId}/events", svc.subscriptionEvents, eventsRead),
-		memberOrInstallation(http.MethodGet, "/open/v1/subscriptions/{subscriptionId}/checkpoint", svc.subscriptionCheckpoint, eventsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/subscriptions/{subscriptionId}:verify", svc.verifySubscription, eventsManage),
-		memberOrInstallation(http.MethodGet, "/open/v1/subscriptions/{subscriptionId}/deliveries", svc.subscriptionDeliveries, eventsManage),
-		memberOrInstallation(http.MethodPost, "/open/v1/subscriptions/{subscriptionId}/deliveries/{deliveryId}:redeliver", svc.replaySubscriptionDelivery, eventsManage),
+	)
+	for _, route := range platformHandler.Routes() {
+		bindings = append(bindings, authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorize(route.Entry, func(ctx kratoshttp.Context, actor store.Principal, _ string) error {
+				subject, err := actor.AuthorizationSubject()
+				if err != nil {
+					return svc.storeError(ctx, actor.RequestID, err)
+				}
+				platformActor := domainopenplatform.EventActor{Subject: subject}
+				if subject.Kind() == authz.Installation {
+					platformActor.Bearer, err = actor.InstallationBearer()
+					if err != nil {
+						return svc.storeError(ctx, actor.RequestID, err)
+					}
+				}
+				return route.Handler(ctx, platformActor, actor.RequestID)
+			}),
+		})
+	}
+	return append(bindings,
 		member(http.MethodGet, "/open/v1/my-work", svc.myWork),
 		member(http.MethodGet, "/open/v1/my-work/time-entries", svc.myWorkTime),
 		member(http.MethodGet, "/open/v1/panorama-views", svc.panoramaViews),

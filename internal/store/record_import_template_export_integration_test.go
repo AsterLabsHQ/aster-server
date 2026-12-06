@@ -11,6 +11,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestRecordImportTemplateOnPostgres(t *testing.T) {
@@ -130,11 +131,11 @@ func TestRecordImportTemplateOnPostgres(t *testing.T) {
 
 	// Application with work_items:write + editor grant cannot write __assignees
 	writeScopes := []string{store.ApplicationScopeWorkItemsWrite}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "导入应用", Visibility: "private", Scopes: writeScopes})
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "导入应用", Visibility: "private", Scopes: writeScopes})
 	must(t, err)
-	inst, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: writeScopes})
+	inst, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: writeScopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, inst.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, inst.Installation.ID, project.ID, "editor")
 	must(t, err)
 	appActor := issueEventTestPrincipal(t, repo, inst, writeScopes)
 	appTpl, err := repo.RecordImportTemplate(ctx, appActor, project.ID, "bug", "csv")

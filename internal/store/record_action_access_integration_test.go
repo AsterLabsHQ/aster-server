@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Principal) {
@@ -147,15 +148,15 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 
 	t.Run("applications cannot access participants-only records", func(t *testing.T) {
 		scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-		definition, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: "记录权限测试", Visibility: "private", Scopes: scopes})
+		definition, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "记录权限测试", Visibility: "private", Scopes: scopes})
 		must(t, err)
-		installation, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: definition.ID, Scopes: scopes})
+		installation, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: definition.ID, Scopes: scopes})
 		must(t, err)
-		_, err = repo.SetApplicationProjectGrant(ctx, owner, installation.Installation.ID, project.ID, "editor")
+		_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, installation.Installation.ID, project.ID, "editor")
 		must(t, err)
-		token, err := repo.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, nil)
+		token, err := openPlatformTestService(repo).IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, nil)
 		must(t, err)
-		app, err := repo.ResolveApplicationToken(ctx, token.AccessToken)
+		app, err := resolveOpenPlatformTestPrincipal(ctx, repo, token.AccessToken)
 		must(t, err)
 		_, err = repo.Record(ctx, app, project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")

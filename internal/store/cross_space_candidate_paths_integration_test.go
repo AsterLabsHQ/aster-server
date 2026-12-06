@@ -214,7 +214,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 
 	writeOnly := installLinkTestApplication(t, repo, admin, source, "只写路径应用", "editor", []string{store.ApplicationScopeWorkItemsWrite})
 	for _, project := range []store.Project{iteration, roadmap} {
-		_, err = repo.SetApplicationProjectGrant(ctx, admin, writeOnly.Installation.ID, project.ID, "editor")
+		_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, writeOnly.Installation.ID, project.ID, "editor")
 		must(t, err)
 	}
 	writeApp := issueEventTestPrincipal(t, repo, writeOnly, nil)
@@ -225,12 +225,12 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 
 	readWrite := installLinkTestApplication(t, repo, admin, source, "读写路径应用", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, readWrite.Installation.ID, iteration.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, readWrite.Installation.ID, iteration.ID, "editor")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, readWrite, nil)
 	_, err = link(app, main, source, anchor, iteration, second)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, readWrite.Installation.ID, roadmap.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, readWrite.Installation.ID, roadmap.ID, "viewer")
 	must(t, err)
 	secondLink, err := link(app, main, iteration, second, source, anchor)
 	must(t, err)

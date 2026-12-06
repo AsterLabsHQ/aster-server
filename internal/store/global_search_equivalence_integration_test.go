@@ -637,7 +637,7 @@ func TestGlobalSearchEquivalenceHighHitCapOnPostgres(t *testing.T) {
 	// Application granted both projLow and projHigh.
 	appScopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeProjectsRead}
 	cred := installLinkTestApplication(t, repo, admin, projLow, "高命中等价应用", "viewer", appScopes)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, cred.Installation.ID, projHigh.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, cred.Installation.ID, projHigh.ID, "viewer")
 	must(t, err)
 	appActor := issueEventTestPrincipal(t, repo, cred, appScopes)
 

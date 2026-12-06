@@ -110,6 +110,17 @@ func ensureRequestID(ctx kratoshttp.Context) (string, error) {
 	return id, err
 }
 
+func writeOAuthError(ctx kratoshttp.Context, status int, code, description string) error {
+	captureAccessLogErrorCode(ctx, code)
+	if status == http.StatusUnauthorized {
+		ctx.Response().Header().Set("WWW-Authenticate", `Basic realm="ones-applications"`)
+	}
+	return ctx.JSON(status, struct {
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+	}{code, description})
+}
+
 func readJSON[T any](ctx kratoshttp.Context) (T, bool) {
 	return readJSONLimit[T](ctx, maxJSONBody)
 }
@@ -119,12 +130,20 @@ func readJSONLimit[T any](ctx kratoshttp.Context, sizeLimit int64) (T, bool) {
 }
 
 func readJSONWithValidator[T any](ctx kratoshttp.Context, sizeLimit int64, validate func([]byte) error) (T, bool) {
-	var zero T
+	var input T
+	if !readJSONInto(ctx, sizeLimit, validate, &input) {
+		var zero T
+		return zero, false
+	}
+	return input, true
+}
+
+func readJSONInto(ctx kratoshttp.Context, sizeLimit int64, validate func([]byte) error, target any) bool {
 	request := ctx.Request()
 	contentType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		_ = writeError(ctx, http.StatusUnsupportedMediaType, "unsupported_media_type", "send an application/json body")
-		return zero, false
+		return false
 	}
 	reader := limitRequestBody(ctx, sizeLimit)
 	defer reader.Close()
@@ -132,26 +151,25 @@ func readJSONWithValidator[T any](ctx kratoshttp.Context, sizeLimit int64, valid
 	var raw json.RawMessage
 	if err := decoder.Decode(&raw); err != nil {
 		writeJSONError(ctx, err)
-		return zero, false
+		return false
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		writeJSONError(ctx, err)
-		return zero, false
+		return false
 	}
 	if err := validate(raw); err != nil {
 		writeJSONError(ctx, err)
-		return zero, false
+		return false
 	}
 	typed := json.NewDecoder(bytes.NewReader(raw))
 	typed.DisallowUnknownFields()
 	typed.UseNumber()
-	var input T
-	if err := typed.Decode(&input); err != nil {
+	if err := typed.Decode(target); err != nil {
 		writeJSONError(ctx, err)
-		return zero, false
+		return false
 	}
-	return input, true
+	return true
 }
 
 // validateObject rejects ambiguous duplicates and explicit nulls before the

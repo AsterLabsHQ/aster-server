@@ -20,7 +20,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	"ones.local/backend/internal/domain/openplatform"
 	platformconfig "ones.local/backend/internal/platform/config"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/webhook"
 )
@@ -74,6 +76,7 @@ func TestWebhookArchiveRecoveryFixture(t *testing.T) {
 	db, suffix := openWebhookArchiveDatabase(t, ctx, mode)
 	archiveMust(t, store.CheckRuntimeSchema(ctx, db))
 	repo := store.New(db)
+	platform := openplatform.NewService(platformdb.NewTxManager(db))
 	var owner store.Principal
 	archiveMust(t, db.QueryRowContext(ctx, `
 		SELECT administrator.tenant_id, administrator.member_id
@@ -90,7 +93,7 @@ func TestWebhookArchiveRecoveryFixture(t *testing.T) {
 		t.Fatal("the archive fixture requires its dedicated signing key")
 	}
 	if mode == "seed" {
-		fixture := seedWebhookArchive(t, ctx, db, repo, owner, suffix, key)
+		fixture := seedWebhookArchive(t, ctx, db, repo, platform, owner, suffix, key)
 		writeWebhookArchiveJSON(t, path, fixture)
 		fmt.Println("WEBHOOK_RECOVERY_SEED_OK")
 		return
@@ -102,12 +105,12 @@ func TestWebhookArchiveRecoveryFixture(t *testing.T) {
 	}
 	assertWebhookArchiveSeedState(t, ctx, db, fixture)
 	if mode == "source" {
-		job := leaseWebhookArchiveJob(t, ctx, repo, fixture, fixture.UnqueuedRecordID, 1)
+		job := leaseWebhookArchiveJob(t, ctx, platform, fixture, fixture.UnqueuedRecordID, 1)
 		if job.Event.ID != fixture.UnqueuedEventID {
 			t.Fatal("source leased a different event after the archive snapshot")
 		}
 		witness := webhookArchiveWitness{Message: webhookArchiveMessageFor(t, job), SecretDigest: fixture.SecretDigest}
-		sendWebhookArchiveJob(t, ctx, repo, key, job, witness.Message, witness.SecretDigest, http.StatusNoContent, 0)
+		sendWebhookArchiveJob(t, ctx, platform, key, job, witness.Message, witness.SecretDigest, http.StatusNoContent, 0)
 		assertWebhookArchiveExtraDelivery(t, ctx, db, fixture, witness.Message)
 		writeWebhookArchiveJSON(t, path+".source", witness)
 		fmt.Println("WEBHOOK_RECOVERY_SOURCE_OK")
@@ -119,7 +122,7 @@ func TestWebhookArchiveRecoveryFixture(t *testing.T) {
 		witness.SecretDigest != fixture.SecretDigest {
 		t.Fatal("post-backup source witness does not match the committed source event")
 	}
-	restoreWebhookArchive(t, ctx, db, repo, fixture, witness, key)
+	restoreWebhookArchive(t, ctx, db, platform, fixture, witness, key)
 	fmt.Println("WEBHOOK_RECOVERY_RESTORE_OK")
 }
 
@@ -157,29 +160,32 @@ func openWebhookArchiveDatabase(t *testing.T, ctx context.Context, mode string) 
 	return db, match[2]
 }
 
-func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store, owner store.Principal, suffix string, key []byte) webhookArchiveFixture {
+func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store, platform *openplatform.Service, owner store.Principal, suffix string, key []byte) webhookArchiveFixture {
 	t.Helper()
 	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Webhook archive recovery", TemplateID: "software"})
 	archiveMust(t, err)
-	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
-	app, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: "Webhook recovery archive", Visibility: "private", Scopes: scopes})
+	administrator, err := owner.AuthorizationSubject()
 	archiveMust(t, err)
-	installation, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	actor := openplatform.EventActor{Subject: administrator}
+	scopes := []string{openplatform.ApplicationScopeEventsRead, openplatform.ApplicationScopeEventsManage}
+	app, err := platform.CreateApplication(ctx, administrator, owner.RequestID, openplatform.CreateApplicationInput{Name: "Webhook recovery archive", Visibility: "private", Scopes: scopes})
 	archiveMust(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, installation.Installation.ID, project.ID, "viewer")
+	installation, err := platform.InstallApplication(ctx, administrator, owner.RequestID, openplatform.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	archiveMust(t, err)
+	_, err = platform.SetApplicationProjectGrant(ctx, administrator, owner.RequestID, installation.Installation.ID, project.ID, "viewer")
 	archiveMust(t, err)
 	seed := make([]byte, 32)
 	_, err = rand.Read(seed)
 	archiveMust(t, err)
-	sub, err := repo.CreateEventSubscription(ctx, owner, store.CreateEventSubscriptionInput{
+	sub, err := platform.CreateEventSubscription(ctx, actor, openplatform.CreateEventSubscriptionInput{
 		InstallationID: installation.Installation.ID, ProjectID: project.ID,
 		EndpointURL: archiveWebhookEndpoint, SigningSeed: seed, EventTypes: []string{"work_item.created"},
 	})
 	archiveMust(t, err)
 	// Exercise enrollment transitions without sending a verification request.
-	prepared, err := repo.PrepareWebhookVerification(ctx, owner, sub.ID)
+	prepared, err := platform.PrepareWebhookVerification(ctx, actor, sub.ID)
 	archiveMust(t, err)
-	_, err = repo.ActivateVerifiedWebhook(ctx, owner, prepared)
+	_, err = platform.ActivateVerifiedWebhook(ctx, actor, prepared)
 	archiveMust(t, err)
 	fixture := webhookArchiveFixture{Suffix: suffix, TenantID: owner.TenantID, ProjectID: project.ID, SubscriptionID: sub.ID,
 		SecretDigest: webhookArchiveDigest(webhook.DeriveSecret(key, sub.ID, seed))}
@@ -187,10 +193,10 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *sto
 		fixture.TenantID, fixture.SubscriptionID).Scan(&fixture.StartPosition))
 	for index, status := range []int{http.StatusNoContent, http.StatusServiceUnavailable, 0} {
 		record := createWebhookArchiveRecord(t, ctx, repo, owner, project.ID, fmt.Sprintf("Webhook archive sample %d", index+1))
-		job := leaseWebhookArchiveJob(t, ctx, repo, fixture, record.ID, 1)
+		job := leaseWebhookArchiveJob(t, ctx, platform, fixture, record.ID, 1)
 		fixture.Messages[index] = webhookArchiveMessageFor(t, job)
 		if status != 0 {
-			sendWebhookArchiveJob(t, ctx, repo, key, job, fixture.Messages[index], fixture.SecretDigest, status, 30*time.Minute)
+			sendWebhookArchiveJob(t, ctx, platform, key, job, fixture.Messages[index], fixture.SecretDigest, status, 30*time.Minute)
 		} else {
 			archiveExecOne(t, ctx, db, `UPDATE event_webhook_deliveries SET lease_expires_at=statement_timestamp()+interval '30 minutes'
 				WHERE (tenant_id,subscription_id,id,status,lease_token)=($1,$2,$3,'leased',$4)`,
@@ -219,41 +225,41 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *sto
 	return fixture
 }
 
-func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store,
+func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform *openplatform.Service,
 	fixture webhookArchiveFixture, witness webhookArchiveWitness, key []byte,
 ) {
 	t.Helper()
-	unqueued := leaseWebhookArchiveJob(t, ctx, repo, fixture, fixture.UnqueuedRecordID, 1)
-	sendWebhookArchiveJob(t, ctx, repo, key, unqueued, witness.Message, witness.SecretDigest, http.StatusNoContent, 0)
+	unqueued := leaseWebhookArchiveJob(t, ctx, platform, fixture, fixture.UnqueuedRecordID, 1)
+	sendWebhookArchiveJob(t, ctx, platform, key, unqueued, witness.Message, witness.SecretDigest, http.StatusNoContent, 0)
 	assertWebhookArchiveExtraDelivery(t, ctx, db, fixture, witness.Message)
-	assertWebhookArchiveIdle(t, ctx, repo)
+	assertWebhookArchiveIdle(t, ctx, platform)
 
 	retry, leased := fixture.Messages[1], fixture.Messages[2]
 	archiveExecOne(t, ctx, db, `UPDATE event_webhook_deliveries SET next_attempt_at=statement_timestamp()-interval '1 second'
 		WHERE (tenant_id,subscription_id,id,status)=($1,$2,$3,'retrying') AND deadline_at > statement_timestamp()`,
 		fixture.TenantID, fixture.SubscriptionID, retry.ID)
-	retryJob := leaseWebhookArchiveJob(t, ctx, repo, fixture, retry.RecordID, 2)
-	sendWebhookArchiveJob(t, ctx, repo, key, retryJob, retry, fixture.SecretDigest, http.StatusNoContent, 0)
-	assertWebhookArchiveIdle(t, ctx, repo)
+	retryJob := leaseWebhookArchiveJob(t, ctx, platform, fixture, retry.RecordID, 2)
+	sendWebhookArchiveJob(t, ctx, platform, key, retryJob, retry, fixture.SecretDigest, http.StatusNoContent, 0)
+	assertWebhookArchiveIdle(t, ctx, platform)
 
 	oldLeaseToken := fixture.Queue[2].LeaseToken
 	archiveExecOne(t, ctx, db, `UPDATE event_webhook_deliveries SET lease_expires_at=statement_timestamp()-interval '1 second'
 		WHERE (tenant_id,subscription_id,id,status,lease_token)=($1,$2,$3,'leased',$4) AND deadline_at > statement_timestamp()`,
 		fixture.TenantID, fixture.SubscriptionID, leased.ID, oldLeaseToken)
-	leaseJob := leaseWebhookArchiveJob(t, ctx, repo, fixture, leased.RecordID, 2)
+	leaseJob := leaseWebhookArchiveJob(t, ctx, platform, fixture, leased.RecordID, 2)
 	if leaseJob.LeaseToken == oldLeaseToken {
 		t.Fatal("restored lease retained its expired token")
 	}
 	stale := leaseJob
 	stale.LeaseToken = oldLeaseToken
-	archiveMust(t, repo.FinishWebhookDelivery(ctx, stale, store.WebhookDeliveryResult{StatusCode: http.StatusNoContent}))
-	stillLeased, err := repo.CheckWebhookDelivery(ctx, leaseJob)
+	archiveMust(t, platform.FinishWebhookDelivery(ctx, stale, webhook.DeliveryResult{StatusCode: http.StatusNoContent}))
+	stillLeased, err := platform.CheckWebhookDelivery(ctx, leaseJob)
 	archiveMust(t, err)
 	if !stillLeased {
 		t.Fatal("a stale pre-backup acknowledgment settled the new lease")
 	}
-	sendWebhookArchiveJob(t, ctx, repo, key, leaseJob, leased, fixture.SecretDigest, http.StatusNoContent, 0)
-	assertWebhookArchiveIdle(t, ctx, repo)
+	sendWebhookArchiveJob(t, ctx, platform, key, leaseJob, leased, fixture.SecretDigest, http.StatusNoContent, 0)
+	assertWebhookArchiveIdle(t, ctx, platform)
 	restored := readWebhookArchiveQueue(t, ctx, db, fixture)
 	assertWebhookArchiveQueuedStates(t, restored, []string{"delivered", "delivered", "delivered", "delivered"}, []int{1, 2, 2, 1})
 	if !reflect.DeepEqual(restored[0], fixture.Queue[0]) {
@@ -269,7 +275,7 @@ func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *
 	archiveExecOne(t, ctx, db, `UPDATE event_webhook_dispatch_progress SET position=$3
 		WHERE (tenant_id,subscription_id,position)=($1,$2,$4)`,
 		fixture.TenantID, fixture.SubscriptionID, fixture.StartPosition, fixture.UnqueuedPosition)
-	assertWebhookArchiveIdle(t, ctx, repo)
+	assertWebhookArchiveIdle(t, ctx, platform)
 	if !reflect.DeepEqual(readWebhookArchiveQueue(t, ctx, db, fixture), restored) || webhookArchiveProgress(t, ctx, db, fixture) != fixture.UnqueuedPosition {
 		t.Fatal("re-enqueue did not preserve exact delivered identities and advance the dispatch watermark")
 	}
@@ -282,9 +288,9 @@ func createWebhookArchiveRecord(t *testing.T, ctx context.Context, repo *store.S
 	return record
 }
 
-func leaseWebhookArchiveJob(t *testing.T, ctx context.Context, repo *store.Store, fixture webhookArchiveFixture, recordID string, attempt int) store.WebhookJob {
+func leaseWebhookArchiveJob(t *testing.T, ctx context.Context, platform *openplatform.Service, fixture webhookArchiveFixture, recordID string, attempt int) openplatform.WebhookJob {
 	t.Helper()
-	job, err := repo.LeaseWebhookDelivery(ctx)
+	job, err := platform.LeaseWebhookDelivery(ctx)
 	archiveMust(t, err)
 	if job == nil || job.TenantID != fixture.TenantID || job.SubscriptionID != fixture.SubscriptionID ||
 		job.Event.ProjectID != fixture.ProjectID || job.Event.Resource.ID != recordID || job.Event.Type != "work_item.created" ||
@@ -300,7 +306,7 @@ func (send archiveWebhookSender) Send(ctx context.Context, endpoint, id string, 
 	return send(ctx, endpoint, id, secret, payload)
 }
 
-func sendWebhookArchiveJob(t *testing.T, ctx context.Context, repo *store.Store, key []byte, job store.WebhookJob,
+func sendWebhookArchiveJob(t *testing.T, ctx context.Context, platform *openplatform.Service, key []byte, job openplatform.WebhookJob,
 	message archiveWebhookMessage, secretDigest string, status int, retryAfter time.Duration,
 ) {
 	t.Helper()
@@ -316,13 +322,13 @@ func sendWebhookArchiveJob(t *testing.T, ctx context.Context, repo *store.Store,
 		}
 		return status, retryAfter, nil
 	})
-	archiveMust(t, sendWebhookDelivery(ctx, repo, sender, key, job))
+	archiveMust(t, platform.SendWebhookDelivery(ctx, sender, key, job))
 	if calls != 1 {
 		t.Fatal("production send path did not pass preflight and invoke the socketless sender exactly once")
 	}
 }
 
-func webhookArchiveMessageFor(t *testing.T, job store.WebhookJob) archiveWebhookMessage {
+func webhookArchiveMessageFor(t *testing.T, job openplatform.WebhookJob) archiveWebhookMessage {
 	t.Helper()
 	payload, err := json.Marshal(job.Event)
 	archiveMust(t, err)
@@ -334,9 +340,9 @@ func webhookArchiveDigest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func assertWebhookArchiveIdle(t *testing.T, ctx context.Context, repo *store.Store) {
+func assertWebhookArchiveIdle(t *testing.T, ctx context.Context, platform *openplatform.Service) {
 	t.Helper()
-	job, err := repo.LeaseWebhookDelivery(ctx)
+	job, err := platform.LeaseWebhookDelivery(ctx)
 	archiveMust(t, err)
 	if job != nil {
 		t.Fatal("worker re-leased a completed or not-yet-due delivery")

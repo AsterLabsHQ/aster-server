@@ -77,13 +77,17 @@ var sameLayerEdges = map[packagePair]string{
 	{"cmd/ones", "internal/bench"}:                "process composition exposes benchmark commands",
 	{"internal/bench", "internal/api"}:            "benchmark composition exercises the HTTP adapter",
 	{"internal/api", "internal/api/planning"}:     "HTTP composition root mounts the planning adapter",
+	{"internal/api", "internal/api/openplatform"}: "HTTP composition root mounts the OpenPlatform adapter",
 	{"internal/api", "internal/api/views"}:        "HTTP composition root mounts the views read adapter",
 }
 
 var buildToolEdges = map[packagePair]string{
-	{"cmd/permission-docs", "internal/api"}:    "permission docs enumerate current routes",
-	{"cmd/archmap", "internal/archmap"}:        "architecture inventory entry point",
-	{"internal/archguard", "internal/archmap"}: "architecture gate reuses the SQL parser",
+	{"internal/testworld/openplatformfixture", "internal/domain/openplatform"}: "integration fixtures exercise the OpenPlatform service",
+	{"internal/testworld/openplatformfixture", "internal/platform/db"}:         "integration fixtures use the domain transaction manager",
+	{"internal/testworld/openplatformfixture", "internal/webhook"}:             "integration fixtures share webhook delivery result types",
+	{"cmd/permission-docs", "internal/api"}:                                    "permission docs enumerate current routes",
+	{"cmd/archmap", "internal/archmap"}:                                        "architecture inventory entry point",
+	{"internal/archguard", "internal/archmap"}:                                 "architecture gate reuses the SQL parser",
 }
 
 // CheckArchitecture checks the module's package boundaries before analyzing SQL.
@@ -178,7 +182,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case legacyStorePath:
 		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
-	case testSupportPath:
+	case testSupportPath, "internal/testworld/openplatformfixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true

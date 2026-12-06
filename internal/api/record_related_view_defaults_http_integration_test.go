@@ -15,13 +15,15 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
 
 func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
-	repo := store.New(workItemConfigurationHTTPDB(t, ctx))
+	db := workItemConfigurationHTTPDB(t, ctx)
+	repo := store.New(db)
 	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
 		Slug: "view-defaults", Name: "交付视图验收", AdminLogin: "view-defaults-admin", AdminName: "视图管理员",
 	})
@@ -39,7 +41,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{}); err != nil {
+	if err := api.Register(handler, repo, api.Config{OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -166,16 +168,16 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 
 	viewPath := shared.anchorPath + "/related-views/" + primaryView
 	templateViewPath := independent.anchorPath + "/related-views/" + primaryView
-	scopes := []string{store.ApplicationScopeWorkItemsRead}
-	app := configurationHTTPDecode[store.Application](h, http.MethodPost, "/open/v1/applications", admin,
-		store.CreateApplicationInput{Name: "交付视图读取应用", Visibility: "private", Scopes: scopes}, http.StatusCreated)
-	installation := configurationHTTPDecode[store.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", admin,
-		store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
+	scopes := []string{domain.ApplicationScopeWorkItemsRead}
+	app := configurationHTTPDecode[domain.Application](h, http.MethodPost, "/open/v1/applications", admin,
+		domain.CreateApplicationInput{Name: "交付视图读取应用", Visibility: "private", Scopes: scopes}, http.StatusCreated)
+	installation := configurationHTTPDecode[domain.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", admin,
+		domain.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
 	h.request(http.MethodPut, "/open/v1/application-installations/"+installation.Installation.ID+"/projects/"+project.ID,
 		admin, map[string]string{"role": "viewer"}, http.StatusOK)
 	basic := &http.Request{Header: make(http.Header)}
 	basic.SetBasicAuth(installation.ClientID, installation.ClientSecret)
-	appToken := configurationHTTPDecode[store.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic.Header.Get("Authorization"),
+	appToken := configurationHTTPDecode[domain.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic.Header.Get("Authorization"),
 		url.Values{"grant_type": {"client_credentials"}, "scope": {scopes[0]}}, http.StatusOK)
 	resetSettings := assertRelatedViewSettingsHTTP(h, admin, member, collaboratorAuth, "Bearer "+appToken.AccessToken, viewPath,
 		projectPath+"/records/"+shared.low.ID+"/related-views/"+primaryView, templateViewPath,

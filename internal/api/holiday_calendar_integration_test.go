@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
@@ -127,21 +128,23 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	appDef, err := repo.CreateApplication(ctx, tenantAdmin, store.CreateApplicationInput{
+	platform := newOpenPlatformTestService(db)
+	subject := openPlatformTestSubject(t, tenantAdmin)
+	appDef, err := platform.CreateApplication(ctx, subject, "holiday-calendar-http-test", domain.CreateApplicationInput{
 		Name:   "Holiday Probe App",
-		Scopes: []string{store.ApplicationScopeProjectsRead},
+		Scopes: []string{domain.ApplicationScopeProjectsRead},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	installed, err := repo.InstallApplication(ctx, tenantAdmin, store.InstallApplicationInput{
+	installed, err := platform.InstallApplication(ctx, subject, "holiday-calendar-http-test", domain.InstallApplicationInput{
 		ApplicationID: appDef.ID,
-		Scopes:        []string{store.ApplicationScopeProjectsRead},
+		Scopes:        []string{domain.ApplicationScopeProjectsRead},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	appToken, err := repo.IssueApplicationToken(ctx, installed.ClientID, installed.ClientSecret, []string{store.ApplicationScopeProjectsRead})
+	appToken, err := platform.IssueApplicationToken(ctx, installed.ClientID, installed.ClientSecret, []string{domain.ApplicationScopeProjectsRead})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +164,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	appAuth := "Bearer " + appToken.AccessToken
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{HolidayCalendars: holidays}); err != nil {
+	if err := api.Register(handler, repo, api.Config{HolidayCalendars: holidays, OpenPlatform: platform}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

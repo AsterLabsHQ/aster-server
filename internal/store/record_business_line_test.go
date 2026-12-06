@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ones.local/backend/internal/eventkit"
 )
 
 func TestRecordQueryBusinessLineFilterNormalization(t *testing.T) {
@@ -64,8 +66,8 @@ func TestRecordQueryBusinessLineCursorScope(t *testing.T) {
 
 func TestRecordBusinessLineSubscriptionEventProjection(t *testing.T) {
 	wantFields := []string{"previousBusinessLineId", "businessLineId"}
-	entries := EventCatalog()
-	index := slices.IndexFunc(entries, func(entry EventType) bool { return entry.Type == recordBusinessLineChangedEvent })
+	entries := eventkit.EventCatalog()
+	index := slices.IndexFunc(entries, func(entry eventkit.EventType) bool { return entry.Type == recordBusinessLineChangedEvent })
 	if index < 0 {
 		t.Fatal("business line change missing from event catalog")
 	}
@@ -74,21 +76,21 @@ func TestRecordBusinessLineSubscriptionEventProjection(t *testing.T) {
 		!slices.Equal(entry.Fields, wantFields) || entry.RequiredScope != ApplicationScopeEventsRead {
 		t.Fatalf("unexpected business line change catalog entry: %+v", entry)
 	}
-	event := SubscriptionEvent{
+	event := eventkit.SubscriptionEvent{
 		ID: "event", Type: recordBusinessLineChangedEvent, SchemaVersion: 1, OccurredAt: time.Now().UTC(),
-		TenantID: "tenant", ProjectID: "project", Resource: SubscriptionEventResource{Type: "work_item", ID: "record", Revision: 2},
+		TenantID: "tenant", ProjectID: "project", Resource: eventkit.SubscriptionEventResource{Type: "work_item", ID: "record", Revision: 2},
 		Data: map[string]json.RawMessage{
 			"previousBusinessLineId": json.RawMessage(`"delivery"`), "businessLineId": json.RawMessage(`null`),
 			"privateName": json.RawMessage(`"unpublished"`),
 		},
 	}
-	project := func() (SubscriptionEvent, error) {
+	project := func() (eventkit.SubscriptionEvent, error) {
 		t.Helper()
 		payload, err := json.Marshal(event)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return projectSubscriptionEvent(payload)
+		return eventkit.ProjectSubscriptionEvent(payload)
 	}
 	result, err := project()
 	if err != nil || len(result.Data) != len(wantFields) || string(result.Data["previousBusinessLineId"]) != `"delivery"` || string(result.Data["businessLineId"]) != `null` {

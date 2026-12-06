@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
 
@@ -26,8 +28,8 @@ func (s *projectPermissionPreviewStore) PreviewProjectPermissions(_ context.Cont
 	}, nil
 }
 
-func (s *projectPermissionPreviewStore) ResolveApplicationToken(_ context.Context, _ string) (store.Principal, error) {
-	return store.Principal{TenantID: "tenant", AppID: "app", InstallationID: "installation"}, nil
+func (s *projectPermissionPreviewStore) ResolveApplicationToken(_ context.Context, token string) (authz.InstallationBearer, error) {
+	return fixtureInstallationBearer("tenant", "app", "installation", token)
 }
 
 func TestProjectPermissionPreviewRoute(t *testing.T) {
@@ -41,7 +43,7 @@ func TestProjectPermissionPreviewRoute(t *testing.T) {
 	}{
 		{"valid", testToken, validBody, http.StatusOK},
 		{"no authentication", "", validBody, http.StatusUnauthorized},
-		{"application identity", store.ApplicationTokenPrefix + "preview-test", validBody, http.StatusForbidden},
+		{"application identity", domain.ApplicationTokenPrefix + "preview-test", validBody, http.StatusForbidden},
 		{"spoofed tenant", testToken, `{"memberId":"member-2","typeId":"issue","tenantId":"other"}`, http.StatusBadRequest},
 		{"ambiguous member", testToken, `{"memberId":"member-2","MemberId":"member-3","typeId":"issue"}`, http.StatusBadRequest},
 		{"null record", testToken, `{"memberId":"member-2","typeId":"issue","recordId":null}`, http.StatusBadRequest},

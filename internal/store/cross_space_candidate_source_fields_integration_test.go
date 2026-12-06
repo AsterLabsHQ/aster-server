@@ -74,7 +74,7 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 	})
 	install := installLinkTestApplication(t, repo, admin, source, "来源字段范围应用", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, install.Installation.ID, target.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, install.Installation.ID, target.ID, "editor")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, install, nil)
 	newRecord := func(project store.Project, title, platform, evidence, priority string) store.Record {

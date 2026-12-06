@@ -20,6 +20,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
 	queryviews "ones.local/backend/internal/query/views"
@@ -231,8 +232,12 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	needsHTTP := slices.ContainsFunc(selected, func(d readScenarioDef) bool { return d.transport == "http" })
 	if needsHTTP {
 		kratosSrv := kratoshttp.NewServer(kratoshttp.Timeout(60 * time.Second))
-		holidays := planning.NewHolidayCalendarService(platformdb.NewTxManager(db))
-		if err := api.Register(kratosSrv, repo, api.Config{PlainHTTP: true, HolidayCalendars: holidays, Views: viewsSvc}); err != nil {
+		tx := platformdb.NewTxManager(db)
+		holidays := planning.NewHolidayCalendarService(tx)
+		platform := openplatform.NewService(tx)
+		if err := api.Register(kratosSrv, repo, api.Config{
+			PlainHTTP: true, HolidayCalendars: holidays, OpenPlatform: platform, Views: viewsSvc,
+		}); err != nil {
 			return ReadBenchReport{}, fmt.Errorf("register benchmark HTTP API: %w", err)
 		}
 		httpServer = httptest.NewServer(kratosSrv)
