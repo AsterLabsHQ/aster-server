@@ -339,7 +339,7 @@ func searchCategoryGroup(ctx context.Context, access globalSearchAccess, input G
 	tx := access.authorization.Transaction()
 
 	var total int
-	var raw []byte
+	var rows []searchPageRow
 	if workItems {
 		var projectIDs []string
 		var settings searchPlannerSettings
@@ -353,25 +353,24 @@ func searchCategoryGroup(ctx context.Context, access globalSearchAccess, input G
 				return group, err
 			}
 		}
-		total, raw, err = execWorkItemSearch(ctx, tx, subject, application, input, position, mode, pinyin, projectIDs, titleOnly, suggest)
+		total, rows, err = execWorkItemSearch(ctx, tx, subject, application, input, position, mode, pinyin, projectIDs, titleOnly, suggest)
 		if err != nil {
 			return group, err
 		}
-		if workItemContains {
+		if workItemContains && len(input.Categories) > 1 {
 			if err := settings.restore(ctx, tx); err != nil {
 				return group, err
 			}
 		}
 	} else {
+		var raw []byte
 		total, raw, err = execCatalogSearch(ctx, tx, subject, application, category, input, position, mode, pinyin, suggest)
 		if err != nil {
 			return group, err
 		}
-	}
-
-	var rows []searchPageRow
-	if err := json.Unmarshal(raw, &rows); err != nil {
-		return group, err
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			return group, err
+		}
 	}
 	if !suggest {
 		*group.Total = min(total, searchTotalCap)
