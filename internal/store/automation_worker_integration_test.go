@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
@@ -58,7 +59,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 		Trigger: store.AutomationTrigger{EventType: "work_item.updated", TypeID: "bug", FieldID: "evidence"},
 		Action:  store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`null`)}}}
 	for id, rule := range map[string]store.AutomationRuleInput{"set": setInput, "spawn": createInput, "clear": clearInput} {
-		_, err := repo.PutAutomationRule(ctx, admin, project.ID, id, rule)
+		_, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, id, rule)
 		must(t, err)
 	}
 	history, err := repo.RecordHistory(ctx, admin, project.ID, old.ID, store.RecordPageQuery{})
@@ -68,7 +69,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	}
 	previews := []string{"set", "spawn"}
 	for _, ruleID := range previews {
-		preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: history.Items[0].ID})
+		preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: history.Items[0].ID})
 		must(t, err)
 		if preview.Status != "would_apply" || preview.SourceRecordID != old.ID {
 			t.Fatalf("invalid preview for %s: %+v", ruleID, preview)
@@ -104,18 +105,18 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	if string(actual.Values["evidence"]) != `"verified"` || actual.Revision != matching.Revision+1 {
 		t.Fatalf("set_fields applied incorrectly: %+v", actual)
 	}
-	setPage, err := repo.ListAutomationRuns(ctx, admin, project.ID, "set", store.RecordPageQuery{Limit: 1})
+	setPage, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, "set", automationkit.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(setPage.Items) != 1 || setPage.Items[0].SourceRecordID != normal.ID || setPage.Items[0].Status != "skipped" || setPage.NextCursor == "" {
 		t.Fatalf("latest execution history did not show skipped run: %+v", setPage)
 	}
-	setPage, err = repo.ListAutomationRuns(ctx, admin, project.ID, "set", store.RecordPageQuery{Cursor: setPage.NextCursor})
+	setPage, err = store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, "set", automationkit.RecordPageQuery{Cursor: setPage.NextCursor})
 	must(t, err)
 	if len(setPage.Items) != 1 || setPage.Items[0].ResultRecordID != matching.ID || setPage.Items[0].Status != "succeeded" {
 		t.Fatalf("previous page did not show the successful write: %+v", setPage)
 	}
 	run := setPage.Items[0]
-	spawnPage, err := repo.ListAutomationRuns(ctx, admin, project.ID, "spawn", store.RecordPageQuery{})
+	spawnPage, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, "spawn", automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(spawnPage.Items) != 2 || spawnPage.Items[1].Status != "succeeded" || spawnPage.Items[1].ResultRecordID == "" {
 		t.Fatalf("create action did not generate a single target: %+v", spawnPage)
@@ -125,7 +126,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	if spawned.TypeID != "requirement" || spawned.Title != "自动生成的需求" {
 		t.Fatalf("incorrect generated work item: %+v", spawned)
 	}
-	_, err = repo.ListAutomationRuns(ctx, admin, project.ID, "spawn", store.RecordPageQuery{Cursor: run.ID})
+	_, err = store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, "spawn", automationkit.RecordPageQuery{Cursor: run.ID})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	assertCount(`SELECT count(*) FROM automation_runs WHERE tenant_id=$1 AND project_id=$2 AND rule_id='clear'`, 0)
 	history, err = repo.RecordHistory(ctx, admin, project.ID, matching.ID, store.RecordPageQuery{})
@@ -145,7 +146,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	})
 	must(t, err)
 	drainAutomation(t, ctx, repo)
-	failed, err := repo.ListAutomationRuns(ctx, admin, project.ID, "clear", store.RecordPageQuery{})
+	failed, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, "clear", automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(failed.Items) != 1 || failed.Items[0].Status != "failed" || failed.Items[0].ReasonCode != "detail_form_required_field" || failed.Items[0].ResultRecordID != "" {
 		t.Fatalf("domain failure did not yield a terminal receipt: %+v", failed)
@@ -166,7 +167,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 		t.Fatalf("an event from before recovery modified the work item: %+v", still)
 	}
 	for _, ruleID := range previews {
-		runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{Limit: 1})
+		runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{Limit: 1})
 		must(t, err)
 		if len(runs.Items) != 1 || runs.Items[0].SourceRecordID != queued.ID || runs.Items[0].Status != "skipped" ||
 			runs.Items[0].ReasonCode != "work_item_recovered_since_event" || runs.Items[0].ResultRecordID != "" {
@@ -183,9 +184,9 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	if still.Revision != revoked.Revision || still.Values["evidence"] != nil {
 		t.Fatalf("a new grant revived an old automation authorization: %+v", still)
 	}
-	paused, err := repo.PauseAutomationRule(ctx, admin, project.ID, "set", run.RuleRevision)
+	paused, err := store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "set", run.RuleRevision)
 	must(t, err)
-	oldRule, err := repo.GetAutomationRuleRevision(ctx, admin, project.ID, run.RuleID, run.RuleRevision)
+	oldRule, err := store.AutomationServiceForTest(repo).GetAutomationRuleRevision(ctx, store.AutomationActorForTest(admin), project.ID, run.RuleID, run.RuleRevision)
 	must(t, err)
 	if paused.Enabled || !oldRule.Enabled || oldRule.Revision != run.RuleRevision || oldRule.Action.Kind != "set_fields" {
 		t.Fatalf("a receipt could not resolve its original rule: paused=%+v old=%+v", paused, oldRule)

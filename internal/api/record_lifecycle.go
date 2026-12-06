@@ -100,3 +100,15 @@ func readWorkItemLifecycleRevision(ctx kratoshttp.Context) (store.WorkItemRevisi
 	}
 	return input.Revision, true
 }
+
+func (s service) recordRollups(ctx kratoshttp.Context, actor store.Principal) error {
+	projectID, recordID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
+	if !validIdentifier(projectID) || !validIdentifier(recordID) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or record identifier")
+	}
+	result, err := s.storage.RecordRollups(ctx, actor, projectID, recordID)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}

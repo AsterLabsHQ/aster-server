@@ -121,7 +121,7 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 			{Label: "金额", FieldID: "desc-sum"}, {Label: "已有公式", FieldID: "legacy-formula"},
 		},
 	}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "notify-descendants", store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "notify-descendants", store.AutomationRuleInput{
 		Name: "外发后代汇总", Enabled: true, InstallationID: installation.Installation.ID,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "portfolio"},
 		Action:  store.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: template},

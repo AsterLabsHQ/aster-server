@@ -3,6 +3,7 @@ package store_test
 import (
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -29,7 +30,7 @@ func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T)
 	installation := installLinkTestApplication(t, repo, admin, project, "交付物自动化", "editor",
 		[]string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
 	const ruleID = "generate-deliverable"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, store.AutomationRuleInput{
 		Name: "创建受限交付件的母项", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "trigger"},
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动化母项"},
@@ -54,14 +55,14 @@ func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T)
 		}
 	}
 	const denied = "record_action_forbidden"
-	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: history.Items[0].ID})
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: history.Items[0].ID})
 	must(t, err)
 	if preview.Status != "failed" || preview.ReasonCode != denied {
 		t.Fatalf("dry run failed to check the generated type's permission: %+v", preview)
 	}
 	assertNoOutput()
 	drainAutomation(t, ctx, repo)
-	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "failed" || runs.Items[0].ReasonCode != denied || runs.Items[0].ResultRecordID != "" {
 		t.Fatalf("automation run disagreed with the dry run: %+v", runs)

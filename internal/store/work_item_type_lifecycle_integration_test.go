@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
@@ -55,7 +56,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	const ruleID = "lifecycle-create"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, store.AutomationRuleInput{
 		Name: "按需求生成缺陷", InstallationID: install.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "requirement"},
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: "bug", Title: "自动创建的缺陷"},
@@ -146,13 +147,13 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
 		t.Fatalf("missing automation source event: %+v", history)
 	}
-	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: history.Items[0].ID})
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: history.Items[0].ID})
 	must(t, err)
 	if preview.Status != "failed" || preview.ReasonCode != "work_item_type_disabled" {
 		t.Fatalf("automation preview ignored disabled type: %+v", preview)
 	}
 	drainAutomation(t, ctx, repo)
-	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "failed" || runs.Items[0].ReasonCode != "work_item_type_disabled" ||
 		runs.Items[0].SourceRecordID != source.ID || runs.Items[0].ResultRecordID != "" {
@@ -166,7 +167,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	resumed := createRequirement("重新启用后触发自动化")
 	drainAutomation(t, ctx, repo)
-	runs, err = repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	runs, err = store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 2 || runs.Items[0].Status != "succeeded" || runs.Items[0].SourceRecordID != resumed.ID || runs.Items[0].ResultRecordID == "" {
 		t.Fatalf("existing automation did not recover on re-enable: %+v", runs)

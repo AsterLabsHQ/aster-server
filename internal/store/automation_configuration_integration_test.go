@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
@@ -35,7 +36,7 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "automation-acl"}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
 	must(t, err)
-	_, err = repo.ListAutomationRules(ctx, member, project.ID)
+	_, err = store.AutomationServiceForTest(repo).ListAutomationRules(ctx, store.AutomationActorForTest(member), project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
@@ -65,7 +66,7 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	for _, installation := range []string{withoutEvents, viewer} {
 		input := ruleInput()
 		input.InstallationID = installation
-		_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+		_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 		requireDomainError(t, err, http.StatusForbidden, "automation_authority_unavailable")
 	}
 	for _, tc := range []struct {
@@ -100,18 +101,18 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 		t.Run(tc.name, func(t *testing.T) {
 			input := ruleInput()
 			tc.change(&input)
-			_, err := repo.PutAutomationRule(t.Context(), admin, project.ID, ruleID, input)
+			_, err := store.AutomationServiceForTest(repo).PutAutomationRule(t.Context(), store.AutomationActorForTest(admin), project.ID, ruleID, input)
 			requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 		})
 	}
-	rules, err := repo.ListAutomationRules(ctx, admin, project.ID)
+	rules, err := store.AutomationServiceForTest(repo).ListAutomationRules(ctx, store.AutomationActorForTest(admin), project.ID)
 	must(t, err)
 	if len(rules) != 0 {
 		t.Fatalf("invalid definitions left an automation rule: %+v", rules)
 	}
 
 	input := ruleInput()
-	initial, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	initial, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	must(t, err)
 	if initial.Revision != 1 || initial.Enabled || initial.ProjectID != project.ID || initial.UpdatedAt.IsZero() {
 		t.Fatalf("unexpected initial disabled definition: %+v", initial)
@@ -124,7 +125,7 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	must(t, db.QueryRowContext(ctx, `SELECT event_id FROM event_outbox
 		WHERE (tenant_id, project_id) = ($1, $2) AND event_type = 'project.config_published' AND customer_payload IS NOT NULL`,
 		admin.TenantID, project.ID).Scan(&configurationEventID))
-	_, err = repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: configurationEventID})
+	_, err = store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: configurationEventID})
 	requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 
 	createEvent := func(title string) int64 {
@@ -154,12 +155,12 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 
 	firstWatermark := createEvent("启用前交付事项")
 	input.Enabled, input.ExpectedRevision = true, 1
-	active, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	active, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	must(t, err)
 	if !active.Enabled || active.Revision != 2 {
 		t.Fatalf("enabling did not publish revision 2: %+v", active)
 	}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	readRevision(1, false, 0)
 	oldEpoch := readRevision(2, true, firstWatermark)
@@ -169,16 +170,16 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	}
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, full, project.ID))
 	input.ExpectedRevision = 2
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	requireDomainError(t, err, http.StatusForbidden, "automation_authority_unavailable")
-	_, err = repo.PauseAutomationRule(ctx, admin, project.ID, ruleID, 1)
+	_, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, 1)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	paused, err := repo.PauseAutomationRule(ctx, admin, project.ID, ruleID, 2)
+	paused, err := store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, 2)
 	must(t, err)
 	if paused.Enabled || paused.Revision != 3 || paused.InstallationID != full || !reflect.DeepEqual(paused.Trigger, input.Trigger) {
 		t.Fatalf("pausing lost the saved rule after grant revocation: %+v", paused)
 	}
-	paused, err = repo.PauseAutomationRule(ctx, admin, project.ID, ruleID, 3)
+	paused, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, 3)
 	must(t, err)
 	if paused.Revision != 3 || readRevision(3, false, 0) != oldEpoch {
 		t.Fatal("pausing a disabled revision advanced it or changed its grant epoch")
@@ -187,16 +188,16 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	must(t, err)
 	input.ExpectedRevision = paused.Revision
 	input.Trigger.EventType, input.Trigger.StatusID = "work_item.status_changed", "verified"
-	reenabled, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	reenabled, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	must(t, err)
 	if readRevision(4, true, secondWatermark) == oldEpoch || reenabled.Trigger.StatusID != "verified" {
 		t.Fatalf("reactivation did not bind new grant epoch and alternate workflow status: %+v", reenabled)
 	}
 	input.ExpectedRevision, input.Enabled = reenabled.Revision, false
 	input.Trigger = store.AutomationTrigger{EventType: "work_item.node_completed", TypeID: "delivery", NodeID: "build", WorkflowID: "delivery-flow"}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	must(t, err)
-	stored, err := repo.GetAutomationRule(ctx, admin, project.ID, ruleID)
+	stored, err := store.AutomationServiceForTest(repo).GetAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID)
 	must(t, err)
 	if stored.Revision != 5 || !reflect.DeepEqual(stored.Trigger, input.Trigger) || stored.Enabled {
 		t.Fatalf("latest rule did not keep configured node selector: %+v", stored)

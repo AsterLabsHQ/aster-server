@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
@@ -26,7 +27,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 	config.AutomationTemplates = []store.AutomationTemplate{preset}
 	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
-	catalog, err := repo.ListProjectAutomationTemplates(ctx, admin, project.ID)
+	catalog, err := store.AutomationServiceForTest(repo).ListProjectAutomationTemplates(ctx, store.AutomationActorForTest(admin), project.ID)
 	must(t, err)
 	if catalog.ConfigRevision != config.Revision || len(catalog.Items) != 1 || catalog.Items[0].ID != preset.ID || catalog.Items[0].Rule != nil {
 		t.Fatalf("expected dormant portable recipe: %+v", catalog)
@@ -52,39 +53,39 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 	viewer := install("只读应用", "viewer", scopes)
 	missingScope := install("缺少事件权限", "editor", scopes[1:])
 	withoutGrant := install("未授权应用", "", scopes)
-	executors, err := repo.ListProjectAutomationExecutors(ctx, admin, project.ID)
+	executors, err := store.AutomationServiceForTest(repo).ListProjectAutomationExecutors(ctx, store.AutomationActorForTest(admin), project.ID)
 	must(t, err)
-	if len(executors) != 2 || !slices.Contains(executors, store.ProjectAutomationExecutor{ID: executor, Name: "项目规则执行者"}) ||
-		!slices.Contains(executors, store.ProjectAutomationExecutor{ID: other, Name: "其他规则执行者"}) {
+	if len(executors) != 2 || !slices.Contains(executors, automationkit.ProjectAutomationExecutor{ID: executor, Name: "项目规则执行者"}) ||
+		!slices.Contains(executors, automationkit.ProjectAutomationExecutor{ID: other, Name: "其他规则执行者"}) {
 		t.Fatalf("incorrect eligible app list: %+v", executors)
 	}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "automation-template-activation"}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
 	must(t, err)
-	_, err = repo.ListProjectAutomationTemplates(ctx, member, project.ID)
+	_, err = store.AutomationServiceForTest(repo).ListProjectAutomationTemplates(ctx, store.AutomationActorForTest(member), project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.ListProjectAutomationExecutors(ctx, member, project.ID)
+	_, err = store.AutomationServiceForTest(repo).ListProjectAutomationExecutors(ctx, store.AutomationActorForTest(member), project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	input := store.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: config.Revision, InstallationID: executor}
-	_, err = repo.ActivateProjectAutomationTemplate(ctx, member, project.ID, preset.ID, input)
+	input := automationkit.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: config.Revision, InstallationID: executor}
+	_, err = store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(member), project.ID, preset.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.ActivateProjectAutomationTemplate(ctx, admin, project.ID, "missing", input)
+	_, err = store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, "missing", input)
 	requireDomainError(t, err, http.StatusNotFound, "automation_template_not_found")
 	stale := input
 	stale.ExpectedConfigRevision--
-	_, err = repo.ActivateProjectAutomationTemplate(ctx, admin, project.ID, preset.ID, stale)
+	_, err = store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, preset.ID, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 	for _, id := range []string{viewer, missingScope, withoutGrant} {
 		noAccess := input
 		noAccess.InstallationID = id
-		_, err := repo.ActivateProjectAutomationTemplate(ctx, admin, project.ID, preset.ID, noAccess)
+		_, err := store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, preset.ID, noAccess)
 		requireDomainError(t, err, http.StatusForbidden, "automation_authority_unavailable")
 	}
 
 	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "启用前的缺陷"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, repo)
-	rules, err := repo.ListAutomationRules(ctx, admin, project.ID)
+	rules, err := store.AutomationServiceForTest(repo).ListAutomationRules(ctx, store.AutomationActorForTest(admin), project.ID)
 	must(t, err)
 	if len(rules) != 0 {
 		t.Fatalf("dormant recipe or rejected requests wrote a runtime rule: %+v", rules)
@@ -96,7 +97,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 	results := make(chan activationResult, 2)
 	for range cap(results) {
 		go func() {
-			rule, err := repo.ActivateProjectAutomationTemplate(ctx, admin, project.ID, preset.ID, input)
+			rule, err := store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, preset.ID, input)
 			results <- activationResult{rule: rule, err: err}
 		}()
 	}
@@ -109,7 +110,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 	}
 	rebind := input
 	rebind.InstallationID = other
-	_, err = repo.ActivateProjectAutomationTemplate(ctx, admin, project.ID, preset.ID, rebind)
+	_, err = store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, preset.ID, rebind)
 	requireDomainError(t, err, http.StatusConflict, "automation_template_already_activated")
 	var activationEvents int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE tenant_id=$1 AND project_id=$2
@@ -123,12 +124,12 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 	newBug, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "启用后的缺陷"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, repo)
-	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, first.rule.ID, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, first.rule.ID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].SourceRecordID != newBug.ID {
 		t.Fatalf("worker must act only on events after activation: %+v", runs)
 	}
-	paused, err := repo.PauseAutomationRule(ctx, admin, project.ID, first.rule.ID, first.rule.Revision)
+	paused, err := store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, first.rule.ID, first.rule.Revision)
 	must(t, err)
 	server := memberAPI(t, repo, admin)
 	request := func(method, route string, body []byte, status int) []byte {
@@ -164,7 +165,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 	must(t, openPlatformTestService(repo).UninstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, executor))
 	request(http.MethodPost, activationRoute, body, http.StatusForbidden)
 	var available struct {
-		Items []store.ProjectAutomationExecutor `json:"items"`
+		Items []automationkit.ProjectAutomationExecutor `json:"items"`
 	}
 	must(t, json.Unmarshal(request(http.MethodGet, "/automation-executors", nil, http.StatusOK), &available))
 	if len(available.Items) != 1 || available.Items[0].ID != other {

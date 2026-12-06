@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -153,7 +154,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	installation := installLinkTestApplication(t, repo, owner, project, "节点默认执行者", "editor",
 		[]string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
-	_, err = repo.PutAutomationRule(ctx, owner, project.ID, "spawn-delivery", store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, "spawn-delivery", store.AutomationRuleInput{
 		Name: "生成默认交付项", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动生成交付"},
@@ -162,7 +163,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "自动化来源"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, repo)
-	runs, err := repo.ListAutomationRuns(ctx, owner, project.ID, "spawn-delivery", store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(owner), project.ID, "spawn-delivery", automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].ResultRecordID == "" {
 		t.Fatalf("automation did not create a default-assigned work item: %+v", runs.Items)

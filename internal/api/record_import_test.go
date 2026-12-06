@@ -13,6 +13,7 @@ import (
 
 	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/store"
 )
@@ -445,15 +446,16 @@ func (s *recordImportTestStore) RecordImportErrors(_ context.Context, _ store.Pr
 }
 
 type recordImportStep4APIStore struct {
+	automationTestService
 	Store
 	notificationapi.Service
-	savedRule store.AutomationRuleInput
+	savedRule automationkit.AutomationRuleInput
 	notiQuery notification.MemberNotificationQuery
 }
 
-func (s *recordImportStep4APIStore) PutAutomationRule(_ context.Context, _ store.Principal, projectID, ruleID string, input store.AutomationRuleInput) (store.AutomationRule, error) {
+func (s *recordImportStep4APIStore) PutAutomationRule(_ context.Context, _ authz.Subject, _ string, projectID, ruleID string, input automationkit.AutomationRuleInput) (automationkit.AutomationRule, error) {
 	s.savedRule = input
-	return store.AutomationRule{
+	return automationkit.AutomationRule{
 		ID:        ruleID,
 		ProjectID: projectID,
 		Revision:  1,

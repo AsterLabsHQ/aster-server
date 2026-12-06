@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -127,7 +128,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	appReader := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead})
 	appIssue, err := repo.CreateRecord(ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "旧授权下应用可创建"}, "")
 	must(t, err)
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "action-policy-update", store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "action-policy-update", store.AutomationRuleInput{
 		Name: "通过应用编辑公开字段", InstallationID: credential.Installation.ID,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"},
 		Action:  store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)}},
@@ -138,8 +139,8 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
 		t.Fatalf("unexpected source record events: %+v", history)
 	}
-	automationInput := store.AutomationPreviewInput{EventID: history.Items[0].ID}
-	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, "action-policy-update", automationInput)
+	automationInput := automationkit.AutomationPreviewInput{EventID: history.Items[0].ID}
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "action-policy-update", automationInput)
 	must(t, err)
 	if preview.Status != "would_apply" {
 		t.Fatalf("policy-free type did not retain its legacy automation behavior: %+v", preview)
@@ -209,7 +210,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	assertForbidden(err)
 	_, err = repo.CreateRecord(ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "应用尚未明确获得类型创建权限"}, "")
 	assertForbidden(err)
-	preview, err = repo.PreviewAutomationRule(ctx, admin, project.ID, "action-policy-update", automationInput)
+	preview, err = store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "action-policy-update", automationInput)
 	must(t, err)
 	if preview.Status != "failed" || preview.ReasonCode != actionPolicyDenied {
 		t.Fatalf("automation preview bypassed an adopted action policy: %+v", preview)

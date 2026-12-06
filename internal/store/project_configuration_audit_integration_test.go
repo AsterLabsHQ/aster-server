@@ -145,26 +145,26 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
 		Action:  store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"rule-private-content"`)}},
 	}
-	rule, err := repo.PutAutomationRule(ctx, owner, project.ID, "project-audit-rule", input)
+	rule, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, "project-audit-rule", input)
 	must(t, err)
 	input.ExpectedRevision, input.Name = rule.Revision, "更新规则"
-	rule, err = repo.PutAutomationRule(ctx, owner, project.ID, rule.ID, input)
+	rule, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, rule.ID, input)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_test_rule_pause CHECK (event_type <> 'automation.rule_paused')`)
 	must(t, err)
-	if _, err = repo.PauseAutomationRule(ctx, owner, project.ID, rule.ID, rule.Revision); err == nil {
+	if _, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, rule.ID, rule.Revision); err == nil {
 		t.Fatal("pausing succeeded when its audit write failed")
 	}
-	unchanged, err := repo.GetAutomationRule(ctx, owner, project.ID, rule.ID)
+	unchanged, err := store.AutomationServiceForTest(repo).GetAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, rule.ID)
 	must(t, err)
 	if unchanged.Revision != rule.Revision || !unchanged.Enabled {
 		t.Fatalf("audit failure committed rule changes: %+v", unchanged)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT reject_test_rule_pause`)
 	must(t, err)
-	paused, err := repo.PauseAutomationRule(ctx, owner, project.ID, rule.ID, rule.Revision)
+	paused, err := store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, rule.ID, rule.Revision)
 	must(t, err)
-	_, err = repo.PauseAutomationRule(ctx, owner, project.ID, rule.ID, paused.Revision)
+	_, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, rule.ID, paused.Revision)
 	must(t, err)
 	for _, eventType := range []string{"automation.rule_created", "automation.rule_updated", "automation.rule_paused"} {
 		item := event(owner, eventType)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -92,15 +93,15 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	if recurrence := rule.Trigger.Deadline.Recurrence; recurrence == nil || recurrence.EveryDays != 2 || len(recurrence.StopWhen) != 1 {
 		t.Fatalf("rule lost recurrence configuration: %+v", rule.Trigger)
 	}
-	preview := func(id string) store.AutomationPreview {
+	preview := func(id string) automationkit.AutomationPreview {
 		t.Helper()
-		var result store.AutomationPreview
-		must(t, json.Unmarshal(request(http.MethodPost, ruleID+":preview", store.AutomationPreviewInput{RecordID: id}, http.StatusOK), &result))
+		var result automationkit.AutomationPreview
+		must(t, json.Unmarshal(request(http.MethodPost, ruleID+":preview", automationkit.AutomationPreviewInput{RecordID: id}, http.StatusOK), &result))
 		return result
 	}
-	runs := func() []store.AutomationRun {
+	runs := func() []automationkit.AutomationRun {
 		t.Helper()
-		var result store.AutomationRunPage
+		var result automationkit.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/runs", nil, http.StatusOK), &result))
 		return result.Items
 	}
@@ -115,7 +116,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		}
 		t.Fatalf("recurrence queue kept selecting candidates at %v", at)
 	}
-	assertRun := func(count int, at time.Time, phase, status, reason string) store.AutomationRun {
+	assertRun := func(count int, at time.Time, phase, status, reason string) automationkit.AutomationRun {
 		t.Helper()
 		items := runs()
 		if len(items) != count {
@@ -175,7 +176,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	drain(early.Add(5 * time.Hour))
 	assertRun(1, early, "early", "skipped", "conditions_not_met")
 
-	paused, err := repo.PauseAutomationRule(ctx, admin, project.ID, ruleID, rule.Revision)
+	paused, err := store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, rule.Revision)
 	must(t, err)
 	input.ExpectedRevision = paused.Revision
 	due := day.Add(13 * time.Hour)
@@ -192,7 +193,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	if get().Values["evidence"] == nil {
 		t.Fatal("successful recurring occurrence did not apply its action")
 	}
-	paused, err = repo.PauseAutomationRule(ctx, admin, project.ID, ruleID, rule.Revision)
+	paused, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, rule.Revision)
 	must(t, err)
 	input.ExpectedRevision = paused.Revision
 	rule = put()
@@ -257,7 +258,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 			Recurrence: &store.AutomationDeadlineRecurrence{EveryDays: 1}}
 		pendingInput := store.AutomationRuleInput{Name: test.id, Enabled: true, InstallationID: installed.Installation.ID,
 			Trigger: store.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "issue", Deadline: pendingDeadline}, Action: input.Action}
-		before, err := repo.PutAutomationRule(ctx, admin, project.ID, test.id, pendingInput)
+		before, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, test.id, pendingInput)
 		must(t, err)
 		// Put the activation cutoff between the two clock settings without waiting for the local day.
 		_, err = db.ExecContext(ctx, `UPDATE automation_rule_revisions SET recurrence_started_at=$5,recurrence_active_since=$5
@@ -266,9 +267,9 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		must(t, err)
 		pendingDeadline.LocalTime = test.after
 		pendingInput.ExpectedRevision = before.Revision
-		after, err := repo.PutAutomationRule(ctx, admin, project.ID, test.id, pendingInput)
+		after, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, test.id, pendingInput)
 		must(t, err)
-		out, err := repo.PreviewAutomationRule(ctx, admin, project.ID, test.id, store.AutomationPreviewInput{RecordID: pending.ID})
+		out, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, test.id, automationkit.AutomationPreviewInput{RecordID: pending.ID})
 		must(t, err)
 		if test.wantFirst.IsZero() {
 			if out.Status == "would_apply" || out.ScheduledFor != nil {
@@ -282,7 +283,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 			drain(activationDay.Add(13 * time.Hour))
 			drain(test.wantFirst)
 		}
-		page, err := repo.ListAutomationRuns(ctx, admin, project.ID, test.id, store.RecordPageQuery{})
+		page, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, test.id, automationkit.RecordPageQuery{})
 		must(t, err)
 		if test.wantFirst.IsZero() {
 			if len(page.Items) != 0 {
@@ -292,7 +293,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 			!page.Items[0].ScheduledFor.Equal(test.wantFirst) {
 			t.Fatalf("clock edit produced an unexpected set of occurrences: %+v", page.Items)
 		}
-		_, err = repo.PauseAutomationRule(ctx, admin, project.ID, test.id, after.Revision)
+		_, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, test.id, after.Revision)
 		must(t, err)
 	}
 }
@@ -317,7 +318,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	installed := installLinkTestApplication(t, repo, admin, project, "节点循环执行者", "editor", scopes)
 	location, err := time.LoadLocation("America/New_York")
 	must(t, err)
-	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, "recurring-node", store.AutomationRuleInput{
+	rule, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "recurring-node", store.AutomationRuleInput{
 		Name: "复核节点日期循环", Enabled: true, InstallationID: installed.Installation.ID,
 		Trigger: store.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: "review",
 			Deadline: &store.AutomationDeadline{Source: "node_planned_due", LocalTime: "08:00", TimeZone: location.String(),
@@ -378,7 +379,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	assertLatest := func(count int, recordID string, attempt int, at time.Time, phase string) {
 		t.Helper()
-		page, err := repo.ListAutomationRuns(ctx, admin, project.ID, rule.ID, store.RecordPageQuery{})
+		page, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, automationkit.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != count {
 			t.Fatalf("got %d node recurrence receipts, want %d: %+v", len(page.Items), count, page.Items)

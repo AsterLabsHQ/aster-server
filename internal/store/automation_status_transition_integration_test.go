@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
@@ -41,9 +42,9 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	}
 	bad := input
 	bad.Action.FromStatusID = "open"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, bad)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, bad)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
-	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	rule, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	must(t, err)
 	if !rule.Enabled || rule.Action.Kind != input.Action.Kind || rule.Action.WorkflowID != workflow || rule.Action.FromStatusID != "review" || rule.Action.ToStatusID != "closed" {
 		t.Fatalf("rule did not preserve its configured edge: %+v", rule)
@@ -112,13 +113,13 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 		{firstEntryEvent, reentered.ID, "skipped", "transition_source_mismatch"},
 		{reenteredEvent, reentered.ID, "would_apply", ""},
 	} {
-		preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: trial.eventID})
+		preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: trial.eventID})
 		must(t, err)
 		if preview.Status != trial.status || preview.ReasonCode != trial.reason || preview.SourceRecordID != trial.recordID || preview.ActionKind != input.Action.Kind {
 			t.Fatalf("unexpected preview for %s: %+v", trial.recordID, preview)
 		}
 	}
-	page, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	page, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 	must(t, err)
 	var afterOutbox int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID).Scan(&afterOutbox))
@@ -153,7 +154,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 			t.Fatalf("source-mismatch action changed a record: %+v", actual)
 		}
 	}
-	page, err = repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	page, err = store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 7 {
 		t.Fatalf("expected one run for each of the seven member transitions and no self-reentry: %+v", page.Items)
@@ -192,7 +193,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 		t.Fatalf("status event lost its installed application actor or leaked private provenance: actor=%s customer=%s previous=%s next=%s safe=%t",
 			internalActor, customerActor, previous, next, safeCustomer)
 	}
-	_, err = repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: resultEvent})
+	_, err = store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: resultEvent})
 	requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 }
 
@@ -231,7 +232,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	makerule := func(typeID, flowID string) {
 		t.Helper()
-		_, err := repo.PutAutomationRule(ctx, admin, project.ID, typeID, store.AutomationRuleInput{Name: "关闭 " + typeID,
+		_, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, typeID, store.AutomationRuleInput{Name: "关闭 " + typeID,
 			InstallationID: credential.Installation.ID, Enabled: true,
 			Trigger: store.AutomationTrigger{EventType: "work_item.updated", TypeID: typeID},
 			Action:  store.AutomationAction{Kind: "transition_status", WorkflowID: flowID, FromStatusID: "open", ToStatusID: "closed"},
@@ -293,7 +294,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 		must(t, err)
 		checks[i].record = row
 		eventID := statusAutomationEventID(t, db, admin, project, row, "work_item.updated")
-		preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, row.TypeID, store.AutomationPreviewInput{EventID: eventID})
+		preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, row.TypeID, automationkit.AutomationPreviewInput{EventID: eventID})
 		must(t, err)
 		if preview.Status != "failed" || preview.ReasonCode != check.code {
 			t.Fatalf("preview bypassed guard %q: %+v", check.code, preview)
@@ -306,7 +307,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 		if row.Status != "open" || row.Revision != check.record.Revision || len(row.Values["note"]) != 0 {
 			t.Fatalf("failed automation modified its source: %+v", row)
 		}
-		page, err := repo.ListAutomationRuns(ctx, admin, project.ID, row.TypeID, store.RecordPageQuery{})
+		page, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, row.TypeID, automationkit.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].Status != "failed" || page.Items[0].ReasonCode != check.code ||
 			page.Items[0].SourceRecordID != row.ID || page.Items[0].ResultRecordID != "" {
@@ -347,13 +348,13 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	must(t, err)
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	const transitionRule, downstreamRule = "complete-evidence", "follow-review"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, transitionRule, store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, transitionRule, store.AutomationRuleInput{
 		Name: "自动关闭已生成凭证", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: evidenceKind},
 		Action:  store.AutomationAction{Kind: "transition_status", WorkflowID: evidenceFlow, FromStatusID: "open", ToStatusID: "closed"},
 	})
 	must(t, err)
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, downstreamRule, store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, downstreamRule, store.AutomationRuleInput{
 		Name: "独立完成评审后建立后续事项", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.node_completed", TypeID: reviewKind, WorkflowID: reviewFlow, NodeID: proofNode},
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: reviewKind, Title: "后续评审"},
@@ -378,7 +379,7 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	if node := requireNodeState(t, flow, proofNode, "completed"); flow.Status != "closed" || len(node.ConfirmedMemberIDs) != 0 {
 		t.Fatalf("completing the generated proof did not finish its source with zero votes: %+v", flow)
 	}
-	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, transitionRule, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, transitionRule, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].ResultRecordID != evidenceID {
 		t.Fatalf("unexpected proof transition receipts: %+v", runs.Items)
@@ -394,12 +395,12 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	if causedByRun != runs.Items[0].ID || actorKind != "system" || customerTrigger != "deliverables" || !safeActor {
 		t.Fatalf("system node completion lost private causation or public metadata: cause=%s actor=%s trigger=%s safe=%t", causedByRun, actorKind, customerTrigger, safeActor)
 	}
-	downstream, err := repo.ListAutomationRuns(ctx, admin, project.ID, downstreamRule, store.RecordPageQuery{})
+	downstream, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, downstreamRule, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(downstream.Items) != 0 {
 		t.Fatalf("system-derived event re-entered automation: %+v", downstream.Items)
 	}
-	_, err = repo.PreviewAutomationRule(ctx, admin, project.ID, downstreamRule, store.AutomationPreviewInput{EventID: eventID})
+	_, err = store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, downstreamRule, automationkit.AutomationPreviewInput{EventID: eventID})
 	requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 }
 

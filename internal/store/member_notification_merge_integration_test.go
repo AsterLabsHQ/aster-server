@@ -198,7 +198,7 @@ func TestMemberNotificationMergeKeepsAutomationRuleIdentityOnPostgres(t *testing
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	save := func(id, title string, revision int64) {
 		t.Helper()
-		_, err := repo.PutAutomationRule(ctx, admin, project.ID, id, store.AutomationRuleInput{
+		_, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, id, store.AutomationRuleInput{
 			ExpectedRevision: revision, InstallationID: credential.Installation.ID, Enabled: true, Name: title,
 			Trigger: store.AutomationTrigger{EventType: "work_item.updated", TypeID: "issue"},
 			Action: store.AutomationAction{Kind: "send_notification",

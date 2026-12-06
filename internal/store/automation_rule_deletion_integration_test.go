@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
@@ -35,8 +36,8 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	config.AutomationTemplates = []store.AutomationTemplate{preset}
 	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
-	activation := store.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: config.Revision, InstallationID: installationID}
-	rule, err := repo.ActivateProjectAutomationTemplate(ctx, admin, project.ID, preset.ID, activation)
+	activation := automationkit.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: config.Revision, InstallationID: installationID}
+	rule, err := store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, preset.ID, activation)
 	must(t, err)
 	createIssue := func(title string) store.Record {
 		t.Helper()
@@ -48,10 +49,10 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	drainAutomation(t, ctx, repo)
 	_ = createIssue("删除前尚未执行")
 
-	requireDomainError(t, repo.DeleteAutomationRule(ctx, editor, project.ID, rule.ID, rule.Revision), http.StatusForbidden, "project_admin_required")
+	requireDomainError(t, store.AutomationServiceForTest(repo).DeleteAutomationRule(ctx, store.AutomationActorForTest(editor), project.ID, rule.ID, rule.Revision), http.StatusForbidden, "project_admin_required")
 	application := store.Principal{TenantID: admin.TenantID, InstallationID: installationID}
-	requireDomainError(t, repo.DeleteAutomationRule(ctx, application, project.ID, rule.ID, rule.Revision), http.StatusForbidden, "application_operation_forbidden")
-	requireDomainError(t, repo.DeleteAutomationRule(ctx, admin, project.ID, rule.ID, rule.Revision+1), http.StatusConflict, "stale_revision")
+	requireDomainError(t, store.AutomationServiceForTest(repo).DeleteAutomationRule(ctx, store.AutomationActorForTest(application), project.ID, rule.ID, rule.Revision), http.StatusForbidden, "application_operation_forbidden")
+	requireDomainError(t, store.AutomationServiceForTest(repo).DeleteAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, rule.Revision+1), http.StatusConflict, "stale_revision")
 
 	server := memberAPI(t, repo, admin)
 	rulePath := "/open/v1/projects/" + project.ID + "/automation-rules/" + rule.ID
@@ -69,22 +70,22 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	deleteRequest("?revision=1", "", http.StatusNoContent)
 	deleteRequest("?revision=1", "", http.StatusNotFound)
 
-	_, err = repo.GetAutomationRule(ctx, admin, project.ID, rule.ID)
+	_, err = store.AutomationServiceForTest(repo).GetAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID)
 	requireDomainError(t, err, http.StatusNotFound, "automation_rule_not_found")
-	_, err = repo.PauseAutomationRule(ctx, admin, project.ID, rule.ID, rule.Revision)
+	_, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, rule.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "automation_rule_not_found")
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, rule.ID, store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, store.AutomationRuleInput{
 		Name: rule.Name, InstallationID: installationID, Enabled: true, Trigger: rule.Trigger, Action: rule.Action,
 	})
 	requireDomainError(t, err, http.StatusConflict, "automation_rule_deleted")
-	historic, err := repo.GetAutomationRuleRevision(ctx, admin, project.ID, rule.ID, rule.Revision)
+	historic, err := store.AutomationServiceForTest(repo).GetAutomationRuleRevision(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, rule.Revision)
 	must(t, err)
 	if historic.ID != rule.ID || !historic.Enabled || historic.Revision != rule.Revision {
 		t.Fatalf("deleted rule lost its original revision: %+v", historic)
 	}
-	rules, err := repo.ListAutomationRules(ctx, admin, project.ID)
+	rules, err := store.AutomationServiceForTest(repo).ListAutomationRules(ctx, store.AutomationActorForTest(admin), project.ID)
 	must(t, err)
-	catalog, err := repo.ListProjectAutomationTemplates(ctx, admin, project.ID)
+	catalog, err := store.AutomationServiceForTest(repo).ListProjectAutomationTemplates(ctx, store.AutomationActorForTest(admin), project.ID)
 	must(t, err)
 	if len(rules) != 0 || len(catalog.Items) != 1 || catalog.Items[0].Rule != nil {
 		t.Fatalf("deleted rule is still present in the live configuration: %+v %+v", rules, catalog.Items)
@@ -95,7 +96,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	if worked {
 		t.Fatal("deleted event-triggered rule processed queued work")
 	}
-	history, err := repo.ListAutomationRuns(ctx, admin, project.ID, rule.ID, store.RecordPageQuery{})
+	history, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].SourceRecordID != first.ID || history.Items[0].Status != "succeeded" {
 		t.Fatalf("rule deletion did not retain its only completed run: %+v", history)
@@ -121,21 +122,21 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected deletion audit detail: %+v", detail)
 	}
 
-	newRule, err := repo.ActivateProjectAutomationTemplate(ctx, admin, project.ID, preset.ID, activation)
+	newRule, err := store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, preset.ID, activation)
 	must(t, err)
 	if !newRule.Enabled || newRule.ID == rule.ID || newRule.Revision != 1 {
 		t.Fatalf("template was not activated as a new rule: %+v", newRule)
 	}
 	newIssue := createIssue("重新激活之后")
 	drainAutomation(t, ctx, repo)
-	newHistory, err := repo.ListAutomationRuns(ctx, admin, project.ID, newRule.ID, store.RecordPageQuery{})
+	newHistory, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, newRule.ID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(newHistory.Items) != 1 || newHistory.Items[0].SourceRecordID != newIssue.ID || newHistory.Items[0].Status != "succeeded" {
 		t.Fatalf("reactivated rule replayed older events or missed its first event: %+v", newHistory)
 	}
 
 	slot := time.Now().UTC().AddDate(0, 0, 2).Truncate(24 * time.Hour).Add(8 * time.Hour)
-	collection, err := repo.PutAutomationRule(ctx, admin, project.ID, "collection-before-delete", store.AutomationRuleInput{
+	collection, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "collection-before-delete", store.AutomationRuleInput{
 		Name: "定时提醒", InstallationID: installationID, Enabled: true, Action: notice,
 		Trigger: store.AutomationTrigger{EventType: "automation.collection_scheduled", TypeID: "issue",
 			Collection: &store.AutomationCollectionSchedule{
@@ -149,13 +150,13 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	if !worked {
 		t.Fatal("fixture did not open the scheduled batch")
 	}
-	opened, err := repo.ListAutomationCollectionBatches(ctx, admin, project.ID, collection.ID, store.RecordPageQuery{})
+	opened, err := store.AutomationServiceForTest(repo).ListAutomationCollectionBatches(ctx, store.AutomationActorForTest(admin), project.ID, collection.ID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(opened.Items) != 1 || opened.Items[0].Status != "running" {
 		t.Fatalf("fixture did not retain an open batch before deleting the rule: %+v", opened)
 	}
-	must(t, repo.DeleteAutomationRule(ctx, admin, project.ID, collection.ID, collection.Revision))
-	batches, err := repo.ListAutomationCollectionBatches(ctx, admin, project.ID, collection.ID, store.RecordPageQuery{})
+	must(t, store.AutomationServiceForTest(repo).DeleteAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, collection.ID, collection.Revision))
+	batches, err := store.AutomationServiceForTest(repo).ListAutomationCollectionBatches(ctx, store.AutomationActorForTest(admin), project.ID, collection.ID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(batches.Items) != 1 || batches.Items[0].ID != opened.Items[0].ID || batches.Items[0].Status != "canceled" || batches.Items[0].FinishedAt == nil {
 		t.Fatalf("deleted rule did not retain a canceled open batch receipt: %+v", batches)
@@ -170,7 +171,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 		Name: "待发送通知", Kind: "webhook", EndpointURL: "https://notifications.example/receiver",
 	})
 	must(t, err)
-	external, err := repo.PutAutomationRule(ctx, admin, project.ID, "channel-before-delete", store.AutomationRuleInput{
+	external, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "channel-before-delete", store.AutomationRuleInput{
 		Name: "外部通知", InstallationID: installationID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"},
 		Action:  store.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: notice.NotificationTemplate},
@@ -178,8 +179,8 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	must(t, err)
 	externalIssue := createIssue("通知排队后删除规则")
 	drainAutomation(t, ctx, repo)
-	must(t, repo.DeleteAutomationRule(ctx, admin, project.ID, external.ID, external.Revision))
-	externalHistory, err := repo.ListAutomationRuns(ctx, admin, project.ID, external.ID, store.RecordPageQuery{})
+	must(t, store.AutomationServiceForTest(repo).DeleteAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, external.ID, external.Revision))
+	externalHistory, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, external.ID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(externalHistory.Items) != 1 || externalHistory.Items[0].SourceRecordID != externalIssue.ID {
 		t.Fatalf("deleted rule lost external run history: %+v", externalHistory)

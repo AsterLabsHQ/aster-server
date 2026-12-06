@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
 )
@@ -81,14 +82,14 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		{EventType: completed, TypeID: "delivery", WorkflowID: "delivery-flow"},
 		{EventType: completed, TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: "publish"},
 	} {
-		_, err := repo.PutAutomationRule(ctx, owner, project.ID, "unsupported", makeRule(trigger, "无效通知"))
+		_, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, "unsupported", makeRule(trigger, "无效通知"))
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 	}
 	for _, rule := range []struct {
 		id, message string
 		trigger     store.AutomationTrigger
 	}{{"dwell", "节点已停留一段时间", dwellRule}, {"completed", "受理节点已完成", completionRule}} {
-		_, err := repo.PutAutomationRule(ctx, owner, project.ID, rule.id, makeRule(rule.trigger, rule.message))
+		_, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, rule.id, makeRule(rule.trigger, rule.message))
 		must(t, err)
 	}
 	planPath := "/open/v1/projects/" + project.ID + "/automation-rules/planned"
@@ -138,9 +139,9 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		must(t, err)
 		return page.Items
 	}
-	preview := func(ruleID string, input store.AutomationPreviewInput) store.AutomationPreview {
+	preview := func(ruleID string, input automationkit.AutomationPreviewInput) automationkit.AutomationPreview {
 		t.Helper()
-		result, err := repo.PreviewAutomationRule(ctx, owner, project.ID, ruleID, input)
+		result, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, ruleID, input)
 		must(t, err)
 		return result
 	}
@@ -155,8 +156,8 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	state, err := repo.RecordNodeFlow(ctx, owner, project.ID, record.ID)
 	must(t, err)
 	requireNodeState(t, state, "review", "inactive")
-	var planned store.AutomationPreview
-	call(owner, http.MethodPost, planPath+":preview", store.AutomationPreviewInput{RecordID: record.ID}, &planned)
+	var planned automationkit.AutomationPreview
+	call(owner, http.MethodPost, planPath+":preview", automationkit.AutomationPreviewInput{RecordID: record.ID}, &planned)
 	if planned.Status != "would_apply" || planned.SourceNodeID != "review" || planned.SourceNodeAttempt != 1 ||
 		planned.ScheduledFor == nil || !planned.ScheduledFor.Equal(now) || len(inbox(nodeReviewer)) != 0 {
 		t.Fatalf("unopened node preview lost exact plan or wrote a receipt: %+v", planned)
@@ -173,7 +174,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 
 	act(owner, record.ID, "intake", "confirm", "")
 	firstCompletion := statusAutomationEventID(t, db, owner, project, read(record.ID), completed)
-	dwell := preview("dwell", store.AutomationPreviewInput{RecordID: record.ID, NodeID: "review"})
+	dwell := preview("dwell", automationkit.AutomationPreviewInput{RecordID: record.ID, NodeID: "review"})
 	if dwell.Status != "would_apply" || dwell.ScheduledFor == nil || dwell.SourceNodeID != "review" || dwell.SourceNodeAttempt != 1 {
 		t.Fatalf("active node dwell preview lost exact provenance: %+v", dwell)
 	}
@@ -185,7 +186,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		t.Fatalf("node dwell did not use the scoped node assignment: %+v", seen)
 	}
 	act(nodeReviewer, record.ID, "review", "return", "intake")
-	if stale := preview("completed", store.AutomationPreviewInput{EventID: firstCompletion}); stale.Status != "skipped" || stale.ReasonCode != mismatch {
+	if stale := preview("completed", automationkit.AutomationPreviewInput{EventID: firstCompletion}); stale.Status != "skipped" || stale.ReasonCode != mismatch {
 		t.Fatalf("preview did not reject returned node attempt: %+v", stale)
 	}
 	drainAutomation(t, ctx, repo)
@@ -199,7 +200,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		Revision: read(record.ID).Revision, RoleAssignments: map[string][]string{"lead": {nextLead.MemberID}},
 	})
 	must(t, err)
-	current := preview("completed", store.AutomationPreviewInput{EventID: currentCompletion})
+	current := preview("completed", automationkit.AutomationPreviewInput{EventID: currentCompletion})
 	if current.Status != "would_apply" || current.SourceNodeID != "intake" || current.SourceNodeAttempt != 2 || len(inbox(nextLead)) != 0 {
 		t.Fatalf("current completion preview did not accept late reassignment: %+v", current)
 	}
@@ -243,14 +244,14 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		seen[0].Content.Link.NodeID != "" || seen[0].Content.Link.NodeAttempt != 0 {
 		t.Fatalf("stale node details remained visible after workflow migration: %+v", seen)
 	}
-	if stale := preview("completed", store.AutomationPreviewInput{EventID: oldEvent}); stale.Status != "skipped" || stale.ReasonCode != mismatch {
+	if stale := preview("completed", automationkit.AutomationPreviewInput{EventID: oldEvent}); stale.Status != "skipped" || stale.ReasonCode != mismatch {
 		t.Fatalf("carried completion incorrectly matched the old workflow attempt: %+v", stale)
 	}
 	drainAutomation(t, ctx, repo)
-	page, err := repo.ListAutomationRuns(ctx, owner, project.ID, "completed", store.RecordPageQuery{})
+	page, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(owner), project.ID, "completed", automationkit.RecordPageQuery{})
 	must(t, err)
 	for _, id := range []string{firstCompletion, oldEvent} {
-		if !slices.ContainsFunc(page.Items, func(run store.AutomationRun) bool {
+		if !slices.ContainsFunc(page.Items, func(run automationkit.AutomationRun) bool {
 			return run.EventID == id && run.Status == "skipped" && run.ReasonCode == mismatch
 		}) {
 			t.Fatalf("worker did not retain stale completion evidence: %+v", page)

@@ -32,7 +32,7 @@ func loadAutomationWorkerSource(ctx context.Context, tx *sql.Tx, actor automatio
 	if !ValidWorkItemID(sourceID) {
 		return automationkit.WorkerSource{}, invisibleRecord()
 	}
-	principal := automationManagementPrincipal(actor)
+	principal := principalFromAutomationActor(actor)
 	access, err := loadRecordAccess(ctx, tx, principal, rule.ProjectID)
 	if err != nil {
 		return automationkit.WorkerSource{}, err
@@ -68,7 +68,7 @@ func validateAutomationRecurrenceConditionsTx(ctx context.Context, tx *sql.Tx, t
 }
 
 func loadAutomationActionWorkItem(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (recordAccess, Record, error) {
-	actor := automationManagementPrincipal(input.Actor)
+	actor := principalFromAutomationActor(input.Actor)
 	access, err := loadRecordAccess(ctx, tx, actor, input.ProjectID)
 	if err != nil {
 		return recordAccess{}, Record{}, err

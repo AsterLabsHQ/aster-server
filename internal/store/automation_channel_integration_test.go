@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -75,10 +76,10 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 		},
 	}
 	const ruleID = "notify-delivery-channel"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "automation_notification_channel_unavailable")
 	input.Action.ChannelID = homeChannel
-	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	rule, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	must(t, err)
 	if rule.Action.ChannelID != homeChannel {
 		t.Fatalf("rule did not save its scoped delivery destination: %+v", rule.Action)
@@ -98,7 +99,7 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "演示交付"}, "")
 	must(t, err)
 	eventID := statusAutomationEventID(t, db, admin, project, record, "work_item.created")
-	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: eventID})
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: eventID})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.ActionKind != "send_channel_message" {
 		t.Fatalf("channel rule preview did not resolve a usable destination: %+v", preview)
@@ -110,9 +111,9 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 		t.Fatal("preview enqueued a real channel message")
 	}
 	drainAutomation(t, ctx, repo)
-	run := func() store.AutomationRun {
+	run := func() automationkit.AutomationRun {
 		t.Helper()
-		page, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+		page, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].Status != "succeeded" || page.Items[0].ChannelDelivery == nil {
 			t.Fatalf("automation did not expose its channel receipt: %+v", page.Items)
@@ -129,12 +130,12 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	if canceled.ID != delivery.ID || canceled.Status != "canceled" || canceled.NextAttemptAt != nil || canceled.FinishedAt == nil {
 		t.Fatalf("channel deletion did not cancel and retain the pending receipt: %+v", canceled)
 	}
-	preview, err = repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: eventID})
+	preview, err = store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: eventID})
 	must(t, err)
 	if preview.Status != "failed" || preview.ReasonCode != "automation_notification_channel_unavailable" {
 		t.Fatalf("deleted channel was still accepted by preview: %+v", preview)
 	}
 	input.ExpectedRevision, input.Enabled = rule.Revision, false
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "automation_notification_channel_unavailable")
 }

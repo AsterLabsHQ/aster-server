@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	automationapi "ones.local/backend/internal/api/automation"
 	identityapi "ones.local/backend/internal/api/identity"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
@@ -15,6 +16,7 @@ import (
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/automationkit"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
@@ -204,6 +206,22 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		WriteError:               writeError,
 		HandleError:              svc.storeError,
 	})
+	automationHandler := automationapi.NewHandler(svc.automation, automationapi.Hooks{
+		ReadJSON: func(ctx kratoshttp.Context, target any, validate func([]byte) error) bool {
+			return readJSONInto(ctx, maxJSONBody, validate, target)
+		},
+		ReadRuleJSON: func(ctx kratoshttp.Context, target any, validate func([]byte) error) bool {
+			return readJSONInto(ctx, maxRecordValueJSONBody, validate, target)
+		},
+		ReadPage: func(ctx kratoshttp.Context) (automationkit.RecordPageQuery, bool) {
+			page, ok := readRecordPage(ctx)
+			return automationkit.RecordPageQuery(page), ok
+		},
+		ReadDeleteRevision: readLifecycleDeleteRevision,
+		ValidateObject:     validateObject,
+		WriteError:         writeError,
+		HandleError:        svc.storeError,
+	}, automationAuthoringValidation())
 	bindings := []authorizationHTTPBinding{
 		raw(http.MethodGet, "/healthz", authz.CredentialAnonymous, svc.health),
 		raw(http.MethodGet, "/open/v1/openapi.yaml", authz.CredentialAnonymous, serveOpenAPI),
@@ -580,21 +598,19 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/links", svc.createLink, workItemsWrite),
 		memberOrInstallation(http.MethodDelete, "/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}", svc.deleteLink, workItemsWrite),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/links/{relationId}:replace", svc.replaceLink, workItemsWrite),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-templates", svc.listProjectAutomationTemplates),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-executors", svc.listProjectAutomationExecutors),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/automation-templates/{presetId}:activate", svc.activateProjectAutomationTemplate),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules", svc.listAutomationRules),
 	)
+	mountAutomation := func(routes ...automationapi.Route) {
+		for _, route := range routes {
+			bindings = append(bindings, authorizationHTTPBinding{
+				entry: route.Entry,
+				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+					return route.Handler(ctx, subject, authenticated.actor.RequestID)
+				}),
+			})
+		}
+	}
+	mountAutomation(automationHandler.CatalogRoutes()...)
 	mountNotification(notificationHandler.ProjectChannelRoute())
-	return append(bindings,
-		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}", svc.getAutomationRule),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/revisions/{revision}", svc.getAutomationRuleRevision),
-		member(http.MethodPut, "/open/v1/projects/{projectId}/automation-rules/{ruleId}", svc.putAutomationRule),
-		member(http.MethodDelete, "/open/v1/projects/{projectId}/automation-rules/{ruleId}", svc.deleteAutomationRule),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/automation-rules/{ruleId}:pause", svc.pauseAutomationRule),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/automation-rules/{ruleId}:preview", svc.previewAutomationRule),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/runs", svc.listAutomationRuns),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-preview", svc.previewAutomationCollection),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-batches", svc.listAutomationCollectionBatches),
-	)
+	mountAutomation(automationHandler.RuleRoutes()...)
+	return bindings
 }

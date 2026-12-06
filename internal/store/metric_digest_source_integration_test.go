@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
@@ -76,13 +77,13 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 			{Kind: "project_view", ProjectID: home.ID, ViewID: view.ID, ChartID: projectChart.ID},
 		}},
 	}
-	_, err = repo.PutAutomationRule(ctx, publisher, home.ID, ruleID, ruleInput)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(publisher), home.ID, ruleID, ruleInput)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	_, err = repo.SetProjectMember(ctx, admin, source.ID, publisher.MemberID, "viewer")
 	must(t, err)
-	rule, err := repo.PutAutomationRule(ctx, publisher, home.ID, ruleID, ruleInput)
+	rule, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(publisher), home.ID, ruleID, ruleInput)
 	must(t, err)
-	preview, err := repo.PreviewAutomationRule(ctx, admin, home.ID, rule.ID, store.AutomationPreviewInput{})
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), home.ID, rule.ID, automationkit.AutomationPreviewInput{})
 	must(t, err)
 	if preview.ScheduledFor == nil {
 		t.Fatalf("preview did not schedule digest: %+v", preview)

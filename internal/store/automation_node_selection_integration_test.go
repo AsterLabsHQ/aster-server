@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -109,10 +110,10 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: plan},
 	})
 	must(t, err)
-	preview := func(id, node string) store.AutomationPreview {
+	preview := func(id, node string) automationkit.AutomationPreview {
 		t.Helper()
-		var result store.AutomationPreview
-		must(t, json.Unmarshal(request(http.MethodPost, id+":preview", store.AutomationPreviewInput{RecordID: record.ID, NodeID: node}, http.StatusOK), &result))
+		var result automationkit.AutomationPreview
+		must(t, json.Unmarshal(request(http.MethodPost, id+":preview", automationkit.AutomationPreviewInput{RecordID: record.ID, NodeID: node}, http.StatusOK), &result))
 		return result
 	}
 	verifySelection := func(id, reason string, now time.Time, worker func(time.Time) (bool, error)) {
@@ -141,7 +142,7 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 				t.Fatalf("occurrence %d: worker advanced=%t", occurrence, advanced)
 			}
 		}
-		var page store.AutomationRunPage
+		var page automationkit.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, id+"/runs", nil, http.StatusOK), &page))
 		var nodes []string
 		for _, run := range page.Items {

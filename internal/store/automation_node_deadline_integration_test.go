@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
@@ -125,19 +126,19 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	preview := func(ruleID, recordID, nodeID string) store.AutomationPreview {
+	preview := func(ruleID, recordID, nodeID string) automationkit.AutomationPreview {
 		t.Helper()
 		input := map[string]string{"recordId": recordID}
 		if nodeID != "" {
 			input["nodeId"] = nodeID
 		}
-		var result store.AutomationPreview
+		var result automationkit.AutomationPreview
 		must(t, json.Unmarshal(request(http.MethodPost, ruleID+":preview", input, http.StatusOK), &result))
 		return result
 	}
-	runs := func(ruleID string) []store.AutomationRun {
+	runs := func(ruleID string) []automationkit.AutomationRun {
 		t.Helper()
-		var page store.AutomationRunPage
+		var page automationkit.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/runs", nil, http.StatusOK), &page))
 		return page.Items
 	}
@@ -221,7 +222,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	act(record.ID, "review", 1, "confirm", "")
 	for _, active := range []store.AutomationRule{startRule, dueRule} {
-		_, err = repo.PauseAutomationRule(ctx, admin, project.ID, active.ID, active.Revision)
+		_, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, active.ID, active.Revision)
 		must(t, err)
 	}
 
@@ -286,7 +287,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		got.ScheduledFor == nil || !got.ScheduledFor.Equal(replanned) {
 		t.Fatalf("removing a node in the adopted definition invalidated an eligible pinned plan: %+v", got)
 	}
-	_, err = repo.PauseAutomationRule(ctx, admin, project.ID, oldReview.ID, oldReview.Revision)
+	_, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, oldReview.ID, oldReview.Revision)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,

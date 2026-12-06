@@ -216,7 +216,7 @@ func run(args []string) (runErr error) {
 	case "inspect-event-pipeline":
 		return inspectEventPipeline(ctx, newStore(db, identities), eventConfig, os.Stdout)
 	case "run-automation":
-		return runAutomation(api.NewAutomationService(db, planningRegionalHolidayReader), cfg.Worker)
+		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":
 		stopWorkers := startWorkflowJobs(processContext, newStore(db, identities))
 		<-processContext.Done()
@@ -235,10 +235,9 @@ func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 }
 
 func newStore(db *sql.DB, identities *identity.Service, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+4)
+	all := make([]store.StoreOption, 0, len(opts)+3)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
-		store.WithNotificationWriter(notification.Writer()), store.WithSpacePermissionGroupMutations(identities),
-		store.WithAutomationManagement(api.NewAutomationService(db, planningRegionalHolidayReader)))
+		store.WithNotificationWriter(notification.Writer()), store.WithSpacePermissionGroupMutations(identities))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -357,6 +356,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg pl
 		Schedule:          scheduleReader,
 		Search:            searchReader,
 		Notifications:     notifications,
+		Automation:        api.AutomationHTTPService(api.NewAutomationService(txManager.DB())),
 	}
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),

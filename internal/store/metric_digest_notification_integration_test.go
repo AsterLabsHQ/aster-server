@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
@@ -67,12 +68,12 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 		}},
 		Action: store.AutomationAction{Kind: "send_metric_digest", Charts: refs, MemberIDs: []string{admin.MemberID, reader.MemberID}},
 	}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, membersRule, input)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, membersRule, input)
 	must(t, err)
 	input.Action.MemberIDs, input.Action.ChannelID = nil, channel.Channel.ID
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, channelRule, input)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, channelRule, input)
 	must(t, err)
-	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, membersRule, store.AutomationPreviewInput{})
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, membersRule, automationkit.AutomationPreviewInput{})
 	must(t, err)
 	if preview.ScheduledFor == nil || preview.Status != "would_apply" {
 		t.Fatalf("unexpected digest preview: %+v", preview)
@@ -166,7 +167,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 			return openplatformfixture.WebhookDeliveryResult{}
 		}))
 	must(t, err)
-	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, channelRule, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, channelRule, automationkit.RecordPageQuery{})
 	must(t, err)
 	if !advanced || len(runs.Items) != 2 || runs.Items[0].ChannelDelivery == nil ||
 		runs.Items[0].ChannelDelivery.Status != "canceled" || runs.Items[0].ChannelDelivery.FailureReason != "authorization_revoked" ||

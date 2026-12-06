@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -69,29 +70,29 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	} {
 		candidate := input
 		invalid(&candidate)
-		_, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, candidate)
+		_, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, candidate)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 	}
 	candidate := input
 	candidate.Action.MemberIDs = []string{"not-a-project-member"}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, candidate)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, candidate)
 	requireDomainError(t, err, http.StatusBadRequest, "metric_digest_recipient_unavailable")
 	candidate = input
 	missingView := chartRef
 	missingView.ViewID = "nonexistent-view"
 	candidate.Action.Charts = []store.MetricChartRef{missingView}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, candidate)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, candidate)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 
-	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	rule, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	must(t, err)
-	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{ExpectedRevision: &rule.Revision})
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{ExpectedRevision: &rule.Revision})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.ScheduledFor == nil || !preview.ScheduledFor.Equal(firstSlot) ||
 		preview.OccurrenceDate != date.Format(time.DateOnly) || preview.SourceRecordID != "" || len(preview.RecipientResolution) != 0 {
 		t.Fatalf("recordless preview was not a schedule-only projection: %+v", preview)
 	}
-	_, err = repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: "event"})
+	_, err = store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: "event"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_preview_selector")
 	tick := func(at time.Time) bool {
 		t.Helper()
@@ -124,9 +125,9 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	if completed != 1 {
 		t.Fatalf("occurrence was consumed %d times", completed)
 	}
-	runs := func() []store.AutomationRun {
+	runs := func() []automationkit.AutomationRun {
 		t.Helper()
-		page, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+		page, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 		must(t, err)
 		return page.Items
 	}
@@ -163,7 +164,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	updatedRef.ChartID = alternate.ID
 	input.Action.Charts = []store.MetricChartRef{updatedRef}
 	schedule.LocalTime = "13:00"
-	updated, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	updated, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	must(t, err)
 	if tick(date.Add(13 * time.Hour)) {
 		t.Fatal("editing a consumed local date replayed the digest")

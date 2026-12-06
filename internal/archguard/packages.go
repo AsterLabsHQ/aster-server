@@ -87,6 +87,7 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/api", "internal/api/search"}:                "HTTP composition root mounts the search read adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/schedule"}:       "HTTP composition root mounts the schedule read adapter",
 	{"internal/query/schedule", "internal/query/views"}:    "schedule view reuses read-only tree view projection",
+	{"internal/api", "internal/api/automation"}:            "HTTP composition root mounts the automation adapter",
 	{"internal/api", "internal/api/notification"}:          "HTTP composition root mounts the notification adapter",
 }
 

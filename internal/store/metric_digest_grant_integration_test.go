@@ -63,7 +63,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	ok(err)
 	date := time.Now().UTC().AddDate(0, 0, 2).Truncate(24 * time.Hour)
 	firstSlot := date.Add(9 * time.Hour)
-	_, err = repo.PutAutomationRule(ctx, admin, DemoProjectID, "digest-grant-fence", AutomationRuleInput{
+	_, err = AutomationServiceForTest(repo).PutAutomationRule(ctx, AutomationActorForTest(admin), DemoProjectID, "digest-grant-fence", AutomationRuleInput{
 		Name: "摘要授权测试规则", InstallationID: installationID, Enabled: true,
 		Trigger: AutomationTrigger{EventType: automationRecurringScheduledEvent, Schedule: &AutomationSchedule{
 			Frequency: "day", Every: 1, StartDate: date.Format(time.DateOnly), LocalTime: "09:00", TimeZone: "UTC",

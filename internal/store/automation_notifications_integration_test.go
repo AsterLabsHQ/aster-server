@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
 )
@@ -42,9 +43,9 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	incompatible := input
 	incompatible.Action.Title = "cannot-mix-action-fields"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, incompatible)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, incompatible)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
-	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	rule, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, input)
 	must(t, err)
 	if rule.Action.NotificationTemplate == nil || rule.Action.NotificationTemplate.Title != noticeMessage ||
 		len(rule.Action.Recipients) != 1 || rule.Action.Recipients[0].Kind != "record_assignees" {
@@ -77,12 +78,12 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	withoutRecipients := create("暂未分配负责人")
 	noRecipientEvent := statusAutomationEventID(t, db, admin, project, withoutRecipients, eventType)
-	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: sourceEvent})
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: sourceEvent})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.SourceRecordID != source.ID {
 		t.Fatalf("preview disagreed with current eligible recipient set: %+v", preview)
 	}
-	noRecipientPreview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: noRecipientEvent})
+	noRecipientPreview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: noRecipientEvent})
 	must(t, err)
 	if noRecipientPreview.Status != "skipped" || noRecipientPreview.ReasonCode != "automation_notification_no_recipients" {
 		t.Fatalf("preview did not explain an empty recipient set: %+v", noRecipientPreview)
@@ -99,7 +100,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	if _, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx); err == nil {
 		t.Fatal("failed inbox write unexpectedly acknowledged the worker event")
 	}
-	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 0 {
 		t.Fatalf("failed notification write committed a run receipt: %+v", runs.Items)
@@ -119,11 +120,11 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	drainAutomation(t, ctx, repo)
 	drainAutomation(t, ctx, repo)
-	runs, err = repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	runs, err = store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 	must(t, err)
-	if len(runs.Items) != 2 || !slices.ContainsFunc(runs.Items, func(run store.AutomationRun) bool {
+	if len(runs.Items) != 2 || !slices.ContainsFunc(runs.Items, func(run automationkit.AutomationRun) bool {
 		return run.SourceRecordID == source.ID && run.Status == "succeeded" && run.ResultRecordID == ""
-	}) || !slices.ContainsFunc(runs.Items, func(run store.AutomationRun) bool {
+	}) || !slices.ContainsFunc(runs.Items, func(run automationkit.AutomationRun) bool {
 		return run.SourceRecordID == withoutRecipients.ID && run.Status == "skipped" && run.ReasonCode == "automation_notification_no_recipients"
 	}) {
 		t.Fatalf("worker did not persist success and skip in parity with preview: %+v", runs.Items)
@@ -183,8 +184,8 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, reused.ID, "editor")
 	must(t, err)
-	activated, err := repo.ActivateProjectAutomationTemplate(ctx, admin, reused.ID, ruleID,
-		store.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: reusedConfig.Revision, InstallationID: installation.Installation.ID})
+	activated, err := store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), reused.ID, ruleID,
+		automationkit.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: reusedConfig.Revision, InstallationID: installation.Installation.ID})
 	must(t, err)
 	if len(activated.Action.Recipients) != 1 || activated.Action.Recipients[0].Kind != "record_assignees" ||
 		activated.Action.NotificationTemplate == nil || activated.Action.NotificationTemplate.Title != noticeMessage {
@@ -255,7 +256,7 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	installation := installStatusAutomationApp(t, repo, admin, project)
 	const ruleID = "deadline-notice"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, store.AutomationRuleInput{
 		Name: "到期提醒", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{TypeID: "delivery", EventType: "work_item.date_reached",
 			Deadline: &store.AutomationDeadline{Source: "planned_due_date", LocalTime: "12:00", TimeZone: "UTC"}},
@@ -270,7 +271,7 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 		Schedule: &store.Schedule{DueDate: when.Format(time.DateOnly)},
 	}, "")
 	must(t, err)
-	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{RecordID: record.ID})
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{RecordID: record.ID})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.ScheduledFor == nil || !preview.ScheduledFor.Equal(when) {
 		t.Fatalf("deadline notification preview changed scheduling semantics: %+v", preview)

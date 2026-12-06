@@ -7,8 +7,8 @@ import (
 	"ones.local/backend/internal/automationkit"
 )
 
-// AutomationPreviewCollaborators adapts work-item and grant checks to the preview transaction.
-func AutomationPreviewCollaborators(_ RegionalHolidayReader) automationkit.PreviewCollaborators {
+// automationPreviewCollaborators adapts work-item and grant checks to the preview transaction.
+func automationPreviewCollaborators() automationkit.PreviewCollaborators {
 	return automationkit.PreviewCollaborators{
 		CheckGrant: func(ctx context.Context, tx *sql.Tx, rule automationkit.AutomationRuleRevision) error {
 			_, err := readAutomationRuleGrant(ctx, tx, rule, false)
@@ -26,7 +26,7 @@ func AutomationPreviewCollaborators(_ RegionalHolidayReader) automationkit.Previ
 func loadAutomationCollectionPreviewAudience(ctx context.Context, tx *sql.Tx, caller automationkit.Actor, rule automationkit.AutomationRuleRevision,
 	configRevision int64,
 ) (automationkit.CollectionPreviewAudience, error) {
-	access, err := loadRecordAccess(ctx, tx, automationManagementPrincipal(caller), rule.ProjectID)
+	access, err := loadRecordAccess(ctx, tx, principalFromAutomationActor(caller), rule.ProjectID)
 	if err != nil {
 		return automationkit.CollectionPreviewAudience{}, err
 	}

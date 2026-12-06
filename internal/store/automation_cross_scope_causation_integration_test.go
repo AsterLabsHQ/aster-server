@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -78,7 +79,7 @@ func (f crossScopeCauseFixture) rules(t *testing.T, upstream store.Project, targ
 	ctx := t.Context()
 	credential := installStatusAutomationApp(t, f.Store, f.owner, upstream)
 	installationID := credential.Installation.ID
-	_, err := f.PutAutomationRule(ctx, f.owner, upstream.ID, causeUpstream, store.AutomationRuleInput{Name: "关闭部署", InstallationID: installationID, Enabled: true,
+	_, err := store.AutomationServiceForTest(f.Store).PutAutomationRule(ctx, store.AutomationActorForTest(f.owner), upstream.ID, causeUpstream, store.AutomationRuleInput{Name: "关闭部署", InstallationID: installationID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.updated", TypeID: causeTaskKind},
 		Action:  store.AutomationAction{Kind: "transition_status", WorkflowID: causeTaskFlow, FromStatusID: "active", ToStatusID: "done"},
 	})
@@ -86,7 +87,7 @@ func (f crossScopeCauseFixture) rules(t *testing.T, upstream store.Project, targ
 	for _, target := range targets {
 		_, err := openPlatformTestService(f.Store).SetApplicationProjectGrant(ctx, openPlatformSubject(f.owner), f.owner.RequestID, installationID, target.ID, "editor")
 		must(t, err)
-		_, err = f.PutAutomationRule(ctx, f.owner, target.ID, causeDownstream, store.AutomationRuleInput{Name: "独立验收后创建后续事项", InstallationID: installationID, Enabled: true,
+		_, err = store.AutomationServiceForTest(f.Store).PutAutomationRule(ctx, store.AutomationActorForTest(f.owner), target.ID, causeDownstream, store.AutomationRuleInput{Name: "独立验收后创建后续事项", InstallationID: installationID, Enabled: true,
 			Trigger: store.AutomationTrigger{EventType: "work_item.node_completed", TypeID: targetType, WorkflowID: causeReviewFlow, NodeID: causeProofNode},
 			Action:  store.AutomationAction{Kind: "create_record", TypeID: causeProofKind, Title: "独立验收后续事项"},
 		})
@@ -153,7 +154,7 @@ func (f crossScopeCauseFixture) complete(t *testing.T, project store.Project, re
 	_, err := f.UpdateRecord(ctx, f.owner, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Title: &title})
 	must(t, err)
 	drainAutomation(t, ctx, f.Store)
-	runs, err := f.ListAutomationRuns(ctx, f.owner, project.ID, causeUpstream, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(f.Store).ListAutomationRuns(ctx, store.AutomationActorForTest(f.owner), project.ID, causeUpstream, automationkit.RecordPageQuery{})
 	must(t, err)
 	for _, run := range runs.Items {
 		if run.Status == "succeeded" && run.SourceRecordID == record.ID && run.ResultRecordID == record.ID {
@@ -190,7 +191,7 @@ func (f crossScopeCauseFixture) assertCompletion(t *testing.T, project store.Pro
 		t.Fatalf("incorrect system actor, provenance or event privacy: actor=%s cause=%s/%s expected=%s/%s trigger=%s safe=%t",
 			actor, causeProject, causeRun, originProject, originRun, trigger, safeActor)
 	}
-	preview, err := f.PreviewAutomationRule(ctx, f.owner, project.ID, causeDownstream, store.AutomationPreviewInput{EventID: eventID})
+	preview, err := store.AutomationServiceForTest(f.Store).PreviewAutomationRule(ctx, store.AutomationActorForTest(f.owner), project.ID, causeDownstream, automationkit.AutomationPreviewInput{EventID: eventID})
 	if originRun != "" {
 		requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 	} else {
@@ -199,7 +200,7 @@ func (f crossScopeCauseFixture) assertCompletion(t *testing.T, project store.Pro
 			t.Fatalf("independent system completion was not eligible for automation: %+v", preview)
 		}
 	}
-	runs, err := f.ListAutomationRuns(ctx, f.owner, project.ID, causeDownstream, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(f.Store).ListAutomationRuns(ctx, store.AutomationActorForTest(f.owner), project.ID, causeDownstream, automationkit.RecordPageQuery{})
 	must(t, err)
 	count := 0
 	for _, run := range runs.Items {

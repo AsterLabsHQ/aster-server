@@ -20,6 +20,9 @@ func memberAPI(t *testing.T, repo *store.Store, actor store.Principal) http.Hand
 
 func memberAPIWithConfig(t *testing.T, repo *store.Store, actor store.Principal, config api.Config) http.Handler {
 	t.Helper()
+	if config.Automation == nil {
+		config.Automation = api.AutomationHTTPService(store.AutomationServiceForTest(repo))
+	}
 	server := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	identity := identityServiceForTest(repo)
 	if config.Identity == nil {
