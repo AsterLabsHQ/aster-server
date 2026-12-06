@@ -12,11 +12,12 @@ import (
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/searchfixture"
 )
 
 const searchWorkItems = "work_items"
 
-func searchWorkItemGroup(t *testing.T, result store.GlobalSearchResult) store.SearchGroup {
+func searchWorkItemGroup(t *testing.T, result searchfixture.GlobalSearchResult) searchfixture.SearchGroup {
 	t.Helper()
 	for _, group := range result.Groups {
 		if group.Category == searchWorkItems {
@@ -24,18 +25,18 @@ func searchWorkItemGroup(t *testing.T, result store.GlobalSearchResult) store.Se
 		}
 	}
 	t.Fatalf("work item search group missing: %+v", result.Groups)
-	return store.SearchGroup{}
+	return searchfixture.SearchGroup{}
 }
 
-func querySearchWorkItems(t *testing.T, repo *store.Store, actor store.Principal, input store.GlobalSearchInput) store.SearchGroup {
+func querySearchWorkItems(t *testing.T, repo *store.Store, actor store.Principal, input searchfixture.GlobalSearchInput) searchfixture.SearchGroup {
 	t.Helper()
 	input.Categories = []string{searchWorkItems}
-	result, err := repo.GlobalSearch(t.Context(), actor, input)
+	result, err := globalSearch(repo, t.Context(), actor, input)
 	must(t, err)
 	return searchWorkItemGroup(t, result)
 }
 
-func assertSearchItemIDs(t *testing.T, group store.SearchGroup, total int, ids ...string) {
+func assertSearchItemIDs(t *testing.T, group searchfixture.SearchGroup, total int, ids ...string) {
 	t.Helper()
 	got := make([]string, 0, len(group.Items))
 	for _, item := range group.Items {
@@ -111,7 +112,7 @@ func TestGlobalSearchRanksMatchesAndPaginatesOnPostgres(t *testing.T) {
 	must(t, err)
 	searchFixtureTimes(t, db, admin, project.ID, commented.ID, created, created.Add(8*time.Hour))
 
-	request := store.GlobalSearchInput{Query: "共用词", ProjectIDs: []string{project.ID}, Limit: 2}
+	request := searchfixture.GlobalSearchInput{Query: "共用词", ProjectIDs: []string{project.ID}, Limit: 2}
 	first := querySearchWorkItems(t, repo, admin, request)
 	assertSearchItemIDs(t, first, 6, exact.ID, prefixNewer.ID)
 	if first.NextCursor == "" {
@@ -147,33 +148,33 @@ func TestGlobalSearchRanksMatchesAndPaginatesOnPostgres(t *testing.T) {
 		}
 	}
 	for _, short := range []string{"共", "共用"} {
-		group := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: short, ProjectIDs: []string{project.ID}})
+		group := querySearchWorkItems(t, repo, admin, searchfixture.GlobalSearchInput{Query: short, ProjectIDs: []string{project.ID}})
 		assertSearchItemIDs(t, group, 3, prefixNewer.ID, prefixOlder.ID, exact.ID)
 	}
 
 	pinyin := add("接口评审", 4, "")
 	literal := add("ＪＫＰＳ", 2, "")
 	asciiContains := add("标题jkps值", 1, "")
-	initials := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: "ＪＫＰＳ", ProjectIDs: []string{project.ID}})
+	initials := querySearchWorkItems(t, repo, admin, searchfixture.GlobalSearchInput{Query: "ＪＫＰＳ", ProjectIDs: []string{project.ID}})
 	assertSearchItemIDs(t, initials, 3, literal.ID, asciiContains.ID, pinyin.ID)
-	full := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: "jiekoupingshen", ProjectIDs: []string{project.ID}})
+	full := querySearchWorkItems(t, repo, admin, searchfixture.GlobalSearchInput{Query: "jiekoupingshen", ProjectIDs: []string{project.ID}})
 	assertSearchItemIDs(t, full, 1, pinyin.ID)
-	partial := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: "kou ping", ProjectIDs: []string{project.ID}})
+	partial := querySearchWorkItems(t, repo, admin, searchfixture.GlobalSearchInput{Query: "kou ping", ProjectIDs: []string{project.ID}})
 	assertSearchItemIDs(t, partial, 1, pinyin.ID)
 	if snippet := partial.Items[0].Snippet; snippet.Text != "接口评审" ||
-		!slices.Equal(snippet.Highlights, []store.SearchHighlight{{Start: 1, End: 3}}) {
+		!slices.Equal(snippet.Highlights, []searchfixture.SearchHighlight{{Start: 1, End: 3}}) {
 		t.Fatalf("Pinyin match did not highlight the corresponding Han characters: %+v", snippet)
 	}
-	suggestions, err := repo.SuggestSearch(ctx, admin, "jkps")
+	suggestions, err := suggestSearch(repo, ctx, admin, "jkps")
 	must(t, err)
 	items := searchWorkItemGroup(t, suggestions).Items
-	if !slices.ContainsFunc(items, func(item store.SearchItem) bool { return item.ID == pinyin.ID }) {
+	if !slices.ContainsFunc(items, func(item searchfixture.SearchItem) bool { return item.ID == pinyin.ID }) {
 		t.Fatalf("suggestions lacked the Pinyin hit: %+v", items)
 	}
 	for index, title := range []string{"共用词一", "共用词二", "共用词三"} {
 		add(title, index+10, "")
 	}
-	suggestions, err = repo.SuggestSearch(ctx, admin, "共用词")
+	suggestions, err = suggestSearch(repo, ctx, admin, "共用词")
 	must(t, err)
 	items = searchWorkItemGroup(t, suggestions).Items
 	if len(items) != 5 || items[0].ID != exact.ID {
@@ -190,7 +191,7 @@ func TestGlobalSearchRanksMatchesAndPaginatesOnPostgres(t *testing.T) {
 		Body: "评论提及多片段词",
 	}, "")
 	must(t, err)
-	group := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: multiple.Title, ProjectIDs: []string{project.ID}})
+	group := querySearchWorkItems(t, repo, admin, searchfixture.GlobalSearchInput{Query: multiple.Title, ProjectIDs: []string{project.ID}})
 	assertSearchItemIDs(t, group, 1, multiple.ID)
 	scopes := slices.Clone(group.Items[0].MatchedScopes)
 	slices.Sort(scopes)
@@ -262,15 +263,15 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 		must(t, err)
 	}
 
-	query := func(actor store.Principal, text string, scopes ...string) store.SearchGroup {
+	query := func(actor store.Principal, text string, scopes ...string) searchfixture.SearchGroup {
 		t.Helper()
-		return querySearchWorkItems(t, repo, actor, store.GlobalSearchInput{Query: text, MatchScopes: scopes})
+		return querySearchWorkItems(t, repo, actor, searchfixture.GlobalSearchInput{Query: text, MatchScopes: scopes})
 	}
 	hits := query(reader, "共用证据", "description")
 	if hits.Total == nil || *hits.Total != 2 || len(hits.Items) != 2 {
 		t.Fatalf("role holder's visible description count is wrong: %+v", hits)
 	}
-	publicIndex := slices.IndexFunc(hits.Items, func(item store.SearchItem) bool { return item.ID == public.ID })
+	publicIndex := slices.IndexFunc(hits.Items, func(item searchfixture.SearchItem) bool { return item.ID == public.ID })
 	if publicIndex < 0 || !strings.Contains(hits.Items[publicIndex].Snippet.Text, "公开材料") ||
 		strings.Contains(hits.Items[publicIndex].Snippet.Text, "机密原文") {
 		t.Fatalf("an unreadable description supplied a snippet: %+v", hits.Items)
@@ -321,19 +322,19 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	missingAppID := app
 	missingAppID.AppID = ""
 	for _, actor := range []store.Principal{mixed, missingAppID} {
-		_, err = repo.GlobalSearch(ctx, actor, store.GlobalSearchInput{Query: public.Title})
+		_, err = globalSearch(repo, ctx, actor, searchfixture.GlobalSearchInput{Query: public.Title})
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
-		_, err = repo.SuggestSearch(ctx, actor, public.Title)
+		_, err = suggestSearch(repo, ctx, actor, public.Title)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	}
 	missingMember := store.Principal{TenantID: reader.TenantID}
-	_, err = repo.GlobalSearch(ctx, missingMember, store.GlobalSearchInput{Query: public.Title})
+	_, err = globalSearch(repo, ctx, missingMember, searchfixture.GlobalSearchInput{Query: public.Title})
 	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
-	_, err = repo.SuggestSearch(ctx, missingMember, "")
+	_, err = suggestSearch(repo, ctx, missingMember, "")
 	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
 
 	assertSearchItemIDs(t, query(app, public.Title), 1, public.ID)
-	suggested, err := repo.SuggestSearch(ctx, app, public.Title)
+	suggested, err := suggestSearch(repo, ctx, app, public.Title)
 	must(t, err)
 	if group := searchWorkItemGroup(t, suggested); len(group.Items) != 1 || group.Items[0].ID != public.ID {
 		t.Fatalf("unexpected application suggestion before project revocation: %+v", group)
@@ -341,10 +342,10 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	assertSearchItemIDs(t, query(app, "共用证据", "description"), 1, public.ID)
 	assertSearchItemIDs(t, query(app, "评论检索标记", "comment"), 0)
 	assertSearchItemIDs(t, query(app, audience.Title), 0)
-	archiveSearch := store.GlobalSearchInput{Query: archived.Title, IncludeArchived: true}
+	archiveSearch := searchfixture.GlobalSearchInput{Query: archived.Title, IncludeArchived: true}
 	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, archiveSearch), 1, archived.ID)
 	assertSearchItemIDs(t, querySearchWorkItems(t, repo, app, archiveSearch), 0)
-	_, err = repo.GlobalSearch(ctx, token([]string{store.ApplicationScopeProjectsRead}), store.GlobalSearchInput{
+	_, err = globalSearch(repo, ctx, token([]string{store.ApplicationScopeProjectsRead}), searchfixture.GlobalSearchInput{
 		Query: public.Title, Categories: []string{searchWorkItems},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
@@ -355,15 +356,15 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	assertSearchItemIDs(t, query(reader, public.Title), 1, other.ID)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID))
 	assertSearchItemIDs(t, query(app, public.Title), 0)
-	suggested, err = repo.SuggestSearch(ctx, app, public.Title)
+	suggested, err = suggestSearch(repo, ctx, app, public.Title)
 	must(t, err)
 	if group := searchWorkItemGroup(t, suggested); len(group.Items) != 0 {
 		t.Fatalf("revoked project grant still contributes suggestions: %+v", group)
 	}
 	must(t, openPlatformTestService(repo).UninstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID))
-	_, err = repo.GlobalSearch(ctx, app, store.GlobalSearchInput{Query: public.Title})
+	_, err = globalSearch(repo, ctx, app, searchfixture.GlobalSearchInput{Query: public.Title})
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
-	_, err = repo.SuggestSearch(ctx, app, "")
+	_, err = suggestSearch(repo, ctx, app, "")
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 }
 
@@ -408,7 +409,7 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 	}
 	searchFixtureTimes(t, db, admin, otherProject.ID, outsideScope.ID, base, base.Add(24*time.Hour+time.Minute))
 
-	all := store.GlobalSearchInput{Query: "日期筛选", MatchScopes: []string{"title"}}
+	all := searchfixture.GlobalSearchInput{Query: "日期筛选", MatchScopes: []string{"title"}}
 	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, all), 4, otherType.ID, otherCreator.ID, outsideScope.ID, first.ID)
 	space := all
 	space.SpaceIDs = []string{project.SpaceID}
@@ -425,7 +426,7 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 
 	createdFrom, createdTo := base.Add(-time.Minute), base.Add(30*time.Minute)
 	updatedFrom, updatedTo := base.Add(23*time.Hour), base.Add(24*time.Hour+30*time.Minute)
-	exact := store.GlobalSearchInput{
+	exact := searchfixture.GlobalSearchInput{
 		Query: "日期筛选", ProjectIDs: []string{project.ID}, TypeIDs: []string{"bug"},
 		CreatorIDs: []string{admin.MemberID}, ParticipantIDs: []string{member.MemberID},
 		CreatedFrom: &createdFrom, CreatedTo: &createdTo, UpdatedFrom: &updatedFrom, UpdatedTo: &updatedTo,
@@ -456,7 +457,7 @@ func TestGlobalSearchForcesCustomPlanModeOnPostgres(t *testing.T) {
 	// Execute more than 5 times on the same pooled connection to pass PostgreSQL's
 	// prepared-statement generic-plan threshold (6th execution) and verify stable results.
 	for range 8 {
-		assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+		assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, searchfixture.GlobalSearchInput{
 			Query: "接口评审自定义", ProjectIDs: []string{project.ID},
 		}), 1, rec.ID)
 	}
@@ -483,14 +484,14 @@ func TestGlobalSearchShortSpacedPinyinSkipsTrigramOnPostgres(t *testing.T) {
 
 	// Spaced 2-char ASCII ("j k") compresses to < 3 chars, so it skips the pg_trgm
 	// pinyin branch (consistent with "jk") and only matches literal content.
-	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, searchfixture.GlobalSearchInput{
 		Query: "j k", ProjectIDs: []string{project.ID},
 	}), 1, literal.ID)
 	// Spaced queries with >= 3 compressed ASCII chars still use trigram pinyin matching.
-	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, searchfixture.GlobalSearchInput{
 		Query: "j k p", ProjectIDs: []string{project.ID},
 	}), 1, han.ID)
-	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, searchfixture.GlobalSearchInput{
 		Query: "j k p s", ProjectIDs: []string{project.ID},
 	}), 1, han.ID)
 }
@@ -532,13 +533,13 @@ func TestGlobalSearchAuthorizedPaginationOnPostgres(t *testing.T) {
 		pages, err := testworld.Capture(testworld.Query{
 			Pagination: testworld.Pagination{CursorField: "groups.0.nextCursor"},
 			Fetch: func(cursor string) (testworld.Response, error) {
-				input := store.GlobalSearchInput{
-					Query: term, Categories: []string{store.SearchWorkItems}, Limit: 1,
+				input := searchfixture.GlobalSearchInput{
+					Query: term, Categories: []string{searchfixture.SearchWorkItems}, Limit: 1,
 				}
 				if cursor != "" {
-					input.Cursors = map[string]string{store.SearchWorkItems: cursor}
+					input.Cursors = map[string]string{searchfixture.SearchWorkItems: cursor}
 				}
-				result, err := repo.GlobalSearch(ctx, actor, input)
+				result, err := globalSearch(repo, ctx, actor, input)
 				if err != nil {
 					return testworld.Response{}, err
 				}
@@ -552,7 +553,7 @@ func TestGlobalSearchAuthorizedPaginationOnPostgres(t *testing.T) {
 			t.Fatalf("expected %d authorized pages, got %d", len(wantIDs), len(pages))
 		}
 		for i, page := range pages {
-			var result store.GlobalSearchResult
+			var result searchfixture.GlobalSearchResult
 			must(t, json.Unmarshal(page.Body, &result))
 			group := searchWorkItemGroup(t, result)
 			assertSearchItemIDs(t, group, len(wantIDs), wantIDs[i])
@@ -569,7 +570,7 @@ func TestGlobalSearchAuthorizedPaginationOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	adminPage := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: term, Limit: 3})
+	adminPage := querySearchWorkItems(t, repo, admin, searchfixture.GlobalSearchInput{Query: term, Limit: 3})
 	assertSearchItemIDs(t, adminPage, 5, other.ID, private.ID, old.ID)
 	if !slices.Equal(adminPage.Items[2].MatchedScopes, []string{"title", "description"}) ||
 		!adminPage.Items[2].UpdatedAt.After(createdAt.Add(2*time.Hour)) {

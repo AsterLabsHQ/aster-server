@@ -384,4 +384,72 @@ func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
 			t.Fatalf("wanted SQLReadOnly write and opaque SQL rejection for internal/query/views, got %v", err)
 		}
 	})
+
+	t.Run("rejects SQL execution inside SQLForbidden search HTTP adapter", func(t *testing.T) {
+		root := t.TempDir()
+		for _, file := range []string{"go.mod", "go.sum"} {
+			data, err := os.ReadFile(filepath.Join("..", "..", file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writePackageFixture(t, root, file, string(data))
+		}
+		writePackageFixture(t, root, "internal/api/search/sql_probe.go", `package search
+
+import (
+	"context"
+	"database/sql"
+)
+
+func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
+	return db.QueryRowContext(ctx, "SELECT 1")
+}
+`)
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
+			ImportPath: "ones.local/backend/internal/api/search", SQLMode: SQLForbidden,
+		}}, indexSQLRegistry(frozen))
+		if err == nil || !strings.Contains(err.Error(), "cannot execute SQL directly") {
+			t.Fatalf("wanted SQLForbidden rejection for internal/api/search, got %v", err)
+		}
+	})
+
+	t.Run("rejects SQL writes and opaque SQL inside SQLReadOnly search query package", func(t *testing.T) {
+		root := t.TempDir()
+		for _, file := range []string{"go.mod", "go.sum"} {
+			data, err := os.ReadFile(filepath.Join("..", "..", file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writePackageFixture(t, root, file, string(data))
+		}
+		writePackageFixture(t, root, "internal/query/search/write_probe.go", `package search
+
+import (
+	"context"
+	"database/sql"
+)
+
+func illegalInsert(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
+	return tx.ExecContext(ctx, "INSERT INTO search_recent_items (tenant_id, member_id, object_kind, object_id) VALUES ($1, $2, $3, $4)", "t", "m", "view", "v1")
+}
+
+func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
+	return tx.QueryRowContext(ctx, dynamic)
+}
+`)
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
+			ImportPath: "ones.local/backend/internal/query/search", SQLMode: SQLReadOnly,
+		}}, indexSQLRegistry(frozen))
+		if err == nil || !strings.Contains(err.Error(), "cannot insert owned table search_recent_items") || !strings.Contains(err.Error(), "opaque SQL statement") {
+			t.Fatalf("wanted SQLReadOnly write and opaque SQL rejection for internal/query/search, got %v", err)
+		}
+	})
 }

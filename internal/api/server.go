@@ -13,11 +13,13 @@ import (
 	contract "ones.local/backend/api"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
+	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
@@ -261,10 +263,7 @@ type Store interface {
 	QueryRecords(context.Context, store.Principal, string, store.RecordQueryInput) (store.RecordQueryPage, error)
 	QueryProjectViewSchedule(context.Context, store.Principal, string, string, store.RecordScheduleQuery) (store.RecordSchedulePage, error)
 	QueryRecordsAcrossProjects(context.Context, store.Principal, store.CrossProjectRecordQueryInput) (store.CrossProjectRecordQueryPage, error)
-	GlobalSearch(context.Context, store.Principal, store.GlobalSearchInput) (store.GlobalSearchResult, error)
-	SuggestSearch(context.Context, store.Principal, string) (store.GlobalSearchResult, error)
 	RecordRecentSearchItem(context.Context, store.Principal, store.RecentSearchItemRef) error
-	RecentSearchItems(context.Context, store.Principal) ([]store.RecentSearchItem, error)
 	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
 	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error)
 	PreviewRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error)
@@ -408,6 +407,9 @@ type Config struct {
 	// Views serves the read-only project views listing, detail, and tree query
 	// routes owned by internal/query/views.
 	Views viewsapi.Reader
+	// Search serves the read-only global search, suggestion, and recent item
+	// routes owned by internal/query/search.
+	Search searchapi.Reader
 }
 
 // NewViewsReader constructs the read-only views query service backed by db.
@@ -415,10 +417,16 @@ func NewViewsReader(db *sql.DB) viewsapi.Reader {
 	return queryviews.NewService(platformdb.NewTxManager(db))
 }
 
+// NewSearchReader constructs the read-only search query service backed by db.
+func NewSearchReader(db *sql.DB) searchapi.Reader {
+	return querysearch.NewService(platformdb.NewTxManager(db))
+}
+
 type service struct {
 	storage          Store
 	holidayCalendars planningapi.HolidayCalendarStore
 	views            viewsapi.Reader
+	search           searchapi.Reader
 	secureCookies    bool
 	memberOIDC       MemberOIDC
 	webhookKey       []byte
@@ -434,6 +442,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		storage:          storage,
 		holidayCalendars: cfg.HolidayCalendars,
 		views:            cfg.Views,
+		search:           cfg.Search,
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),

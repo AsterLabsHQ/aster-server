@@ -23,6 +23,7 @@ import (
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
+	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
@@ -235,8 +236,9 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		tx := platformdb.NewTxManager(db)
 		holidays := planning.NewHolidayCalendarService(tx)
 		platform := openplatform.NewService(tx)
+		searchSvc := querysearch.NewService(tx)
 		if err := api.Register(kratosSrv, repo, api.Config{
-			PlainHTTP: true, HolidayCalendars: holidays, OpenPlatform: platform, Views: viewsSvc,
+			PlainHTTP: true, HolidayCalendars: holidays, OpenPlatform: platform, Views: viewsSvc, Search: searchSvc,
 		}); err != nil {
 			return ReadBenchReport{}, fmt.Errorf("register benchmark HTTP API: %w", err)
 		}

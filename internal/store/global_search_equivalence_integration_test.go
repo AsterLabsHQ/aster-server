@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/searchfixture"
 )
 
 type equivalenceDecodedCursor struct {
@@ -31,11 +32,11 @@ type equivalenceRawCursor struct {
 }
 
 type equivalencePage struct {
-	Category          string                    `json:"category"`
-	Total             *int                      `json:"total,omitempty"`
-	TotalIsLowerBound bool                      `json:"totalIsLowerBound,omitempty"`
-	NextCursor        *equivalenceDecodedCursor `json:"nextCursor,omitempty"`
-	Items             []store.SearchItem        `json:"items"`
+	Category          string                     `json:"category"`
+	Total             *int                       `json:"total,omitempty"`
+	TotalIsLowerBound bool                       `json:"totalIsLowerBound,omitempty"`
+	NextCursor        *equivalenceDecodedCursor  `json:"nextCursor,omitempty"`
+	Items             []searchfixture.SearchItem `json:"items"`
 }
 
 type equivalenceCaseSnapshot struct {
@@ -78,7 +79,7 @@ func (c *equivalenceCanon) path(raw string) string {
 	return out
 }
 
-func (c *equivalenceCanon) item(in store.SearchItem) store.SearchItem {
+func (c *equivalenceCanon) item(in searchfixture.SearchItem) searchfixture.SearchItem {
 	out := in
 	out.ID = c.id(in.ID)
 	out.ProjectID = c.id(in.ProjectID)
@@ -104,11 +105,11 @@ func (c *equivalenceCanon) decodeCursor(t *testing.T, raw string) equivalenceRaw
 
 func collectAllSearchPages(
 	t *testing.T, ctx context.Context, repo *store.Store, canon *equivalenceCanon,
-	name string, actor store.Principal, input store.GlobalSearchInput, suggest bool, maxPages int,
+	name string, actor store.Principal, input searchfixture.GlobalSearchInput, suggest bool, maxPages int,
 ) equivalenceCaseSnapshot {
 	t.Helper()
 	if suggest {
-		res, err := repo.SuggestSearch(ctx, actor, input.Query)
+		res, err := suggestSearch(repo, ctx, actor, input.Query)
 		must(t, err)
 		snap := equivalenceCaseSnapshot{Name: name}
 		for _, g := range res.Groups {
@@ -116,7 +117,7 @@ func collectAllSearchPages(
 				Category:          g.Category,
 				Total:             g.Total,
 				TotalIsLowerBound: g.TotalIsLowerBound,
-				Items:             make([]store.SearchItem, 0, len(g.Items)),
+				Items:             make([]searchfixture.SearchItem, 0, len(g.Items)),
 			}
 			for _, it := range g.Items {
 				page.Items = append(page.Items, canon.item(it))
@@ -132,7 +133,7 @@ func collectAllSearchPages(
 	snap := equivalenceCaseSnapshot{Name: name}
 	// First call captures all requested categories; then paginate each category that has a NextCursor
 	// until NextCursor == "" (or maxPages reached).
-	firstRes, err := repo.GlobalSearch(ctx, actor, input)
+	firstRes, err := globalSearch(repo, ctx, actor, input)
 	must(t, err)
 	for _, firstGroup := range firstRes.Groups {
 		category := firstGroup.Category
@@ -146,7 +147,7 @@ func collectAllSearchPages(
 				Category:          group.Category,
 				Total:             group.Total,
 				TotalIsLowerBound: group.TotalIsLowerBound,
-				Items:             make([]store.SearchItem, 0, len(group.Items)),
+				Items:             make([]searchfixture.SearchItem, 0, len(group.Items)),
 			}
 			for _, it := range group.Items {
 				key := it.Kind + "|" + it.ProjectID + "|" + it.ID
@@ -186,7 +187,7 @@ func collectAllSearchPages(
 			nextInput := input
 			nextInput.Categories = []string{category}
 			nextInput.Cursors = map[string]string{category: group.NextCursor}
-			nextRes, err := repo.GlobalSearch(ctx, actor, nextInput)
+			nextRes, err := globalSearch(repo, ctx, actor, nextInput)
 			must(t, err)
 			if len(nextRes.Groups) != 1 || nextRes.Groups[0].Category != category {
 				t.Fatalf("%s category=%s page=%d returned unexpected groups: %+v", name, category, pageNum+1, nextRes.Groups)
@@ -454,69 +455,69 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	type searchCase struct {
 		name    string
 		actor   store.Principal
-		input   store.GlobalSearchInput
+		input   searchfixture.GlobalSearchInput
 		suggest bool
 	}
 
 	cases := []searchCase{
 		// 1. All categories + multi-page continuation for admin, editor, viewer, outsider, app.
-		{"all_cats_admin_common", admin, store.GlobalSearchInput{Query: "共用词", Limit: 3}, false},
-		{"all_cats_editor_common", editor, store.GlobalSearchInput{Query: "共用词", Limit: 3}, false},
-		{"all_cats_viewer_common", viewer, store.GlobalSearchInput{Query: "共用词", Limit: 3}, false},
-		{"all_cats_outsider_common", outsider, store.GlobalSearchInput{Query: "共用词", Limit: 3}, false},
-		{"all_cats_app_common", appActor, store.GlobalSearchInput{Query: "共用词", Limit: 3}, false},
+		{"all_cats_admin_common", admin, searchfixture.GlobalSearchInput{Query: "共用词", Limit: 3}, false},
+		{"all_cats_editor_common", editor, searchfixture.GlobalSearchInput{Query: "共用词", Limit: 3}, false},
+		{"all_cats_viewer_common", viewer, searchfixture.GlobalSearchInput{Query: "共用词", Limit: 3}, false},
+		{"all_cats_outsider_common", outsider, searchfixture.GlobalSearchInput{Query: "共用词", Limit: 3}, false},
+		{"all_cats_app_common", appActor, searchfixture.GlobalSearchInput{Query: "共用词", Limit: 3}, false},
 
 		// 2. MatchScopes combinations.
-		{"scope_title_only_editor", editor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, MatchScopes: []string{"title"}, Limit: 3}, false},
-		{"scope_desc_only_editor", editor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, MatchScopes: []string{"description"}, Limit: 2}, false},
-		{"scope_desc_only_viewer", viewer, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, MatchScopes: []string{"description"}, Limit: 2}, false},
-		{"scope_comment_only_editor", editor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, MatchScopes: []string{"comment"}, Limit: 2}, false},
-		{"scope_comment_only_app", appActor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, MatchScopes: []string{"comment"}, Limit: 2}, false},
-		{"scope_desc_comment_editor", editor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, MatchScopes: []string{"description", "comment"}, Limit: 2}, false},
+		{"scope_title_only_editor", editor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, MatchScopes: []string{"title"}, Limit: 3}, false},
+		{"scope_desc_only_editor", editor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, MatchScopes: []string{"description"}, Limit: 2}, false},
+		{"scope_desc_only_viewer", viewer, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, MatchScopes: []string{"description"}, Limit: 2}, false},
+		{"scope_comment_only_editor", editor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, MatchScopes: []string{"comment"}, Limit: 2}, false},
+		{"scope_comment_only_app", appActor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, MatchScopes: []string{"comment"}, Limit: 2}, false},
+		{"scope_desc_comment_editor", editor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, MatchScopes: []string{"description", "comment"}, Limit: 2}, false},
 
 		// 3. Field-level secrets & deleted comments (low-hit / zero-hit).
-		{"secret_role_editor", editor, store.GlobalSearchInput{Query: "机密角色词", Categories: []string{store.SearchWorkItems}, Limit: 5}, false},
-		{"secret_role_viewer", viewer, store.GlobalSearchInput{Query: "机密角色词", Categories: []string{store.SearchWorkItems}, Limit: 5}, false},
-		{"secret_group_editor", editor, store.GlobalSearchInput{Query: "机密组词", Categories: []string{store.SearchWorkItems}, Limit: 5}, false},
-		{"secret_group_viewer", viewer, store.GlobalSearchInput{Query: "机密组词", Categories: []string{store.SearchWorkItems}, Limit: 5}, false},
-		{"deleted_comment_zero", admin, store.GlobalSearchInput{Query: "已删评论专用词", Categories: []string{store.SearchWorkItems}, Limit: 5}, false},
-		{"zero_hit_query", editor, store.GlobalSearchInput{Query: "完全不存在词条", Limit: 5}, false},
+		{"secret_role_editor", editor, searchfixture.GlobalSearchInput{Query: "机密角色词", Categories: []string{searchfixture.SearchWorkItems}, Limit: 5}, false},
+		{"secret_role_viewer", viewer, searchfixture.GlobalSearchInput{Query: "机密角色词", Categories: []string{searchfixture.SearchWorkItems}, Limit: 5}, false},
+		{"secret_group_editor", editor, searchfixture.GlobalSearchInput{Query: "机密组词", Categories: []string{searchfixture.SearchWorkItems}, Limit: 5}, false},
+		{"secret_group_viewer", viewer, searchfixture.GlobalSearchInput{Query: "机密组词", Categories: []string{searchfixture.SearchWorkItems}, Limit: 5}, false},
+		{"deleted_comment_zero", admin, searchfixture.GlobalSearchInput{Query: "已删评论专用词", Categories: []string{searchfixture.SearchWorkItems}, Limit: 5}, false},
+		{"zero_hit_query", editor, searchfixture.GlobalSearchInput{Query: "完全不存在词条", Limit: 5}, false},
 
 		// 4. Short 1-2 char queries (Chinese + ASCII).
-		{"short_1_han", editor, store.GlobalSearchInput{Query: "共", Categories: []string{store.SearchWorkItems}, Limit: 3}, false},
-		{"short_2_han", editor, store.GlobalSearchInput{Query: "共用", Categories: []string{store.SearchWorkItems}, Limit: 3}, false},
-		{"short_1_ascii", editor, store.GlobalSearchInput{Query: "a", Categories: []string{store.SearchWorkItems}, Limit: 3}, false},
-		{"short_2_ascii", editor, store.GlobalSearchInput{Query: "jk", Categories: []string{store.SearchWorkItems}, Limit: 3}, false},
+		{"short_1_han", editor, searchfixture.GlobalSearchInput{Query: "共", Categories: []string{searchfixture.SearchWorkItems}, Limit: 3}, false},
+		{"short_2_han", editor, searchfixture.GlobalSearchInput{Query: "共用", Categories: []string{searchfixture.SearchWorkItems}, Limit: 3}, false},
+		{"short_1_ascii", editor, searchfixture.GlobalSearchInput{Query: "a", Categories: []string{searchfixture.SearchWorkItems}, Limit: 3}, false},
+		{"short_2_ascii", editor, searchfixture.GlobalSearchInput{Query: "jk", Categories: []string{searchfixture.SearchWorkItems}, Limit: 3}, false},
 
 		// 5. Pinyin queries (full, initials, spaced >= 3, fullwidth, spaced 2-char).
-		{"pinyin_initials_jkps", editor, store.GlobalSearchInput{Query: "jkps", Categories: []string{store.SearchWorkItems}, Limit: 2}, false},
-		{"pinyin_fullwidth_jkps", editor, store.GlobalSearchInput{Query: "ＪＫＰＳ", Categories: []string{store.SearchWorkItems}, Limit: 2}, false},
-		{"pinyin_full_jiekoupingshen", editor, store.GlobalSearchInput{Query: "jiekoupingshen", Categories: []string{store.SearchWorkItems}, Limit: 2}, false},
-		{"pinyin_spaced_kou_ping", editor, store.GlobalSearchInput{Query: "kou ping", Categories: []string{store.SearchWorkItems}, Limit: 2}, false},
-		{"pinyin_spaced_j_k_p_s", editor, store.GlobalSearchInput{Query: "j k p s", Categories: []string{store.SearchWorkItems}, Limit: 2}, false},
-		{"pinyin_spaced_2_j_k", editor, store.GlobalSearchInput{Query: "j k", Categories: []string{store.SearchWorkItems}, Limit: 2}, false},
+		{"pinyin_initials_jkps", editor, searchfixture.GlobalSearchInput{Query: "jkps", Categories: []string{searchfixture.SearchWorkItems}, Limit: 2}, false},
+		{"pinyin_fullwidth_jkps", editor, searchfixture.GlobalSearchInput{Query: "ＪＫＰＳ", Categories: []string{searchfixture.SearchWorkItems}, Limit: 2}, false},
+		{"pinyin_full_jiekoupingshen", editor, searchfixture.GlobalSearchInput{Query: "jiekoupingshen", Categories: []string{searchfixture.SearchWorkItems}, Limit: 2}, false},
+		{"pinyin_spaced_kou_ping", editor, searchfixture.GlobalSearchInput{Query: "kou ping", Categories: []string{searchfixture.SearchWorkItems}, Limit: 2}, false},
+		{"pinyin_spaced_j_k_p_s", editor, searchfixture.GlobalSearchInput{Query: "j k p s", Categories: []string{searchfixture.SearchWorkItems}, Limit: 2}, false},
+		{"pinyin_spaced_2_j_k", editor, searchfixture.GlobalSearchInput{Query: "j k", Categories: []string{searchfixture.SearchWorkItems}, Limit: 2}, false},
 
 		// 6. All filters (type, creator, participant, archived, completed, date ranges, space, project).
-		{"filter_type_requirement", editor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, TypeIDs: []string{"requirement"}, Limit: 5}, false},
-		{"filter_type_multi", editor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, TypeIDs: []string{"group-only", "audience-only"}, Limit: 2}, false},
-		{"filter_creator_editor", editor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, CreatorIDs: []string{editor.MemberID}, Limit: 5}, false},
-		{"filter_participant_viewer", editor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, ParticipantIDs: []string{viewer.MemberID}, Limit: 5}, false},
-		{"filter_participant_editor", admin, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, ParticipantIDs: []string{editor.MemberID}, Limit: 2}, false},
-		{"filter_include_completed", editor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, IncludeCompleted: true, Limit: 4}, false},
-		{"filter_include_archived_editor", editor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, IncludeArchived: true, Limit: 4}, false},
-		{"filter_include_archived_app", appActor, store.GlobalSearchInput{Query: "共用词", Categories: []string{store.SearchWorkItems}, IncludeArchived: true, IncludeCompleted: true, Limit: 4}, false},
-		{"filter_date_ranges", editor, store.GlobalSearchInput{
-			Query: "共用词", Categories: []string{store.SearchWorkItems},
+		{"filter_type_requirement", editor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, TypeIDs: []string{"requirement"}, Limit: 5}, false},
+		{"filter_type_multi", editor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, TypeIDs: []string{"group-only", "audience-only"}, Limit: 2}, false},
+		{"filter_creator_editor", editor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, CreatorIDs: []string{editor.MemberID}, Limit: 5}, false},
+		{"filter_participant_viewer", editor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, ParticipantIDs: []string{viewer.MemberID}, Limit: 5}, false},
+		{"filter_participant_editor", admin, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, ParticipantIDs: []string{editor.MemberID}, Limit: 2}, false},
+		{"filter_include_completed", editor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, IncludeCompleted: true, Limit: 4}, false},
+		{"filter_include_archived_editor", editor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, IncludeArchived: true, Limit: 4}, false},
+		{"filter_include_archived_app", appActor, searchfixture.GlobalSearchInput{Query: "共用词", Categories: []string{searchfixture.SearchWorkItems}, IncludeArchived: true, IncludeCompleted: true, Limit: 4}, false},
+		{"filter_date_ranges", editor, searchfixture.GlobalSearchInput{
+			Query: "共用词", Categories: []string{searchfixture.SearchWorkItems},
 			CreatedFrom: &createdFrom, CreatedTo: &createdTo, UpdatedFrom: &updatedFrom, UpdatedTo: &updatedTo, Limit: 2,
 		}, false},
-		{"filter_space_low", editor, store.GlobalSearchInput{Query: "共用词", SpaceIDs: []string{projLow.SpaceID}, Limit: 2}, false},
-		{"filter_project_high_and_unauth", editor, store.GlobalSearchInput{Query: "共用词", ProjectIDs: []string{projHigh.ID, projUnauth.ID}, Limit: 3}, false},
+		{"filter_space_low", editor, searchfixture.GlobalSearchInput{Query: "共用词", SpaceIDs: []string{projLow.SpaceID}, Limit: 2}, false},
+		{"filter_project_high_and_unauth", editor, searchfixture.GlobalSearchInput{Query: "共用词", ProjectIDs: []string{projHigh.ID, projUnauth.ID}, Limit: 3}, false},
 
 		// 7. SuggestSearch (member + app).
-		{"suggest_short_editor", editor, store.GlobalSearchInput{Query: "共用"}, true},
-		{"suggest_pinyin_editor", editor, store.GlobalSearchInput{Query: "jkps"}, true},
-		{"suggest_common_editor", editor, store.GlobalSearchInput{Query: "共用词"}, true},
-		{"suggest_common_app", appActor, store.GlobalSearchInput{Query: "共用词"}, true},
+		{"suggest_short_editor", editor, searchfixture.GlobalSearchInput{Query: "共用"}, true},
+		{"suggest_pinyin_editor", editor, searchfixture.GlobalSearchInput{Query: "jkps"}, true},
+		{"suggest_common_editor", editor, searchfixture.GlobalSearchInput{Query: "共用词"}, true},
+		{"suggest_common_app", appActor, searchfixture.GlobalSearchInput{Query: "共用词"}, true},
 	}
 
 	got := make([]equivalenceCaseSnapshot, 0, len(cases))
@@ -646,29 +647,29 @@ func TestGlobalSearchEquivalenceHighHitCapOnPostgres(t *testing.T) {
 	// 2) "jkps" spanning ALL 5 score tiers (5 exact -> 4 prefix -> 3 contains -> 2 pinyin -> 1 description/comment), paginate ALL pages with limit=11
 	// 3) Both member & app, title-only vs all scopes, IncludeCompleted + IncludeArchived, SuggestSearch.
 	got := []equivalenceCaseSnapshot{
-		collectAllSearchPages(t, ctx, repo, canon, "dense_over_cap_limit7_5pages", reader, store.GlobalSearchInput{
-			Query: "批量高命中", Categories: []string{store.SearchWorkItems}, Limit: 7,
+		collectAllSearchPages(t, ctx, repo, canon, "dense_over_cap_limit7_5pages", reader, searchfixture.GlobalSearchInput{
+			Query: "批量高命中", Categories: []string{searchfixture.SearchWorkItems}, Limit: 7,
 		}, false, 5),
-		collectAllSearchPages(t, ctx, repo, canon, "dense_over_cap_all_pages_limit100", reader, store.GlobalSearchInput{
-			Query: "批量高命中", Categories: []string{store.SearchWorkItems}, Limit: 100,
+		collectAllSearchPages(t, ctx, repo, canon, "dense_over_cap_all_pages_limit100", reader, searchfixture.GlobalSearchInput{
+			Query: "批量高命中", Categories: []string{searchfixture.SearchWorkItems}, Limit: 100,
 		}, false, 0),
-		collectAllSearchPages(t, ctx, repo, canon, "dense_over_cap_title_only_5pages", reader, store.GlobalSearchInput{
-			Query: "批量高命中", Categories: []string{store.SearchWorkItems}, MatchScopes: []string{"title"}, Limit: 10,
+		collectAllSearchPages(t, ctx, repo, canon, "dense_over_cap_title_only_5pages", reader, searchfixture.GlobalSearchInput{
+			Query: "批量高命中", Categories: []string{searchfixture.SearchWorkItems}, MatchScopes: []string{"title"}, Limit: 10,
 		}, false, 5),
-		collectAllSearchPages(t, ctx, repo, canon, "dense_over_cap_app_all_pages_limit100", appActor, store.GlobalSearchInput{
-			Query: "批量高命中", Categories: []string{store.SearchWorkItems}, IncludeArchived: true, IncludeCompleted: true, Limit: 100,
+		collectAllSearchPages(t, ctx, repo, canon, "dense_over_cap_app_all_pages_limit100", appActor, searchfixture.GlobalSearchInput{
+			Query: "批量高命中", Categories: []string{searchfixture.SearchWorkItems}, IncludeArchived: true, IncludeCompleted: true, Limit: 100,
 		}, false, 0),
-		collectAllSearchPages(t, ctx, repo, canon, "dense_all_5_tiers_jkps_all_pages", reader, store.GlobalSearchInput{
-			Query: "jkps", Categories: []string{store.SearchWorkItems}, Limit: 11,
+		collectAllSearchPages(t, ctx, repo, canon, "dense_all_5_tiers_jkps_all_pages", reader, searchfixture.GlobalSearchInput{
+			Query: "jkps", Categories: []string{searchfixture.SearchWorkItems}, Limit: 11,
 		}, false, 0),
-		collectAllSearchPages(t, ctx, repo, canon, "dense_all_5_tiers_jkps_app_all_pages", appActor, store.GlobalSearchInput{
-			Query: "jkps", Categories: []string{store.SearchWorkItems}, Limit: 11,
+		collectAllSearchPages(t, ctx, repo, canon, "dense_all_5_tiers_jkps_app_all_pages", appActor, searchfixture.GlobalSearchInput{
+			Query: "jkps", Categories: []string{searchfixture.SearchWorkItems}, Limit: 11,
 		}, false, 0),
-		collectAllSearchPages(t, ctx, repo, canon, "dense_desc_only_all_pages", reader, store.GlobalSearchInput{
-			Query: "批量高命中", Categories: []string{store.SearchWorkItems}, MatchScopes: []string{"description"}, Limit: 13,
+		collectAllSearchPages(t, ctx, repo, canon, "dense_desc_only_all_pages", reader, searchfixture.GlobalSearchInput{
+			Query: "批量高命中", Categories: []string{searchfixture.SearchWorkItems}, MatchScopes: []string{"description"}, Limit: 13,
 		}, false, 0),
-		collectAllSearchPages(t, ctx, repo, canon, "dense_suggest_member", reader, store.GlobalSearchInput{Query: "批量高命中"}, true, 0),
-		collectAllSearchPages(t, ctx, repo, canon, "dense_suggest_jkps_app", appActor, store.GlobalSearchInput{Query: "jkps"}, true, 0),
+		collectAllSearchPages(t, ctx, repo, canon, "dense_suggest_member", reader, searchfixture.GlobalSearchInput{Query: "批量高命中"}, true, 0),
+		collectAllSearchPages(t, ctx, repo, canon, "dense_suggest_jkps_app", appActor, searchfixture.GlobalSearchInput{Query: "jkps"}, true, 0),
 	}
 	assertEquivalenceGolden(t, "global_search_equivalence_high_hit_golden.json", got)
 }

@@ -79,12 +79,16 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/api", "internal/api/planning"}:     "HTTP composition root mounts the planning adapter",
 	{"internal/api", "internal/api/openplatform"}: "HTTP composition root mounts the OpenPlatform adapter",
 	{"internal/api", "internal/api/views"}:        "HTTP composition root mounts the views read adapter",
+	{"internal/api", "internal/api/search"}:       "HTTP composition root mounts the search read adapter",
 }
 
 var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/openplatformfixture", "internal/domain/openplatform"}: "integration fixtures exercise the OpenPlatform service",
 	{"internal/testworld/openplatformfixture", "internal/platform/db"}:         "integration fixtures use the domain transaction manager",
 	{"internal/testworld/openplatformfixture", "internal/webhook"}:             "integration fixtures share webhook delivery result types",
+	{"internal/testworld/searchfixture", "internal/query/search"}:              "integration fixtures exercise the search query service",
+	{"internal/testworld/searchfixture", "internal/platform/db"}:               "integration fixtures use the search transaction manager",
+	{"internal/testworld/searchfixture", "internal/authz"}:                     "integration fixtures construct search query subjects",
 	{"cmd/permission-docs", "internal/api"}:                                    "permission docs enumerate current routes",
 	{"cmd/archmap", "internal/archmap"}:                                        "architecture inventory entry point",
 	{"internal/archguard", "internal/archmap"}:                                 "architecture gate reuses the SQL parser",
@@ -182,7 +186,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case legacyStorePath:
 		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
-	case testSupportPath, "internal/testworld/openplatformfixture":
+	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true

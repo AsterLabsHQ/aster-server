@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -26,19 +27,19 @@ func TestSearchRecencyIgnoresHiddenWorkItemEditsOnPostgres(t *testing.T) {
 	}
 	search := func(auth string, from, to *time.Time) testworld.Query {
 		return world.query(http.MethodPost, auth, "groups.0.nextCursor", func(cursor string) (string, any) {
-			input := store.GlobalSearchInput{
-				Query: queryText, Categories: []string{store.SearchWorkItems}, ProjectIDs: []string{world.project.ID},
+			input := querysearch.GlobalSearchInput{
+				Query: queryText, Categories: []string{querysearch.SearchWorkItems}, ProjectIDs: []string{world.project.ID},
 				MatchScopes: []string{"title"}, UpdatedFrom: from, UpdatedTo: to, Limit: 1,
 			}
 			if cursor != "" {
-				input.Cursors = map[string]string{store.SearchWorkItems: cursor}
+				input.Cursors = map[string]string{querysearch.SearchWorkItems: cursor}
 			}
 			return "/open/v1/search", input
 		})
 	}
 	assertPage := func(name string, response testworld.Response, wantTotal int, firstID string) {
 		t.Helper()
-		var result store.GlobalSearchResult
+		var result querysearch.GlobalSearchResult
 		if err := json.Unmarshal(response.Body, &result); err != nil {
 			t.Fatal(err)
 		}

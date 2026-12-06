@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/searchfixture"
 )
 
 func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *testing.T) {
@@ -36,15 +37,15 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	boardRef := store.RecentSearchItemRef{Kind: "dashboard", ID: board.ID}
 	must(t, repo.RecordRecentSearchItem(ctx, reader, boardRef))
 
-	input := store.GlobalSearchInput{
-		Query: term, Categories: []string{store.SearchProjects, store.SearchCharts},
+	input := searchfixture.GlobalSearchInput{
+		Query: term, Categories: []string{searchfixture.SearchProjects, searchfixture.SearchCharts},
 		SpaceIDs: []string{project.SpaceID},
 	}
-	search := func(input store.GlobalSearchInput) map[string]store.SearchItem {
+	search := func(input searchfixture.GlobalSearchInput) map[string]searchfixture.SearchItem {
 		t.Helper()
-		result, err := repo.GlobalSearch(ctx, reader, input)
+		result, err := globalSearch(repo, ctx, reader, input)
 		must(t, err)
-		items := make(map[string]store.SearchItem)
+		items := make(map[string]searchfixture.SearchItem)
 		for _, group := range result.Groups {
 			for _, item := range group.Items {
 				items[item.ID] = item
@@ -57,7 +58,7 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 		before[chart.ID].Kind != "chart" {
 		t.Fatalf("expected a visible project, board and chart, got %+v", before)
 	}
-	recentBefore, err := repo.RecentSearchItems(ctx, reader)
+	recentBefore, err := recentSearchItems(repo, ctx, reader)
 	must(t, err)
 	assertRecentSearchIDs(t, recentBefore, board.ID)
 	var cutoff time.Time
@@ -93,7 +94,7 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	if after := search(input); len(after) != 0 {
 		t.Fatalf("private settings moved items into the date window: %+v", after)
 	}
-	recentAfter, err := repo.RecentSearchItems(ctx, reader)
+	recentAfter, err := recentSearchItems(repo, ctx, reader)
 	must(t, err)
 	if !reflect.DeepEqual(recentBefore, recentAfter) {
 		t.Fatalf("private board settings changed recent search: before %+v, after %+v", recentBefore, recentAfter)

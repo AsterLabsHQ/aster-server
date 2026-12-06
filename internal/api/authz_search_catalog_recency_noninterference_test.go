@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -41,19 +42,19 @@ func TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres(t *testing.T) {
 	}
 	search := func(from, to *time.Time) testworld.Query {
 		return world.query(http.MethodPost, world.reader, "groups.0.nextCursor", func(cursor string) (string, any) {
-			input := store.GlobalSearchInput{
-				Query: term, Categories: []string{store.SearchViews}, SpaceIDs: []string{world.project.SpaceID},
+			input := querysearch.GlobalSearchInput{
+				Query: term, Categories: []string{querysearch.SearchViews}, SpaceIDs: []string{world.project.SpaceID},
 				Limit: 1, UpdatedFrom: from, UpdatedTo: to,
 			}
 			if cursor != "" {
-				input.Cursors = map[string]string{store.SearchViews: cursor}
+				input.Cursors = map[string]string{querysearch.SearchViews: cursor}
 			}
 			return "/open/v1/search", input
 		})
 	}
 	assertGroup := func(response testworld.Response, total int, firstID string) {
 		t.Helper()
-		var result store.GlobalSearchResult
+		var result querysearch.GlobalSearchResult
 		if err := json.Unmarshal(response.Body, &result); err != nil || len(result.Groups) != 1 {
 			t.Fatalf("expected one view search group, got %s (%v)", response.Body, err)
 		}
@@ -82,7 +83,7 @@ func TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres(t *testing.T) {
 	assertGroup(tests[0].before[1], 2, view.ID)
 	assertGroup(tests[1].before[0], 0, "")
 	var recent struct {
-		Items []store.RecentSearchItem `json:"items"`
+		Items []querysearch.RecentSearchItem `json:"items"`
 	}
 	recentBody := tests[3].before[0].Body
 	if err := json.Unmarshal(recentBody, &recent); err != nil || len(recent.Items) != 2 ||
