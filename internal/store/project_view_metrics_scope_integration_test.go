@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testing.T) {
@@ -128,17 +129,17 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 
 	check := func(actor store.Principal, filtered bool, total string, ids ...string) {
 		t.Helper()
-		result, err := repo.QueryProjectViewMetricChart(ctx, actor, project.ID, view.ID, chart.ID)
+		result, err := queryProjectViewMetricChart(repo, ctx, actor, project.ID, view.ID, chart.ID)
 		must(t, err)
 		if len(result.Buckets) != 1 || result.PermissionFiltered != filtered || result.Buckets[0].RowCount != int64(len(ids)) ||
 			result.Buckets[0].Values["total"] == nil || *result.Buckets[0].Values["total"] != total {
 			t.Fatalf("metrics query did not match visible intersection: %+v, expected %v total=%s", result, ids, total)
 		}
-		drill := store.ProjectViewMetricDrilldownInput{ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision,
+		drill := metricsfixture.ProjectViewMetricDrilldownInput{ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision,
 			Keys: []*string{}, MeasureID: "count", Limit: 1}
 		var found []string
 		for range len(ids) + 1 {
-			page, err := repo.DrilldownProjectViewMetricChart(ctx, actor, project.ID, view.ID, chart.ID, drill)
+			page, err := drilldownProjectViewMetricChart(repo, ctx, actor, project.ID, view.ID, chart.ID, drill)
 			must(t, err)
 			if page.PermissionFiltered != filtered {
 				t.Fatalf("drilldown permission annotation differs: %+v", page)
@@ -172,7 +173,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 	input.Query.Measures = []store.PanoramaMetricMeasure{{ID: "private", Operation: "sum", ColumnID: "secret"}}
 	restricted, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, input)
 	must(t, err)
-	groupResult, err := repo.QueryProjectViewMetricChart(ctx, finance, project.ID, view.ID, restricted.ID)
+	groupResult, err := queryProjectViewMetricChart(repo, ctx, finance, project.ID, view.ID, restricted.ID)
 	must(t, err)
 	if len(groupResult.Buckets) != 1 || groupResult.Buckets[0].Values["private"] == nil || *groupResult.Buckets[0].Values["private"] != "14" {
 		t.Fatalf("current group could not read chart values: %+v", groupResult)
@@ -183,7 +184,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		if metadata.Available || metadata.Query != nil || metadata.Display != nil {
 			t.Fatalf("restricted metric was projected without the field grant: %+v", metadata)
 		}
-		_, err = repo.QueryProjectViewMetricChart(ctx, actor, project.ID, view.ID, restricted.ID)
+		_, err = queryProjectViewMetricChart(repo, ctx, actor, project.ID, view.ID, restricted.ID)
 		requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	}
 	actualMeasure := store.PanoramaMetricMeasure{ID: "actual", Operation: "sum", ColumnID: "actualMinutes"}
@@ -212,10 +213,10 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		if appDetails.Available || appDetails.Query != nil || appDetails.Display != nil {
 			t.Fatalf("application received member-only chart details: %+v", appDetails)
 		}
-		_, err = repo.QueryProjectViewMetricChart(ctx, app, project.ID, view.ID, saved.ID)
+		_, err = queryProjectViewMetricChart(repo, ctx, app, project.ID, view.ID, saved.ID)
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-		_, err = repo.DrilldownProjectViewMetricChart(ctx, app, project.ID, view.ID, saved.ID, store.ProjectViewMetricDrilldownInput{
-			ViewRevision: store.ProjectViewReadRevision(strings.Repeat("7", 64)), ChartRevision: saved.Revision, Keys: []*string{}, MeasureID: test.measure.ID,
+		_, err = drilldownProjectViewMetricChart(repo, ctx, app, project.ID, view.ID, saved.ID, metricsfixture.ProjectViewMetricDrilldownInput{
+			ViewRevision: metricsfixture.ProjectViewReadRevision(strings.Repeat("7", 64)), ChartRevision: saved.Revision, Keys: []*string{}, MeasureID: test.measure.ID,
 		})
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	}
@@ -236,9 +237,9 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 	if index < 0 || !appList[index].Available || appList[index].Query != nil || appList[index].Display == nil {
 		t.Fatalf("application list did not project allowed node chart: %+v", appList)
 	}
-	_, err = repo.QueryProjectViewMetricChart(ctx, app, project.ID, view.ID, publicNodes.ID)
+	_, err = queryProjectViewMetricChart(repo, ctx, app, project.ID, view.ID, publicNodes.ID)
 	must(t, err)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, err = repo.QueryProjectViewMetricChart(ctx, app, project.ID, view.ID, chart.ID)
+	_, err = queryProjectViewMetricChart(repo, ctx, app, project.ID, view.ID, chart.ID)
 	requireStatus(t, err, http.StatusNotFound)
 }

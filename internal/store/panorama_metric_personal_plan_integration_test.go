@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
@@ -119,7 +120,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	must(t, err)
 	assertChart := func(actor store.Principal, rows int64, raw, window string) {
 		t.Helper()
-		result, err := repo.QueryPanoramaMetricChart(ctx, actor, view.ID, chart.ID)
+		result, err := queryPanoramaMetricChart(repo, ctx, actor, view.ID, chart.ID)
 		must(t, err)
 		if rows == 0 {
 			if len(result.Buckets) != 0 {
@@ -149,15 +150,15 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	if queries := tracer.visibleTaskProjections.Load(); queries != 0 {
 		t.Fatalf("ran %d dynamic task projections for a member with no candidate plans", queries)
 	}
-	drill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, first, view.ID, chart.ID), ChartRevision: chart.Revision,
+	drill := metricsfixture.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, first, view.ID, chart.ID), ChartRevision: chart.Revision,
 		Keys: []*string{&first.MemberID}, MeasureID: "window", Limit: 1}
-	page, err := repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
+	page, err := drilldownPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID, drill)
 	must(t, err)
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("first page must include a cursor for another current plan: %+v", page)
 	}
 	drill.Cursor = page.NextCursor
-	last, err := repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
+	last, err := drilldownPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID, drill)
 	must(t, err)
 	if len(last.Items) != 1 || last.NextCursor != "" {
 		t.Fatalf("last page must include only the other plan: %+v", last)
@@ -177,10 +178,10 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	}
 	otherDrill := drill
 	otherDrill.ViewRevision = readPanoramaChartRevision(t, repo, second, view.ID, chart.ID)
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, second, view.ID, chart.ID, otherDrill)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, second, view.ID, chart.ID, otherDrill)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	writeManual(second, manualItem, 205, "2026-12-07", "2026-12-11")
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID, drill)
 	must(t, err)
 	assertChart(first, 2, "210", "156")
 	plan := readPlan(admin, manual, manualItem)
@@ -192,13 +193,13 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	assertChart(second, 1, "800", "320")
 	must(t, repo.RemoveProjectMember(ctx, admin, dynamic.ID, first.MemberID))
 	assertChart(first, 0, "", "")
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 	_, err = repo.UpdateRecord(ctx, admin, dynamic.ID, participantTask.ID, store.UpdateRecordInput{
 		Revision: participantTask.Revision, Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},
 	})
 	must(t, err)
-	dateOnly, err := repo.QueryPanoramaMetricChart(ctx, participant, view.ID, chart.ID)
+	dateOnly, err := queryPanoramaMetricChart(repo, ctx, participant, view.ID, chart.ID)
 	must(t, err)
 	if len(dateOnly.Buckets) != 1 || dateOnly.Buckets[0].RowCount != 1 || dateOnly.Buckets[0].Values["raw"] != nil || dateOnly.Buckets[0].Values["window"] != nil {
 		t.Fatalf("the participant's date-only schedule must retain its row and empty estimates: %+v", dateOnly)

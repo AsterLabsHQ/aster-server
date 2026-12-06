@@ -77,14 +77,6 @@ func validateRecordBatchUpdateJSON(raw []byte, apply bool) error {
 	})
 }
 
-func writeCSVAttachment(ctx kratoshttp.Context, result store.RecordExportResult, filename, countHeader string) error {
-	payload := result.CSV
-	if payload == nil {
-		payload = result.Content
-	}
-	return writeExportAttachment(ctx, payload, store.RecordImportContentTypeCSV, filename, countHeader, result.Count)
-}
-
 func writeExportAttachment(ctx kratoshttp.Context, content []byte, contentType, filename, countHeader string, count int) error {
 	headers := ctx.Response().Header()
 	headers.Set("Content-Disposition", `attachment; filename="`+filename+`"`)

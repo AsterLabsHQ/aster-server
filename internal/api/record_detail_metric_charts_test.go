@@ -9,6 +9,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
+	"ones.local/backend/internal/platform/errs"
+	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
 )
 
@@ -22,7 +24,7 @@ type recordDetailChartsHTTPStore struct {
 	panoramaMetricsHTTPStore
 	projectID string
 	recordID  string
-	drilldown store.RecordDetailMetricChartDrilldownInput
+	drilldown querymetrics.RecordDetailMetricChartDrilldownInput
 	calls     int
 }
 
@@ -31,32 +33,33 @@ func (s *recordDetailChartsHTTPStore) captureDetailChart(actor store.Principal, 
 	s.calls++
 }
 
-func (s *recordDetailChartsHTTPStore) RecordDetailMetricCharts(_ context.Context, actor store.Principal, projectID, recordID string) ([]store.MetricChart, error) {
+func (s *recordDetailChartsHTTPStore) RecordDetailMetricCharts(_ context.Context, caller querymetrics.Caller, projectID, recordID string) ([]querymetrics.MetricChart, error) {
+	actor := metricsCallerPrincipal(caller)
 	s.captureDetailChart(actor, projectID, recordID, "")
 	if !actor.IsApplication() {
 		return nil, nil
 	}
-	return []store.MetricChart{{ID: testMetricChartID, Name: "Delivery total", Revision: 2, Available: true,
-		Owner:   store.MetricChartOwner{Kind: "work_item_type_detail", ID: "delivery", ProjectID: projectID},
-		Display: &store.MetricChartDisplay{Type: "table"}}}, nil
+	return []querymetrics.MetricChart{{ID: testMetricChartID, Name: "Delivery total", Revision: 2, Available: true,
+		Owner:   querymetrics.MetricChartOwner{Kind: "work_item_type_detail", ID: "delivery", ProjectID: projectID},
+		Display: &querymetrics.MetricChartDisplay{Type: "table"}}}, nil
 }
 
-func (s *recordDetailChartsHTTPStore) QueryRecordDetailMetricChart(_ context.Context, actor store.Principal, projectID, recordID, chartID string) (store.RecordDetailMetricChartResult, error) {
-	s.captureDetailChart(actor, projectID, recordID, chartID)
-	return store.RecordDetailMetricChartResult{DefinitionRevision: 7, RecordRevision: testDetailChartRevision, ChartRevision: 2, PermissionFiltered: true,
+func (s *recordDetailChartsHTTPStore) QueryRecordDetailMetricChart(_ context.Context, caller querymetrics.Caller, projectID, recordID, chartID string) (querymetrics.RecordDetailMetricChartResult, error) {
+	s.captureDetailChart(metricsCallerPrincipal(caller), projectID, recordID, chartID)
+	return querymetrics.RecordDetailMetricChartResult{DefinitionRevision: 7, RecordRevision: testDetailChartRevision, ChartRevision: 2, PermissionFiltered: true,
 		Buckets: samplePanoramaMetricResult().Buckets}, nil
 }
 
-func (s *recordDetailChartsHTTPStore) DrilldownRecordDetailMetricChart(_ context.Context, actor store.Principal, projectID, recordID, chartID string,
-	input store.RecordDetailMetricChartDrilldownInput,
-) (store.RecordDetailMetricChartDrilldownPage, error) {
-	s.captureDetailChart(actor, projectID, recordID, chartID)
+func (s *recordDetailChartsHTTPStore) DrilldownRecordDetailMetricChart(_ context.Context, caller querymetrics.Caller, projectID, recordID, chartID string,
+	input querymetrics.RecordDetailMetricChartDrilldownInput,
+) (querymetrics.RecordDetailMetricChartDrilldownPage, error) {
+	s.captureDetailChart(metricsCallerPrincipal(caller), projectID, recordID, chartID)
 	s.drilldown = input
 	if input.RecordRevision != testDetailChartRevision {
-		return store.RecordDetailMetricChartDrilldownPage{}, &store.Error{Status: http.StatusConflict, Code: "stale_revision"}
+		return querymetrics.RecordDetailMetricChartDrilldownPage{}, errs.Conflict("stale_revision", "")
 	}
-	return store.RecordDetailMetricChartDrilldownPage{DefinitionRevision: input.DefinitionRevision, RecordRevision: input.RecordRevision,
-		ChartRevision: input.ChartRevision, PermissionFiltered: true, Items: []store.PanoramaMetricDrilldownItem{}}, nil
+	return querymetrics.RecordDetailMetricChartDrilldownPage{DefinitionRevision: input.DefinitionRevision, RecordRevision: input.RecordRevision,
+		ChartRevision: input.ChartRevision, PermissionFiltered: true, Items: []querymetrics.PanoramaMetricDrilldownItem{}}, nil
 }
 
 func TestRecordDetailMetricChartTransport(t *testing.T) {

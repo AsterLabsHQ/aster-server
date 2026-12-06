@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, reader store.Principal, view store.PanoramaView,
@@ -29,13 +30,13 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 		{ID: "done-average", Operation: "avg", ColumnID: "effort", Filter: completed},
 		{ID: "pending-sum", Operation: "sum", ColumnID: "effort", Filter: pending},
 	}}
-	read := func(input store.PanoramaMetricQueryInput) store.PanoramaMetricResult {
+	read := func(input store.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
 		t.Helper()
-		result, err := repo.QueryPanoramaMetrics(ctx, reader, view.ID, input)
+		result, err := queryPanoramaMetrics(repo, ctx, reader, view.ID, input)
 		must(t, err)
 		return result
 	}
-	assertBucket := func(bucket store.PanoramaMetricBucket, rows int64, values map[string]string) {
+	assertBucket := func(bucket metricsfixture.PanoramaMetricBucket, rows int64, values map[string]string) {
 		t.Helper()
 		if bucket.RowCount != rows || len(bucket.Values) != len(values) {
 			t.Fatalf("conditional metrics changed the bucket scope: %+v", bucket)
@@ -69,8 +70,8 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 	assertBucket(result.Buckets[0], 2, map[string]string{"all": "2", "pending": "0", "done": "2", "done-sum": "-2.5",
 		"large-min": "", "large-max": "", "done-average": "-2.5", "pending-sum": ""})
 
-	request := store.PanoramaMetricDrilldownInput{Query: &input, ViewRevision: unfilteredRevision, MeasureID: "pending", Keys: []*string{}, Limit: 1}
-	first, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, request)
+	request := metricsfixture.PanoramaMetricDrilldownInput{Query: metricsQueryInput(input), ViewRevision: unfilteredRevision, MeasureID: "pending", Keys: []*string{}, Limit: 1}
+	first, err := drilldownPanoramaMetrics(repo, ctx, reader, view.ID, request)
 	must(t, err)
 	if len(first.Items) != 1 || first.NextCursor == "" {
 		t.Fatalf("conditional drilldown failed to paginate the selected measure: %+v", first)
@@ -80,13 +81,13 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 	changed.Measures = slices.Clone(input.Measures)
 	changed.Measures[1].Filter = completed
 	changedRequest := request
-	changedRequest.Query = &changed
-	_, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, changedRequest)
+	changedRequest.Query = metricsQueryInput(changed)
+	_, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, changedRequest)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 	changedRequest.ViewRevision = read(changed).ViewRevision
-	_, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, changedRequest)
+	_, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, changedRequest)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	second, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, request)
+	second, err := drilldownPanoramaMetrics(repo, ctx, reader, view.ID, request)
 	must(t, err)
 	if len(second.Items) != 1 || second.NextCursor != "" || first.Items[0].Contribution != "1" || second.Items[0].Contribution != "1" {
 		t.Fatalf("conditional drilldown included rows outside its predicate: %+v / %+v", first, second)
@@ -96,7 +97,7 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 		t.Fatalf("conditional drilldown did not match both source labels: %+v", ids)
 	}
 	request.Cursor, request.MeasureID = "", "done-sum"
-	amount, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, request)
+	amount, err := drilldownPanoramaMetrics(repo, ctx, reader, view.ID, request)
 	must(t, err)
 	if len(amount.Items) != 1 || amount.Items[0].Record.ID != negative.RecordID || amount.Items[0].Contribution != "-2.5" || amount.NextCursor != "" {
 		t.Fatalf("conditional sum drilldown included a missing value or ignored the predicate: %+v", amount)
@@ -104,10 +105,10 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 	invalid := store.PanoramaMetricQueryInput{Search: "no rows match", Measures: []store.PanoramaMetricMeasure{
 		{ID: "probe", Operation: "count", Filter: &store.RecordQueryFilter{FieldID: "restricted", Operator: "is_set"}},
 	}}
-	_, err = repo.QueryPanoramaMetrics(ctx, owner, view.ID, invalid)
+	_, err = queryPanoramaMetrics(repo, ctx, owner, view.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_column")
 	invalid.Measures[0].Filter = &store.RecordQueryFilter{FieldID: "phase", Operator: "gt", Value: json.RawMessage(`"完成"`)}
-	_, err = repo.QueryPanoramaMetrics(ctx, reader, view.ID, invalid)
+	_, err = queryPanoramaMetrics(repo, ctx, reader, view.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_filter")
 
 	conditionalOnly := store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{
@@ -120,11 +121,11 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 	if stored.Query == nil || stored.Query.Measures[0].Filter == nil || stored.Query.Measures[0].Filter.FieldID != "second-effort" {
 		t.Fatalf("saved chart lost its measure-level condition: %+v", stored)
 	}
-	saved, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	saved, err := queryPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID)
 	must(t, err)
 	assertBucket(saved.Buckets[0], 5, map[string]string{"second-count": "1"})
-	savedDrill := store.PanoramaMetricDrilldownInput{ViewRevision: saved.ViewRevision, ChartRevision: saved.ChartRevision, MeasureID: "second-count", Keys: []*string{}}
-	page, err := repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, savedDrill)
+	savedDrill := metricsfixture.PanoramaMetricDrilldownInput{ViewRevision: saved.ViewRevision, ChartRevision: saved.ChartRevision, MeasureID: "second-count", Keys: []*string{}}
+	page, err := drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, savedDrill)
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].Record.ID != small.RecordID || page.Items[0].Contribution != "1" {
 		t.Fatalf("saved conditional count does not match its drilldown: %+v", page)
@@ -141,9 +142,9 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 	if unavailable.Available || unavailable.Query != nil {
 		t.Fatalf("condition on an unavailable source left the saved chart usable: %+v", unavailable)
 	}
-	_, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	_, err = queryPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, savedDrill)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, savedDrill)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	must(t, repo.DeletePanoramaMetricChart(ctx, owner, view.ID, chart.ID, chart.Revision))
 }

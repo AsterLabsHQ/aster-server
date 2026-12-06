@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
@@ -150,7 +151,7 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	}
 	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "按人员统计状态项与普通任务", Query: input})
 	must(t, err)
-	assertBucket := func(result store.PanoramaMetricResult, memberID string, rows int64, raw, window string) {
+	assertBucket := func(result metricsfixture.PanoramaMetricResult, memberID string, rows int64, raw, window string) {
 		t.Helper()
 		for _, bucket := range result.Buckets {
 			if len(bucket.Keys) != 1 || bucket.Keys[0] == nil || *bucket.Keys[0] != memberID {
@@ -166,21 +167,21 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 		}
 		t.Fatalf("member %s missing in %+v", memberID, result)
 	}
-	result, err := repo.QueryPanoramaMetricChart(ctx, analyst, view.ID, chart.ID)
+	result, err := queryPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID)
 	must(t, err)
 	if len(result.Buckets) != 2 {
 		t.Fatalf("unexpected team workload scope: %+v", result)
 	}
 	assertBucket(result, first.MemberID, 3, "62", "47")
 	assertBucket(result, second.MemberID, 3, "114", "68.4")
-	result, err = repo.QueryPanoramaMetricChart(ctx, first, view.ID, chart.ID)
+	result, err = queryPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID)
 	must(t, err)
 	if len(result.Buckets) != 0 {
 		t.Fatalf("project membership alone granted team workload: %+v", result)
 	}
 	personal := input
 	personal.Object = "work_item_personal_workload"
-	result, err = repo.QueryPanoramaMetrics(ctx, first, view.ID, personal)
+	result, err = queryPanoramaMetrics(repo, ctx, first, view.ID, personal)
 	must(t, err)
 	assertBucket(result, first.MemberID, 5, "217", "127")
 	if len(result.Buckets) != 1 {
@@ -190,10 +191,10 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 		Name: "只读取清单中的工作项", Visibility: "shared", SpaceID: space.ID, Sources: sources, Scope: "fixed", Records: &refs,
 	})
 	must(t, err)
-	fixedResult, err := repo.QueryPanoramaMetrics(ctx, analyst, fixed.ID, input)
+	fixedResult, err := queryPanoramaMetrics(repo, ctx, analyst, fixed.ID, input)
 	must(t, err)
 	assertBucket(fixedResult, second.MemberID, 3, "114", "68.4")
-	page, err := repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, store.PanoramaMetricDrilldownInput{
+	page, err := drilldownPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID, metricsfixture.PanoramaMetricDrilldownInput{
 		ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision, Keys: []*string{&second.MemberID}, MeasureID: "window",
 	})
 	must(t, err)

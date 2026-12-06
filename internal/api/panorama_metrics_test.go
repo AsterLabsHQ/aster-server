@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,28 +11,115 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
+	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
 )
 
 type panoramaMetricsHTTPStore struct {
 	testStore
-	adHoc      *store.PanoramaMetricQueryInput
+	adHoc      *querymetrics.PanoramaMetricQueryInput
 	adHocError error
 	chart      store.MetricChart
 	actor      store.Principal
 	viewID     string
 	chartID    string
 	queryRun   int
-	pivot      *store.MetricChartPivotResult
+	pivot      *querymetrics.MetricChartPivotResult
+}
+
+func metricsCallerPrincipal(caller querymetrics.Caller) store.Principal {
+	if caller.Subject.Kind() == authz.Installation {
+		return store.Principal{
+			TenantID:       caller.Subject.TenantID(),
+			AppID:          caller.Subject.ApplicationID(),
+			InstallationID: caller.Subject.InstallationID(),
+		}
+	}
+	return store.Principal{
+		TenantID: caller.Subject.TenantID(),
+		MemberID: caller.Subject.MemberID(),
+	}
+}
+
+func toQueryMetricsInput(v any) *querymetrics.PanoramaMetricQueryInput {
+	if q, ok := v.(*querymetrics.PanoramaMetricQueryInput); ok {
+		return q
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	var out querymetrics.PanoramaMetricQueryInput
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil
+	}
+	return &out
+}
+
+func metricsTestErr(err error) error {
+	var se *store.Error
+	if errors.As(err, &se) {
+		return errs.New(se.Status, se.Code, se.Message)
+	}
+	return err
 }
 
 func (s *panoramaMetricsHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *panoramaMetricsHTTPStore) QueryPanoramaMetrics(_ context.Context, actor store.Principal, viewID string, input store.PanoramaMetricQueryInput) (store.PanoramaMetricResult, error) {
-	s.actor, s.viewID, s.adHoc = actor, viewID, &input
-	return samplePanoramaMetricResult(), s.adHocError
+func (s *panoramaMetricsHTTPStore) QueryPanoramaMetrics(_ context.Context, caller querymetrics.Caller, viewID string, input querymetrics.PanoramaMetricQueryInput) (querymetrics.PanoramaMetricResult, error) {
+	s.actor, s.viewID, s.adHoc = metricsCallerPrincipal(caller), viewID, &input
+	return samplePanoramaMetricResult(), metricsTestErr(s.adHocError)
+}
+
+func (s *panoramaMetricsHTTPStore) DrilldownPanoramaMetrics(context.Context, querymetrics.Caller, string, querymetrics.PanoramaMetricDrilldownInput) (querymetrics.PanoramaMetricDrilldownPage, error) {
+	return querymetrics.PanoramaMetricDrilldownPage{}, nil
+}
+
+func (s *panoramaMetricsHTTPStore) DrilldownPanoramaMetricChart(context.Context, querymetrics.Caller, string, string, querymetrics.PanoramaMetricDrilldownInput) (querymetrics.PanoramaMetricDrilldownPage, error) {
+	return querymetrics.PanoramaMetricDrilldownPage{}, nil
+}
+
+func (s *panoramaMetricsHTTPStore) QueryProjectViewMetricChart(context.Context, querymetrics.Caller, string, string, string) (querymetrics.ProjectViewMetricResult, error) {
+	return querymetrics.ProjectViewMetricResult{}, nil
+}
+
+func (s *panoramaMetricsHTTPStore) DrilldownProjectViewMetricChart(context.Context, querymetrics.Caller, string, string, string, querymetrics.ProjectViewMetricDrilldownInput) (querymetrics.ProjectViewMetricDrilldownPage, error) {
+	return querymetrics.ProjectViewMetricDrilldownPage{}, nil
+}
+
+func (s *panoramaMetricsHTTPStore) QueryMetricBoardChart(context.Context, querymetrics.Caller, string, string) (querymetrics.MetricBoardChartResult, error) {
+	return querymetrics.MetricBoardChartResult{}, nil
+}
+
+func (s *panoramaMetricsHTTPStore) DrilldownMetricBoardChart(context.Context, querymetrics.Caller, string, string, querymetrics.MetricBoardChartDrilldownInput) (querymetrics.MetricBoardChartDrilldownPage, error) {
+	return querymetrics.MetricBoardChartDrilldownPage{}, nil
+}
+
+func (s *panoramaMetricsHTTPStore) RecordDetailMetricCharts(context.Context, querymetrics.Caller, string, string) ([]querymetrics.MetricChart, error) {
+	return nil, nil
+}
+
+func (s *panoramaMetricsHTTPStore) QueryRecordDetailMetricChart(context.Context, querymetrics.Caller, string, string, string) (querymetrics.RecordDetailMetricChartResult, error) {
+	return querymetrics.RecordDetailMetricChartResult{}, nil
+}
+
+func (s *panoramaMetricsHTTPStore) DrilldownRecordDetailMetricChart(context.Context, querymetrics.Caller, string, string, string, querymetrics.RecordDetailMetricChartDrilldownInput) (querymetrics.RecordDetailMetricChartDrilldownPage, error) {
+	return querymetrics.RecordDetailMetricChartDrilldownPage{}, nil
+}
+
+func (s *panoramaMetricsHTTPStore) MetricChartSnapshotHistory(context.Context, querymetrics.Caller, querymetrics.MetricChartRef) ([]querymetrics.MetricChartSnapshot, error) {
+	return nil, nil
+}
+
+func (s *panoramaMetricsHTTPStore) MetricChartSnapshot(context.Context, querymetrics.Caller, string) (querymetrics.MetricChartSnapshot, error) {
+	return querymetrics.MetricChartSnapshot{}, nil
+}
+
+func (s *panoramaMetricsHTTPStore) ExportMetricChartCSV(context.Context, querymetrics.Caller, querymetrics.MetricChartRef) (querymetrics.ExportResult, error) {
+	return querymetrics.ExportResult{}, nil
 }
 
 func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor store.Principal, viewID string) ([]store.MetricChart, error) {
@@ -89,14 +177,14 @@ func (s *panoramaMetricsHTTPStore) DeletePanoramaMetricChart(ctx context.Context
 	return nil
 }
 
-func (s *panoramaMetricsHTTPStore) QueryPanoramaMetricChart(ctx context.Context, actor store.Principal, viewID, chartID string) (store.PanoramaMetricResult, error) {
-	chart, err := s.PanoramaMetricChart(ctx, actor, viewID, chartID)
+func (s *panoramaMetricsHTTPStore) QueryPanoramaMetricChart(ctx context.Context, caller querymetrics.Caller, viewID, chartID string) (querymetrics.PanoramaMetricResult, error) {
+	chart, err := s.PanoramaMetricChart(ctx, metricsCallerPrincipal(caller), viewID, chartID)
 	if err != nil {
-		return store.PanoramaMetricResult{}, err
+		return querymetrics.PanoramaMetricResult{}, metricsTestErr(err)
 	}
 	s.queryRun++
 	if !chart.Available {
-		return store.PanoramaMetricResult{}, &store.Error{Code: "metric_chart_unavailable", Status: http.StatusConflict}
+		return querymetrics.PanoramaMetricResult{}, errs.Conflict("metric_chart_unavailable", "")
 	}
 	result := samplePanoramaMetricResult()
 	result.ChartRevision = chart.Revision
@@ -106,9 +194,9 @@ func (s *panoramaMetricsHTTPStore) QueryPanoramaMetricChart(ctx context.Context,
 
 const testPanoramaMetricReadRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-func samplePanoramaMetricResult() store.PanoramaMetricResult {
+func samplePanoramaMetricResult() querymetrics.PanoramaMetricResult {
 	count, total := "1", "9007199254740993.01"
-	return store.PanoramaMetricResult{ViewRevision: testPanoramaMetricReadRevision, Buckets: []store.PanoramaMetricBucket{{
+	return querymetrics.PanoramaMetricResult{ViewRevision: testPanoramaMetricReadRevision, Buckets: []querymetrics.PanoramaMetricBucket{{
 		RowCount: 1, Values: map[string]*string{"count": &count, "effort": &total, "missing": nil},
 	}}}
 }
@@ -312,7 +400,8 @@ func TestPanoramaMetricMeasureFilterTransport(t *testing.T) {
 		t.Fatal("a malformed measure filter reached storage")
 	}
 	query := withFilter(cutoff)
-	assertMeasures := func(input *store.PanoramaMetricQueryInput) {
+	assertMeasures := func(raw any) {
+		input := toQueryMetricsInput(raw)
 		t.Helper()
 		if input == nil || len(input.Measures) != 3 || input.Measures[0].Filter == nil || input.Measures[0].Filter.FieldID != "budget" ||
 			string(input.Measures[0].Filter.Value) != "9007199254740993.01" ||
@@ -380,7 +469,8 @@ func TestComposedPanoramaMetricTransport(t *testing.T) {
 	const literal = "9007199254740993.01e+2"
 	const scaled = `{"id":"scaled","operation":"formula","formula":{"operator":"multiply","left":{"measureId":"base-effort"},"right":{"value":"` + literal + `"}}}`
 	query := withFormula(prefix + `,"formula":` + formula + `},` + scaled)
-	assertFormula := func(input *store.PanoramaMetricQueryInput) {
+	assertFormula := func(raw any) {
+		input := toQueryMetricsInput(raw)
 		t.Helper()
 		if input == nil || len(input.Measures) != 4 || input.Measures[0].Formula == nil || input.Measures[1].Formula == nil {
 			t.Fatalf("formula measures were dropped: %+v", input)
@@ -457,7 +547,7 @@ func TestPanoramaMetricObjectTransport(t *testing.T) {
 		t.Fatalf("node metric was lost when saving the chart: %+v", data.chart)
 	}
 	nodeResponse := sendPanoramaMetricRequest(t, server, http.MethodPost, drilldown, `{"keys":["active"],"measureId":"minutes","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":`+nodeQuery+`}`, testToken, http.StatusOK)
-	var page store.PanoramaMetricDrilldownPage
+	var page querymetrics.PanoramaMetricDrilldownPage
 	if err := json.Unmarshal(nodeResponse.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
 		t.Fatalf("invalid node drilldown response: %v %s", err, nodeResponse.Body)
 	}
@@ -474,7 +564,7 @@ func TestPanoramaMetricObjectTransport(t *testing.T) {
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, savedDrilldown, `{"object":"node","keys":[],"measureId":"count","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","chartRevision":5}`, testToken, http.StatusBadRequest)
 	childResponse := sendPanoramaMetricRequest(t, server, http.MethodPost, savedDrilldown, `{"keys":[],"measureId":"count","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","chartRevision":5}`, testToken, http.StatusOK)
-	page = store.PanoramaMetricDrilldownPage{}
+	page = querymetrics.PanoramaMetricDrilldownPage{}
 	if err := json.Unmarshal(childResponse.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
 		t.Fatalf("invalid subtask drilldown response: %v %s", err, childResponse.Body)
 	}
@@ -522,7 +612,8 @@ func TestPanoramaMetricAllocationTransport(t *testing.T) {
 	}
 	data.adHocError = nil
 	const query = rangeStart + `{"startDate":"2024-02-29","endDate":"2024-02-29"}` + rangeEnd
-	checkRange := func(input *store.PanoramaMetricQueryInput, object string) {
+	checkRange := func(raw any, object string) {
+		input := toQueryMetricsInput(raw)
 		t.Helper()
 		if input == nil || input.DateRange == nil || input.Object != object || input.DateRange.StartDate != "2024-02-29" || input.DateRange.EndDate != "2024-02-29" ||
 			len(input.Measures) != 1 || input.Measures[0].ColumnID != "allocatedMinutes" {
@@ -538,7 +629,7 @@ func TestPanoramaMetricAllocationTransport(t *testing.T) {
 	}
 	node := sendPanoramaMetricRequest(t, server, http.MethodPost, drill, `{"keys":[],"measureId":"allocated","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":`+query+`}`, testToken, http.StatusOK)
 	checkRange(data.input.Query, "node")
-	var page store.PanoramaMetricDrilldownPage
+	var page querymetrics.PanoramaMetricDrilldownPage
 	if err := json.Unmarshal(node.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
 		t.Fatalf("unexpected allocation drilldown response: %v %s", err, node.Body)
 	}
@@ -586,7 +677,8 @@ func TestPanoramaMetricActualTimeTransport(t *testing.T) {
 	data.adHocError = nil
 	const rangeJSON = `{"startDate":"2024-02-29","endDate":"2024-02-29"}`
 	const query = queryStart + rangeJSON + queryEnd
-	checkQuery := func(input *store.PanoramaMetricQueryInput, object string) {
+	checkQuery := func(raw any, object string) {
+		input := toQueryMetricsInput(raw)
 		t.Helper()
 		if input == nil || input.Object != object || input.ActualDateRange == nil || input.DateRange == nil ||
 			input.ActualDateRange.StartDate != "2024-02-29" || input.ActualDateRange.EndDate != "2024-02-29" ||
@@ -665,7 +757,7 @@ func TestPanoramaMetricContributorTransport(t *testing.T) {
 	node := sendPanoramaMetricRequest(t, server, http.MethodPost, drill, `{"keys":["former-assignee"],"measureId":"count","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":`+nodeQuery+`}`, testToken, http.StatusOK)
 	assertDrilldown := func(response *httptest.ResponseRecorder, kind, recordID, objectID, contribution string) {
 		t.Helper()
-		var page store.PanoramaMetricDrilldownPage
+		var page querymetrics.PanoramaMetricDrilldownPage
 		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
 			t.Fatalf("invalid contributor drilldown: %v %s", err, response.Body)
 		}
@@ -771,7 +863,7 @@ func TestPanoramaMetricDirectSubtaskExpansionTransport(t *testing.T) {
 	data.chart.Revision = 5
 	saved := sendPanoramaMetricRequest(t, server, http.MethodPost, chart+":drilldown", selected+`,"chartRevision":5}`, testToken, http.StatusOK)
 	for _, result := range []*httptest.ResponseRecorder{adHoc, saved} {
-		var page store.PanoramaMetricDrilldownPage
+		var page querymetrics.PanoramaMetricDrilldownPage
 		if err := json.Unmarshal(result.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
 			t.Fatalf("unexpected expanded workload response: %v %s", err, result.Body)
 		}
@@ -846,7 +938,7 @@ func testPanoramaMetricScheduledTransport(t *testing.T, kind, objectID, memberID
 	data.chart.Revision = 5
 	saved := sendPanoramaMetricRequest(t, server, http.MethodPost, chart+":drilldown", selected+`,"chartRevision":5}`, testToken, http.StatusOK)
 	for _, response := range []*httptest.ResponseRecorder{adHoc, saved} {
-		var page store.PanoramaMetricDrilldownPage
+		var page querymetrics.PanoramaMetricDrilldownPage
 		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
 			t.Fatalf("invalid personal plan drilldown: %v %s", err, response.Body)
 		}

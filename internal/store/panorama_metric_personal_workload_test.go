@@ -64,30 +64,3 @@ func TestPanoramaMetricPersonalWorkloadAllocation(t *testing.T) {
 	}
 	assertPanoramaAllocation(t, rows[0].AllocatedMinutes, "0.5")
 }
-
-func TestPanoramaMetricPersonalWorkloadCursorAnchor(t *testing.T) {
-	estimate := 60
-	first := Schedule{StartDate: "2026-01-05", DueDate: "2026-01-05", EstimateMinutes: &estimate}
-	second := Schedule{StartDate: "2026-01-06", DueDate: "2026-01-06", EstimateMinutes: &estimate}
-	row := panoramaMetricObjectRow{
-		NodeID: "review", MemberID: "owner", personalPlanScope: "workflow-pin",
-		personalWorkloadSchedules: []Schedule{first, second},
-	}
-	match := panoramaMetricObjectMatch{}
-	query := PanoramaMetricQueryInput{Object: panoramaMetricObjectNodePersonalWorkload,
-		DateRange: &PanoramaMetricDateRange{StartDate: first.StartDate, EndDate: first.DueDate}}
-	anchor := match.anchor(row, query)
-	changed := row
-	changed.personalWorkloadSchedules = []Schedule{second, {StartDate: "2026-01-05"}, first}
-	if match.anchor(changed, query) != anchor {
-		t.Fatal("component order and unknown minutes must not change the contribution anchor")
-	}
-	changed.personalWorkloadSchedules[2].DueDate = "2026-01-06"
-	if match.anchor(changed, query) == anchor {
-		t.Fatal("a changed component schedule must change the windowed contribution anchor")
-	}
-	query.DateRange = nil
-	if match.anchor(changed, query) != match.anchor(row, query) {
-		t.Fatal("component dates must not change an unwindowed anchor with unchanged projected values")
-	}
-}

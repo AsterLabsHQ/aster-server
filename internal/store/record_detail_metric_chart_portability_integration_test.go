@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestDetailMetricChartIDsStayLocalToTemplateAndTypeReuseTargetsOnPostgres(t *testing.T) {
@@ -28,11 +29,11 @@ func TestDetailMetricChartIDsStayLocalToTemplateAndTypeReuseTargetsOnPostgres(t 
 		must(t, err)
 		return record
 	}
-	chartFor := func(projectID, typeID string, anchor store.Record) store.MetricChart {
+	chartFor := func(projectID, typeID string, anchor store.Record) metricsfixture.MetricChart {
 		t.Helper()
-		charts, err := repo.RecordDetailMetricCharts(ctx, admin, projectID, anchor.ID)
+		charts, err := recordDetailMetricCharts(repo, ctx, admin, projectID, anchor.ID)
 		must(t, err)
-		owner := store.MetricChartOwner{Kind: "work_item_type_detail", ID: typeID, ProjectID: projectID}
+		owner := metricsfixture.MetricChartOwner{Kind: "work_item_type_detail", ID: typeID, ProjectID: projectID}
 		if len(charts) != 1 || charts[0].Owner != owner || !store.ValidMetricChartID(charts[0].ID) ||
 			!charts[0].Available || charts[0].Query != nil {
 			t.Fatalf("unexpected detail chart metadata for %s: %+v", projectID, charts)
@@ -63,7 +64,7 @@ func TestDetailMetricChartIDsStayLocalToTemplateAndTypeReuseTargetsOnPostgres(t 
 	if templateChart.ID == first.ID || templateChart.Name != released.Name {
 		t.Fatalf("template duplicated source identity or missed its configuration: %+v", templateChart)
 	}
-	_, err = repo.QueryRecordDetailMetricChart(ctx, admin, templateProject.ID, templateAnchor.ID, first.ID)
+	_, err = queryRecordDetailMetricChart(repo, ctx, admin, templateProject.ID, templateAnchor.ID, first.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
 
 	newTarget, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "复用实例", SpaceID: source.SpaceID})

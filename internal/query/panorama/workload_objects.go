@@ -737,7 +737,7 @@ func loadPanoramaPlanAssigneeSets(ctx context.Context, access readAccess, record
 	return loadRecordNodeAssigneeSets(ctx, access.tx, access.tenantID(), access.projectID, recordID)
 }
 
-func loadPanoramaNodePersonalPlanModes(ctx context.Context, access readAccess, recordID string, definitions []workflowNode) (map[string]panoramaNodePersonalPlanMode, error) {
+func loadPanoramaNodePersonalPlanModes(ctx context.Context, access readAccess, recordID string, definitions []workflowNode, workload bool) (map[string]panoramaNodePersonalPlanMode, error) {
 	var nodeIDs, configuredModes []string
 	for _, node := range definitions {
 		if recordNodeSupportsPersonalPlan(node) {
@@ -748,7 +748,10 @@ func loadPanoramaNodePersonalPlanModes(ctx context.Context, access readAccess, r
 	if len(nodeIDs) == 0 {
 		return nil, nil
 	}
-	allowedModes := []string{nodeScheduleModePerPerson, nodeScheduleModeDynamic, nodeScheduleModeNodeTotal}
+	allowedModes := []string{nodeScheduleModePerPerson, nodeScheduleModeDynamic}
+	if workload {
+		allowedModes = append(allowedModes, nodeScheduleModeNodeTotal)
+	}
 	rows, err := access.tx.QueryContext(ctx, `WITH record_pin AS MATERIALIZED (
 		SELECT r.tenant_id,r.project_id,r.id,r.flow_config_revision,r.type_id,r.flow_key,
 			`+recordWorkflowEpochForRecordSQL+` AS workflow_epoch FROM records r
@@ -843,13 +846,19 @@ func loadPanoramaCallerNodeTaskPlans(ctx context.Context, access readAccess, rec
 func projectPanoramaNodePlans(ctx context.Context, access readAccess, parent panoramaMetricObjectRow,
 	remaining int, includeBlank bool, nodeIDs []string,
 ) ([]panoramaMetricObjectRow, error) {
+	return projectPanoramaNodePlansMode(ctx, access, parent, remaining, true, includeBlank, nodeIDs)
+}
+
+func projectPanoramaNodePlansMode(ctx context.Context, access readAccess, parent panoramaMetricObjectRow,
+	remaining int, workload, includeBlank bool, nodeIDs []string,
+) ([]panoramaMetricObjectRow, error) {
 	tx, tenantID, projectID, recordID := access.tx, access.tenantID(), access.projectID, parent.recordID
 	flow, err := recordNodeFlow(ctx, tx, tenantID, projectID, recordID)
 	if err != nil || flow == nil || flow.NodeFlow == nil {
 		return nil, err
 	}
 	nodes := panoramaSelectedWorkloadNodes(flow.NodeFlow.Nodes, nodeIDs)
-	modes, err := loadPanoramaNodePersonalPlanModes(ctx, access, recordID, nodes)
+	modes, err := loadPanoramaNodePersonalPlanModes(ctx, access, recordID, nodes, workload)
 	if err != nil || len(modes) == 0 {
 		return nil, err
 	}
@@ -861,7 +870,7 @@ func projectPanoramaNodePlans(ctx context.Context, access readAccess, parent pan
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := preparePanoramaNodePersonalPlanCandidates(ctx, access, record, nodes, modes, sets, includeBlank)
+	candidates, err := preparePanoramaNodePersonalPlanCandidates(ctx, access, record, nodes, modes, sets, workload, includeBlank)
 	if err != nil || len(candidates) == 0 {
 		return nil, err
 	}
@@ -899,11 +908,17 @@ func projectPanoramaNodePlans(ctx context.Context, access readAccess, parent pan
 		var schedule *itemSchedule
 		var components []itemSchedule
 		var residual bool
-		if !candidate.knownEmpty {
+		switch {
+		case candidate.knownEmpty:
+		case workload:
 			schedule, components, residual, err = projectPanoramaNodeWorkload(ctx, access, recordID, candidate, owners)
-			if err != nil {
-				return nil, err
-			}
+		case mode.mode == nodeScheduleModePerPerson:
+			schedule, err = loadPanoramaOwnNodeSchedule(ctx, access, recordID, node.ID)
+		default:
+			_, schedule, _, err = projectRecordNodeDynamicPlan(ctx, access, recordID, node.ID, candidate.baseline, owners)
+		}
+		if err != nil {
+			return nil, err
 		}
 		if schedule == nil && !canEmitBlank {
 			continue
@@ -927,12 +942,25 @@ func projectPanoramaNodePlans(ctx context.Context, access readAccess, parent pan
 	return rows, populatePanoramaNodePlanStatuses(ctx, access, record, *flow, rows, statuses)
 }
 
+func projectRecordNodeDynamicPlan(ctx context.Context, access readAccess, recordID, nodeID string,
+	baseline *itemSchedule, owners []string,
+) (*itemSchedule, *itemSchedule, recordNodeDynamicPlan, error) {
+	var inputs recordNodeDynamicInputs
+	err := visitRecordNodePlanningTasks(ctx, access, recordID, nodeID, false, func(schedule itemSchedule, assignees []string) error {
+		return inputs.addTaskForAssignees(schedule, sortedRecordNodeTaskAssignees(assignees))
+	})
+	if err != nil {
+		return nil, nil, recordNodeDynamicPlan{}, err
+	}
+	return inputs.allocate(baseline, owners, access.memberID())
+}
+
 func preparePanoramaNodePersonalPlanCandidates(ctx context.Context, access readAccess, record nodeRecord, nodes []workflowNode,
-	modes map[string]panoramaNodePersonalPlanMode, sets map[string][]string, includeBlank bool,
+	modes map[string]panoramaNodePersonalPlanMode, sets map[string][]string, workload, includeBlank bool,
 ) ([]panoramaNodePersonalPlanCandidate, error) {
 	var taskNodeIDs []string
 	for _, node := range nodes {
-		if _, included := modes[node.ID]; included {
+		if mode, included := modes[node.ID]; included && (workload || mode.mode == nodeScheduleModeDynamic) {
 			taskNodeIDs = append(taskNodeIDs, node.ID)
 		}
 	}
@@ -981,7 +1009,7 @@ func preparePanoramaNodePersonalPlanCandidates(ctx context.Context, access readA
 			schedulesLoaded = true
 		}
 		candidate.baseline = recordNodePlanBaseline(nodeSchedules, node.ID)
-		if owner && !hasTaskEstimate && !hasTaskPlan {
+		if owner && !hasTaskEstimate && (!workload || !hasTaskPlan) {
 			start, due, estimate := candidate.baseline.columns()
 			if start == "" && due == "" && estimate == nil {
 				if !candidate.canEmitBlank {
@@ -1367,7 +1395,7 @@ func projectPanoramaMetricTeamWorkload(ctx context.Context, access readAccess, p
 		return nil, err
 	}
 	candidates := panoramaSelectedWorkloadNodes(flow.NodeFlow.Nodes, nodeIDs)
-	modes, err := loadPanoramaNodePersonalPlanModes(ctx, access, record.id, candidates)
+	modes, err := loadPanoramaNodePersonalPlanModes(ctx, access, record.id, candidates, true)
 	if err != nil || len(modes) == 0 {
 		return nil, err
 	}

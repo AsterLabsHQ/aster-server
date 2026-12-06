@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"math/big"
 	"strconv"
@@ -50,6 +51,16 @@ func normalizePanoramaMetricFormula(measure PanoramaMetricMeasure) (*PanoramaMet
 		return nil, err
 	}
 	return &formula, nil
+}
+
+func normalizePanoramaMetricNumericKey(value string) (string, bool) {
+	var number json.Number
+	if err := json.Unmarshal([]byte(value), &number); err != nil || number.String() != value ||
+		value == "" || (value[0] != '-' && (value[0] < '0' || value[0] > '9')) {
+		return "", false
+	}
+	normalized, err := normalizeRecordFilterNumber(value)
+	return string(normalized), err == nil
 }
 
 func normalizePanoramaMetricFormulaOperand(operand PanoramaMetricFormulaOperand) (PanoramaMetricFormulaOperand, error) {
@@ -131,35 +142,6 @@ func orderPanoramaMetricFormulas(measures []PanoramaMetricMeasure) ([]PanoramaMe
 		}
 	}
 	return ordered, nil
-}
-
-// Drilldown follows the validated dependency graph and returns only base measures,
-// in declaration order. Each base measure keeps its independent filter.
-func panoramaMetricBaseMeasures(measures []PanoramaMetricMeasure, target PanoramaMetricMeasure) []PanoramaMetricMeasure {
-	byID := indexBy(measures, func(measure PanoramaMetricMeasure) string { return measure.ID })
-	reachable := make(map[string]bool, len(measures))
-	var visit func(PanoramaMetricMeasure)
-	visit = func(measure PanoramaMetricMeasure) {
-		if reachable[measure.ID] {
-			return
-		}
-		reachable[measure.ID] = true
-		if measure.Formula != nil {
-			for _, dependencyID := range panoramaMetricFormulaDependencies(measure.Formula) {
-				if dependencyID != "" {
-					visit(byID[dependencyID])
-				}
-			}
-		}
-	}
-	visit(target)
-	result := make([]PanoramaMetricMeasure, 0, len(reachable))
-	for _, measure := range measures {
-		if measure.Formula == nil && reachable[measure.ID] {
-			result = append(result, measure)
-		}
-	}
-	return result
 }
 
 type panoramaMetricFormulaStep struct {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
@@ -103,7 +104,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	}
 	checkAvailability := func(snapshot store.MetricChartSnapshot, want bool) {
 		t.Helper()
-		read, err := repo.MetricChartSnapshot(ctx, admin, snapshot.ID)
+		read, err := metricChartSnapshot(repo, ctx, admin, snapshot.ID)
 		must(t, err)
 		if read.Available != want || (read.Result != nil) != want {
 			t.Fatalf("snapshot %s availability = %+v, want %t", snapshot.ID, read, want)
@@ -138,7 +139,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	_, err = repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: actorRef, ChartRevision: actorRevision})
 	requireDomainError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
 
-	detailCharts, err := repo.RecordDetailMetricCharts(ctx, admin, project.ID, root.ID)
+	detailCharts, err := recordDetailMetricCharts(repo, ctx, admin, project.ID, root.ID)
 	must(t, err)
 	if len(detailCharts) != 2 {
 		t.Fatalf("expected both detail chart definitions: %+v", detailCharts)
@@ -148,26 +149,26 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 		if chart.Name == "intake" {
 			captured := refresh(ref, chart.Revision)
 			checkCount(captured, 2)
-			result, err := repo.QueryRecordDetailMetricChart(ctx, admin, project.ID, root.ID, chart.ID)
+			result, err := queryRecordDetailMetricChart(repo, ctx, admin, project.ID, root.ID, chart.ID)
 			must(t, err)
 			current, err := repo.Record(ctx, admin, project.ID, root.ID)
 			must(t, err)
 			if result.Snapshot == nil || result.Snapshot.ID != captured.ID || !result.RecordRevision.Valid() ||
-				result.RecordRevision != current.WorkItemRevision || chart.UpdateMode != "snapshot" {
+				string(result.RecordRevision) != string(current.WorkItemRevision) || chart.UpdateMode != "snapshot" {
 				t.Fatalf("detail chart lost snapshot mode or anchor context: %+v, %+v", chart, result)
 			}
-			export, err := repo.ExportMetricChartCSV(ctx, admin, ref)
+			export, err := exportMetricChartCSV(repo, ctx, admin, ref)
 			must(t, err)
 			if export.Count != 1 || string(export.CSV) != "row_count,metric:count\n2,2\n" {
 				t.Fatalf("detail CSV did not use the anchor's frozen result: %q", export.CSV)
 			}
 			otherRef := ref
 			otherRef.RecordID = other.ID
-			_, err = repo.ExportMetricChartCSV(ctx, admin, otherRef)
+			_, err = exportMetricChartCSV(repo, ctx, admin, otherRef)
 			requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_missing")
-			_, err = repo.QueryRecordDetailMetricChart(ctx, admin, project.ID, other.ID, chart.ID)
+			_, err = queryRecordDetailMetricChart(repo, ctx, admin, project.ID, other.ID, chart.ID)
 			requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_missing")
-			_, err = repo.DrilldownRecordDetailMetricChart(ctx, admin, project.ID, root.ID, chart.ID, store.RecordDetailMetricChartDrilldownInput{
+			_, err = drilldownRecordDetailMetricChart(repo, ctx, admin, project.ID, root.ID, chart.ID, metricsfixture.RecordDetailMetricChartDrilldownInput{
 				DefinitionRevision: result.DefinitionRevision, ChartRevision: result.ChartRevision, RecordRevision: result.RecordRevision,
 				Keys: []*string{}, MeasureID: "count",
 			})

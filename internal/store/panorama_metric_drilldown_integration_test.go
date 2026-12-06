@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
@@ -101,12 +102,12 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	}
 	keyValue := func(value string) *string { return &value }
 	firstKey, secondKey := []*string{keyValue(first.ID), keyValue("待处理")}, []*string{keyValue(second.ID), keyValue("待处理")}
-	result, err := repo.QueryPanoramaMetrics(ctx, reader, view.ID, input)
+	result, err := queryPanoramaMetrics(repo, ctx, reader, view.ID, input)
 	must(t, err)
 	if len(result.Buckets) != 4 {
 		t.Fatalf("multi-dimensional count included an invisible source record or lost grouping: %+v", result)
 	}
-	findBucket := func(result store.PanoramaMetricResult, keys []*string, count int64) store.PanoramaMetricBucket {
+	findBucket := func(result metricsfixture.PanoramaMetricResult, keys []*string, count int64) metricsfixture.PanoramaMetricBucket {
 		t.Helper()
 		for _, bucket := range result.Buckets {
 			if slices.EqualFunc(bucket.Keys, keys, func(a, b *string) bool {
@@ -119,7 +120,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("requested tuple missing from result: %+v", result)
-		return store.PanoramaMetricBucket{}
+		return metricsfixture.PanoramaMetricBucket{}
 	}
 	group := findBucket(result, firstKey, 3)
 	if group.Values["sum"] == nil || *group.Values["sum"] != "2.25" {
@@ -129,23 +130,23 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	findBucket(result, []*string{keyValue(first.ID), nil}, 1)
 	reversed := input
 	reversed.Dimensions = []store.PanoramaMetricDimension{input.Dimensions[1], input.Dimensions[0]}
-	result, err = repo.QueryPanoramaMetrics(ctx, reader, view.ID, reversed)
+	result, err = queryPanoramaMetrics(repo, ctx, reader, view.ID, reversed)
 	must(t, err)
 	findBucket(result, []*string{keyValue("待处理"), keyValue(first.ID)}, 3)
 	fourDimensions := input
 	fourDimensions.Dimensions = append(slices.Clone(input.Dimensions),
 		store.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"}, store.PanoramaMetricDimension{Kind: "column", ColumnID: "enabled"})
 	fourKeys := []*string{keyValue(first.ID), keyValue("待处理"), keyValue("0"), keyValue("true")}
-	result, err = repo.QueryPanoramaMetrics(ctx, reader, view.ID, fourDimensions)
+	result, err = queryPanoramaMetrics(repo, ctx, reader, view.ID, fourDimensions)
 	must(t, err)
 	findBucket(result, fourKeys, 1)
 	mixed := input
 	mixed.Dimension = &input.Dimensions[0]
-	_, err = repo.QueryPanoramaMetrics(ctx, reader, view.ID, mixed)
+	_, err = queryPanoramaMetrics(repo, ctx, reader, view.ID, mixed)
 	requireStatus(t, err, http.StatusBadRequest)
 
-	adHoc := store.PanoramaMetricDrilldownInput{Query: &input, Keys: firstKey, MeasureID: "count", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, input), Limit: 1}
-	firstPage, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, adHoc)
+	adHoc := metricsfixture.PanoramaMetricDrilldownInput{Query: metricsQueryInput(input), Keys: firstKey, MeasureID: "count", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, input), Limit: 1}
+	firstPage, err := drilldownPanoramaMetrics(repo, ctx, reader, view.ID, adHoc)
 	must(t, err)
 	if len(firstPage.Items) != 1 || firstPage.NextCursor == "" || firstPage.ViewRevision != adHoc.ViewRevision || firstPage.ChartRevision != 0 {
 		t.Fatalf("invalid first page of count drilldown: %+v", firstPage)
@@ -153,24 +154,24 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	adHoc.Cursor = firstPage.NextCursor
 	bad := adHoc
 	bad.Keys = secondKey
-	_, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, bad)
+	_, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, bad)
 	requireStatus(t, err, http.StatusBadRequest)
 	bad = adHoc
 	bad.MeasureID = "sum"
-	_, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, bad)
+	_, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, bad)
 	requireStatus(t, err, http.StatusBadRequest)
 	bad = adHoc
 	bad.ViewRevision = readPanoramaQueryRevision(t, repo, other, view.ID, input)
-	_, err = repo.DrilldownPanoramaMetrics(ctx, other, view.ID, bad)
+	_, err = drilldownPanoramaMetrics(repo, ctx, other, view.ID, bad)
 	requireStatus(t, err, http.StatusBadRequest)
-	counted := append([]store.PanoramaMetricDrilldownItem{}, firstPage.Items...)
+	counted := append([]metricsfixture.PanoramaMetricDrilldownItem{}, firstPage.Items...)
 	for pageIndex := 0; adHoc.Cursor != "" && pageIndex < 4; pageIndex++ {
-		page, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, adHoc)
+		page, err := drilldownPanoramaMetrics(repo, ctx, reader, view.ID, adHoc)
 		must(t, err)
 		counted = append(counted, page.Items...)
 		adHoc.Cursor = page.NextCursor
 	}
-	assertItems := func(items []store.PanoramaMetricDrilldownItem, expected map[string]string) {
+	assertItems := func(items []metricsfixture.PanoramaMetricDrilldownItem, expected map[string]string) {
 		t.Helper()
 		if len(items) != len(expected) {
 			t.Fatalf("unexpected drilldown rows: %+v", items)
@@ -188,19 +189,19 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	}
 	assertItems(counted, map[string]string{a.RecordID: "1", b.RecordID: "1", c.RecordID: "1"})
 	adHoc.MeasureID, adHoc.Limit = "sum", 100
-	page, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, adHoc)
+	page, err := drilldownPanoramaMetrics(repo, ctx, reader, view.ID, adHoc)
 	must(t, err)
 	assertItems(page.Items, map[string]string{a.RecordID: "2.25", c.RecordID: "0"})
 	adHoc.Keys, adHoc.MeasureID = []*string{keyValue(first.ID), nil}, "count"
-	page, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, adHoc)
+	page, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, adHoc)
 	must(t, err)
 	assertItems(page.Items, map[string]string{visible.RecordID: "1"})
 	adHoc.MeasureID = "sum"
-	page, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, adHoc)
+	page, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, adHoc)
 	must(t, err)
 	assertItems(page.Items, nil)
-	page, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, store.PanoramaMetricDrilldownInput{
-		Query: &fourDimensions, Keys: fourKeys, MeasureID: "sum", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, fourDimensions),
+	page, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, metricsfixture.PanoramaMetricDrilldownInput{
+		Query: metricsQueryInput(fourDimensions), Keys: fourKeys, MeasureID: "sum", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, fourDimensions),
 	})
 	must(t, err)
 	assertItems(page.Items, map[string]string{c.RecordID: "0"})
@@ -209,23 +210,24 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	legacy.Dimensions = nil
 	legacy.Dimension = &store.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"}
 	legacy.Filter = &store.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)}
-	legacyResult, err := repo.QueryPanoramaMetrics(ctx, reader, view.ID, legacy)
+	legacyResult, err := queryPanoramaMetrics(repo, ctx, reader, view.ID, legacy)
 	must(t, err)
-	if !slices.ContainsFunc(legacyResult.Buckets, func(bucket store.PanoramaMetricBucket) bool {
+	if !slices.ContainsFunc(legacyResult.Buckets, func(bucket metricsfixture.PanoramaMetricBucket) bool {
 		return bucket.Key != nil && *bucket.Key == "2.25" && bucket.Keys == nil
 	}) {
 		t.Fatalf("legacy scalar key changed when adding multi-dimensional grouping: %+v", legacyResult)
 	}
-	legacyDrill := store.PanoramaMetricDrilldownInput{Query: &legacy, Keys: []*string{keyValue("2.25")}, MeasureID: "sum", ViewRevision: legacyResult.ViewRevision}
-	page, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, legacyDrill)
+	legacyDrill := metricsfixture.PanoramaMetricDrilldownInput{Query: metricsQueryInput(legacy), Keys: []*string{keyValue("2.25")}, MeasureID: "sum", ViewRevision: legacyResult.ViewRevision}
+	page, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, legacyDrill)
 	must(t, err)
 	assertItems(page.Items, map[string]string{a.RecordID: "2.25"})
 	legacy.Dimension = &store.PanoramaMetricDimension{Kind: "column", ColumnID: "phase"}
+	legacyDrill.Query = metricsQueryInput(legacy)
 	legacyDrill.ViewRevision = readPanoramaQueryRevision(t, repo, reader, view.ID, legacy)
 	legacyDrill.Keys, legacyDrill.MeasureID, legacyDrill.Limit = []*string{keyValue("待处理")}, "count", 1
-	allSources := make([]store.PanoramaMetricDrilldownItem, 0, 5)
+	allSources := make([]metricsfixture.PanoramaMetricDrilldownItem, 0, 5)
 	for range 5 {
-		page, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, legacyDrill)
+		page, err := drilldownPanoramaMetrics(repo, ctx, reader, view.ID, legacyDrill)
 		must(t, err)
 		if len(page.Items) != 1 {
 			t.Fatalf("cross-project tie did not page exactly one row: %+v", page)
@@ -238,30 +240,30 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	}
 	assertItems(allSources, map[string]string{a.RecordID: "1", b.RecordID: "1", c.RecordID: "1", e.RecordID: "1", f.RecordID: "1"})
 	total := store.PanoramaMetricQueryInput{Search: "C active", Measures: input.Measures}
-	page, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, store.PanoramaMetricDrilldownInput{
-		Query: &total, Keys: []*string{}, MeasureID: "sum", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, total),
+	page, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, metricsfixture.PanoramaMetricDrilldownInput{
+		Query: metricsQueryInput(total), Keys: []*string{}, MeasureID: "sum", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, total),
 	})
 	must(t, err)
 	assertItems(page.Items, map[string]string{c.RecordID: "0"})
 
 	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "多维发布检查", Query: input})
 	must(t, err)
-	saved, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	saved, err := queryPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID)
 	must(t, err)
 	findBucket(saved, secondKey, 2)
-	request := store.PanoramaMetricDrilldownInput{Keys: secondKey, MeasureID: "sum", ViewRevision: saved.ViewRevision, ChartRevision: saved.ChartRevision, Limit: 1}
-	page, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, request)
+	request := metricsfixture.PanoramaMetricDrilldownInput{Keys: secondKey, MeasureID: "sum", ViewRevision: saved.ViewRevision, ChartRevision: saved.ChartRevision, Limit: 1}
+	page, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, request)
 	must(t, err)
 	if len(page.Items) != 1 || page.NextCursor == "" || page.ChartRevision != chart.Revision || page.Items[0].Project.ID != second.ID {
 		t.Fatalf("incorrect saved drilldown page: %+v", page)
 	}
 	request.Cursor = page.NextCursor
 	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, request)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, request)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 	request.ViewRevision = readPanoramaChartRevision(t, repo, reader, view.ID, chart.ID)
 	request.Cursor = ""
-	page, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, request)
+	page, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, request)
 	must(t, err)
 	assertItems(page.Items, nil)
 	_, err = repo.SetProjectMember(ctx, owner, second.ID, reader.MemberID, "viewer")
@@ -270,25 +272,25 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 		Name: "多维发布检查已修改", Query: input, Revision: saved.ChartRevision,
 	})
 	must(t, err)
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, request)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, request)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_chart_revision")
 	request.ViewRevision = readPanoramaChartRevision(t, repo, reader, view.ID, chart.ID)
 	request.ChartRevision, request.Limit = updated.Revision, 10
-	page, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, request)
+	page, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, request)
 	must(t, err)
 	assertItems(page.Items, map[string]string{e.RecordID: "1.25", f.RecordID: "7"})
 	_, err = repo.UpdatePanoramaViewMembership(ctx, owner, view.ID, store.PanoramaViewMembershipInput{
 		Revision: view.Revision, RemoveRecords: []store.PanoramaViewRecordRef{e},
 	})
 	must(t, err)
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, request)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, request)
 	requireStatus(t, err, http.StatusConflict)
 	request.ViewRevision = readPanoramaChartRevision(t, repo, reader, view.ID, chart.ID)
-	page, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, request)
+	page, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, request)
 	must(t, err)
 	assertItems(page.Items, map[string]string{f.RecordID: "7"})
-	anchorRequest := store.PanoramaMetricDrilldownInput{Query: &input, Keys: firstKey, MeasureID: "sum", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, input), Limit: 1}
-	page, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, anchorRequest)
+	anchorRequest := metricsfixture.PanoramaMetricDrilldownInput{Query: metricsQueryInput(input), Keys: firstKey, MeasureID: "sum", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, input), Limit: 1}
+	page, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, anchorRequest)
 	must(t, err)
 	if page.NextCursor == "" || len(page.Items) != 1 {
 		t.Fatalf("expected an anchor before the underlying work item changes: %+v", page)
@@ -302,6 +304,6 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	anchorRequest.Cursor = page.NextCursor
-	_, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, anchorRequest)
+	_, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, anchorRequest)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 }

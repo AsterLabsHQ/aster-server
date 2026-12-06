@@ -13,6 +13,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/domain/notification"
+	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
 )
 
@@ -113,6 +114,7 @@ func TestMetricDigestScheduleTransport(t *testing.T) {
 
 type metricDigestHTTPStore struct {
 	memberNotificationHTTPStore
+	metricsReaderStub
 	content     notification.NotificationContent
 	detailID    string
 	chart       store.MetricChartRef
@@ -121,14 +123,59 @@ type metricDigestHTTPStore struct {
 	exportErr   error
 }
 
+type metricsReaderStub struct{}
+
+func (metricsReaderStub) QueryPanoramaMetrics(context.Context, querymetrics.Caller, string, querymetrics.PanoramaMetricQueryInput) (querymetrics.PanoramaMetricResult, error) {
+	return querymetrics.PanoramaMetricResult{}, nil
+}
+func (metricsReaderStub) DrilldownPanoramaMetrics(context.Context, querymetrics.Caller, string, querymetrics.PanoramaMetricDrilldownInput) (querymetrics.PanoramaMetricDrilldownPage, error) {
+	return querymetrics.PanoramaMetricDrilldownPage{}, nil
+}
+func (metricsReaderStub) QueryPanoramaMetricChart(context.Context, querymetrics.Caller, string, string) (querymetrics.PanoramaMetricResult, error) {
+	return querymetrics.PanoramaMetricResult{}, nil
+}
+func (metricsReaderStub) DrilldownPanoramaMetricChart(context.Context, querymetrics.Caller, string, string, querymetrics.PanoramaMetricDrilldownInput) (querymetrics.PanoramaMetricDrilldownPage, error) {
+	return querymetrics.PanoramaMetricDrilldownPage{}, nil
+}
+func (metricsReaderStub) QueryProjectViewMetricChart(context.Context, querymetrics.Caller, string, string, string) (querymetrics.ProjectViewMetricResult, error) {
+	return querymetrics.ProjectViewMetricResult{}, nil
+}
+func (metricsReaderStub) DrilldownProjectViewMetricChart(context.Context, querymetrics.Caller, string, string, string, querymetrics.ProjectViewMetricDrilldownInput) (querymetrics.ProjectViewMetricDrilldownPage, error) {
+	return querymetrics.ProjectViewMetricDrilldownPage{}, nil
+}
+func (metricsReaderStub) QueryMetricBoardChart(context.Context, querymetrics.Caller, string, string) (querymetrics.MetricBoardChartResult, error) {
+	return querymetrics.MetricBoardChartResult{}, nil
+}
+func (metricsReaderStub) DrilldownMetricBoardChart(context.Context, querymetrics.Caller, string, string, querymetrics.MetricBoardChartDrilldownInput) (querymetrics.MetricBoardChartDrilldownPage, error) {
+	return querymetrics.MetricBoardChartDrilldownPage{}, nil
+}
+func (metricsReaderStub) RecordDetailMetricCharts(context.Context, querymetrics.Caller, string, string) ([]querymetrics.MetricChart, error) {
+	return nil, nil
+}
+func (metricsReaderStub) QueryRecordDetailMetricChart(context.Context, querymetrics.Caller, string, string, string) (querymetrics.RecordDetailMetricChartResult, error) {
+	return querymetrics.RecordDetailMetricChartResult{}, nil
+}
+func (metricsReaderStub) DrilldownRecordDetailMetricChart(context.Context, querymetrics.Caller, string, string, string, querymetrics.RecordDetailMetricChartDrilldownInput) (querymetrics.RecordDetailMetricChartDrilldownPage, error) {
+	return querymetrics.RecordDetailMetricChartDrilldownPage{}, nil
+}
+func (metricsReaderStub) MetricChartSnapshotHistory(context.Context, querymetrics.Caller, querymetrics.MetricChartRef) ([]querymetrics.MetricChartSnapshot, error) {
+	return nil, nil
+}
+func (metricsReaderStub) MetricChartSnapshot(context.Context, querymetrics.Caller, string) (querymetrics.MetricChartSnapshot, error) {
+	return querymetrics.MetricChartSnapshot{}, nil
+}
+func (metricsReaderStub) ExportMetricChartCSV(context.Context, querymetrics.Caller, querymetrics.MetricChartRef) (querymetrics.ExportResult, error) {
+	return querymetrics.ExportResult{}, nil
+}
+
 func (s *metricDigestHTTPStore) MemberMetricDigest(_ context.Context, actor authz.Subject, notificationID string) (notification.NotificationContent, error) {
 	s.actor, s.detailID = actor, notificationID
 	return s.content, s.detailErr
 }
 
-func (s *metricDigestHTTPStore) ExportMetricChartCSV(_ context.Context, actor store.Principal, ref store.MetricChartRef) (store.RecordExportResult, error) {
-	s.exportActor, s.chart = actor, ref
-	return store.RecordExportResult{CSV: []byte("row_count,metric:effort\n1,-9007199254740993.01\n"), Count: 1}, s.exportErr
+func (s *metricDigestHTTPStore) ExportMetricChartCSV(_ context.Context, caller querymetrics.Caller, ref querymetrics.MetricChartRef) (querymetrics.ExportResult, error) {
+	s.exportActor, s.chart = metricsCallerPrincipal(caller), ref
+	return querymetrics.ExportResult{CSV: []byte("row_count,metric:effort\n1,-9007199254740993.01\n"), Count: 1}, metricsTestErr(s.exportErr)
 }
 
 func TestMemberMetricDigestTransport(t *testing.T) {

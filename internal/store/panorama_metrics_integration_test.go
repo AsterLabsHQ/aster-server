@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaMetricsOnPostgres(t *testing.T) {
@@ -119,16 +120,16 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 			measure("min", "min", "effort"), measure("max", "max", "effort"),
 		},
 	}
-	query := func(actor store.Principal, in store.PanoramaMetricQueryInput) store.PanoramaMetricResult {
+	query := func(actor store.Principal, in store.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
 		t.Helper()
-		result, err := repo.QueryPanoramaMetrics(ctx, actor, view.ID, in)
+		result, err := queryPanoramaMetrics(repo, ctx, actor, view.ID, in)
 		must(t, err)
-		if !store.ValidPanoramaReadRevision(result.ViewRevision) || result.ChartRevision != 0 {
+		if !metricsfixture.ValidPanoramaReadRevision(result.ViewRevision) || result.ChartRevision != 0 {
 			t.Fatalf("metric used a different view revision: %+v", result)
 		}
 		return result
 	}
-	key := func(result store.PanoramaMetricResult, name string) store.PanoramaMetricBucket {
+	key := func(result metricsfixture.PanoramaMetricResult, name string) metricsfixture.PanoramaMetricBucket {
 		t.Helper()
 		for _, bucket := range result.Buckets {
 			if bucket.Key != nil && *bucket.Key == name {
@@ -136,9 +137,9 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("metric missed group %q: %+v", name, result.Buckets)
-		return store.PanoramaMetricBucket{}
+		return metricsfixture.PanoramaMetricBucket{}
 	}
-	value := func(bucket store.PanoramaMetricBucket, id, expected string) {
+	value := func(bucket metricsfixture.PanoramaMetricBucket, id, expected string) {
 		t.Helper()
 		raw := bucket.Values[id]
 		if raw == nil {
@@ -186,11 +187,11 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	value(empty.Buckets[0], "count", "0")
 	invalid := input
 	invalid.Measures = []store.PanoramaMetricMeasure{measure("private", "sum", "restricted")}
-	_, err = repo.QueryPanoramaMetrics(ctx, owner, view.ID, invalid)
+	_, err = queryPanoramaMetrics(repo, ctx, owner, view.ID, invalid)
 	requireStatus(t, err, http.StatusBadRequest)
-	_, err = repo.QueryPanoramaMetrics(ctx, outsider, view.ID, input)
+	_, err = queryPanoramaMetrics(repo, ctx, outsider, view.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.QueryPanoramaMetrics(ctx, store.Principal{TenantID: owner.TenantID, AppID: "test-app"}, view.ID, input)
+	_, err = queryPanoramaMetrics(repo, ctx, store.Principal{TenantID: owner.TenantID, AppID: "test-app"}, view.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	t.Run("measure conditions do not change the bucket scope", func(t *testing.T) {
 		exercisePanoramaConditionalMetrics(t, repo, owner, reader, view, large, small, negative)
@@ -216,9 +217,9 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		list[position].Display == nil || list[position].Display.Type != "table" {
 		t.Fatalf("authorized viewer could not list saved metrics: %+v", list)
 	}
-	saved, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	saved, err := queryPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID)
 	must(t, err)
-	if saved.ChartRevision != chart.Revision || !store.ValidPanoramaReadRevision(saved.ViewRevision) {
+	if saved.ChartRevision != chart.Revision || !metricsfixture.ValidPanoramaReadRevision(saved.ViewRevision) {
 		t.Fatalf("saved metric response lost either source revision: %+v", saved)
 	}
 	value(key(saved, "待处理"), "sum", "9007199254740993.25")
@@ -259,11 +260,11 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	if unavailable.Available || unavailable.Query != nil || unavailable.Display != nil {
 		t.Fatalf("saved chart exposed a configuration tied to an unavailable source: %+v", unavailable)
 	}
-	_, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart2.ID)
+	_, err = queryPanoramaMetricChart(repo, ctx, reader, view.ID, chart2.ID)
 	requireStatus(t, err, http.StatusConflict)
-	saved, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	saved, err = queryPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID)
 	must(t, err)
-	if saved.ChartRevision != updated.Revision || !store.ValidPanoramaReadRevision(saved.ViewRevision) {
+	if saved.ChartRevision != updated.Revision || !metricsfixture.ValidPanoramaReadRevision(saved.ViewRevision) {
 		t.Fatalf("metric calculations used the wrong definition revision: %+v", saved)
 	}
 	pending = key(saved, "待处理")
@@ -298,7 +299,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		Name: team.Name, Active: true, Revision: team.Revision, MemberIDs: []string{},
 	})
 	must(t, err)
-	_, err = repo.QueryPanoramaMetricChart(ctx, editor, view.ID, chart2.ID)
+	_, err = queryPanoramaMetricChart(repo, ctx, editor, view.ID, chart2.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = repo.CreatePanoramaMetricChart(ctx, editor, view.ID, secondOnly)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
@@ -313,20 +314,20 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	for i := range 200 {
 		makeRecord(first, "Metric bucket fixture", "pending", strconv.Itoa(i), true)
 	}
-	allowed, err := repo.QueryPanoramaMetrics(ctx, owner, capacity.ID, capacityInput)
+	allowed, err := queryPanoramaMetrics(repo, ctx, owner, capacity.ID, capacityInput)
 	must(t, err)
 	if len(allowed.Buckets) != 200 {
 		t.Fatalf("metric query did not return all 200 allowed buckets: %d", len(allowed.Buckets))
 	}
 	makeRecord(first, "Metric bucket fixture", "pending", "200", true)
-	_, err = repo.QueryPanoramaMetrics(ctx, owner, capacity.ID, capacityInput)
+	_, err = queryPanoramaMetrics(repo, ctx, owner, capacity.ID, capacityInput)
 	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_bucket_limit")
 	makeRecord(first, "Small exponent fixture", "pending", "1e-5000", true)
 	capacityInput.Search = "Small exponent fixture"
-	_, err = repo.QueryPanoramaMetrics(ctx, owner, capacity.ID, capacityInput)
+	_, err = queryPanoramaMetrics(repo, ctx, owner, capacity.ID, capacityInput)
 	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_key_limit")
 	capacityInput.Dimension = nil
 	capacityInput.Measures = []store.PanoramaMetricMeasure{measure("sum", "sum", "effort")}
-	_, err = repo.QueryPanoramaMetrics(ctx, owner, capacity.ID, capacityInput)
+	_, err = queryPanoramaMetrics(repo, ctx, owner, capacity.ID, capacityInput)
 	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_value_limit")
 }

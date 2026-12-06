@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
+	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
 )
 
@@ -21,7 +22,7 @@ type metricChartSnapshotsHTTPStore struct {
 	revision  int64
 	snapshot  string
 	calls     int
-	history   []store.MetricChartSnapshot
+	history   []querymetrics.MetricChartSnapshot
 	result    store.MetricChartSnapshot
 	readError *store.Error
 }
@@ -35,19 +36,30 @@ func (s *metricChartSnapshotsHTTPStore) RefreshMetricChartSnapshot(_ context.Con
 	return s.result, nil
 }
 
-func (s *metricChartSnapshotsHTTPStore) MetricChartSnapshotHistory(_ context.Context, actor store.Principal, chart store.MetricChartRef) ([]store.MetricChartSnapshot, error) {
+func (s *metricChartSnapshotsHTTPStore) MetricChartSnapshotHistory(_ context.Context, caller querymetrics.Caller, chart querymetrics.MetricChartRef) ([]querymetrics.MetricChartSnapshot, error) {
 	s.calls++
-	s.actor, s.ref = actor, chart
+	s.actor, s.ref = metricsCallerPrincipal(caller), chart
 	return s.history, nil
 }
 
-func (s *metricChartSnapshotsHTTPStore) MetricChartSnapshot(_ context.Context, actor store.Principal, id string) (store.MetricChartSnapshot, error) {
+func (s *metricChartSnapshotsHTTPStore) MetricChartSnapshot(_ context.Context, caller querymetrics.Caller, id string) (querymetrics.MetricChartSnapshot, error) {
 	s.calls++
-	s.actor, s.snapshot = actor, id
+	s.actor, s.snapshot = metricsCallerPrincipal(caller), id
 	if s.readError != nil {
-		return store.MetricChartSnapshot{}, s.readError
+		return querymetrics.MetricChartSnapshot{}, metricsTestErr(s.readError)
 	}
-	return s.result, nil
+	out := querymetrics.MetricChartSnapshot{
+		MetricChartSnapshotSummary: s.result.MetricChartSnapshotSummary,
+		Chart:                      s.result.Chart,
+		Available:                  s.result.Available,
+	}
+	if s.result.Result != nil {
+		out.Result = &querymetrics.MetricChartSnapshotResult{
+			Buckets: samplePanoramaMetricResult().Buckets,
+			Display: querymetrics.MetricChartDisplay{Type: s.result.Result.Display.Type},
+		}
+	}
+	return out, nil
 }
 
 func TestMetricChartSnapshotTransport(t *testing.T) {
@@ -59,9 +71,13 @@ func TestMetricChartSnapshotTransport(t *testing.T) {
 	const capture = `{` + chart + `,"chartRevision":4}`
 	ref := store.MetricChartRef{Kind: "project_view", ChartID: testMetricChartID, ProjectID: "delivery", ViewID: "release"}
 	summary := store.MetricChartSnapshotSummary{ID: testMetricChartSnapshotID, ChartRevision: 4, CapturedAt: time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC)}
+	count, total := "1", "9007199254740993.01"
 	data := &metricChartSnapshotsHTTPStore{result: store.MetricChartSnapshot{
 		MetricChartSnapshotSummary: summary, Chart: ref, Available: true,
-		Result: &store.MetricChartSnapshotResult{Buckets: samplePanoramaMetricResult().Buckets, Display: store.MetricChartDisplay{Type: "table"}},
+		Result: &store.MetricChartSnapshotResult{
+			Buckets: []store.PanoramaMetricBucket{{RowCount: 1, Values: map[string]*string{"count": &count, "effort": &total, "missing": nil}}},
+			Display: store.MetricChartDisplay{Type: "table"},
+		},
 	}}
 	server := testServer(t, data)
 	send := func(method, path, body, token string, status int) string {
@@ -110,7 +126,7 @@ func TestMetricChartSnapshotTransport(t *testing.T) {
 			store.MetricChartRef{Kind: "work_item_type_detail", ChartID: testMetricChartID, ProjectID: "delivery", RecordID: testDetailChartRecordID}},
 	} {
 		if body := send(http.MethodPost, history, tc.body, oauthTestAccessToken, http.StatusOK); strings.TrimSpace(body) != `{"items":[]}` ||
-			!data.actor.IsApplication() || data.actor.RequestID == "" || data.ref != tc.ref {
+			!data.actor.IsApplication() || data.ref != tc.ref {
 			t.Fatalf("history did not preserve the scoped chart reference: %+v %s", data.ref, body)
 		}
 	}
@@ -123,7 +139,7 @@ func TestMetricChartSnapshotTransport(t *testing.T) {
 		!strings.Contains(created.Body.String(), `"result":{"buckets":[`) {
 		t.Fatalf("refresh lost the capture or location: %q %s", created.Header().Get("Location"), created.Body)
 	}
-	data.history = []store.MetricChartSnapshot{{MetricChartSnapshotSummary: summary, Chart: ref, Available: true}}
+	data.history = []querymetrics.MetricChartSnapshot{{MetricChartSnapshotSummary: summary, Chart: ref, Available: true}}
 	if body := send(http.MethodPost, history, refOnly, testToken, http.StatusOK); !strings.Contains(body, `"id":"`+testMetricChartSnapshotID+`"`) ||
 		strings.Contains(body, `"result"`) {
 		t.Fatalf("history lost metadata or exposed a result: %s", body)

@@ -16,6 +16,7 @@ import (
 	definitionapi "ones.local/backend/internal/api/definition"
 	identityapi "ones.local/backend/internal/api/identity"
 	importexportapi "ones.local/backend/internal/api/importexport"
+	metricsapi "ones.local/backend/internal/api/metrics"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	panoramaapi "ones.local/backend/internal/api/panorama"
@@ -29,6 +30,7 @@ import (
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	querymetrics "ones.local/backend/internal/query/metrics"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
@@ -50,12 +52,10 @@ type Store interface {
 	PanoramaViewRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.PanoramaViewRecycleBinPage, error)
 	RestorePanoramaViewFromRecycleBin(context.Context, store.Principal, string, string, store.PanoramaRecycleRevision) (store.PanoramaView, error)
 	UpdatePanoramaViewMembership(context.Context, store.Principal, string, store.PanoramaViewMembershipInput) (store.PanoramaView, error)
-	QueryPanoramaMetrics(context.Context, store.Principal, string, store.PanoramaMetricQueryInput) (store.PanoramaMetricResult, error)
 	PanoramaWorkloadViewPins(context.Context, store.Principal, string) ([]store.PanoramaWorkloadViewPin, error)
 	PinPanoramaWorkloadView(context.Context, store.Principal, string) (store.PanoramaWorkloadViewPin, error)
 	UnpinPanoramaWorkloadView(context.Context, store.Principal, string) error
 	SetPanoramaWorkloadNavigation(context.Context, store.Principal, string, store.PanoramaWorkloadNavigationPublication) (store.PanoramaWorkloadNavigationPublication, error)
-	DrilldownPanoramaMetrics(context.Context, store.Principal, string, store.PanoramaMetricDrilldownInput) (store.PanoramaMetricDrilldownPage, error)
 	PanoramaMetricCharts(context.Context, store.Principal, string) ([]store.MetricChart, error)
 	PanoramaMetricChart(context.Context, store.Principal, string, string) (store.MetricChart, error)
 	CreatePanoramaMetricChart(context.Context, store.Principal, string, store.MetricChartInput) (store.MetricChart, error)
@@ -63,8 +63,6 @@ type Store interface {
 	DeletePanoramaMetricChart(context.Context, store.Principal, string, string, int64) error
 	PanoramaMetricChartRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.MetricChartRecycleBinPage, error)
 	RestorePanoramaMetricChartFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.MetricChartRecycleBinEntry, error)
-	QueryPanoramaMetricChart(context.Context, store.Principal, string, string) (store.PanoramaMetricResult, error)
-	DrilldownPanoramaMetricChart(context.Context, store.Principal, string, string, store.PanoramaMetricDrilldownInput) (store.PanoramaMetricDrilldownPage, error)
 	ProjectViewMetricCharts(context.Context, store.Principal, string, string) ([]store.MetricChart, error)
 	ProjectViewMetricChart(context.Context, store.Principal, string, string, string) (store.MetricChart, error)
 	CreateProjectViewMetricChart(context.Context, store.Principal, string, string, store.MetricChartInput) (store.MetricChart, error)
@@ -72,8 +70,6 @@ type Store interface {
 	DeleteProjectViewMetricChart(context.Context, store.Principal, string, string, string, int64) error
 	ProjectViewMetricChartRecycleBin(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.MetricChartRecycleBinPage, error)
 	RestoreProjectViewMetricChartFromRecycleBin(context.Context, store.Principal, string, string, string, int64) (store.MetricChartRecycleBinEntry, error)
-	QueryProjectViewMetricChart(context.Context, store.Principal, string, string, string) (store.ProjectViewMetricResult, error)
-	DrilldownProjectViewMetricChart(context.Context, store.Principal, string, string, string, store.ProjectViewMetricDrilldownInput) (store.ProjectViewMetricDrilldownPage, error)
 	MetricBoards(context.Context, store.Principal, store.MetricBoardScope) ([]store.MetricBoard, error)
 	MetricBoard(context.Context, store.Principal, string) (store.MetricBoard, error)
 	CreateMetricBoard(context.Context, store.Principal, store.MetricBoardScope, store.MetricBoardInput) (store.MetricBoard, error)
@@ -90,12 +86,7 @@ type Store interface {
 	DeleteMetricBoardChart(context.Context, store.Principal, string, string, int64) error
 	MetricBoardChartRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.MetricChartRecycleBinPage, error)
 	RestoreMetricBoardChartFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.MetricChartRecycleBinEntry, error)
-	QueryMetricBoardChart(context.Context, store.Principal, string, string) (store.MetricBoardChartResult, error)
-	DrilldownMetricBoardChart(context.Context, store.Principal, string, string, store.MetricBoardChartDrilldownInput) (store.MetricBoardChartDrilldownPage, error)
 	RefreshMetricChartSnapshot(context.Context, store.Principal, store.MetricChartSnapshotRefreshInput) (store.MetricChartSnapshot, error)
-	MetricChartSnapshotHistory(context.Context, store.Principal, store.MetricChartRef) ([]store.MetricChartSnapshot, error)
-	MetricChartSnapshot(context.Context, store.Principal, string) (store.MetricChartSnapshot, error)
-	ExportMetricChartCSV(context.Context, store.Principal, store.MetricChartRef) (store.RecordExportResult, error)
 	Projects(context.Context, store.Principal) ([]store.Project, error)
 	CreateProject(context.Context, store.Principal, store.CreateProjectInput) (store.Project, error)
 	ProjectLifecycle(context.Context, store.Principal, string) (store.ProjectRecycleBinEntry, error)
@@ -179,9 +170,6 @@ type Store interface {
 	PreviewRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error)
 	ApplyRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error)
 	RecordDetailForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
-	RecordDetailMetricCharts(context.Context, store.Principal, string, string) ([]store.MetricChart, error)
-	QueryRecordDetailMetricChart(context.Context, store.Principal, string, string, string) (store.RecordDetailMetricChartResult, error)
-	DrilldownRecordDetailMetricChart(context.Context, store.Principal, string, string, string, store.RecordDetailMetricChartDrilldownInput) (store.RecordDetailMetricChartDrilldownPage, error)
 	RecordRollups(context.Context, store.Principal, string, string) (store.RecordRollups, error)
 	UpdateWorkItem(context.Context, store.Principal, string, string, store.UpdateWorkItemInput) (store.Record, error)
 	RecordNodeSubmissionFlow(context.Context, store.Principal, string, string) (store.RecordNodeFlow, error)
@@ -298,6 +286,9 @@ type Config struct {
 	// workload navigation, and workload source options routes owned by
 	// internal/query/panorama.
 	Panorama panoramaapi.Reader
+	// Metrics serves the 14 read-only metric query, drilldown, snapshot read,
+	// and CSV export routes owned by internal/query/metrics.
+	Metrics metricsapi.Reader
 	// WorkItemQuery serves the read-only work-item list, query, cross-project
 	// query, and export routes owned by internal/query/workitem.
 	WorkItemQuery workitemqueryapi.Reader
@@ -323,6 +314,11 @@ func NewPanoramaReader(db *sql.DB) panoramaapi.Reader {
 	return querypanorama.NewService(platformdb.NewTxManager(db))
 }
 
+// NewMetricsReader constructs the read-only metrics query service backed by db.
+func NewMetricsReader(db *sql.DB) metricsapi.Reader {
+	return querymetrics.NewService(platformdb.NewTxManager(db))
+}
+
 // NewWorkItemQueryReader constructs the read-only work-item query/export service backed by db.
 func NewWorkItemQueryReader(db *sql.DB) workitemqueryapi.Reader {
 	return queryworkitem.NewService(platformdb.NewTxManager(db))
@@ -339,6 +335,7 @@ type service struct {
 	schedule         scheduleapi.Reader
 	search           searchapi.Reader
 	panorama         panoramaapi.Reader
+	metrics          metricsapi.Reader
 	workItemQuery    workitemqueryapi.Reader
 	secureCookies    bool
 	memberOIDC       MemberOIDC
@@ -368,6 +365,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		schedule:         cfg.Schedule,
 		search:           cfg.Search,
 		panorama:         cfg.Panorama,
+		metrics:          cfg.Metrics,
 		workItemQuery:    cfg.WorkItemQuery,
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,

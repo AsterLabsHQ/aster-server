@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
 )
 
@@ -29,27 +30,27 @@ func TestAuthorizationProjectViewMetricsIgnoreProtectedSettingsOnPostgres(t *tes
 		MetricChartInput: chartInput, Source: store.MetricBoardChartSource{Kind: "project_view", ProjectID: world.project.ID, ViewID: view.ID},
 	}, http.StatusCreated)
 	boardChartPath := boardsPath + "/" + boardChart.ID
-	query := func(auth string) store.ProjectViewMetricResult {
+	query := func(auth string) querymetrics.ProjectViewMetricResult {
 		t.Helper()
-		return configurationHTTPDecode[store.ProjectViewMetricResult](world.http, http.MethodPost, chartPath+":query", auth, nil, http.StatusOK)
+		return configurationHTTPDecode[querymetrics.ProjectViewMetricResult](world.http, http.MethodPost, chartPath+":query", auth, nil, http.StatusOK)
 	}
-	boardQuery := func(auth string) store.MetricBoardChartResult {
+	boardQuery := func(auth string) querymetrics.MetricBoardChartResult {
 		t.Helper()
-		return configurationHTTPDecode[store.MetricBoardChartResult](world.http, http.MethodPost, boardChartPath+":query", auth, nil, http.StatusOK)
+		return configurationHTTPDecode[querymetrics.MetricBoardChartResult](world.http, http.MethodPost, boardChartPath+":query", auth, nil, http.StatusOK)
 	}
 	before, ownerBefore := query(world.reader), query(world.owner)
 	boardBefore, boardOwnerBefore := boardQuery(world.reader), boardQuery(world.owner)
-	if !store.ValidProjectViewReadRevision(before.ViewRevision) || before.ViewRevision == ownerBefore.ViewRevision ||
+	if !querymetrics.ValidProjectViewReadRevision(before.ViewRevision) || before.ViewRevision == ownerBefore.ViewRevision ||
 		len(before.Buckets) != 1 || before.Buckets[0].RowCount != 2 || len(boardBefore.Buckets) != 1 || boardBefore.Buckets[0].RowCount != 2 {
 		t.Fatalf("invalid saved-metric controls: chart=%+v board=%+v", before, boardBefore)
 	}
-	drill := store.ProjectViewMetricDrilldownInput{ViewRevision: before.ViewRevision, ChartRevision: before.ChartRevision,
+	drill := querymetrics.ProjectViewMetricDrilldownInput{ViewRevision: before.ViewRevision, ChartRevision: before.ChartRevision,
 		Keys: []*string{}, MeasureID: measure, Limit: 1}
-	boardDrill := store.MetricBoardChartDrilldownInput{BoardRevision: boardBefore.BoardRevision, ChartRevision: boardBefore.ChartRevision,
+	boardDrill := querymetrics.MetricBoardChartDrilldownInput{BoardRevision: boardBefore.BoardRevision, ChartRevision: boardBefore.ChartRevision,
 		SourceRevision: boardBefore.SourceRevision, Keys: []*string{}, MeasureID: measure, Limit: 1}
-	page := configurationHTTPDecode[store.ProjectViewMetricDrilldownPage](world.http, http.MethodPost, chartPath+":drilldown",
+	page := configurationHTTPDecode[querymetrics.ProjectViewMetricDrilldownPage](world.http, http.MethodPost, chartPath+":drilldown",
 		world.reader, drill, http.StatusOK)
-	boardPage := configurationHTTPDecode[store.MetricBoardChartDrilldownPage](world.http, http.MethodPost, boardChartPath+":drilldown",
+	boardPage := configurationHTTPDecode[querymetrics.MetricBoardChartDrilldownPage](world.http, http.MethodPost, boardChartPath+":drilldown",
 		world.reader, boardDrill, http.StatusOK)
 	if page.NextCursor == "" || boardPage.NextCursor == "" {
 		t.Fatalf("missing metric continuation: chart=%+v board=%+v", page, boardPage)
@@ -68,9 +69,9 @@ func TestAuthorizationProjectViewMetricsIgnoreProtectedSettingsOnPostgres(t *tes
 	if query(world.owner).ViewRevision == ownerBefore.ViewRevision || boardQuery(world.owner).SourceRevision == boardOwnerBefore.SourceRevision {
 		t.Fatal("visible settings did not advance the authoritative read proofs")
 	}
-	second := configurationHTTPDecode[store.ProjectViewMetricDrilldownPage](world.http, http.MethodPost, chartPath+":drilldown",
+	second := configurationHTTPDecode[querymetrics.ProjectViewMetricDrilldownPage](world.http, http.MethodPost, chartPath+":drilldown",
 		world.reader, drill, http.StatusOK)
-	secondBoard := configurationHTTPDecode[store.MetricBoardChartDrilldownPage](world.http, http.MethodPost, boardChartPath+":drilldown",
+	secondBoard := configurationHTTPDecode[querymetrics.MetricBoardChartDrilldownPage](world.http, http.MethodPost, boardChartPath+":drilldown",
 		world.reader, boardDrill, http.StatusOK)
 	if len(second.Items) != 1 || len(secondBoard.Items) != 1 {
 		t.Fatalf("original metric continuation did not return its second visible row: chart=%+v board=%+v", second, secondBoard)

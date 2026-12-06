@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
@@ -118,13 +119,13 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
 	credential := installLinkTestApplication(t, repo, admin, project, "详情图表只读应用", "viewer", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
-	list := func(actor store.Principal) map[string]store.MetricChart {
+	list := func(actor store.Principal) map[string]metricsfixture.MetricChart {
 		t.Helper()
-		items, err := repo.RecordDetailMetricCharts(ctx, actor, project.ID, anchor.ID)
+		items, err := recordDetailMetricCharts(repo, ctx, actor, project.ID, anchor.ID)
 		must(t, err)
-		result := make(map[string]store.MetricChart, len(items))
+		result := make(map[string]metricsfixture.MetricChart, len(items))
 		for _, item := range items {
-			if !store.ValidMetricChartID(item.ID) || item.Owner != (store.MetricChartOwner{Kind: "work_item_type_detail", ID: "delivery", ProjectID: project.ID}) ||
+			if !store.ValidMetricChartID(item.ID) || item.Owner != (metricsfixture.MetricChartOwner{Kind: "work_item_type_detail", ID: "delivery", ProjectID: project.ID}) ||
 				item.Query != nil || (item.Display != nil) != item.Available {
 				t.Fatalf("detail chart metadata is not scoped: %+v", item)
 			}
@@ -142,28 +143,28 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 			t.Fatalf("detail chart source authorization was bypassed: %+v", metadata)
 		}
 		for _, unavailable := range []string{"build", "restricted-field"} {
-			_, err = repo.QueryRecordDetailMetricChart(ctx, actor, project.ID, anchor.ID, metadata[unavailable].ID)
+			_, err = queryRecordDetailMetricChart(repo, ctx, actor, project.ID, anchor.ID, metadata[unavailable].ID)
 			requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 		}
-		_, err = repo.RecordDetailMetricCharts(ctx, actor, project.ID, hiddenChild.ID)
+		_, err = recordDetailMetricCharts(repo, ctx, actor, project.ID, hiddenChild.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
-	verify := func(actor store.Principal, name string, ids ...string) store.RecordDetailMetricChartDrilldownInput {
+	verify := func(actor store.Principal, name string, ids ...string) metricsfixture.RecordDetailMetricChartDrilldownInput {
 		t.Helper()
 		chart := adminCharts[name]
-		result, err := repo.QueryRecordDetailMetricChart(ctx, actor, project.ID, anchor.ID, chart.ID)
+		result, err := queryRecordDetailMetricChart(repo, ctx, actor, project.ID, anchor.ID, chart.ID)
 		if err != nil {
 			t.Fatalf("query detail metric %s: %v", name, err)
 		}
 		if !result.RecordRevision.Valid() || len(result.Buckets) != 1 || result.Buckets[0].RowCount != int64(len(ids)) || result.PermissionFiltered != (actor != admin) {
 			t.Fatalf("detail aggregate %s mismatch: %+v, candidates %v", name, result, ids)
 		}
-		input := store.RecordDetailMetricChartDrilldownInput{Keys: []*string{}, MeasureID: count.ID, DefinitionRevision: result.DefinitionRevision,
+		input := metricsfixture.RecordDetailMetricChartDrilldownInput{Keys: []*string{}, MeasureID: count.ID, DefinitionRevision: result.DefinitionRevision,
 			RecordRevision: result.RecordRevision, ChartRevision: result.ChartRevision, Limit: 1}
 		var found []string
-		var continuation store.RecordDetailMetricChartDrilldownInput
+		var continuation metricsfixture.RecordDetailMetricChartDrilldownInput
 		for i := range len(ids) + 1 {
-			page, err := repo.DrilldownRecordDetailMetricChart(ctx, actor, project.ID, anchor.ID, chart.ID, input)
+			page, err := drilldownRecordDetailMetricChart(repo, ctx, actor, project.ID, anchor.ID, chart.ID, input)
 			if err != nil {
 				t.Fatalf("drill down detail metric %s at page %d: %v", name, i+1, err)
 			}
@@ -193,11 +194,11 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 		return continuation
 	}
 	childrenPage := verify(reader, "children", childOne.ID, childTwo.ID)
-	beforeHiddenChild, err := repo.QueryRecordDetailMetricChart(ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID)
+	beforeHiddenChild, err := queryRecordDetailMetricChart(repo, ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID)
 	must(t, err)
 	_, err = repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "children-sealed", SourceID: anchor.ID, TargetID: hiddenChild.ID})
 	must(t, err)
-	afterHiddenChild, err := repo.QueryRecordDetailMetricChart(ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID)
+	afterHiddenChild, err := queryRecordDetailMetricChart(repo, ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID)
 	must(t, err)
 	if !reflect.DeepEqual(beforeHiddenChild, afterHiddenChild) {
 		t.Fatalf("an unreadable child changed the detail metric: before %+v, after %+v", beforeHiddenChild, afterHiddenChild)
@@ -216,23 +217,23 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	intakePage := verify(app, "intake", intakeOne.ID, intakeTwo.ID)
 	verify(admin, "intake", intakeOne.ID, intakeTwo.ID, hiddenIntake.ID)
 	appChildrenPage.Cursor = childrenPage.Cursor
-	_, err = repo.DrilldownRecordDetailMetricChart(ctx, app, project.ID, anchor.ID, adminCharts["children"].ID, appChildrenPage)
+	_, err = drilldownRecordDetailMetricChart(repo, ctx, app, project.ID, anchor.ID, adminCharts["children"].ID, appChildrenPage)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	otherResult, err := repo.QueryRecordDetailMetricChart(ctx, reader, project.ID, otherAnchor.ID, adminCharts["children"].ID)
+	otherResult, err := queryRecordDetailMetricChart(repo, ctx, reader, project.ID, otherAnchor.ID, adminCharts["children"].ID)
 	must(t, err)
 	otherPage := childrenPage
 	otherPage.RecordRevision = otherResult.RecordRevision
-	_, err = repo.DrilldownRecordDetailMetricChart(ctx, reader, project.ID, otherAnchor.ID, adminCharts["children"].ID, otherPage)
+	_, err = drilldownRecordDetailMetricChart(repo, ctx, reader, project.ID, otherAnchor.ID, adminCharts["children"].ID, otherPage)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.QueryRecordDetailMetricChart(ctx, app, project.ID, childOne.ID, adminCharts["children"].ID)
+	_, err = queryRecordDetailMetricChart(repo, ctx, app, project.ID, childOne.ID, adminCharts["children"].ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
 	stale := childrenPage
 	stale.DefinitionRevision++
-	_, err = repo.DrilldownRecordDetailMetricChart(ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID, stale)
+	_, err = drilldownRecordDetailMetricChart(repo, ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_definition_revision")
 	stale = childrenPage
 	stale.ChartRevision++
-	_, err = repo.DrilldownRecordDetailMetricChart(ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID, stale)
+	_, err = drilldownRecordDetailMetricChart(repo, ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_chart_revision")
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids='{}'::text[]
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'open-task','selector')`, admin.TenantID, project.ID)
@@ -245,7 +246,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	if updatedConfig.Revision <= currentConfig.Revision {
 		t.Fatalf("module-only update did not advance configuration revision: %+v", updatedConfig)
 	}
-	stable, err := repo.DrilldownRecordDetailMetricChart(ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID, childrenPage)
+	stable, err := drilldownRecordDetailMetricChart(repo, ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID, childrenPage)
 	must(t, err)
 	if stable.DefinitionRevision != childrenPage.DefinitionRevision || stable.ChartRevision != childrenPage.ChartRevision || len(stable.Items) != 1 {
 		t.Fatalf("module-only update invalidated detail chart revisions: %+v", stable)
@@ -261,11 +262,11 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 		_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, preview.PreviewHash)
 		must(t, err)
 		if destination == alternate.ID {
-			_, err = repo.QueryRecordDetailMetricChart(ctx, app, project.ID, anchor.ID, adminCharts["intake"].ID)
+			_, err = queryRecordDetailMetricChart(repo, ctx, app, project.ID, anchor.ID, adminCharts["intake"].ID)
 			requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 		}
 	}
-	_, err = repo.DrilldownRecordDetailMetricChart(ctx, app, project.ID, anchor.ID, adminCharts["intake"].ID, intakePage)
+	_, err = drilldownRecordDetailMetricChart(repo, ctx, app, project.ID, anchor.ID, adminCharts["intake"].ID, intakePage)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	verify(app, "intake")
 	verify(admin, "intake")
@@ -274,6 +275,6 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	archived := create(anchorInput)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
-	_, err = repo.RecordDetailMetricCharts(ctx, admin, project.ID, archived.ID)
+	_, err = recordDetailMetricCharts(repo, ctx, admin, project.ID, archived.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 }

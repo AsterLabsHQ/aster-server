@@ -50,19 +50,25 @@ type panoramaQueryRow struct {
 	groupValue, sortValue      *string
 }
 
-type panoramaRecordReadMapping struct {
+// ReadSourceMapping records a caller-authorized column-to-field mapping for read revisions.
+type ReadSourceMapping struct {
 	ColumnID string
 	FieldID  string
 	Kind     string
-	Options  []optionDef
+	Options  []OptionDef
 }
 
-type panoramaRecordReadSource struct {
+type panoramaRecordReadMapping = ReadSourceMapping
+
+// ReadSourceStamp records a caller-authorized source stamp for panorama read revisions.
+type ReadSourceStamp struct {
 	ProjectID, TypeID, TypeName, SpaceName string
 	Admin, Editor                          bool
 	Filter                                 *RecordQueryFilter
-	Mappings                               []panoramaRecordReadMapping
+	Mappings                               []ReadSourceMapping
 }
+
+type panoramaRecordReadSource = ReadSourceStamp
 
 // QueryPanoramaView executes a paginated read-only query against a saved panorama view.
 func (s *Service) QueryPanoramaView(ctx context.Context, subject authz.Subject, viewID string, input ViewQueryInput) (ViewPage, error) {

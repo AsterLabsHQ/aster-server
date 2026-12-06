@@ -44,42 +44,6 @@ func (s *Store) ProjectViewMetricChart(ctx context.Context, actor Principal, pro
 	return chart, tx.Commit()
 }
 
-func (s *Store) QueryProjectViewMetricChart(ctx context.Context, actor Principal, projectID, viewID, chartID string) (ProjectViewMetricResult, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return ProjectViewMetricResult{}, err
-	}
-	defer tx.Rollback()
-	view, chart, err := findProjectViewMetricChart(ctx, tx, actor, projectID, viewID, chartID)
-	if err != nil {
-		return ProjectViewMetricResult{}, err
-	}
-	result, err := evaluateProjectViewMetricChart(ctx, tx, s.regionalHolidays, actor, projectID, view, chart)
-	if err != nil {
-		return ProjectViewMetricResult{}, err
-	}
-	return result, tx.Commit()
-}
-
-func (s *Store) DrilldownProjectViewMetricChart(ctx context.Context, actor Principal, projectID, viewID, chartID string,
-	input ProjectViewMetricDrilldownInput,
-) (ProjectViewMetricDrilldownPage, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return ProjectViewMetricDrilldownPage{}, err
-	}
-	defer tx.Rollback()
-	view, chart, err := findProjectViewMetricChart(ctx, tx, actor, projectID, viewID, chartID)
-	if err != nil {
-		return ProjectViewMetricDrilldownPage{}, err
-	}
-	page, err := drilldownProjectViewMetricChart(ctx, tx, s.regionalHolidays, actor, projectID, view, chart, input)
-	if err != nil {
-		return ProjectViewMetricDrilldownPage{}, err
-	}
-	return page, tx.Commit()
-}
-
 func findProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, projectID, viewID, chartID string) (SavedView, MetricChart, error) {
 	view, err := findProjectViewMetricOwner(ctx, tx, actor, projectID, viewID, false)
 	if err != nil {

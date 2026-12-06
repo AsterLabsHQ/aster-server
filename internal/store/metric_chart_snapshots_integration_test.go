@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
@@ -72,8 +73,9 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 		}
 		return item
 	}
-	expectCount := func(buckets []store.PanoramaMetricBucket, count int64) {
+	expectCount := func(raw any, count int64) {
 		t.Helper()
+		buckets := convertMetricsValue[[]metricsfixture.PanoramaMetricBucket](raw)
 		if len(buckets) != 1 || buckets[0].RowCount != count {
 			t.Fatalf("metric count should be %d: %+v", count, buckets)
 		}
@@ -86,44 +88,44 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = repo.RefreshMetricChartSnapshot(ctx, reader, refreshInput)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.QueryProjectViewMetricChart(ctx, reader, project.ID, projectView.ID, projectChart.ID)
+	_, err = queryProjectViewMetricChart(repo, ctx, reader, project.ID, projectView.ID, projectChart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_missing")
 	projectSnapshot := refresh(projectRef, projectChart.Revision)
 	panoramaSnapshot := refresh(panoramaRef, panoramaChart.Revision)
 	boardSnapshot := refresh(boardRef, boardChart.Revision)
 	create("快照之后新增的公开项", "false")
 	for _, ref := range []store.MetricChartRef{projectRef, panoramaRef, boardRef} {
-		export, err := repo.ExportMetricChartCSV(ctx, app, ref)
+		export, err := exportMetricChartCSV(repo, ctx, app, ref)
 		must(t, err)
 		if export.Count != 1 || string(export.CSV) != "row_count,metric:count\n1,1\n" {
 			t.Fatalf("%s export did not use the authorized frozen result: %q", ref.Kind, export.CSV)
 		}
 	}
 	for _, candidate := range []store.Principal{admin, reader, app} {
-		result, err := repo.QueryProjectViewMetricChart(ctx, candidate, project.ID, projectView.ID, projectChart.ID)
+		result, err := queryProjectViewMetricChart(repo, ctx, candidate, project.ID, projectView.ID, projectChart.ID)
 		must(t, err)
 		expectCount(result.Buckets, 1)
 		if result.Snapshot == nil || result.Snapshot.ID != projectSnapshot.ID || !result.PermissionFiltered {
 			t.Fatalf("project chart lost snapshot metadata: %+v", result)
 		}
-		snapshot, err := repo.MetricChartSnapshot(ctx, candidate, projectSnapshot.ID)
+		snapshot, err := metricChartSnapshot(repo, ctx, candidate, projectSnapshot.ID)
 		must(t, err)
 		if !snapshot.Available || snapshot.Result == nil {
 			t.Fatalf("current reader could not open snapshot: %+v", snapshot)
 		}
 		expectCount(snapshot.Result.Buckets, 1)
-		_, err = repo.DrilldownProjectViewMetricChart(ctx, candidate, project.ID, projectView.ID, projectChart.ID,
-			store.ProjectViewMetricDrilldownInput{ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision, Keys: []*string{}, MeasureID: "count"})
+		_, err = drilldownProjectViewMetricChart(repo, ctx, candidate, project.ID, projectView.ID, projectChart.ID,
+			metricsfixture.ProjectViewMetricDrilldownInput{ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision, Keys: []*string{}, MeasureID: "count"})
 		requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
 	}
-	panoramaResult, err := repo.QueryPanoramaMetricChart(ctx, app, panorama.ID, panoramaChart.ID)
+	panoramaResult, err := queryPanoramaMetricChart(repo, ctx, app, panorama.ID, panoramaChart.ID)
 	must(t, err)
 	expectCount(panoramaResult.Buckets, 1)
 	if panoramaResult.Snapshot == nil || panoramaResult.Snapshot.ID != panoramaSnapshot.ID {
 		t.Fatalf("panorama chart lost snapshot metadata: %+v", panoramaResult)
 	}
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, app, panorama.ID, panoramaChart.ID,
-		store.PanoramaMetricDrilldownInput{ViewRevision: panoramaResult.ViewRevision, ChartRevision: panoramaResult.ChartRevision, Keys: []*string{}, MeasureID: "count"})
+	_, err = drilldownPanoramaMetricChart(repo, ctx, app, panorama.ID, panoramaChart.ID,
+		metricsfixture.PanoramaMetricDrilldownInput{ViewRevision: panoramaResult.ViewRevision, ChartRevision: panoramaResult.ChartRevision, Keys: []*string{}, MeasureID: "count"})
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
 	fixedRecords := []store.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: first.ID}}
 	fixedView, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
@@ -135,7 +137,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	must(t, err)
 	fixedRef := store.MetricChartRef{Kind: "panorama_view", ChartID: fixedChart.ID, ViewID: fixedView.ID}
 	fixedSnapshot := refresh(fixedRef, fixedChart.Revision)
-	fixedCapture, err := repo.MetricChartSnapshot(ctx, app, fixedSnapshot.ID)
+	fixedCapture, err := metricChartSnapshot(repo, ctx, app, fixedSnapshot.ID)
 	must(t, err)
 	if !fixedCapture.Available || fixedCapture.Result == nil {
 		t.Fatalf("ordinary fixed member did not authorize snapshot proof: %+v", fixedCapture)
@@ -144,22 +146,22 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 		Revision: fixedView.Revision, RemoveRecords: fixedRecords,
 	})
 	must(t, err)
-	fixedCapture, err = repo.MetricChartSnapshot(ctx, app, fixedSnapshot.ID)
+	fixedCapture, err = metricChartSnapshot(repo, ctx, app, fixedSnapshot.ID)
 	must(t, err)
 	if fixedCapture.Available || fixedCapture.Result != nil {
 		t.Fatalf("removed fixed member still authorized snapshot proof: %+v", fixedCapture)
 	}
-	_, err = repo.QueryPanoramaMetricChart(ctx, app, fixedView.ID, fixedChart.ID)
+	_, err = queryPanoramaMetricChart(repo, ctx, app, fixedView.ID, fixedChart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_unavailable")
 
-	boardResult, err := repo.QueryMetricBoardChart(ctx, app, board.ID, boardChart.ID)
+	boardResult, err := queryMetricBoardChart(repo, ctx, app, board.ID, boardChart.ID)
 	must(t, err)
 	expectCount(boardResult.Buckets, 1)
 	if boardResult.Snapshot == nil || boardResult.Snapshot.ID != boardSnapshot.ID {
 		t.Fatalf("board chart lost snapshot metadata: %+v", boardResult)
 	}
-	_, err = repo.DrilldownMetricBoardChart(ctx, app, board.ID, boardChart.ID,
-		store.MetricBoardChartDrilldownInput{BoardRevision: boardResult.BoardRevision, ChartRevision: boardResult.ChartRevision,
+	_, err = drilldownMetricBoardChart(repo, ctx, app, board.ID, boardChart.ID,
+		metricsfixture.MetricBoardChartDrilldownInput{BoardRevision: boardResult.BoardRevision, ChartRevision: boardResult.ChartRevision,
 			SourceRevision: boardResult.SourceRevision, Keys: []*string{}, MeasureID: "count"})
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
 
@@ -167,30 +169,30 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	boardInput.Revision = boardChart.Revision
 	_, err = repo.UpdateMetricBoardChart(ctx, admin, board.ID, boardChart.ID, boardInput)
 	must(t, err)
-	boardHistory, err := repo.MetricChartSnapshotHistory(ctx, app, boardRef)
+	boardHistory, err := metricChartSnapshotHistory(repo, ctx, app, boardRef)
 	must(t, err)
 	if len(boardHistory) != 1 || boardHistory[0].Available || boardHistory[0].Result != nil {
 		t.Fatalf("changed source exposed prior board result: %+v", boardHistory)
 	}
-	_, err = repo.QueryMetricBoardChart(ctx, app, board.ID, boardChart.ID)
+	_, err = queryMetricBoardChart(repo, ctx, app, board.ID, boardChart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_missing")
 
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, first.ID, store.UpdateRecordInput{
 		Revision: first.Revision, Values: map[string]json.RawMessage{"sealed": json.RawMessage("true")},
 	})
 	must(t, err)
-	_, err = repo.QueryProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID)
+	_, err = queryProjectViewMetricChart(repo, ctx, admin, project.ID, projectView.ID, projectChart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_unavailable")
-	_, err = repo.ExportMetricChartCSV(ctx, admin, projectRef)
+	_, err = exportMetricChartCSV(repo, ctx, admin, projectRef)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_unavailable")
-	revoked, err := repo.MetricChartSnapshot(ctx, reader, projectSnapshot.ID)
+	revoked, err := metricChartSnapshot(repo, ctx, reader, projectSnapshot.ID)
 	must(t, err)
 	if revoked.Available || revoked.Result != nil {
 		t.Fatalf("permission change exposed historical values: %+v", revoked)
 	}
 	replacement := refresh(projectRef, projectChart.Revision)
 	expectCount(replacement.Result.Buckets, 1)
-	history, err := repo.MetricChartSnapshotHistory(ctx, app, projectRef)
+	history, err := metricChartSnapshotHistory(repo, ctx, app, projectRef)
 	must(t, err)
 	if len(history) != 2 || history[0].ID != replacement.ID || !history[0].Available || history[0].Result != nil ||
 		history[1].ID != projectSnapshot.ID || history[1].Available || history[1].Result != nil {
@@ -205,37 +207,37 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	secretRef.ChartID = secretChart.ID
 	_, err = repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: secretRef, ChartRevision: secretChart.Revision})
 	requireDomainError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
-	_, err = repo.ExportMetricChartCSV(ctx, reader, secretRef)
+	_, err = exportMetricChartCSV(repo, ctx, reader, secretRef)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 
 	input.UpdateMode, input.Revision = "live", projectChart.Revision
 	liveChart, err := repo.UpdateProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID, input)
 	must(t, err)
-	live, err := repo.QueryProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID)
+	live, err := queryProjectViewMetricChart(repo, ctx, admin, project.ID, projectView.ID, projectChart.ID)
 	must(t, err)
 	expectCount(live.Buckets, 3)
 	if live.Snapshot != nil || liveChart.UpdateMode != "live" {
 		t.Fatalf("switching to live retained snapshot mode: %+v", live)
 	}
-	adminExport, err := repo.ExportMetricChartCSV(ctx, admin, projectRef)
+	adminExport, err := exportMetricChartCSV(repo, ctx, admin, projectRef)
 	must(t, err)
-	readerExport, err := repo.ExportMetricChartCSV(ctx, reader, projectRef)
+	readerExport, err := exportMetricChartCSV(repo, ctx, reader, projectRef)
 	must(t, err)
 	if string(adminExport.CSV) != "row_count,metric:count\n3,3\n" || string(readerExport.CSV) != "row_count,metric:count\n1,1\n" {
 		t.Fatalf("live export did not apply the reader's ACL: admin=%q reader=%q", adminExport.CSV, readerExport.CSV)
 	}
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, err = repo.ExportMetricChartCSV(ctx, app, projectRef)
+	_, err = exportMetricChartCSV(repo, ctx, app, projectRef)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.MetricChartSnapshot(ctx, app, replacement.ID)
+	_, err = metricChartSnapshot(repo, ctx, app, replacement.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_snapshot_not_found")
-	page, err := repo.DrilldownProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID,
-		store.ProjectViewMetricDrilldownInput{ViewRevision: live.ViewRevision, ChartRevision: live.ChartRevision, Keys: []*string{}, MeasureID: "count"})
+	page, err := drilldownProjectViewMetricChart(repo, ctx, admin, project.ID, projectView.ID, projectChart.ID,
+		metricsfixture.ProjectViewMetricDrilldownInput{ViewRevision: live.ViewRevision, ChartRevision: live.ChartRevision, Keys: []*string{}, MeasureID: "count"})
 	must(t, err)
 	if len(page.Items) != 3 {
 		t.Fatalf("switching to live did not restore drilldown: %+v", page)
 	}
-	retained, err := repo.MetricChartSnapshot(ctx, reader, replacement.ID)
+	retained, err := metricChartSnapshot(repo, ctx, reader, replacement.ID)
 	must(t, err)
 	if !retained.Available || retained.Result == nil {
 		t.Fatalf("switching to live removed prior capture: %+v", retained)
@@ -250,9 +252,9 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE metric_charts SET display='{"type":"bar","dimensions":[0]}' WHERE (tenant_id,id)=($1,$2)`,
 		admin.TenantID, grouped.ID)
 	must(t, err)
-	_, err = repo.QueryProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, grouped.ID)
+	_, err = queryProjectViewMetricChart(repo, ctx, admin, project.ID, projectView.ID, grouped.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
-	invalidDisplay, err := repo.MetricChartSnapshot(ctx, admin, groupedSnapshot.ID)
+	invalidDisplay, err := metricChartSnapshot(repo, ctx, admin, groupedSnapshot.ID)
 	must(t, err)
 	if invalidDisplay.Available || invalidDisplay.Result != nil {
 		t.Fatalf("invalid display exposed a stored aggregate: %+v", invalidDisplay)

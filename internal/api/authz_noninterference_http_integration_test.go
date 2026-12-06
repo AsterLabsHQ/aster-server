@@ -94,7 +94,8 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform: platform, Views: api.NewViewsReader(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db),
-		Panorama: api.NewPanoramaReader(db), WorkItemQuery: api.NewWorkItemQueryReader(db), ImportExport: importer,
+		Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db),
+		WorkItemQuery: api.NewWorkItemQueryReader(db), ImportExport: importer,
 	}); err != nil {
 		t.Fatal(err)
 	}

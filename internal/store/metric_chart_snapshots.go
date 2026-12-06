@@ -78,70 +78,6 @@ func (s *Store) refreshMetricChartSnapshot(ctx context.Context, actor Principal,
 	return metricSnapshotProjection(stored, true, true), nil
 }
 
-func (s *Store) MetricChartSnapshotHistory(ctx context.Context, actor Principal, ref MetricChartRef) ([]MetricChartSnapshot, error) {
-	if err := validateMetricChartRef(ref); err != nil {
-		return nil, err
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	chart, err := resolveMetricSnapshotChart(ctx, tx, s.regionalHolidays, actor, ref, false)
-	if err != nil {
-		return nil, err
-	}
-	snapshots, err := listMetricSnapshots(ctx, tx, actor.TenantID, chart.scope)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]MetricChartSnapshot, 0, len(snapshots))
-	for _, snapshot := range snapshots {
-		available, err := chart.verifyPublicSnapshot(ctx, tx, actor.TenantID, snapshot)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, metricSnapshotProjection(snapshot, available, false))
-	}
-	return result, tx.Commit()
-}
-
-func (s *Store) MetricChartSnapshot(ctx context.Context, actor Principal, snapshotID string) (MetricChartSnapshot, error) {
-	if !ValidMetricChartSnapshotID(snapshotID) {
-		return MetricChartSnapshot{}, invalid("invalid_metric_chart_snapshot", "请选择有效的图表快照")
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	defer tx.Rollback()
-	if actor.IsApplication() {
-		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
-			return MetricChartSnapshot{}, err
-		}
-	}
-	snapshot, err := loadMetricSnapshot(ctx, tx, actor.TenantID, snapshotID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return MetricChartSnapshot{}, metricChartSnapshotNotFound()
-	}
-	if err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	chart, err := resolveMetricSnapshotChart(ctx, tx, s.regionalHolidays, actor, snapshot.Scope.Ref, false)
-	if err != nil {
-		var domain *Error
-		if errors.As(err, &domain) && (domain.Status == 403 || domain.Status == 404) {
-			return MetricChartSnapshot{}, metricChartSnapshotNotFound()
-		}
-		return MetricChartSnapshot{}, err
-	}
-	available, err := chart.verifyPublicSnapshot(ctx, tx, actor.TenantID, snapshot)
-	if err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	return metricSnapshotProjection(snapshot, available, true), tx.Commit()
-}
-
 func queryLatestMetricSnapshot(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef) (MetricChartSnapshot, error) {
 	chart, err := resolveMetricSnapshotChart(ctx, tx, nil, actor, ref, false)
 	if err != nil {
@@ -174,11 +110,6 @@ func readLatestMetricSnapshot(ctx context.Context, tx *sql.Tx, tenantID string, 
 	return metricSnapshotProjection(snapshot, true, true), nil
 }
 
-func snapshotMetricResult[V metricViewRevision](snapshot MetricChartSnapshot, viewRevision V, chartRevision int64) metricResult[V] {
-	return metricResult[V]{ViewRevision: viewRevision, ChartRevision: chartRevision, Buckets: snapshot.Result.Buckets,
-		Pivot: snapshot.Result.Pivot, Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}
-}
-
 func (chart metricSnapshotChart) verifyPublicSnapshot(ctx context.Context, tx *sql.Tx, tenantID string, snapshot storedMetricSnapshot) (bool, error) {
 	if chart.sourceError != nil || chart.sourceScope != snapshot.SourceScope {
 		return false, nil
@@ -206,14 +137,6 @@ func metricSnapshotProjection(snapshot storedMetricSnapshot, available, includeR
 	return result
 }
 
-func metricChartSnapshotNotFound() error {
-	return missing("metric_chart_snapshot_not_found", "图表快照不存在或无法访问")
-}
-
 func metricChartSnapshotMissing() error {
 	return conflict("metric_chart_snapshot_missing", "当前图表配置暂无快照，请先手动刷新")
-}
-
-func metricChartSnapshotDrilldownUnsupported() error {
-	return conflict("metric_chart_snapshot_drilldown_unsupported", "快照图表不支持下钻，请切换到实时查询")
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing.T) {
@@ -129,10 +130,10 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 		{"administrator needs explicitly enabled types", admin, 5, "260"},
 	} {
 		t.Run(check.name, func(t *testing.T) {
-			var result store.PanoramaMetricResult
+			var result metricsfixture.PanoramaMetricResult
 			statements, err := trace.capture(func() error {
 				var err error
-				result, err = repo.QueryPanoramaMetrics(ctx, check.actor, view.ID, input)
+				result, err = queryPanoramaMetrics(repo, ctx, check.actor, view.ID, input)
 				return err
 			})
 			must(t, err)
@@ -168,6 +169,6 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 		FROM records r CROSS JOIN generate_series(1,496) AS fixture(ordinal)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, admin.TenantID, project.ID, denied.ID)
 	must(t, err)
-	_, err = repo.QueryPanoramaMetrics(ctx, editor, view.ID, input)
+	_, err = queryPanoramaMetrics(repo, ctx, editor, view.ID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_object_limit")
 }

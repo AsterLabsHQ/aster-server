@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
@@ -120,13 +121,13 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	}
 	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "项目和人员负载", Query: input})
 	must(t, err)
-	metrics := func(actor store.Principal) store.PanoramaMetricResult {
+	metrics := func(actor store.Principal) metricsfixture.PanoramaMetricResult {
 		t.Helper()
-		result, err := repo.QueryPanoramaMetricChart(ctx, actor, view.ID, chart.ID)
+		result, err := queryPanoramaMetricChart(repo, ctx, actor, view.ID, chart.ID)
 		must(t, err)
 		return result
 	}
-	assertBucket := func(result store.PanoramaMetricResult, projectID, memberID string, rows int64, raw, window string) {
+	assertBucket := func(result metricsfixture.PanoramaMetricResult, projectID, memberID string, rows int64, raw, window string) {
 		t.Helper()
 		for _, bucket := range result.Buckets {
 			if len(bucket.Keys) != 2 || bucket.Keys[0] == nil || bucket.Keys[1] == nil || *bucket.Keys[0] != projectID || *bucket.Keys[1] != memberID {
@@ -155,7 +156,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	adminResult := metrics(admin)
 	assertBucket(adminResult, adminOnly.ID, first.MemberID, 1, "167", "167")
 	assertBucket(adminResult, allowed.ID, admin.MemberID, 1, "800", "800")
-	if slices.ContainsFunc(adminResult.Buckets, func(bucket store.PanoramaMetricBucket) bool {
+	if slices.ContainsFunc(adminResult.Buckets, func(bucket metricsfixture.PanoramaMetricBucket) bool {
 		return bucket.Keys[0] != nil && *bucket.Keys[0] == disabled.ID
 	}) {
 		t.Fatal("project admin bypassed the missing team rule")
@@ -186,9 +187,9 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("the current team workload rule is missing from permission group usage: %+v", usage)
 	}
-	drill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision,
+	drill := metricsfixture.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision,
 		Keys: []*string{&allowed.ID, &first.MemberID}, MeasureID: "window", Limit: 1}
-	page, err := repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
+	page, err := drilldownPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID, drill)
 	must(t, err)
 	if len(page.Items) != 1 || page.NextCursor == "" || page.Items[0].Object == nil {
 		t.Fatalf("missing paginated team workload for another member: %+v", page)
@@ -211,7 +212,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	if tracer.visibleTaskProjections.Swap(0) == 0 {
 		t.Fatal("test needs to observe a full task scan for contributing nodes")
 	}
-	emptyResult, err := repo.QueryPanoramaMetrics(ctx, analyst, view.ID, searchEmpty)
+	emptyResult, err := queryPanoramaMetrics(repo, ctx, analyst, view.ID, searchEmpty)
 	must(t, err)
 	if len(emptyResult.Buckets) != 0 || tracer.visibleTaskProjections.Load() != 0 {
 		t.Fatalf("empty workload projected tasks or produced rows: %+v", emptyResult)
@@ -222,7 +223,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 		TypeID: "open-task", Title: "暂未分派的计划", OwnerID: empty.ID, OwnerNodeID: "build", Schedule: &unassigned,
 	}, "")
 	must(t, err)
-	reserved, err := repo.QueryPanoramaMetrics(ctx, analyst, view.ID, searchEmpty)
+	reserved, err := queryPanoramaMetrics(repo, ctx, analyst, view.ID, searchEmpty)
 	must(t, err)
 	if len(reserved.Buckets) != 1 {
 		t.Fatalf("unassigned estimate generated a member bucket: %+v", reserved)
@@ -236,11 +237,11 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	if result := metrics(analyst); len(result.Buckets) != 0 {
 		t.Fatalf("group revocation left cached team workload in a saved chart: %+v", result)
 	}
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, second.MemberID, false)
 	must(t, err)
-	if slices.ContainsFunc(metrics(first).Buckets, func(bucket store.PanoramaMetricBucket) bool {
+	if slices.ContainsFunc(metrics(first).Buckets, func(bucket metricsfixture.PanoramaMetricBucket) bool {
 		return len(bucket.Keys) == 2 && bucket.Keys[0] != nil && *bucket.Keys[0] == allowed.ID && bucket.Keys[1] != nil && *bucket.Keys[1] == second.MemberID
 	}) {
 		t.Fatal("inactive member still appeared as an assigned workload subject")

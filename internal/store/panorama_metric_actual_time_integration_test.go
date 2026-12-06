@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 	"ones.local/backend/internal/testworld/planningfixture"
 )
 
@@ -135,13 +136,13 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	}
 	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "计划投入与实际工时", Query: nodeQuery})
 	must(t, err)
-	query := func(input store.PanoramaMetricQueryInput) store.PanoramaMetricResult {
+	query := func(input store.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
 		t.Helper()
-		result, err := repo.QueryPanoramaMetrics(ctx, reader, view.ID, input)
+		result, err := queryPanoramaMetrics(repo, ctx, reader, view.ID, input)
 		must(t, err)
 		return result
 	}
-	bucket := func(result store.PanoramaMetricResult, key string) store.PanoramaMetricBucket {
+	bucket := func(result metricsfixture.PanoramaMetricResult, key string) metricsfixture.PanoramaMetricBucket {
 		t.Helper()
 		for _, found := range result.Buckets {
 			if len(found.Keys) == 1 && found.Keys[0] != nil && *found.Keys[0] == key {
@@ -149,9 +150,9 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("missing project bucket %s: %+v", key, result)
-		return store.PanoramaMetricBucket{}
+		return metricsfixture.PanoramaMetricBucket{}
 	}
-	check := func(bucket store.PanoramaMetricBucket, expected map[string]string) {
+	check := func(bucket metricsfixture.PanoramaMetricBucket, expected map[string]string) {
 		t.Helper()
 		for id, want := range expected {
 			value := bucket.Values[id]
@@ -160,19 +161,19 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	result, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	result, err := queryPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID)
 	must(t, err)
 	check(bucket(result, first.ID), map[string]string{"actual": "70", "planned": "36", "difference": "34", "with-access": "2"})
 	check(bucket(result, second.ID), map[string]string{"actual": "", "planned": "16", "difference": "", "with-access": "0"})
-	drill := store.PanoramaMetricDrilldownInput{Keys: []*string{&first.ID}, MeasureID: "actual", Limit: 1,
+	drill := metricsfixture.PanoramaMetricDrilldownInput{Keys: []*string{&first.ID}, MeasureID: "actual", Limit: 1,
 		ViewRevision: result.ViewRevision, ChartRevision: chart.Revision}
-	page, err := repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, drill)
+	page, err := drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, drill)
 	must(t, err)
 	if page.NextCursor == "" || len(page.Items) != 1 {
 		t.Fatalf("expected paginated actual-time drilldown: %+v", page)
 	}
 	drill.Cursor = page.NextCursor
-	next, err := repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, drill)
+	next, err := drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, drill)
 	must(t, err)
 	wanted := map[string]int64{primary.ID: 50, additional.ID: 20}
 	for _, item := range append(page.Items, next.Items...) {
@@ -192,8 +193,8 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	plannedOnly := nodeQuery
 	plannedOnly.ActualDateRange = nil
 	plannedOnly.Measures = []store.PanoramaMetricMeasure{{ID: "planned", Operation: "sum", ColumnID: "allocatedMinutes"}}
-	plannedPage, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, store.PanoramaMetricDrilldownInput{
-		Query: &plannedOnly, Keys: []*string{&first.ID}, ViewRevision: query(plannedOnly).ViewRevision, MeasureID: "planned",
+	plannedPage, err := drilldownPanoramaMetrics(repo, ctx, reader, view.ID, metricsfixture.PanoramaMetricDrilldownInput{
+		Query: metricsQueryInput(plannedOnly), Keys: []*string{&first.ID}, ViewRevision: query(plannedOnly).ViewRevision, MeasureID: "planned",
 	})
 	must(t, err)
 	if len(plannedPage.Items) != 2 || plannedPage.Items[0].Object.ActualMinutes != nil || plannedPage.Items[1].Object.ActualMinutes != nil {
@@ -220,7 +221,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	check(bucket(filtered, second.ID), map[string]string{"rows": "1"})
 	missingReference := subtasks
 	missingReference.Measures = []store.PanoramaMetricMeasure{{ID: "rows", Operation: "count"}}
-	_, err = repo.QueryPanoramaMetrics(ctx, reader, view.ID, missingReference)
+	_, err = queryPanoramaMetrics(repo, ctx, reader, view.ID, missingReference)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_metric_actual_date_range")
 
 	byMember := store.PanoramaMetricQueryInput{Object: "node_contributor", ActualDateRange: nodeQuery.ActualDateRange,
@@ -252,24 +253,24 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	check(bucket(memberResults, admin.MemberID), map[string]string{"pairs": "1"})
 	invalidContributor := byMember
 	invalidContributor.DateRange = nodeQuery.DateRange
-	_, err = repo.QueryPanoramaMetrics(ctx, reader, view.ID, invalidContributor)
+	_, err = queryPanoramaMetrics(repo, ctx, reader, view.ID, invalidContributor)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_metric_date_range")
 	invalidContributor.DateRange = nil
 	invalidContributor.Measures = []store.PanoramaMetricMeasure{{ID: "plans", Operation: "sum", ColumnID: "estimatedMinutes"}}
-	_, err = repo.QueryPanoramaMetrics(ctx, reader, view.ID, invalidContributor)
+	_, err = queryPanoramaMetrics(repo, ctx, reader, view.ID, invalidContributor)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_column")
 
 	memberDrillQuery := byMember
 	memberDrillQuery.Search = "工时统计 A"
 	memberDrillQuery.Dimensions = nil
-	memberDrill := store.PanoramaMetricDrilldownInput{Query: &memberDrillQuery, Keys: []*string{}, ViewRevision: query(memberDrillQuery).ViewRevision, MeasureID: "actual", Limit: 1}
-	memberPage, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, memberDrill)
+	memberDrill := metricsfixture.PanoramaMetricDrilldownInput{Query: metricsQueryInput(memberDrillQuery), Keys: []*string{}, ViewRevision: query(memberDrillQuery).ViewRevision, MeasureID: "actual", Limit: 1}
+	memberPage, err := drilldownPanoramaMetrics(repo, ctx, reader, view.ID, memberDrill)
 	must(t, err)
 	if len(memberPage.Items) != 1 || memberPage.NextCursor == "" {
 		t.Fatalf("the first contributor did not produce a continuation: %+v", memberPage)
 	}
 	memberDrill.Cursor = memberPage.NextCursor
-	memberNext, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, memberDrill)
+	memberNext, err := drilldownPanoramaMetrics(repo, ctx, reader, view.ID, memberDrill)
 	must(t, err)
 	if len(memberNext.Items) != 1 || memberNext.NextCursor != "" {
 		t.Fatalf("the second contributor reused the same object key: %+v", memberNext)
@@ -310,7 +311,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	logTime(first, additional, "intake", workDate, 5, "new-pin-entry")
 	check(bucket(query(nodeQuery), first.ID), map[string]string{"actual": "55"})
 	drill.Cursor = ""
-	page, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, drill)
+	page, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, drill)
 	must(t, err)
 	if page.NextCursor == "" {
 		t.Fatalf("expected a continuation before grant revocation: %+v", page)
@@ -324,7 +325,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	if memberResults := query(byMember); len(memberResults.Buckets) != 0 {
 		t.Fatalf("group revocation left contributor identities in the chart: %+v", memberResults)
 	}
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, drill)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 
 	boundarySelection := []store.PanoramaViewRecordRef{{ProjectID: first.ID, RecordID: excluded.ID}}
@@ -351,12 +352,12 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	must(t, err)
 	boundary := store.PanoramaMetricQueryInput{Object: "node_contributor", ActualDateRange: nodeQuery.ActualDateRange,
 		Measures: []store.PanoramaMetricMeasure{{ID: "pairs", Operation: "count"}}}
-	bounded, err := repo.QueryPanoramaMetrics(ctx, admin, boundaryView.ID, boundary)
+	bounded, err := queryPanoramaMetrics(repo, ctx, admin, boundaryView.ID, boundary)
 	must(t, err)
 	if len(bounded.Buckets) != 1 || bounded.Buckets[0].RowCount != 5000 {
 		t.Fatalf("report rejected permitted contributor rows at the limit: %+v", bounded)
 	}
 	boundary.ActualDateRange = nil
-	_, err = repo.QueryPanoramaMetrics(ctx, admin, boundaryView.ID, boundary)
+	_, err = queryPanoramaMetrics(repo, ctx, admin, boundaryView.ID, boundary)
 	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_contributor_limit")
 }

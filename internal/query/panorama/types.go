@@ -328,31 +328,43 @@ type WorkloadSourceNode struct {
 	Name string `json:"name"`
 }
 
-// Internal catalog, view, and schedule representations.
+// Shared view, column, and option representations.
 
-type viewSource struct {
+// ViewSource identifies one (project, work item type) source and optional filter.
+type ViewSource struct {
 	ProjectID string             `json:"projectId"`
 	TypeID    string             `json:"typeId"`
 	Filter    *RecordQueryFilter `json:"filter,omitempty"`
 }
 
-type viewColumnMapping struct {
+type viewSource = ViewSource
+
+// ViewColumnMapping maps a panorama or cross-project column to a project type field.
+type ViewColumnMapping struct {
 	ProjectID string `json:"projectId"`
 	TypeID    string `json:"typeId"`
 	FieldID   string `json:"fieldId"`
 }
 
-type viewColumn struct {
+type viewColumnMapping = ViewColumnMapping
+
+// ViewColumn defines one mapped column on a panorama or cross-project source.
+type ViewColumn struct {
 	ID             string              `json:"id"`
 	Name           string              `json:"name"`
-	Mappings       []viewColumnMapping `json:"mappings,omitempty"`
+	Mappings       []ViewColumnMapping `json:"mappings,omitempty"`
 	OperationsKind string              `json:"operationsKind,omitempty"`
 }
 
-type viewRecordRef struct {
+type viewColumn = ViewColumn
+
+// ViewRecordRef identifies a (project, record) pair in a fixed panorama view.
+type ViewRecordRef struct {
 	ProjectID string `json:"projectId"`
 	RecordID  string `json:"recordId"`
 }
+
+type viewRecordRef = ViewRecordRef
 
 type storedPanoramaViewSettings struct {
 	Name                        string                    `json:"name"`
@@ -383,10 +395,13 @@ type storedPanoramaView struct {
 	WorkloadNavigationPublished bool
 }
 
-type optionDef struct {
+// OptionDef describes one select/multi-select option on a work item field.
+type OptionDef struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 }
+
+type optionDef = OptionDef
 
 type fieldDef struct {
 	ID           string             `json:"id"`
@@ -444,7 +459,7 @@ type workflowNode struct {
 	Restricted       bool     `json:"restricted,omitempty"`
 	AssigneeMode     string   `json:"assigneeMode,omitempty"`
 	RoleIDs          []string `json:"roleIds,omitempty"`
-	ScheduleMode     string   `json:"scheduleMode,omitempty"`
+	ScheduleMode     string   `json:"defaultScheduleMode,omitempty"`
 	TrackUnscheduled bool     `json:"trackUnscheduled,omitempty"`
 	Milestone        bool     `json:"milestone,omitempty"`
 }

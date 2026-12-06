@@ -1,7 +1,6 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -146,20 +145,4 @@ func (bounds *workloadScheduleBounds) add(start, due string) {
 		}
 		bounds.last = max(bounds.last, date)
 	}
-}
-
-func compareWorkloadSchedule(a, b Schedule) int {
-	if dates := cmp.Or(cmp.Compare(a.StartDate, b.StartDate), cmp.Compare(a.DueDate, b.DueDate)); dates != 0 {
-		return dates
-	}
-	if a.EstimateMinutes == nil {
-		if b.EstimateMinutes == nil {
-			return 0
-		}
-		return -1
-	}
-	if b.EstimateMinutes == nil {
-		return 1
-	}
-	return cmp.Compare(*a.EstimateMinutes, *b.EstimateMinutes)
 }

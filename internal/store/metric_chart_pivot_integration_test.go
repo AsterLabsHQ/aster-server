@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
@@ -70,9 +71,9 @@ func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
 			Pivot: &store.MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}}},
 	})
 	must(t, err)
-	flat, err := repo.QueryPanoramaMetrics(ctx, owner, view.ID, query)
+	flat, err := queryPanoramaMetrics(repo, ctx, owner, view.ID, query)
 	must(t, err)
-	result, err := repo.QueryPanoramaMetricChart(ctx, owner, view.ID, chart.ID)
+	result, err := queryPanoramaMetricChart(repo, ctx, owner, view.ID, chart.ID)
 	must(t, err)
 	pivot := result.Pivot
 	if flat.Pivot != nil || !reflect.DeepEqual(result.Buckets, flat.Buckets) || result.ChartRevision != chart.Revision ||
@@ -99,7 +100,7 @@ func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
 	if len(remaining) != 0 || nilKeys == nil {
 		t.Fatalf("pivot missed typed groups: %v", remaining)
 	}
-	drilldown, err := repo.DrilldownPanoramaMetricChart(ctx, owner, view.ID, chart.ID, store.PanoramaMetricDrilldownInput{
+	drilldown, err := drilldownPanoramaMetricChart(repo, ctx, owner, view.ID, chart.ID, metricsfixture.PanoramaMetricDrilldownInput{
 		Keys: nilKeys, MeasureID: "count", ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision,
 	})
 	must(t, err)

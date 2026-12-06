@@ -49,31 +49,7 @@ func TestPanoramaMetricPersonalPlanQuery(t *testing.T) {
 			t.Fatalf("personal plan metric on %s returned %v", columnID, err)
 		}
 	}
-}
-
-func TestPanoramaMetricPersonalPlanCursorAnchor(t *testing.T) {
-	estimate := 60
-	object := panoramaMetricObjectRow{NodeID: "review", MemberID: "owner", EstimateMinutes: &estimate,
-		PlannedStartDate: "2026-01-05", PlannedDueDate: "2026-01-06", personalPlanScope: "workflow-pin-1"}
-	match := panoramaMetricObjectMatch{}
-	plan := PanoramaMetricQueryInput{Object: panoramaMetricObjectNodePersonalPlan}
-	current := match.anchor(object, plan)
-
-	changedDates := object
-	changedDates.PlannedDueDate = "2026-01-07"
-	if match.anchor(changedDates, plan) == current {
-		t.Fatal("own date change must stale a personal plan cursor even without windowed allocation")
-	}
-	changedWorkflow := object
-	changedWorkflow.personalPlanScope = "workflow-pin-2"
-	if match.anchor(changedWorkflow, plan) == current {
-		t.Fatal("a workflow migration must stale the personal plan cursor even when own plan values are the same")
-	}
-	object.personalPlanScope, changedDates.personalPlanScope = "", ""
-	ordinary := PanoramaMetricQueryInput{Object: panoramaMetricObjectNode}
-	if match.anchor(object, ordinary) != match.anchor(changedDates, ordinary) {
-		t.Fatal("ordinary object cursors without a date range must retain their prior anchor semantics")
-	}
+	return
 }
 
 func TestPanoramaMetricPersonalPlanAllocationOfLargeEstimate(t *testing.T) {

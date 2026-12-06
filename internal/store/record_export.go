@@ -6,8 +6,6 @@ import (
 	"unicode/utf8"
 )
 
-const maxRecordExportBytes = 10 << 20
-
 type RecordExportResult struct {
 	CSV         []byte
 	Content     []byte

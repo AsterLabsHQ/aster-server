@@ -28,22 +28,85 @@ func readSavedMetricChartData(ctx context.Context, tx *sql.Tx, holidays Regional
 		if err != nil {
 			return savedMetricChartData{}, err
 		}
-		result, err := evaluatePanoramaMetricChart(ctx, tx, holidays, actor, view, chart)
-		return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: result.Buckets, snapshot: result.Snapshot}, err
+		view, err = panoramaSavedMetricReadScope(ctx, tx, actor, view, chart)
+		if err != nil {
+			return savedMetricChartData{}, err
+		}
+		if chart.UpdateMode == metricChartSnapshotMode {
+			snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartPanoramaViewOwner, ViewID: view.ID, ChartID: chart.ID})
+			if err != nil {
+				return savedMetricChartData{}, err
+			}
+			return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: snapshot.Result.Buckets, snapshot: &snapshot.MetricChartSnapshotSummary}, nil
+		}
+		display, err := normalizeMetricChartDisplay(*chart.Display, *chart.Query)
+		if err != nil {
+			return savedMetricChartData{}, panoramaMetricChartQueryError(err)
+		}
+		plan, err := preparePanoramaMetrics(ctx, tx, holidays, actor, view, *chart.Query, false)
+		if err != nil {
+			return savedMetricChartData{}, panoramaMetricChartQueryError(err)
+		}
+		result, err := queryPreparedPanoramaMetrics(ctx, tx, actor, int64(0), plan)
+		if err != nil {
+			return savedMetricChartData{}, panoramaMetricChartQueryError(err)
+		}
+		if err := applyMetricChartDisplay(display, &result); err != nil {
+			return savedMetricChartData{}, panoramaMetricChartQueryError(err)
+		}
+		return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: result.Buckets}, nil
 	case metricChartProjectViewOwner:
 		view, chart, err := findProjectViewMetricChart(ctx, tx, actor, ref.ProjectID, ref.ViewID, ref.ChartID)
 		if err != nil {
 			return savedMetricChartData{}, err
 		}
-		result, err := evaluateProjectViewMetricChart(ctx, tx, holidays, actor, ref.ProjectID, view, chart)
-		return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: result.Buckets, snapshot: result.Snapshot}, err
+		if chart.UpdateMode == metricChartSnapshotMode {
+			snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartProjectViewOwner, ProjectID: ref.ProjectID, ViewID: view.ID, ChartID: chart.ID})
+			if err != nil {
+				return savedMetricChartData{}, err
+			}
+			return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: snapshot.Result.Buckets, snapshot: &snapshot.MetricChartSnapshotSummary}, nil
+		}
+		plan, err := prepareProjectViewMetricPlan(ctx, tx, holidays, actor, ref.ProjectID, view, *chart.Query, true)
+		if err != nil {
+			return savedMetricChartData{}, projectViewMetricChartQueryError(err)
+		}
+		display, err := normalizeMetricChartDisplay(*chart.Display, plan.input)
+		if err != nil {
+			return savedMetricChartData{}, projectViewMetricChartQueryError(err)
+		}
+		result, err := queryPreparedPanoramaMetrics(ctx, tx, actor, int64(0), plan)
+		if err != nil {
+			return savedMetricChartData{}, projectViewMetricChartQueryError(err)
+		}
+		if err := applyMetricChartDisplay(display, &result); err != nil {
+			return savedMetricChartData{}, projectViewMetricChartQueryError(err)
+		}
+		return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: result.Buckets}, nil
 	case metricChartBoardOwner:
 		board, chart, err := findMetricBoardChart(ctx, tx, actor, ref.BoardID, ref.ChartID)
 		if err != nil {
 			return savedMetricChartData{}, err
 		}
-		result, err := evaluateMetricBoardChart(ctx, tx, holidays, actor, board, chart)
-		return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: result.Buckets, snapshot: result.Snapshot}, err
+		if chart.UpdateMode == metricChartSnapshotMode {
+			snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartBoardOwner, BoardID: board.ID, ChartID: chart.ID})
+			if err != nil {
+				return savedMetricChartData{}, err
+			}
+			return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: snapshot.Result.Buckets, snapshot: &snapshot.MetricChartSnapshotSummary}, nil
+		}
+		plan, display, err := prepareSavedMetricBoardChart(ctx, tx, holidays, actor, board, chart, true)
+		if err != nil {
+			return savedMetricChartData{}, err
+		}
+		result, err := queryPreparedPanoramaMetrics(ctx, tx, actor, board.Revision, plan)
+		if err != nil {
+			return savedMetricChartData{}, metricBoardChartQueryError(err)
+		}
+		if err := applyMetricChartDisplay(display, &result); err != nil {
+			return savedMetricChartData{}, metricBoardChartQueryError(err)
+		}
+		return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: result.Buckets}, nil
 	case metricChartDetailOwner:
 		detail, err := loadRecordDetailMetricContext(ctx, tx, holidays, actor, ref.ProjectID, ref.RecordID)
 		if err != nil {
@@ -53,8 +116,25 @@ func readSavedMetricChartData(ctx context.Context, tx *sql.Tx, holidays Regional
 		if err != nil {
 			return savedMetricChartData{}, err
 		}
-		result, err := detail.evaluateChart(ctx, ref.ChartID, chart)
-		return savedMetricChartData{name: chart.Name, query: chart.Query, buckets: result.Buckets, snapshot: result.Snapshot}, err
+		if chart.UpdateMode == metricChartSnapshotMode {
+			snapshot, err := queryLatestMetricSnapshot(ctx, detail.access.tx, detail.access.actor, MetricChartRef{Kind: metricChartDetailOwner, ProjectID: detail.project.ID, RecordID: detail.record.ID, ChartID: ref.ChartID})
+			if err != nil {
+				return savedMetricChartData{}, err
+			}
+			return savedMetricChartData{name: chart.Name, query: chart.Query, buckets: snapshot.Result.Buckets, snapshot: &snapshot.MetricChartSnapshotSummary}, nil
+		}
+		plan, display, err := detail.prepareChart(ctx, chart)
+		if err != nil {
+			return savedMetricChartData{}, err
+		}
+		result, err := queryPreparedPanoramaMetrics(ctx, detail.access.tx, detail.access.actor, detail.definitionRevision, plan)
+		if err != nil {
+			return savedMetricChartData{}, recordDetailMetricChartQueryError(err)
+		}
+		if err := applyMetricChartDisplay(display, &result); err != nil {
+			return savedMetricChartData{}, recordDetailMetricChartQueryError(err)
+		}
+		return savedMetricChartData{name: chart.Name, query: chart.Query, buckets: result.Buckets}, nil
 	default:
 		return savedMetricChartData{}, invalid("invalid_metric_chart_ref", "请选择有效的图表归属")
 	}

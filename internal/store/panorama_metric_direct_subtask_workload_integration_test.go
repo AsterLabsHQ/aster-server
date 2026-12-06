@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
@@ -114,7 +115,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	}
 	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "展开普通任务", Query: input})
 	must(t, err)
-	assertBucket := func(result store.PanoramaMetricResult, projectID, memberID string, count int64, raw, window string) {
+	assertBucket := func(result metricsfixture.PanoramaMetricResult, projectID, memberID string, count int64, raw, window string) {
 		t.Helper()
 		for _, bucket := range result.Buckets {
 			if len(bucket.Keys) != 2 || bucket.Keys[0] == nil || bucket.Keys[1] == nil || *bucket.Keys[0] != projectID || *bucket.Keys[1] != memberID {
@@ -130,7 +131,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 		}
 		t.Fatalf("missing project %s member %s in %+v", projectID, memberID, result)
 	}
-	team, err := repo.QueryPanoramaMetricChart(ctx, analyst, view.ID, chart.ID)
+	team, err := queryPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID)
 	must(t, err)
 	if len(team.Buckets) != 3 {
 		t.Fatalf("wrong expanded team scope: %+v", team)
@@ -140,7 +141,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	assertBucket(team, otherProject.ID, first.MemberID, 1, "35", "35")
 	without := input
 	without.IncludeDirectSubtasks = false
-	legacy, err := repo.QueryPanoramaMetrics(ctx, analyst, view.ID, without)
+	legacy, err := queryPanoramaMetrics(repo, ctx, analyst, view.ID, without)
 	must(t, err)
 	if len(legacy.Buckets) != 2 {
 		t.Fatalf("omitting expansion changed direct-source behavior: %+v", legacy)
@@ -148,21 +149,21 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	assertBucket(legacy, project.ID, first.MemberID, 1, "22", "22")
 	personal := input
 	personal.Object = "work_item_personal_workload"
-	mine, err := repo.QueryPanoramaMetrics(ctx, first, view.ID, personal)
+	mine, err := queryPanoramaMetrics(repo, ctx, first, view.ID, personal)
 	must(t, err)
 	if len(mine.Buckets) != 2 {
 		t.Fatalf("personal scope exposed other people: %+v", mine)
 	}
 	assertBucket(mine, project.ID, first.MemberID, 5, "582", "558")
-	drill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision,
+	drill := metricsfixture.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision,
 		Keys: []*string{&project.ID, &first.MemberID}, MeasureID: "window", Limit: 1}
-	page, err := repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
+	page, err := drilldownPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID, drill)
 	must(t, err)
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("expected a paged expanded drilldown: %+v", page)
 	}
 	drill.Cursor = page.NextCursor
-	last, err := repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
+	last, err := drilldownPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID, drill)
 	must(t, err)
 	if len(last.Items) != 1 || last.NextCursor != "" {
 		t.Fatalf("duplicate task or lost second page: %+v", last)
@@ -176,8 +177,8 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	}
 	search := input
 	search.Search = parent.Title
-	details, err := repo.DrilldownPanoramaMetrics(ctx, analyst, view.ID, store.PanoramaMetricDrilldownInput{
-		ViewRevision: readPanoramaQueryRevision(t, repo, analyst, view.ID, search), Query: &search, Keys: []*string{&project.ID, &first.MemberID}, MeasureID: "window",
+	details, err := drilldownPanoramaMetrics(repo, ctx, analyst, view.ID, metricsfixture.PanoramaMetricDrilldownInput{
+		ViewRevision: readPanoramaQueryRevision(t, repo, analyst, view.ID, search), Query: metricsQueryInput(search), Keys: []*string{&project.ID, &first.MemberID}, MeasureID: "window",
 	})
 	must(t, err)
 	if len(details.Items) != 2 {
@@ -192,12 +193,12 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)
-	team, err = repo.QueryPanoramaMetricChart(ctx, analyst, view.ID, chart.ID)
+	team, err = queryPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID)
 	must(t, err)
 	if len(team.Buckets) != 0 {
 		t.Fatalf("a child rule revocation did not take effect: %+v", team)
 	}
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	newTask(project, parent, "editor-task", "", "编辑者授权的任务", tuesday, tuesday, 20, second.MemberID)
 	createWithRule := func(actor store.Principal, kind string, minutes int, roles map[string][]string) {
@@ -210,14 +211,14 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	}
 	createWithRule(first, "creator-task", 30, nil)
 	createWithRule(admin, "role-task", 40, map[string][]string{"lead": {first.MemberID}})
-	team, err = repo.QueryPanoramaMetricChart(ctx, first, view.ID, chart.ID)
+	team, err = queryPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID)
 	must(t, err)
 	if len(team.Buckets) != 2 {
 		t.Fatalf("child grant selectors exposed a different scope: %+v", team)
 	}
 	assertBucket(team, project.ID, first.MemberID, 1, "90", "90")
 	assertBucket(team, project.ID, second.MemberID, 3, "90", "90")
-	denied, err := repo.QueryPanoramaMetricChart(ctx, analyst, view.ID, chart.ID)
+	denied, err := queryPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID)
 	must(t, err)
 	if len(denied.Buckets) != 0 {
 		t.Fatalf("expanded rules widened to an unrelated viewer: %+v", denied)
