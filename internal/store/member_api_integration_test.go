@@ -28,6 +28,9 @@ func memberAPIWithConfig(t *testing.T, repo *store.Store, actor store.Principal,
 	}
 	server := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	identity := identityServiceForTest(repo)
+	if config.Definition == nil {
+		config.Definition = definitionServiceForTest(repo)
+	}
 	if config.Identity == nil {
 		config.Identity = identity
 	}

@@ -55,7 +55,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	}
 	memberAuth := "Bearer " + memberToken.Token
 
-	space, err := repo.CreateSpace(ctx, admin, "多项目发布管理")
+	space, err := newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, admin), "多项目发布管理")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,11 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	}
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeTimeout))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: platform, WorkItemQuery: api.NewWorkItemQueryReader(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{
+		Identity: identity, Definition: newDefinitionTestService(db, identity),
+		OpenPlatform:  platform,
+		WorkItemQuery: api.NewWorkItemQueryReader(db),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

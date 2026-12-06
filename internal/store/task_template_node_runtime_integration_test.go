@@ -12,7 +12,7 @@ import (
 func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
@@ -20,7 +20,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 		Name: "工序模板访问组", MemberIDs: []string{owner.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, owner, "工序节点依赖配置")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "工序节点依赖配置")
 	must(t, err)
 	config := batchWorkflowMigrationConfiguration()
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, "issue-flow", "hidden-flow")

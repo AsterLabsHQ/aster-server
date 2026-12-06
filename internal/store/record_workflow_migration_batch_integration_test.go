@@ -16,7 +16,7 @@ import (
 func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.Store, notifications *notificationfixture.Service, owner, editor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, owner, "批量流程升级空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "批量流程升级空间")
 	must(t, err)
 	v1 := publishDefinitionFixture(t, repo, owner, space.ID, batchWorkflowMigrationConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
@@ -241,9 +241,9 @@ func batchWorkflowMigrationConfiguration() store.ProjectDefinition {
 
 func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "流程分组空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "流程分组空间")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	v1 := publishDefinitionFixture(t, repo, owner, space.ID, definition)

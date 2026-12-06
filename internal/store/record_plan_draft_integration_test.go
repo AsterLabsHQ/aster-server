@@ -13,12 +13,12 @@ import (
 func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	publisher := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	reviewAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "共享计划草稿")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "共享计划草稿")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	flow := config.Workflows[0].NodeFlow

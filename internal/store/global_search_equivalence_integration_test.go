@@ -229,7 +229,7 @@ func assertEquivalenceGolden(t *testing.T, goldenFile string, got []equivalenceC
 func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
@@ -530,7 +530,7 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 func TestGlobalSearchEquivalenceHighHitCapOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 

@@ -12,7 +12,7 @@ import (
 func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	const kind, formID, viewID, relationID = "issue", "issue-detail", "issue-view", "related-issues"
@@ -54,7 +54,7 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "related-tab", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{view}}}},
 		}},
 	}
-	space, err := repo.CreateSpace(ctx, admin, "类型来源工作空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "类型来源工作空间")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "类型来源项目", SpaceID: space.ID}, release.Revision)

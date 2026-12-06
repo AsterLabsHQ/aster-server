@@ -9,11 +9,11 @@ import (
 
 func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "表单排期配置")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "表单排期配置")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,

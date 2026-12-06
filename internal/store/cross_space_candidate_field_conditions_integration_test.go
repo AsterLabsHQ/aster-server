@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
@@ -18,7 +19,7 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	newProject := func(name string) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name+"空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name+"空间")
 		must(t, err)
 		draft := sampleProjectDefinition()
 		draft.Revision = 1
@@ -40,7 +41,7 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 		return project
 	}
 	source, target := newProject("客户端研发"), newProject("交付管理")
-	_, err := repo.ReplaceSpaceBusinessLines(ctx, admin, source.SpaceID, store.ReplaceBusinessLineDirectoryInput{
+	_, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), source.SpaceID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "mobile", Name: "移动端", Active: true}},
 	})
 	must(t, err)

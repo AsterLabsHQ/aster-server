@@ -11,7 +11,7 @@ import (
 func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "图表快照验收"})

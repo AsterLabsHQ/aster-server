@@ -44,7 +44,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 		t.Fatal("expected demo member zhou to have a display name")
 	}
 
-	space, err := repo.CreateSpace(ctx, admin, "导入会话与字段解析空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入会话与字段解析空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -291,7 +291,7 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "导入父子层级空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入父子层级空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -428,7 +428,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	space, err := repo.CreateSpace(ctx, admin, "导入权限与隐私空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入权限与隐私空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -457,7 +457,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Peer project with a participants-only bug type for cross-space non-disclosure testing.
-	peerSpace, err := repo.CreateSpace(ctx, admin, "对端隐私空间")
+	peerSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "对端隐私空间")
 	must(t, err)
 	peerDraft := sampleProjectDefinition()
 	peerDraft.Revision = 1

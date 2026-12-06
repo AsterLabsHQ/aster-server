@@ -9,9 +9,9 @@ import (
 
 func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "草稿依赖")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "草稿依赖")
 	must(t, err)
 	configuration := nodeFlowConfiguration()
 	configuration.Types = append(configuration.Types, store.ProjectWorkItemType{ID: "draft-task", Key: "draft_task", Name: "任务", IsTask: true})

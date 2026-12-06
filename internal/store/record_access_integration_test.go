@@ -13,10 +13,10 @@ import (
 
 func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, admin store.Principal) {
 	t.Helper()
-	space, err := repo.CreateSpace(ctx, admin, "工作项授权测试")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工作项授权测试")
 	must(t, err)
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err = repo.SetSpaceMember(ctx, admin, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, editor.MemberID, "member")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -150,7 +150,7 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 
 func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *store.Store, admin, editor store.Principal) {
 	t.Helper()
-	space, err := repo.CreateSpace(ctx, admin, "历史表单权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "历史表单权限")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

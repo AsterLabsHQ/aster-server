@@ -17,10 +17,10 @@ import (
 func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "公式查询空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "公式查询空间")
 	must(t, err)
 	definition := rollupFixture()
 	addField := func(field store.ProjectField) {

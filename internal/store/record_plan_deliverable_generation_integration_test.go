@@ -12,11 +12,11 @@ import (
 func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	observer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	space, err := repo.CreateSpace(ctx, admin, "交付物生成配置")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "交付物生成配置")
 	must(t, err)
 
 	configuration := nodeFlowConfiguration()

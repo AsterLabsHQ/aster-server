@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
@@ -15,7 +16,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "业务线创建表单")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "业务线创建表单")
 	must(t, err)
 	lines := []store.BusinessLineDefinition{
 		{ID: "on-call", Name: "值班需求", Active: true, RoutingKey: "incident"},
@@ -25,7 +26,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	}
 	saveDirectory := func(revision int64) store.BusinessLineDirectory {
 		t.Helper()
-		result, err := repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{
+		result, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 			Revision: revision, Items: lines,
 		})
 		must(t, err)

@@ -16,7 +16,7 @@ import (
 func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, owner, editor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, owner, "选择式模板复用")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "选择式模板复用")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

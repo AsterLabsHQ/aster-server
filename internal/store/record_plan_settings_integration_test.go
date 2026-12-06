@@ -11,11 +11,11 @@ import (
 func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "plan-save"}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "计划表空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "计划表空间")
 	must(t, err)
 	config := batchWorkflowMigrationConfiguration()
 	config.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}

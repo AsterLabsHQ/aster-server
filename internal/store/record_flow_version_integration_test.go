@@ -8,9 +8,9 @@ import (
 
 func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "流程版本")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "流程版本")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, actor, space.ID, sampleProjectDefinition())
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "流程版本", SpaceID: space.ID}, release.Revision)

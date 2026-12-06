@@ -52,7 +52,7 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "导入创建一致性空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入创建一致性空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -212,7 +212,7 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "导入层级与断点续跑空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入层级与断点续跑空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -393,7 +393,7 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "导入并发与取消空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入并发与取消空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -581,7 +581,7 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "错误报告重导与应用执行空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "错误报告重导与应用执行空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -749,7 +749,7 @@ func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testi
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "导入时间预算空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入时间预算空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

@@ -255,8 +255,8 @@ func assertRuntimeRolePublishes(t *testing.T, db *sql.DB) {
 	t.Helper()
 	ctx := t.Context()
 	principal := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	repo := store.New(db)
-	space, err := repo.CreateSpace(ctx, principal, "运行账号发布空间")
+	repo := newDefinitionTestStore(db)
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(principal), "运行账号发布空间")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, principal, space.ID, nodeFlowConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, principal, store.CreateProjectInput{Name: "运行账号发布项目", SpaceID: space.ID}, release.Revision)

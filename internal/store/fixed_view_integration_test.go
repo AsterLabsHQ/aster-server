@@ -17,12 +17,12 @@ const unmatchedFixedViewMembershipRevision store.ProjectViewMembershipRevision =
 func TestFixedProjectViewOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "发布范围验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "发布范围验收")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, space.ID, reader.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, reader.MemberID, "member")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, rollupFixture())
 	projectInput := store.CreateProjectInput{Name: "固定范围", SpaceID: space.ID}

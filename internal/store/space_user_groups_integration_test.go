@@ -18,18 +18,19 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := newIdentityStoreForTest(db)
+	spaces := definitionServiceForTest(repo)
 	tenantAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	foreign := permissionGroupFixture(t, db, repo, tenantAdmin)
 	admin := store.Principal{TenantID: tenantAdmin.TenantID, MemberID: "zhou", RequestID: "space-group-directory"}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	first, err := repo.CreateSpace(ctx, admin, "权限组空间")
+	first, err := spaces.CreateSpace(ctx, definitionActorForTest(admin), "权限组空间")
 	must(t, err)
-	second, err := repo.CreateSpace(ctx, admin, "另一个权限组空间")
+	second, err := spaces.CreateSpace(ctx, definitionActorForTest(admin), "另一个权限组空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, first.ID, member.MemberID, "member")
+	_, err = spaces.SetSpaceMember(ctx, definitionActorForTest(admin), first.ID, member.MemberID, "member")
 	must(t, err)
 
-	directory, err := repo.SpaceUserGroups(ctx, admin, first.ID)
+	directory, err := spaces.SpaceUserGroups(ctx, definitionActorForTest(admin), first.ID)
 	must(t, err)
 	if len(directory.SystemGroups) != 2 || directory.SystemGroups[0].ID != "admin" ||
 		!slices.Equal(directory.SystemGroups[0].MemberIDs, []string{admin.MemberID}) ||
@@ -39,34 +40,34 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 		t.Fatalf("incorrect initial space groups: %+v", directory)
 	}
 	for _, caller := range []store.Principal{tenantAdmin, foreign} {
-		_, err := repo.SpaceUserGroups(ctx, caller, first.ID)
+		_, err := spaces.SpaceUserGroups(ctx, definitionActorForTest(caller), first.ID)
 		requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	}
-	_, err = repo.SpaceUserGroups(ctx, member, first.ID)
+	_, err = spaces.SpaceUserGroups(ctx, definitionActorForTest(member), first.ID)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 	app := installConfigurationTestApp(t, repo, tenantAdmin, "空间用户组权限应用")
-	_, err = repo.SpaceUserGroups(ctx, app, first.ID)
+	_, err = spaces.SpaceUserGroups(ctx, definitionActorForTest(app), first.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	input := store.CreateTenantPermissionGroupInput{Name: "审核组", MemberIDs: []string{member.MemberID}}
 	global, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(tenantAdmin), tenantAdmin.RequestID, input)
 	must(t, err)
-	local, err := repo.CreateSpaceUserGroup(ctx, admin, first.ID, input)
+	local, err := spaces.CreateSpaceUserGroup(ctx, definitionActorForTest(admin), first.ID, input)
 	must(t, err)
 	if local.ID == global.ID || local.SpaceID != first.ID || local.Revision != 1 || !local.Active || !slices.Equal(local.MemberIDs, input.MemberIDs) {
 		t.Fatalf("incorrect space group state: %+v", local)
 	}
-	_, err = repo.CreateSpaceUserGroup(ctx, admin, first.ID, input)
+	_, err = spaces.CreateSpaceUserGroup(ctx, definitionActorForTest(admin), first.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "permission_group_name_conflict")
-	_, err = repo.CreateSpaceUserGroup(ctx, admin, second.ID, input)
+	_, err = spaces.CreateSpaceUserGroup(ctx, definitionActorForTest(admin), second.ID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_permission_group_members")
-	_, err = repo.CreateSpaceUserGroup(ctx, member, first.ID, input)
+	_, err = spaces.CreateSpaceUserGroup(ctx, definitionActorForTest(member), first.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	neighbour, err := repo.CreateSpaceUserGroup(ctx, admin, second.ID, store.CreateTenantPermissionGroupInput{Name: input.Name, MemberIDs: []string{}})
+	neighbour, err := spaces.CreateSpaceUserGroup(ctx, definitionActorForTest(admin), second.ID, store.CreateTenantPermissionGroupInput{Name: input.Name, MemberIDs: []string{}})
 	must(t, err)
-	_, err = repo.SpaceUserGroup(ctx, admin, first.ID, global.ID)
+	_, err = spaces.SpaceUserGroup(ctx, definitionActorForTest(admin), first.ID, global.ID)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
-	_, err = repo.SpaceUserGroup(ctx, admin, second.ID, local.ID)
+	_, err = spaces.SpaceUserGroup(ctx, definitionActorForTest(admin), second.ID, local.ID)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
 	_, err = identityServiceForTest(repo).TenantPermissionGroup(ctx, identitySubjectForTest(tenantAdmin), local.ID)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
@@ -74,20 +75,20 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	change := store.UpdateTenantPermissionGroupInput{Name: local.Name, Revision: local.Revision, Active: true, MemberIDs: local.MemberIDs}
 	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(tenantAdmin), tenantAdmin.RequestID, local.ID, change)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
-	_, err = repo.UpdateSpaceUserGroup(ctx, admin, second.ID, local.ID, change)
+	_, err = spaces.UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), second.ID, local.ID, change)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
-	unchanged, err := repo.UpdateSpaceUserGroup(ctx, admin, first.ID, local.ID, change)
+	unchanged, err := spaces.UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), first.ID, local.ID, change)
 	must(t, err)
 	if unchanged.Revision != local.Revision {
 		t.Fatalf("no-op advanced revision: %+v", unchanged)
 	}
 	change.Active = false
-	retired, err := repo.UpdateSpaceUserGroup(ctx, admin, first.ID, local.ID, change)
+	retired, err := spaces.UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), first.ID, local.ID, change)
 	must(t, err)
 	if retired.Active || retired.Revision != local.Revision+1 {
 		t.Fatalf("invalid inactive group revision: %+v", retired)
 	}
-	_, err = repo.UpdateSpaceUserGroup(ctx, admin, first.ID, local.ID, change)
+	_, err = spaces.UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), first.ID, local.ID, change)
 	requireDomainError(t, err, http.StatusConflict, "stale_permission_group_revision")
 
 	assertCatalog := func(groups []store.TenantPermissionGroupSummary, want ...string) {
@@ -105,10 +106,10 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	catalog, err := identityServiceForTest(repo).TenantPermissionGroups(ctx, identitySubjectForTest(tenantAdmin))
 	must(t, err)
 	assertCatalog(catalog, global.ID)
-	directory, err = repo.SpaceUserGroups(ctx, admin, first.ID)
+	directory, err = spaces.SpaceUserGroups(ctx, definitionActorForTest(admin), first.ID)
 	must(t, err)
 	assertCatalog(directory.CustomGroups, local.ID)
-	catalog, err = repo.SpacePermissionGroups(ctx, admin, first.ID)
+	catalog, err = spaces.SpacePermissionGroups(ctx, definitionActorForTest(admin), first.ID)
 	must(t, err)
 	assertCatalog(catalog, global.ID, local.ID)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "权限组目录范围", SpaceID: second.ID})
@@ -117,30 +118,30 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	must(t, err)
 	assertCatalog(catalog, global.ID, neighbour.ID)
 
-	_, err = repo.SetSpaceMember(ctx, admin, first.ID, member.MemberID, "admin")
+	_, err = spaces.SetSpaceMember(ctx, definitionActorForTest(admin), first.ID, member.MemberID, "admin")
 	must(t, err)
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_reject_membership_removal
 		CHECK (event_type <> 'space.membership_updated' OR payload #>> '{data,action}' <> 'removed') NOT VALID`)
 	must(t, err)
-	if err := repo.RemoveSpaceMember(ctx, admin, first.ID, member.MemberID); err == nil {
+	if err := spaces.RemoveSpaceMember(ctx, definitionActorForTest(admin), first.ID, member.MemberID); err == nil {
 		t.Fatal("removal committed despite injected outbox failure")
 	}
-	retained, err := repo.SpaceUserGroup(ctx, admin, first.ID, local.ID)
+	retained, err := spaces.SpaceUserGroup(ctx, definitionActorForTest(admin), first.ID, local.ID)
 	must(t, err)
 	if retained.Revision != retired.Revision || !slices.Equal(retained.MemberIDs, retired.MemberIDs) {
 		t.Fatalf("outbox failure changed the local roster: %+v", retained)
 	}
-	directory, err = repo.SpaceUserGroups(ctx, admin, first.ID)
+	directory, err = spaces.SpaceUserGroups(ctx, definitionActorForTest(admin), first.ID)
 	must(t, err)
 	if !slices.Equal(directory.SystemGroups[0].MemberIDs, []string{member.MemberID, admin.MemberID}) {
 		t.Fatalf("outbox failure changed the system group: %+v", directory.SystemGroups)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT test_reject_membership_removal`)
 	must(t, err)
-	must(t, repo.RemoveSpaceMember(ctx, admin, first.ID, member.MemberID))
-	_, err = repo.SetSpaceMember(ctx, admin, first.ID, member.MemberID, "member")
+	must(t, spaces.RemoveSpaceMember(ctx, definitionActorForTest(admin), first.ID, member.MemberID))
+	_, err = spaces.SetSpaceMember(ctx, definitionActorForTest(admin), first.ID, member.MemberID, "member")
 	must(t, err)
-	pruned, err := repo.SpaceUserGroup(ctx, admin, first.ID, local.ID)
+	pruned, err := spaces.SpaceUserGroup(ctx, definitionActorForTest(admin), first.ID, local.ID)
 	must(t, err)
 	globalAfter, err := identityServiceForTest(repo).TenantPermissionGroup(ctx, identitySubjectForTest(tenantAdmin), global.ID)
 	must(t, err)
@@ -165,22 +166,23 @@ func TestSpaceUserGroupRemovalRetriesWithoutHoldingOtherGroupsOnPostgres(t *test
 	busy := make(chan struct{}, 1)
 	db := openProjectModelTestDBWithTracer(t, t.Context(), spaceGroupLockTracer{busy: busy})
 	repo := newIdentityStoreForTest(db)
+	spaces := definitionServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	memberID := "chen"
-	space, err := repo.CreateSpace(t.Context(), admin, "并发移除权限组成员")
+	space, err := spaces.CreateSpace(t.Context(), definitionActorForTest(admin), "并发移除权限组成员")
 	must(t, err)
-	_, err = repo.SetSpaceMember(t.Context(), admin, space.ID, memberID, "member")
+	_, err = spaces.SetSpaceMember(t.Context(), definitionActorForTest(admin), space.ID, memberID, "member")
 	must(t, err)
 	createGroup := func(name string) store.TenantPermissionGroup {
 		t.Helper()
-		group, err := repo.CreateSpaceUserGroup(t.Context(), admin, space.ID,
+		group, err := spaces.CreateSpaceUserGroup(t.Context(), definitionActorForTest(admin), space.ID,
 			store.CreateTenantPermissionGroupInput{Name: name, MemberIDs: []string{memberID, admin.MemberID}})
 		must(t, err)
 		return group
 	}
 	groups := []store.TenantPermissionGroup{createGroup("第一个组"), createGroup("第二个组")}
 	slices.SortFunc(groups, func(a, b store.TenantPermissionGroup) int { return strings.Compare(a.ID, b.ID) })
-	err = repo.RemoveSpaceMember(t.Context(), admin, space.ID, admin.MemberID)
+	err = spaces.RemoveSpaceMember(t.Context(), definitionActorForTest(admin), space.ID, admin.MemberID)
 	requireDomainError(t, err, http.StatusConflict, "last_space_admin")
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -197,7 +199,7 @@ func TestSpaceUserGroupRemovalRetriesWithoutHoldingOtherGroupsOnPostgres(t *test
 	// A project writer already holds the later group and still needs the first.
 	takeGroupShare(groups[1].ID)
 	done := make(chan error, 1)
-	go func() { done <- repo.RemoveSpaceMember(ctx, admin, space.ID, memberID) }()
+	go func() { done <- spaces.RemoveSpaceMember(ctx, definitionActorForTest(admin), space.ID, memberID) }()
 	select {
 	case <-busy:
 	case err := <-done:
@@ -207,7 +209,7 @@ func TestSpaceUserGroupRemovalRetriesWithoutHoldingOtherGroupsOnPostgres(t *test
 	}
 	takeGroupShare(groups[0].ID)
 	for _, initial := range groups {
-		current, err := repo.SpaceUserGroup(ctx, admin, space.ID, initial.ID)
+		current, err := spaces.SpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, initial.ID)
 		must(t, err)
 		if current.Revision != initial.Revision || !slices.Equal(current.MemberIDs, initial.MemberIDs) {
 			t.Fatalf("blocked removal published a partial group edit: %+v", current)
@@ -223,7 +225,7 @@ func TestSpaceUserGroupRemovalRetriesWithoutHoldingOtherGroupsOnPostgres(t *test
 	must(t, writer.Commit())
 	must(t, <-done)
 	for _, initial := range groups {
-		current, err := repo.SpaceUserGroup(ctx, admin, space.ID, initial.ID)
+		current, err := spaces.SpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, initial.ID)
 		must(t, err)
 		if current.Revision != initial.Revision+1 || !slices.Equal(current.MemberIDs, []string{admin.MemberID}) {
 			t.Fatalf("removal did not commit exactly once after writer finished: %+v", current)

@@ -40,7 +40,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	defer db.Close()
 	must(t, store.Migrate(ctx, db))
 	must(t, store.SeedDemo(ctx, db))
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "configuration-integration"}
 	editor := store.Principal{TenantID: store.DemoTenantID, MemberID: "zhou"}
 

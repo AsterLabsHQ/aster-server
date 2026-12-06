@@ -17,7 +17,7 @@ import (
 func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: owner.TenantID, MemberID: id} }
 	worker, lead, head, replacement := member("lin"), member("zhou"), member("chen"), member("fang")
@@ -59,7 +59,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "主管访问范围", MemberIDs: []string{lead.MemberID}})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, owner, "组织动态权限空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "组织动态权限空间")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "组织动态权限模板", SpaceID: space.ID, DraftOnly: true,

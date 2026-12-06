@@ -6,17 +6,18 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	operator := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "auto-bind-date-rules"}
-	space, err := repo.CreateSpace(ctx, admin, "项目日期规则默认绑定")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "项目日期规则默认绑定")
 	must(t, err)
-	directory, err := repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{
+	directory, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "release-team", Name: "交付协作", Active: true, RoutingKey: "coordinated"}},
 	})
 	must(t, err)

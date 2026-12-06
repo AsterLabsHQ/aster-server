@@ -8,23 +8,26 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	definitionapi "ones.local/backend/internal/api/definition"
+	domain "ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type spacePermissionGroupUsageHTTPStore struct {
 	applicationHTTPTestStore
-	actor   store.Principal
+	definitionapi.Service
+	actor   domain.Actor
 	spaceID string
 	groupID string
-	query   store.PermissionGroupUsageQuery
-	page    store.PermissionGroupUsagePage
+	query   domain.PermissionGroupUsageQuery
+	page    domain.PermissionGroupUsagePage
 	err     error
 	calls   int
 }
 
-func (s *spacePermissionGroupUsageHTTPStore) SpacePermissionGroupUsage(_ context.Context, actor store.Principal, spaceID, groupID string,
-	query store.PermissionGroupUsageQuery,
-) (store.PermissionGroupUsagePage, error) {
+func (s *spacePermissionGroupUsageHTTPStore) SpacePermissionGroupUsage(_ context.Context, actor domain.Actor, spaceID, groupID string,
+	query domain.PermissionGroupUsageQuery,
+) (domain.PermissionGroupUsagePage, error) {
 	s.actor, s.spaceID, s.groupID, s.query = actor, spaceID, groupID, query
 	s.calls++
 	return s.page, s.err
@@ -32,7 +35,7 @@ func (s *spacePermissionGroupUsageHTTPStore) SpacePermissionGroupUsage(_ context
 
 func TestSpacePermissionGroupUsageTransport(t *testing.T) {
 	const path = "/open/v1/spaces/space-a/permission-groups/group-a/usage"
-	data := &spacePermissionGroupUsageHTTPStore{page: store.PermissionGroupUsagePage{GroupID: "group-a", NextCursor: "next-a"}}
+	data := &spacePermissionGroupUsageHTTPStore{page: domain.PermissionGroupUsagePage{GroupID: "group-a", NextCursor: "next-a"}}
 	server := testServer(t, data)
 	request := func(path, token string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -80,33 +83,33 @@ func TestSpacePermissionGroupUsageTransport(t *testing.T) {
 	}
 
 	res := request(path, testToken)
-	var page store.PermissionGroupUsagePage
+	var page domain.PermissionGroupUsagePage
 	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil || res.Code != http.StatusOK ||
-		data.query != (store.PermissionGroupUsageQuery{Limit: 20}) || data.spaceID != "space-a" || data.groupID != "group-a" ||
-		data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.actor.RequestID == "" ||
+		data.query != (domain.PermissionGroupUsageQuery{Limit: 20}) || data.spaceID != "space-a" || data.groupID != "group-a" ||
+		data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.actor.RequestID == "" ||
 		page.GroupID != "group-a" || page.Active || page.Items == nil || len(page.Items) != 0 || page.NextCursor != "next-a" {
 		t.Fatalf("inactive group sparse page lost count, scope or cursor: query=%+v actor=%+v status=%d %s (%v)",
 			data.query, data.actor, res.Code, res.Body, err)
 	}
 	for _, kind := range []string{"project", "template"} {
 		res = request(path+"?sourceKind="+kind+"&limit=1&cursor=next-a", testToken)
-		if res.Code != http.StatusOK || data.query != (store.PermissionGroupUsageQuery{SourceKind: kind, Limit: 1, Cursor: "next-a"}) {
+		if res.Code != http.StatusOK || data.query != (domain.PermissionGroupUsageQuery{SourceKind: kind, Limit: 1, Cursor: "next-a"}) {
 			t.Fatalf("source filter or continuation was not forwarded: query=%+v status=%d %s", data.query, res.Code, res.Body)
 		}
 	}
 
-	data.page = store.PermissionGroupUsagePage{
+	data.page = domain.PermissionGroupUsagePage{
 		GroupID: "group-a", Active: true,
-		Items: []store.PermissionGroupUsageSource{{
+		Items: []domain.PermissionGroupUsageSource{{
 			Kind: "project", ID: "project-a", Name: "交付项目", State: "current", Revision: 7,
-			References: []store.PermissionGroupUsageReference{
+			References: []domain.PermissionGroupUsageReference{
 				{TypeID: "task", TypeName: "任务", TargetKind: "field", TargetID: "estimate", TargetName: "估时", Permission: "field_write"},
 				{TargetKind: "module", TargetID: "overview", TargetName: "总览", Permission: "module_visibility"},
 			},
 		}},
 	}
 	res = request(path+"?sourceKind=project&limit=50", testToken)
-	page = store.PermissionGroupUsagePage{}
+	page = domain.PermissionGroupUsagePage{}
 	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil || res.Code != http.StatusOK || data.query.Limit != 50 ||
 		!page.Active || len(page.Items) != 1 || page.Items[0].ID != "project-a" || page.Items[0].State != "current" || page.Items[0].Revision != 7 ||
 		len(page.Items[0].References) != 2 || page.Items[0].References[0].TypeID != "task" ||
@@ -115,10 +118,10 @@ func TestSpacePermissionGroupUsageTransport(t *testing.T) {
 		strings.Contains(res.Body.String(), `"nextCursor"`) || strings.Count(res.Body.String(), `"typeId"`) != 1 {
 		t.Fatalf("usage response lost configuration locations or included unrelated metadata: %d %s (%v)", res.Code, res.Body, err)
 	}
-	data.err = &store.Error{Status: http.StatusForbidden, Code: "space_admin_required"}
+	data.err = &errs.Error{Status: http.StatusForbidden, Code: "space_admin_required"}
 	assertError(request(path, testToken), http.StatusForbidden, "space_admin_required")
-	data.err = &store.Error{Status: http.StatusNotFound, Code: "permission_group_not_found"}
+	data.err = &errs.Error{Status: http.StatusNotFound, Code: "permission_group_not_found"}
 	assertError(request(path, testToken), http.StatusNotFound, "permission_group_not_found")
-	data.err = &store.Error{Status: http.StatusBadRequest, Code: "invalid_cursor"}
+	data.err = &errs.Error{Status: http.StatusBadRequest, Code: "invalid_cursor"}
 	assertError(request(path+"?cursor=wrong-scope", testToken), http.StatusBadRequest, "invalid_cursor")
 }

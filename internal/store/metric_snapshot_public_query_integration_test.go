@@ -11,7 +11,7 @@ import (
 func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	definition := nodeFlowConfiguration()
 	definition.Workflows[0].NodeFlow.Nodes[1].Restricted = true
@@ -42,7 +42,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 			Source: store.ProjectDetailMetricSource{Kind: "node_subtasks", WorkflowID: flowID, NodeID: name},
 		})
 	}
-	space, err := repo.CreateSpace(ctx, admin, "公共度量对象验证")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "公共度量对象验证")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "公共快照对象", SpaceID: space.ID}, release.Revision)

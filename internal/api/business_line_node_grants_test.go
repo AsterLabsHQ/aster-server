@@ -6,41 +6,44 @@ import (
 	"strings"
 	"testing"
 
+	definitionapi "ones.local/backend/internal/api/definition"
 	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/store"
+	domain "ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type nodeGrantsHTTPStore struct {
 	Store
-	actor store.Principal
+	definitionapi.Service
+	actor domain.Actor
 	space string
 	line  string
-	input *store.ReplaceBusinessLineNodeGrantsInput
+	input *domain.ReplaceBusinessLineNodeGrantsInput
 }
 
 func (*nodeGrantsHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *nodeGrantsHTTPStore) SpaceBusinessLineNodeGrants(_ context.Context, actor store.Principal, spaceID, lineID string) (store.BusinessLineNodeGrants, error) {
+func (s *nodeGrantsHTTPStore) SpaceBusinessLineNodeGrants(_ context.Context, actor domain.Actor, spaceID, lineID string) (domain.BusinessLineNodeGrants, error) {
 	s.actor, s.space, s.line = actor, spaceID, lineID
 	if spaceID == "member-space" {
-		return store.BusinessLineNodeGrants{}, &store.Error{Status: http.StatusForbidden, Code: "space_admin_required"}
+		return domain.BusinessLineNodeGrants{}, &errs.Error{Status: http.StatusForbidden, Code: "space_admin_required"}
 	}
 	if lineID == "missing" {
-		return store.BusinessLineNodeGrants{}, &store.Error{Status: http.StatusNotFound, Code: "business_line_not_found"}
+		return domain.BusinessLineNodeGrants{}, &errs.Error{Status: http.StatusNotFound, Code: "business_line_not_found"}
 	}
-	return store.BusinessLineNodeGrants{
-		Grants: []store.BusinessLineNodeGrant{}, Candidates: []store.Member{{ID: "member-a", Name: "Candidate A"}},
+	return domain.BusinessLineNodeGrants{
+		Grants: []domain.BusinessLineNodeGrant{}, Candidates: []domain.Member{{ID: "member-a", Name: "Candidate A"}},
 	}, nil
 }
 
-func (s *nodeGrantsHTTPStore) ReplaceSpaceBusinessLineNodeGrants(_ context.Context, actor store.Principal, spaceID, lineID string, input store.ReplaceBusinessLineNodeGrantsInput) (store.BusinessLineNodeGrants, error) {
+func (s *nodeGrantsHTTPStore) ReplaceSpaceBusinessLineNodeGrants(_ context.Context, actor domain.Actor, spaceID, lineID string, input domain.ReplaceBusinessLineNodeGrantsInput) (domain.BusinessLineNodeGrants, error) {
 	s.actor, s.space, s.line, s.input = actor, spaceID, lineID, &input
 	if input.Revision != 0 {
-		return store.BusinessLineNodeGrants{}, &store.Error{Status: http.StatusConflict, Code: "stale_business_line_node_grants_revision"}
+		return domain.BusinessLineNodeGrants{}, &errs.Error{Status: http.StatusConflict, Code: "stale_business_line_node_grants_revision"}
 	}
-	return store.BusinessLineNodeGrants{Revision: 1, Grants: input.Grants}, nil
+	return domain.BusinessLineNodeGrants{Revision: 1, Grants: input.Grants}, nil
 }
 
 func TestBusinessLineNodeGrantIdentity(t *testing.T) {

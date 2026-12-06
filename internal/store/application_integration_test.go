@@ -404,7 +404,7 @@ func assertApplicationCredentialDigests(t *testing.T, db *sql.DB, repo *store.St
 func createApplicationNodeProject(t *testing.T, repo *store.Store, owner store.Principal, name string) (store.Project, store.Record) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, owner, name)
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name)
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "app-task", Key: "app-task", Name: "计划任务", IsTask: true})

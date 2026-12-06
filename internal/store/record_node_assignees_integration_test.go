@@ -12,12 +12,12 @@ import (
 func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	second := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "fang"}
-	space, err := repo.CreateSpace(ctx, owner, "节点直接指派")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "节点直接指派")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	graph := config.Workflows[0].NodeFlow

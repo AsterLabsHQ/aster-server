@@ -14,6 +14,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/memberoidc"
 	"ones.local/backend/internal/store"
@@ -49,10 +50,11 @@ func (*testMemberOIDC) VerifyLogout(_ context.Context, token string) (memberoidc
 type memberSessionTestStore struct {
 	Store
 	identityapi.Service
+	definitionTestService
 	consumed        bool
 	revoked         bool
 	providerLogouts int
-	created         store.Principal
+	created         definition.Actor
 	info            domainidentity.MemberSession
 }
 
@@ -143,16 +145,16 @@ func (s *memberSessionTestStore) RevokeMemberSession(_ context.Context, token st
 	return nil
 }
 
-func (s *memberSessionTestStore) CreateSpace(_ context.Context, actor store.Principal, name string) (store.Space, error) {
+func (s *memberSessionTestStore) CreateSpace(_ context.Context, actor definition.Actor, name string) (definition.Space, error) {
 	s.created = actor
-	return store.Space{ID: "result", Name: name}, nil
+	return definition.Space{ID: "result", Name: name}, nil
 }
 
 func TestMemberLoginBindsBrowserTenantAndMutation(t *testing.T) {
 	data := &memberSessionTestStore{info: domainidentity.MemberSession{TenantID: "real-tenant", MemberID: "real-member", Name: "Fixture", ExpiresAt: time.Now().Add(time.Hour)}}
 	provider := &testMemberOIDC{}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{Identity: data, MemberOIDC: provider}); err != nil {
+	if err := Register(server, data, Config{Identity: data, MemberOIDC: provider, Definition: data}); err != nil {
 		t.Fatal(err)
 	}
 	start := httptest.NewRecorder()
@@ -226,7 +228,7 @@ func TestMemberLoginBindsBrowserTenantAndMutation(t *testing.T) {
 			t.Fatalf("%s %s returned %d: %s", tc.method, tc.path, response.Code, response.Body)
 		}
 	}
-	if !data.revoked || data.created.TenantID != data.info.TenantID || data.created.MemberID != data.info.MemberID {
+	if !data.revoked || data.created.TenantID() != data.info.TenantID || data.created.MemberID() != data.info.MemberID {
 		t.Fatal("cookie was not revoked or its verified actor was lost")
 	}
 }
@@ -234,7 +236,7 @@ func TestMemberLoginBindsBrowserTenantAndMutation(t *testing.T) {
 func TestWritesRequireMemberCredentials(t *testing.T) {
 	data := &memberSessionTestStore{}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{Identity: data, PlainHTTP: true}); err != nil {
+	if err := Register(server, data, Config{Identity: data, PlainHTTP: true, Definition: data}); err != nil {
 		t.Fatal(err)
 	}
 	for _, authorization := range []string{"", "Bearer " + testToken} {
@@ -249,7 +251,7 @@ func TestWritesRequireMemberCredentials(t *testing.T) {
 			t.Fatalf("write without a valid member credential returned %d: %s", response.Code, response.Body)
 		}
 	}
-	if data.created.MemberID != "" {
+	if data.created.MemberID() != "" {
 		t.Fatal("unauthenticated request reached the space command")
 	}
 }

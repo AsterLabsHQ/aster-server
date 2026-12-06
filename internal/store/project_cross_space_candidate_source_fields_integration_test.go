@@ -14,7 +14,7 @@ func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 	repo := store.CrossSpaceStoreForTest(openProjectModelTestDB(t, ctx))
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "来源条件空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "来源条件空间")
 	must(t, err)
 	peer := createLinkTestProject(t, repo, admin, "来源条件对端")
 	draft := sampleProjectDefinition()

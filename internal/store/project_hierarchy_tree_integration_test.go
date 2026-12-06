@@ -30,9 +30,9 @@ func hierarchyTreeDefinition() store.ProjectDefinition {
 
 func TestProjectHierarchyTreesLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "层级树定义")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "层级树定义")
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "空白项目", SpaceID: space.ID})
 	must(t, err)
@@ -136,9 +136,9 @@ func TestProjectHierarchyTreesLifecycleOnPostgres(t *testing.T) {
 
 func TestProjectHierarchyTreesTemplateUpgradeOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "层级树模板升级")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "层级树模板升级")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "交付树标准", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)

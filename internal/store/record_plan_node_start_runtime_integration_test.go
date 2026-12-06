@@ -11,9 +11,9 @@ import (
 func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "plan-node-start"}
-	space, err := repo.CreateSpace(ctx, actor, "节点等待运行")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "节点等待运行")
 	must(t, err)
 	config := batchWorkflowMigrationConfiguration()
 	config.Types[0].IsTask, config.Types[1].IsTask = true, true

@@ -13,7 +13,7 @@ import (
 func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.CrossSpaceStoreForTest(db)
+	repo := store.AttachCrossSpaceForTest(newDefinitionTestStore(db))
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
@@ -59,7 +59,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	}
 	makeProject := func(name string, definition store.ProjectDefinition) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name+"空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name+"空间")
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)

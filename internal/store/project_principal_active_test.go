@@ -14,7 +14,7 @@ import (
 func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	human, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
@@ -57,7 +57,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 		TypeID: "bug", Title: "Visible in the second project",
 	}, "")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, first.SpaceID, member.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), first.SpaceID, member.MemberID, "member")
 	must(t, err)
 	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
 		Name: "Project admission panorama", SpaceID: first.SpaceID, Visibility: "shared",

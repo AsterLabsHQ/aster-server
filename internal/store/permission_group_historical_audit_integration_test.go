@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,13 +21,13 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reviewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, owner, "审计历史权限核查")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "审计历史权限核查")
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, editor} {
-		_, err = repo.SetSpaceMember(ctx, owner, space.ID, member.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, member.MemberID, "member")
 		must(t, err)
 	}
-	group, err := repo.CreateSpaceUserGroup(ctx, owner, space.ID, store.CreateTenantPermissionGroupInput{
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "审核权限", MemberIDs: []string{reviewer.MemberID},
 	})
 	must(t, err)
@@ -169,16 +170,16 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 		}
 	}
 
-	list := func(ctx context.Context, includeAudit bool, limit int, cursor string) store.PermissionGroupHistoricalUsagePage {
+	list := func(ctx context.Context, includeAudit bool, limit int, cursor string) definitionfixture.PermissionGroupHistoricalUsagePage {
 		t.Helper()
-		page, err := repo.SpacePermissionGroupHistoricalUsage(ctx, owner, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{
+		page, err := definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(owner), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{
 			ProjectID: project.ID, IncludeAudit: includeAudit, Limit: limit, Cursor: cursor,
 		})
 		must(t, err)
 		return page
 	}
 	defaultPage := list(ctx, false, 0, "")
-	if len(defaultPage.Items) != 2 || slices.ContainsFunc(defaultPage.Items, func(ref store.PermissionGroupHistoricalReference) bool {
+	if len(defaultPage.Items) != 2 || slices.ContainsFunc(defaultPage.Items, func(ref definitionfixture.PermissionGroupHistoricalReference) bool {
 		return ref.Kind != "pinned_form" || ref.ActiveRecordCount != 3 || ref.ArchivedRecordCount != 1
 	}) {
 		t.Fatalf("default mode included audit rows or lost current pins: %+v", defaultPage.Items)
@@ -216,7 +217,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(defaultPage.Items, withAudit.Items[len(withAudit.Items)-len(defaultPage.Items):]) {
 		t.Fatalf("including audit changed the ordinary reference rows: default=%+v audit=%+v", defaultPage.Items, withAudit.Items)
 	}
-	var accumulated []store.PermissionGroupHistoricalReference
+	var accumulated []definitionfixture.PermissionGroupHistoricalReference
 	var cursor, previousKind string
 	continuedKinds := map[string]bool{}
 	for i := 0; i < len(withAudit.Items); i++ {
@@ -249,7 +250,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 		if cursorFromOtherMode == "" {
 			t.Fatal("expected a continuation from the other audit mode")
 		}
-		_, err = repo.SpacePermissionGroupHistoricalUsage(ctx, owner, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{
+		_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(owner), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{
 			ProjectID: project.ID, IncludeAudit: includeAudit, Cursor: cursorFromOtherMode,
 		})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
@@ -263,7 +264,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("audit report failed over private HTTP: %d %s", response.Code, response.Body)
 	}
-	var result store.PermissionGroupHistoricalUsagePage
+	var result definitionfixture.PermissionGroupHistoricalUsagePage
 	must(t, json.Unmarshal(response.Body.Bytes(), &result))
 	if !reflect.DeepEqual(result, withAudit) || slices.ContainsFunc([]string{privateValue, privateTitle, active.ID, archived.ID, newer.ID, untouched.ID}, func(secret string) bool {
 		return strings.Contains(response.Body.String(), secret)
@@ -290,9 +291,9 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	repo := newIdentityStoreForTest(openProjectModelTestDB(t, ctx))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "节点审计历史权限核查")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "节点审计历史权限核查")
 	must(t, err)
-	group, err := repo.CreateSpaceUserGroup(ctx, owner, space.ID, store.CreateTenantPermissionGroupInput{Name: "节点审核组"})
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, store.CreateTenantPermissionGroupInput{Name: "节点审核组"})
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types[0].FieldBindings[1].ReadGroupIDs = []string{group.ID}
@@ -335,12 +336,12 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	}) {
 		t.Fatal("node fixture did not record a private node form answer")
 	}
-	page, err := repo.SpacePermissionGroupHistoricalUsage(ctx, owner, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{
+	page, err := definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(owner), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{
 		ProjectID: project.ID, IncludeAudit: true,
 	})
 	must(t, err)
 	if len(page.Items) != 2 || page.Items[0].Kind != "audit_pinned_form" || page.Items[1].Kind != "pinned_form" ||
-		!slices.ContainsFunc(page.Items, func(ref store.PermissionGroupHistoricalReference) bool {
+		!slices.ContainsFunc(page.Items, func(ref definitionfixture.PermissionGroupHistoricalReference) bool {
 			return ref.Kind == "audit_pinned_form" && ref.ConfigRevision == config.Revision && ref.TypeID == "delivery" &&
 				ref.WorkflowID == "delivery-flow" && ref.FormID == "routing-form" && ref.FieldID == "evidence" &&
 				ref.Permission == "field_read" && ref.ActiveRecordCount == 1 && ref.ArchivedRecordCount == 0

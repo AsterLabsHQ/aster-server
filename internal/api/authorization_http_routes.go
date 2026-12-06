@@ -21,6 +21,7 @@ import (
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/domain/definition"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	querysearch "ones.local/backend/internal/query/search"
@@ -75,6 +76,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	memberOrInstallation := func(method, path string, handler func(kratoshttp.Context, store.Principal) error, applicationScopes ...[]string) authorizationHTTPBinding {
 		return gated(method, path, authz.MemberOrInstallationCredentials, ignoreSessionToken(handler), applicationScopes...)
+	}
+	definitionHandler := svc.definitionHandler()
+	definitionMember := func(method, path string, handler func(kratoshttp.Context, definition.Actor) error) authorizationHTTPBinding {
+		return svc.bindDefinition(method, path, authz.MemberCredentials, handler)
 	}
 	planningHandler := planningapi.NewHandler(
 		svc.holidayCalendars,
@@ -382,48 +387,48 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/panorama-views/{viewId}/charts/{chartId}:restore", svc.restorePanoramaMetricChartFromRecycleBin),
 		memberOrInstallation(http.MethodPost, "/open/v1/panorama-views/{viewId}/charts/{chartId}:query", svc.queryPanoramaMetricChart, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown", svc.drilldownPanoramaMetricChart, workItemsRead),
-		member(http.MethodGet, "/open/v1/spaces", svc.spaces),
-		member(http.MethodPost, "/open/v1/spaces", svc.createSpace),
-		member(http.MethodGet, "/open/v1/spaces/recycle-bin", svc.spaceRecycleBin),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/lifecycle", svc.spaceLifecycle),
-		member(http.MethodPost, "/open/v1/spaces/{spaceId}:recycle", svc.recycleSpace),
-		member(http.MethodPost, "/open/v1/spaces/recycle-bin/{spaceId}:restore", svc.restoreSpaceFromRecycleBin),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/settings", svc.spaceSettings),
+		definitionMember(http.MethodGet, "/open/v1/spaces", definitionHandler.Spaces),
+		definitionMember(http.MethodPost, "/open/v1/spaces", definitionHandler.CreateSpace),
+		definitionMember(http.MethodGet, "/open/v1/spaces/recycle-bin", definitionHandler.SpaceRecycleBin),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/lifecycle", definitionHandler.SpaceLifecycle),
+		definitionMember(http.MethodPost, "/open/v1/spaces/{spaceId}:recycle", definitionHandler.RecycleSpace),
+		definitionMember(http.MethodPost, "/open/v1/spaces/recycle-bin/{spaceId}:restore", definitionHandler.RestoreSpaceFromRecycleBin),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/settings", definitionHandler.SpaceSettings),
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/workload-view-pins", svc.panoramaWorkloadViewPins),
 		mountPanorama(panoramaHandler.PanoramaWorkloadNavigationRoute()),
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/panorama-view-recycle-bin", svc.panoramaViewRecycleBin),
 		member(http.MethodPost, "/open/v1/spaces/{spaceId}/panorama-view-recycle-bin/{viewId}:restore", svc.restorePanoramaViewFromRecycleBin),
 		mountPanorama(panoramaHandler.QuerySpaceWorkloadTimelineRoute()),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/settings", svc.updateSpaceSettings),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/access-policy", svc.spaceAccessPolicy),
+		definitionMember(http.MethodPut, "/open/v1/spaces/{spaceId}/settings", definitionHandler.UpdateSpaceSettings),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/access-policy", definitionHandler.SpaceAccessPolicy),
 	)
 	mountNotification(notificationHandler.SpaceChannelRoutes()...)
 	bindings = append(bindings,
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/access-policy", svc.replaceSpaceAccessPolicy),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/access-requests", svc.spaceAccessRequests),
-		member(http.MethodPost, "/open/v1/spaces/{spaceId}/access-requests", svc.submitSpaceAccessRequest),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/access-requests/{requestId}", svc.spaceAccessRequestDetail),
-		member(http.MethodPost, "/open/v1/spaces/{spaceId}/access-requests/{requestId}:decide", svc.decideSpaceAccessRequest),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/members", svc.spaceMembers),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/member-candidates", svc.spaceMemberCandidates),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/permission-groups", svc.spacePermissionGroups),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/permission-groups/{groupId}/usage", svc.spacePermissionGroupUsage),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/permission-groups/{groupId}/historical-usage", svc.spacePermissionGroupHistoricalUsage),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/user-group-departments", svc.searchSpacePermissionGroupDepartments),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/system-user-group-departments", svc.spaceDepartmentGrants),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/system-user-group-departments", svc.replaceSpaceDepartmentGrants),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/user-groups", svc.spaceUserGroups),
-		member(http.MethodPost, "/open/v1/spaces/{spaceId}/user-groups", svc.createSpaceUserGroup),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/user-groups/{groupId}", svc.spaceUserGroup),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/user-groups/{groupId}", svc.updateSpaceUserGroup),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/business-lines", svc.spaceBusinessLines),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/business-lines", svc.replaceSpaceBusinessLines),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants", svc.spaceBusinessLineNodeGrants),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants", svc.replaceSpaceBusinessLineNodeGrants),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/members/{memberId}", svc.setSpaceMember),
-		member(http.MethodDelete, "/open/v1/spaces/{spaceId}/members/{memberId}", svc.removeSpaceMember),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/audit", svc.spaceAudit),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/audit/{eventId}", svc.spaceAuditEvent),
+		definitionMember(http.MethodPut, "/open/v1/spaces/{spaceId}/access-policy", definitionHandler.ReplaceSpaceAccessPolicy),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/access-requests", definitionHandler.SpaceAccessRequests),
+		definitionMember(http.MethodPost, "/open/v1/spaces/{spaceId}/access-requests", definitionHandler.SubmitSpaceAccessRequest),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/access-requests/{requestId}", definitionHandler.SpaceAccessRequestDetail),
+		definitionMember(http.MethodPost, "/open/v1/spaces/{spaceId}/access-requests/{requestId}:decide", definitionHandler.DecideSpaceAccessRequest),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/members", definitionHandler.SpaceMembers),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/member-candidates", definitionHandler.SpaceMemberCandidates),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/permission-groups", definitionHandler.SpacePermissionGroups),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/permission-groups/{groupId}/usage", definitionHandler.SpacePermissionGroupUsage),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/permission-groups/{groupId}/historical-usage", definitionHandler.SpacePermissionGroupHistoricalUsage),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/user-group-departments", definitionHandler.SearchSpacePermissionGroupDepartments),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/system-user-group-departments", definitionHandler.SpaceDepartmentGrants),
+		definitionMember(http.MethodPut, "/open/v1/spaces/{spaceId}/system-user-group-departments", definitionHandler.ReplaceSpaceDepartmentGrants),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/user-groups", definitionHandler.SpaceUserGroups),
+		definitionMember(http.MethodPost, "/open/v1/spaces/{spaceId}/user-groups", definitionHandler.CreateSpaceUserGroup),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/user-groups/{groupId}", definitionHandler.SpaceUserGroup),
+		definitionMember(http.MethodPut, "/open/v1/spaces/{spaceId}/user-groups/{groupId}", definitionHandler.UpdateSpaceUserGroup),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/business-lines", definitionHandler.SpaceBusinessLines),
+		definitionMember(http.MethodPut, "/open/v1/spaces/{spaceId}/business-lines", definitionHandler.ReplaceSpaceBusinessLines),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants", definitionHandler.SpaceBusinessLineNodeGrants),
+		definitionMember(http.MethodPut, "/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants", definitionHandler.ReplaceSpaceBusinessLineNodeGrants),
+		definitionMember(http.MethodPut, "/open/v1/spaces/{spaceId}/members/{memberId}", definitionHandler.SetSpaceMember),
+		definitionMember(http.MethodDelete, "/open/v1/spaces/{spaceId}/members/{memberId}", definitionHandler.RemoveSpaceMember),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/audit", definitionHandler.SpaceAudit),
+		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/audit/{eventId}", definitionHandler.SpaceAuditEvent),
 	)
 	mountCrossSpace(crossSpaceHandler.SpaceRoutes())
 	bindings = append(bindings,
@@ -435,7 +440,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/projects/recycle-bin/{projectId}:restore", svc.restoreProjectFromRecycleBin),
 		member(http.MethodPost, "/open/v1/projects:preview", svc.previewProjectCreation),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/configuration", svc.projectConfig),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/business-lines", svc.projectBusinessLines, workItemsRead),
+		svc.bindDefinition(http.MethodGet, "/open/v1/projects/{projectId}/business-lines", authz.MemberOrInstallationCredentials, definitionHandler.ProjectBusinessLines, workItemsRead),
 		member(http.MethodPut, "/open/v1/projects/{projectId}/configuration", svc.publishConfig),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/configuration-audit", svc.projectConfigurationAudit),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/configuration-audit/{eventId}", svc.projectConfigurationAuditEvent),

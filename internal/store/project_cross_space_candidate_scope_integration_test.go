@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
@@ -14,14 +15,14 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 	repo := store.CrossSpaceStoreForTest(db)
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "候选规则来源空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "候选规则来源空间")
 	must(t, err)
 	peer := createLinkTestProject(t, repo, admin, "候选规则目标空间")
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "mobile", Name: "移动端", Active: false}},
 	})
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, peer.SpaceID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), peer.SpaceID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "other-side", Name: "对端业务线", Active: true}},
 	})
 	must(t, err)

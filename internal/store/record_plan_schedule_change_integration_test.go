@@ -13,12 +13,12 @@ import (
 func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	scheduler := admin
 	scheduler.RequestID = "activity-schedule-change"
-	space, err := repo.CreateSpace(ctx, admin, "活动联动排期")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "活动联动排期")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,

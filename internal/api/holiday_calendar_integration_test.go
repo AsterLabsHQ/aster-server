@@ -346,7 +346,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 		t.Fatal(err)
 	}
 
-	space, err := repo.CreateSpace(ctx, admin, "节假日排期空间")
+	space, err := newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, admin), "节假日排期空间")
 	if err != nil {
 		t.Fatal(err)
 	}

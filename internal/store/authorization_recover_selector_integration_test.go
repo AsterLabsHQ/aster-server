@@ -15,13 +15,13 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 	otherEditor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
 
-	space, err := repo.CreateSpace(ctx, admin, "回收站恢复选择器一致性")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "回收站恢复选择器一致性")
 	must(t, err)
 	for _, actor := range []store.Principal{editor, otherEditor, viewer} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
-	group, err := repo.CreateSpaceUserGroup(ctx, admin, space.ID, store.CreateTenantPermissionGroupInput{
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "恢复组", MemberIDs: []string{editor.MemberID, viewer.MemberID},
 	})
 	must(t, err)

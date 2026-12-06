@@ -20,11 +20,11 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	sourceAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	targetAdmin := store.Principal{TenantID: sourceAdmin.TenantID, MemberID: "zhou"}
-	source, err := repo.CreateSpace(ctx, sourceAdmin, "需求空间")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(sourceAdmin), "需求空间")
 	must(t, err)
-	target, err := repo.CreateSpace(ctx, targetAdmin, "交付空间")
+	target, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(targetAdmin), "交付空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, targetAdmin, target.ID, sourceAdmin.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(targetAdmin), target.ID, sourceAdmin.MemberID, "member")
 	must(t, err)
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(sourceAdmin), sourceAdmin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "保密交付", MemberIDs: []string{"chen"},
@@ -96,7 +96,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_relation_target_required")
 	_, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, relation.ID, relation.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	_, err = repo.SetSpaceMember(ctx, sourceAdmin, source.ID, targetAdmin.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(sourceAdmin), source.ID, targetAdmin.MemberID, "member")
 	must(t, err)
 	_, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, relation.ID, relation.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
@@ -124,7 +124,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	if active.State != "active" || active.Revision != 2 {
 		t.Fatalf("incorrect accepted relation: %+v", active)
 	}
-	must(t, repo.RemoveSpaceMember(ctx, targetAdmin, target.ID, sourceAdmin.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(targetAdmin), target.ID, sourceAdmin.MemberID))
 	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, relation.ID, relation.Revision)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_relation_revision")
 	revoked, err := crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, relation.ID, active.Revision)

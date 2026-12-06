@@ -122,7 +122,7 @@ func (s *Store) DeleteMetricBoard(ctx context.Context, actor Principal, id strin
 	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, board.ProjectID, "dashboard", board.ID, ""); err != nil {
 		return err
 	}
-	if err := appendMetricBoardEvent(ctx, tx, actor, board, "deleted"); err != nil {
+	if err := s.appendMetricBoardEvent(ctx, tx, actor, board, "deleted"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -179,7 +179,7 @@ func (s *Store) RestoreMetricBoardFromRecycleBin(ctx context.Context, actor Prin
 		return MetricBoardRecycleBinEntry{}, err
 	}
 	board := MetricBoard{MetricBoardScope: entry.MetricBoardScope, ID: entry.ID, Revision: entry.Revision}
-	if err := appendMetricBoardEvent(ctx, tx, actor, board, "restored"); err != nil {
+	if err := s.appendMetricBoardEvent(ctx, tx, actor, board, "restored"); err != nil {
 		return MetricBoardRecycleBinEntry{}, err
 	}
 	return entry, tx.Commit()

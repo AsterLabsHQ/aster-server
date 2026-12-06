@@ -8,16 +8,17 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	source, err := repo.CreateSpace(ctx, admin, "父子业务线角色配置来源")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "父子业务线角色配置来源")
 	must(t, err)
-	target, err := repo.CreateSpace(ctx, admin, "采用父子业务线角色的空间")
+	target, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "采用父子业务线角色的空间")
 	must(t, err)
 	lines := []store.BusinessLineDefinition{
 		{ID: "company", Name: "公司业务", Active: true, RoutingKey: "top"},
@@ -28,7 +29,7 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	}
 	writeDirectory := func(revision int64) store.BusinessLineDirectory {
 		t.Helper()
-		saved, err := repo.ReplaceSpaceBusinessLines(ctx, admin, target.ID, store.ReplaceBusinessLineDirectoryInput{
+		saved, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), target.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 			Revision: revision, Items: lines,
 		})
 		must(t, err)

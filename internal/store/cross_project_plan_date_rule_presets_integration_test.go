@@ -11,11 +11,11 @@ import (
 func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	operator := admin
 	operator.RequestID = "apply-portable-date-rule-presets"
-	space, err := repo.CreateSpace(ctx, admin, "模板日期规则预设")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "模板日期规则预设")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
 		Name: "可复用节点排期", SpaceID: space.ID, DraftOnly: true,

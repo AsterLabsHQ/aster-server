@@ -14,12 +14,12 @@ import (
 func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	other := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
-	space, err := repo.CreateSpace(ctx, admin, "个人排期空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "个人排期空间")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Fields = append(config.Fields, store.ProjectField{ID: "private-note", Key: "private-note", Name: "仅验证人可见", Kind: "text"})

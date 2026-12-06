@@ -12,12 +12,12 @@ import (
 func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	scheduler := admin
 	scheduler.RequestID = "plan-reschedule"
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "重排配置")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "重排配置")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types[0].IsTask = true

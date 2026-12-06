@@ -12,10 +12,10 @@ import (
 func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "task-dependency-edit"}
-	space, err := repo.CreateSpace(ctx, admin, "依赖编辑空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "依赖编辑空间")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,

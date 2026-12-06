@@ -18,7 +18,7 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 		Name: "任务模板证据组", MemberIDs: []string{grouped.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "任务模板必填权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "任务模板必填权限")
 	must(t, err)
 	protected := store.ProjectFieldBinding{FieldID: "proof", ReadGroupIDs: []string{group.ID}, WriteGroupIDs: []string{group.ID}}
 	mandatory := protected

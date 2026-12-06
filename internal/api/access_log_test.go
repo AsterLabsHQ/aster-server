@@ -28,6 +28,7 @@ import (
 type accessLogHTTPStore struct {
 	applicationHTTPTestStore
 	identityapi.Service
+	definitionTestService
 }
 
 func (data *accessLogHTTPStore) Record(ctx context.Context, actor store.Principal, projectID, recordID string) (store.Record, error) {
@@ -210,7 +211,7 @@ func TestAccessLogFilterRecordsKnownNestedResourceIDs(t *testing.T) {
 	var output bytes.Buffer
 	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(slog.New(slog.NewJSONHandler(&output, nil)))))
 	data := &accessLogHTTPStore{}
-	if err := Register(server, data, Config{Identity: testIdentity(data), OpenPlatform: data}); err != nil {
+	if err := Register(server, data, Config{Identity: testIdentity(data), OpenPlatform: data, Definition: data}); err != nil {
 		t.Fatal(err)
 	}
 	for _, trial := range []struct {

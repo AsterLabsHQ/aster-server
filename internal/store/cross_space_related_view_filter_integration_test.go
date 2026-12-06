@@ -51,9 +51,9 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		Forms: []store.ProjectForm{{ID: "details", Key: "details", Name: "详情", Context: "detail", TypeID: "request",
 			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "links", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{view}}}}}},
 	}
-	sourceSpace, err := repo.CreateSpace(ctx, admin, "过滤来源")
+	sourceSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "过滤来源")
 	must(t, err)
-	peerSpace, err := repo.CreateSpace(ctx, admin, "交付对端空间")
+	peerSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "交付对端空间")
 	must(t, err)
 	createProject := func(name, spaceID string, release int64) store.Project {
 		t.Helper()

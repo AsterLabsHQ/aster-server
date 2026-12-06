@@ -11,6 +11,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	automationapi "ones.local/backend/internal/api/automation"
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
+	definitionapi "ones.local/backend/internal/api/definition"
 	identityapi "ones.local/backend/internal/api/identity"
 	importexportapi "ones.local/backend/internal/api/importexport"
 	notificationapi "ones.local/backend/internal/api/notification"
@@ -247,11 +248,12 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	crossSpace, _ := data.(crossspaceapi.Service)
 	notifications, _ := data.(notificationapi.Service)
 	imports, _ := data.(importexportapi.Service)
+	definition, _ := data.(definitionapi.Service)
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data),
 		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime, Planning: planningSvc,
 		Views: viewsReader, Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, WorkItemQuery: workItemQueryReader,
-		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports,
+		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Definition: definition,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -261,6 +263,8 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 type automationTestService = automationapi.Service
 
 type crossSpaceTestService = crossspaceapi.Service
+
+type definitionTestService = definitionapi.Service
 
 type testInstallationResolver interface {
 	ResolveApplicationToken(context.Context, string) (authz.InstallationBearer, error)

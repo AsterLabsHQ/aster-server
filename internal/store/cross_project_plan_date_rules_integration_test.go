@@ -12,9 +12,9 @@ import (
 func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "cross-date-rule-fixture"}
-	space, err := repo.CreateSpace(ctx, admin, "跨项目日期规则")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨项目日期规则")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "date-task", Key: "date-task", Name: "排期任务", IsTask: true})

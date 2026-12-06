@@ -15,7 +15,7 @@ func TestCrossSpaceFlowExecutionOnPostgres(t *testing.T) {
 	const forward, reverse = store.CrossSpaceSyncSourceToTarget, store.CrossSpaceSyncTargetToSource
 	project := func(name string) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name+"空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name+"空间")
 		must(t, err)
 		draft := sampleProjectDefinition()
 		draft.Revision = 1

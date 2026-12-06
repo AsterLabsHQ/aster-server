@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
@@ -19,7 +20,7 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	makeProject := func(name, role string, configuration store.ProjectDefinition) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		configuration.Revision = 1
 		release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
@@ -216,7 +217,7 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	_, err = queryRecordsAcrossProjects(repo, ctx, member, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, first.SpaceID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), first.SpaceID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "release-line", Name: "新发布业务线", RoutingKey: "release", Active: true}},
 	})
 	must(t, err)

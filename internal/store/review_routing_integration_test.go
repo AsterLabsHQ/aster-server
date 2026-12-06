@@ -39,7 +39,7 @@ func reviewRoutingConfiguration() store.ProjectDefinition {
 func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "review-routing-admin"}
 
 	for name, change := range map[string]struct {
@@ -74,7 +74,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			scratch, err := repo.CreateSpace(ctx, admin, name)
+			scratch, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 			must(t, err)
 			invalid := reviewRoutingConfiguration()
 			change.mutate(&invalid)
@@ -89,7 +89,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 		})
 	}
 
-	space, err := repo.CreateSpace(ctx, admin, "评审分支空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "评审分支空间")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, reviewRoutingConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审分支项目", SpaceID: space.ID}, release.Revision)

@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"testing"
 
+	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
@@ -13,7 +15,7 @@ import (
 func newIdentityTestRepository(db *sql.DB, options ...store.StoreOption) (*store.Store, *domainidentity.Service) {
 	identity := domainidentity.NewService(platformdb.NewTxManager(db),
 		domainidentity.WithProjectMemberDeactivation(store.ApplyProjectMemberDeactivation))
-	repo := store.New(db, append(options, store.WithSpacePermissionGroupMutations(identity))...)
+	repo := store.New(db, append(options, store.WithSpaceAuditWriter(definition.AppendSpaceEventTx))...)
 	return repo, identity
 }
 
@@ -24,4 +26,17 @@ func identityTestSubject(t *testing.T, actor store.Principal) authz.Subject {
 		t.Fatal(err)
 	}
 	return subject
+}
+
+func newDefinitionTestService(db *sql.DB, identities *domainidentity.Service) *definition.Service {
+	return api.NewDefinitionService(platformdb.NewTxManager(db), identities)
+}
+
+func definitionActorForAPITest(t *testing.T, principal store.Principal) definition.Actor {
+	t.Helper()
+	subject, err := principal.AuthorizationSubject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return definition.Actor{Subject: subject, RequestID: principal.RequestID}
 }

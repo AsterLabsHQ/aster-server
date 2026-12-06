@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.CrossSpaceStoreForTest(db)
+	repo := store.AttachCrossSpaceForTest(newDefinitionTestStore(db))
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	definition := sampleProjectDefinition()
@@ -18,7 +19,7 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "date-task", Key: "date-task", Name: "排期任务", IsTask: true})
 	createSpace := func(name string) (store.Space, definitionVersion) {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name)
 		must(t, err)
 		return space, publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	}
@@ -43,8 +44,8 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	source := createEndpoint(sourceSpace, sourceRelease, "回收空间起点")
 	internal := createEndpoint(sourceSpace, sourceRelease, "回收空间终点")
 	peer := createEndpoint(peerSpace, peerRelease, "外部空间终点")
-	deleteSpace := func(space store.Space) (store.SpaceRecycleBinEntry, error) {
-		return repo.DeleteSpace(ctx, owner, space.ID, store.DeleteSpaceInput{Revision: 1, ConfirmName: space.Name})
+	deleteSpace := func(space store.Space) (definitionfixture.SpaceRecycleBinEntry, error) {
+		return definitionServiceForTest(repo).DeleteSpace(ctx, definitionActorForTest(owner), space.ID, definitionfixture.DeleteSpaceInput{Revision: 1, ConfirmName: space.Name})
 	}
 	requireBlocked := func(space store.Space, code string) {
 		t.Helper()

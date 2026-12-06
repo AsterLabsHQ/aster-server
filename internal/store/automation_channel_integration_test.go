@@ -17,9 +17,9 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	// are exercised independently with a configured sender.
 	repo, channels := store.NewTestNotificationChannelStore(t, db, nil, "", nil)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	inside, err := repo.CreateSpace(ctx, admin, "同空间通知渠道")
+	inside, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "同空间通知渠道")
 	must(t, err)
-	outside, err := repo.CreateSpace(ctx, admin, "另一个空间")
+	outside, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "另一个空间")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, inside.ID, store.ProjectDefinition{
 		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项"}},
@@ -44,12 +44,12 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	homeChannel := seedChannel(inside.ID)
 	otherChannel := seedChannel(outside.ID)
 	projectAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	_, err = repo.SetSpaceMember(ctx, admin, inside.ID, projectAdmin.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), inside.ID, projectAdmin.MemberID, "member")
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, projectAdmin.MemberID, "admin")
 	must(t, err)
 	spaceAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err = repo.SetSpaceMember(ctx, admin, inside.ID, spaceAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), inside.ID, spaceAdmin.MemberID, "admin")
 	must(t, err)
 	choices, err := channels.ListProjectNotificationChannels(ctx, openPlatformSubject(projectAdmin), project.ID)
 	must(t, err)

@@ -20,7 +20,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	makeProject := func(suffix, flagKind, role string) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, "共享查询 "+suffix)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "共享查询 "+suffix)
 		must(t, err)
 		config := store.ProjectDefinition{Revision: 1,
 			Types: []store.ProjectWorkItemType{

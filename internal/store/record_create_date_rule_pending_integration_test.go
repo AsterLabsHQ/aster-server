@@ -15,14 +15,14 @@ import (
 func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	creator := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	privateSource, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "上游数据读权限", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "跨项目日期可见性")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨项目日期可见性")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "发布与交付", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)

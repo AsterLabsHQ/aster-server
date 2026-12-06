@@ -10,11 +10,11 @@ import (
 
 func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	publisher := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	space, err := repo.CreateSpace(ctx, admin, "草稿权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "草稿权限")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "task", Key: "task", Name: "任务", IsTask: true})

@@ -14,15 +14,15 @@ import (
 func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou", RequestID: "import-templates"}
-	sourceSpace, err := repo.CreateSpace(ctx, owner, "业务来源空间")
+	sourceSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "业务来源空间")
 	must(t, err)
-	targetSpace, err := repo.CreateSpace(ctx, owner, "组合模板空间")
+	targetSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "组合模板空间")
 	must(t, err)
 	for _, id := range []string{sourceSpace.ID, targetSpace.ID} {
-		_, err := repo.SetSpaceMember(ctx, owner, id, editor.MemberID, "admin")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), id, editor.MemberID, "admin")
 		must(t, err)
 	}
 	createDraft := func(spaceID, name string) store.Template {
@@ -111,17 +111,17 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	_, err = repo.ImportProjectTemplate(ctx, editor, target.ID, input, strings.Repeat("0", 64))
 	requireDomainError(t, err, http.StatusConflict, "stale_project_template_import_preview")
 	for _, id := range []string{sourceSpace.ID, targetSpace.ID} {
-		_, err := repo.SetSpaceMember(ctx, owner, id, editor.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), id, editor.MemberID, "member")
 		must(t, err)
 		_, err = repo.ImportProjectTemplate(ctx, editor, target.ID, input, preview.PreviewHash)
 		requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-		_, err = repo.SetSpaceMember(ctx, owner, id, editor.MemberID, "admin")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), id, editor.MemberID, "admin")
 		must(t, err)
 	}
 	foreign := otherTenantAdmin(t, db)
 	_, err = repo.PreviewProjectTemplateImport(ctx, foreign, target.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	foreignSpace, err := repo.CreateSpace(ctx, foreign, "其他租户空间")
+	foreignSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(foreign), "其他租户空间")
 	must(t, err)
 	foreignTemplate, err := repo.CreateTemplate(ctx, foreign, store.CreateTemplateInput{
 		SpaceID: foreignSpace.ID, Name: "其他租户模板", DraftOnly: true,

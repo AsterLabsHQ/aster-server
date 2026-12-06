@@ -8,77 +8,78 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestSpaceSettingsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "space-info-update"}
-	space, err := repo.CreateSpace(ctx, admin, "空白工作空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "空白工作空间")
 	must(t, err)
-	start, err := repo.SpaceSettings(ctx, admin, space.ID)
+	start, err := definitionServiceForTest(repo).SpaceSettings(ctx, definitionActorForTest(admin), space.ID)
 	must(t, err)
-	if start != (store.SpaceSettings{SpaceID: space.ID, Name: space.Name, BaseTimeZone: "UTC", Revision: 1}) {
+	if start != (definitionfixture.SpaceSettings{SpaceID: space.ID, Name: space.Name, BaseTimeZone: "UTC", Revision: 1}) {
 		t.Fatalf("unexpected space defaults: %+v", start)
 	}
 	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	_, err = repo.SpaceSettings(ctx, member, space.ID)
+	_, err = definitionServiceForTest(repo).SpaceSettings(ctx, definitionActorForTest(member), space.ID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	_, err = repo.SetSpaceMember(ctx, admin, space.ID, member.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, member.MemberID, "member")
 	must(t, err)
-	visible, err := repo.SpaceSettings(ctx, member, space.ID)
+	visible, err := definitionServiceForTest(repo).SpaceSettings(ctx, definitionActorForTest(member), space.ID)
 	must(t, err)
 	if visible != start {
 		t.Fatalf("space member did not see current settings: %+v", visible)
 	}
 
-	change := store.UpdateSpaceSettingsInput{
+	change := definitionfixture.UpdateSpaceSettingsInput{
 		Name: "  研发协作空间  ", IconKey: "code", BaseTimeZone: " Asia/Shanghai ",
 		ShowLateNodes: true, ExpectedRevision: start.Revision,
 	}
-	_, err = repo.UpdateSpaceSettings(ctx, member, space.ID, change)
+	_, err = definitionServiceForTest(repo).UpdateSpaceSettings(ctx, definitionActorForTest(member), space.ID, change)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 	foreign := store.Principal{TenantID: "another-tenant", MemberID: admin.MemberID}
-	_, err = repo.SpaceSettings(ctx, foreign, space.ID)
+	_, err = definitionServiceForTest(repo).SpaceSettings(ctx, definitionActorForTest(foreign), space.ID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	app := installConfigurationTestApp(t, repo, admin, "空间设置权限应用")
-	_, err = repo.SpaceSettings(ctx, app, space.ID)
+	_, err = definitionServiceForTest(repo).SpaceSettings(ctx, definitionActorForTest(app), space.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.UpdateSpaceSettings(ctx, app, space.ID, change)
+	_, err = definitionServiceForTest(repo).UpdateSpaceSettings(ctx, definitionActorForTest(app), space.ID, change)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	mixed := app
 	mixed.MemberID = admin.MemberID
-	_, err = repo.UpdateSpaceSettings(ctx, mixed, space.ID, change)
+	_, err = definitionServiceForTest(repo).UpdateSpaceSettings(ctx, definitionActorForTest(mixed), space.ID, change)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	for _, zone := range []string{"Local", "+08:00", "Asia/DoesNotExist"} {
 		bad := change
 		bad.BaseTimeZone = zone
-		_, err = repo.UpdateSpaceSettings(ctx, admin, space.ID, bad)
+		_, err = definitionServiceForTest(repo).UpdateSpaceSettings(ctx, definitionActorForTest(admin), space.ID, bad)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_space_time_zone")
 	}
 	bad := change
 	bad.IconKey = "unknown"
-	_, err = repo.UpdateSpaceSettings(ctx, admin, space.ID, bad)
+	_, err = definitionServiceForTest(repo).UpdateSpaceSettings(ctx, definitionActorForTest(admin), space.ID, bad)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_icon")
-	saved, err := repo.UpdateSpaceSettings(ctx, admin, space.ID, change)
+	saved, err := definitionServiceForTest(repo).UpdateSpaceSettings(ctx, definitionActorForTest(admin), space.ID, change)
 	must(t, err)
-	if saved != (store.SpaceSettings{
+	if saved != (definitionfixture.SpaceSettings{
 		SpaceID: space.ID, Name: "研发协作空间", IconKey: "code", BaseTimeZone: "Asia/Shanghai", ShowLateNodes: true, Revision: 2,
 	}) {
 		t.Fatalf("unexpected updated space settings: %+v", saved)
 	}
-	_, err = repo.UpdateSpaceSettings(ctx, admin, space.ID, change)
+	_, err = definitionServiceForTest(repo).UpdateSpaceSettings(ctx, definitionActorForTest(admin), space.ID, change)
 	requireDomainError(t, err, http.StatusConflict, "stale_space_settings_revision")
 	change.ExpectedRevision = saved.Revision
-	retried, err := repo.UpdateSpaceSettings(ctx, admin, space.ID, change)
+	retried, err := definitionServiceForTest(repo).UpdateSpaceSettings(ctx, definitionActorForTest(admin), space.ID, change)
 	must(t, err)
 	if retried != saved {
 		t.Fatalf("same revision and normalized settings changed the outcome: %+v", retried)
 	}
-	listed, err := repo.Spaces(ctx, member)
+	listed, err := definitionServiceForTest(repo).Spaces(ctx, definitionActorForTest(member))
 	must(t, err)
 	if !slices.Contains(listed, store.Space{ID: space.ID, Name: saved.Name, IconKey: saved.IconKey, Role: "member", LifecycleRevision: 1}) {
 		t.Fatalf("space list did not carry the current name and icon: %+v", listed)
@@ -97,7 +98,7 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 		WHERE (a.tenant_id, a.space_id, a.event_type) = ($1, $2, 'space.settings_updated')`, admin.TenantID, space.ID).
 		Scan(&actor, &request, &auditJSON, &payloadJSON))
 	var audit struct {
-		Before, After store.SpaceSettings
+		Before, After definitionfixture.SpaceSettings
 		ChangedFields []string
 	}
 	var event struct {
@@ -134,9 +135,9 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "节点延期")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "节点延期")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Workflows[0].NodeFlow.Nodes[1].ReturnToNodeIDs = []string{"intake"}
@@ -157,12 +158,12 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	settings := store.UpdateSpaceSettingsInput{
+	settings := definitionfixture.UpdateSpaceSettingsInput{
 		Name: space.Name, BaseTimeZone: "Asia/Shanghai", ShowLateNodes: true, ExpectedRevision: 1,
 	}
 	save := func() {
 		t.Helper()
-		current, err := repo.UpdateSpaceSettings(ctx, admin, space.ID, settings)
+		current, err := definitionServiceForTest(repo).UpdateSpaceSettings(ctx, definitionActorForTest(admin), space.ID, settings)
 		must(t, err)
 		settings.ExpectedRevision = current.Revision
 	}

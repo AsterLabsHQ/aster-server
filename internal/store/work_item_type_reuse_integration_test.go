@@ -18,7 +18,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := newIdentityStoreForTest(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "type-reuse"}
-	space, err := repo.CreateSpace(ctx, actor, "Reusable Types")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "Reusable Types")
 	must(t, err)
 	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Source", SpaceID: space.ID})
 	must(t, err)
@@ -206,7 +206,7 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 	input := store.CreateWorkItemTypeReuseInput{SourceTemplateID: template.ID, SourceTypeID: "bug"}
 	_, err = repo.CreateWorkItemTypeReuse(ctx, targetAdmin, target.ID, input)
 	requireWorkItemTypeReuseError(t, err, "template_not_found")
-	_, err = repo.SetSpaceMember(ctx, sourceAdmin, source.SpaceID, targetAdmin.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(sourceAdmin), source.SpaceID, targetAdmin.MemberID, "member")
 	must(t, err)
 	link, err := repo.CreateWorkItemTypeReuse(ctx, targetAdmin, target.ID, input)
 	must(t, err)
@@ -269,7 +269,7 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 	if upgraded.Workflow.Statuses[0].Name == oldRecord.Workflow.Statuses[0].Name {
 		t.Fatalf("template opt-in did not upgrade the reused target record: %+v", upgraded.Workflow)
 	}
-	must(t, repo.RemoveSpaceMember(ctx, sourceAdmin, source.SpaceID, targetAdmin.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(sourceAdmin), source.SpaceID, targetAdmin.MemberID))
 	for attempt := 1; attempt <= 10; attempt++ {
 		blocked := runWorkItemTypeReuse(t, ctx, db, repo, targetAdmin, target.ID, link.ID)
 		if blocked.State != "blocked" || blocked.IssueCode != "template_not_found" ||

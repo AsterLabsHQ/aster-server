@@ -13,7 +13,7 @@ import (
 func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
@@ -61,7 +61,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 		store.Relation{ID: "guarded-link", Name: "受限指向", ReverseName: "受限回指", SourceTypeID: "delivery", TargetTypeID: "open-task",
 			TargetFieldID: "selector", TargetOptionID: "selected"},
 	)
-	space, err := repo.CreateSpace(ctx, admin, "详情图表范围空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "详情图表范围空间")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "详情图表范围项目", SpaceID: space.ID}, release.Revision)

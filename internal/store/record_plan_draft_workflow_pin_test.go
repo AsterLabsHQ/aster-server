@@ -10,10 +10,10 @@ import (
 func TestRecordPlanDraftRevisionFencesWorkflowPinOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "草稿流程绑定")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "草稿流程绑定")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
@@ -115,10 +115,10 @@ func TestRecordPlanDraftRevisionFencesWorkflowPinOnPostgres(t *testing.T) {
 
 func TestRecordPlanDraftRevisionFencesMilestoneEndpointOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "只读里程碑绑定")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "只读里程碑绑定")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	flow := definition.Workflows[0].NodeFlow

@@ -20,7 +20,7 @@ func TestConditionalVisibilityOnPostgres(t *testing.T) {
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "conditional-visibility-integration"}
-	exerciseConditionalVisibility(t, db, store.New(db), actor)
+	exerciseConditionalVisibility(t, db, newDefinitionTestStore(db), actor)
 }
 
 func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
@@ -35,7 +35,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	}
 	finance := makeGroup("条件可见财务组", "zhou", "lin")
 	review := makeGroup("条件可见评审组", "zhou", "chen")
-	space, err := repo.CreateSpace(ctx, admin, "镜头资产可见性验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "镜头资产可见性验收")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
 		Name: "镜头与资产访问模板", SpaceID: space.ID, DraftOnly: true,

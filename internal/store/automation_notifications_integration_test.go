@@ -22,7 +22,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	zhou := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	chen := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	foreign := permissionGroupFixture(t, db, repo, admin)
-	space, err := repo.CreateSpace(ctx, admin, "自动化通知")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "自动化通知")
 	must(t, err)
 	definitions := store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项"}}}
 	release := publishDefinitionFixture(t, repo, admin, space.ID, definitions)
@@ -246,7 +246,7 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	space, err := repo.CreateSpace(ctx, admin, "排期通知")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "排期通知")
 	must(t, err)
 	configuration := store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项"}}}
 	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)

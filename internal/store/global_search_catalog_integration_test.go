@@ -113,7 +113,7 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	assertSearchItemIDs(t, views(outsider, restricted.Name), 0)
 	assertSearchItemIDs(t, views(reader, panorama.Name), 0)
 
-	_, err = repo.SetSpaceMember(ctx, admin, project.SpaceID, reader.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, reader.MemberID, "member")
 	must(t, err)
 	panoramaHit := views(reader, panorama.Name)
 	assertSearchItemIDs(t, panoramaHit, 1, panorama.ID)
@@ -154,7 +154,7 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	}
 	assertSearchItemIDs(t, catalogSearchGroup(t, more, searchfixture.SearchProjects), 1, project.ID)
 
-	must(t, repo.RemoveSpaceMember(ctx, admin, project.SpaceID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, reader.MemberID))
 	assertSearchItemIDs(t, views(reader, panorama.Name), 0)
 	assertSearchItemIDs(t, views(reader, shared.Name), 1, shared.ID)
 	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
@@ -177,14 +177,14 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	project := newSearchAcceptanceProject(t, repo, admin, "指标目录所属项目", sampleProjectDefinition())
 	source := newSearchAcceptanceProject(t, repo, admin, "指标目录其他来源", sampleProjectDefinition())
 	_, err := repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, project.SpaceID, reader.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, reader.MemberID, "member")
 	must(t, err)
 	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
 		Name: "指标公开视图", TypeID: "bug", Visibility: "shared", Mode: "metrics",

@@ -32,7 +32,7 @@ func TestAuthorizationPanoramaSettingsHTTPHiddenDonorWritesOnPostgres(t *testing
 	world := newAuthzWorkItemWorld(t)
 	first := world.ticket("A readable settings row", "", "1", false)
 	last := world.ticket("C readable settings row", "", "3", false)
-	hiddenSpace := authzWorldResult(world.repo.CreateSpace(world.ctx, world.admin, "Private panorama donor space")).require(t)
+	hiddenSpace := authzWorldResult(newDefinitionTestService(world.db, world.identity).CreateSpace(world.ctx, definitionActorForAPITest(t, world.admin), "Private panorama donor space")).require(t)
 	hiddenWorld := world
 	hiddenWorld.project = authzWorldResult(createDefinedProject(world.ctx, world.repo, world.admin,
 		store.CreateProjectInput{Name: "Private panorama donor", SpaceID: hiddenSpace.ID},

@@ -8,13 +8,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	author, peer, analyst, outsider := member("zhou"), member("chen"), member("lin"), member("fang")
@@ -22,7 +23,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 		Name: "工时分析", MemberIDs: []string{analyst.MemberID, author.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "团队工时统计")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "团队工时统计")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Roles[0].Multiple = true
@@ -163,10 +164,10 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	if allowed, denied := previewAccess(analyst), previewAccess(outsider); !allowed.Allowed || denied.Allowed || denied.Reason != "work_time_summary_forbidden" {
 		t.Fatalf("permission preview disagrees with team summary: %+v / %+v", allowed, denied)
 	}
-	usage, err := repo.SpacePermissionGroupUsage(ctx, admin, space.ID, group.ID, store.PermissionGroupUsageQuery{SourceKind: "project"})
+	usage, err := definitionServiceForTest(repo).SpacePermissionGroupUsage(ctx, definitionActorForTest(admin), space.ID, group.ID, definitionfixture.PermissionGroupUsageQuery{SourceKind: "project"})
 	must(t, err)
-	if !slices.ContainsFunc(usage.Items, func(source store.PermissionGroupUsageSource) bool {
-		return source.ID == project.ID && slices.ContainsFunc(source.References, func(reference store.PermissionGroupUsageReference) bool {
+	if !slices.ContainsFunc(usage.Items, func(source definitionfixture.PermissionGroupUsageSource) bool {
+		return source.ID == project.ID && slices.ContainsFunc(source.References, func(reference definitionfixture.PermissionGroupUsageReference) bool {
 			return reference.TypeID == item.TypeID && reference.Permission == "team_work_time"
 		})
 	}) {

@@ -4,13 +4,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
 
 func TestFixedPanoramaMembershipLimitIgnoresFilteredPinHTTPOnPostgres(t *testing.T) {
-	world := newAuthzWorkItemWorld(t)
+	// Each membership mutation projects a fixture with over 5,000 pins.
+	world := newAuthzWorkItemWorld(t, kratoshttp.Timeout(30*time.Second))
 	const limit = 5000
 	const firstSeed = "019232bc-0880-7000-8009-000000000001"
 	template := world.ticket("固定记录模板", "", "1", false)

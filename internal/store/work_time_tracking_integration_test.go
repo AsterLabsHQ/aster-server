@@ -11,9 +11,9 @@ import (
 
 func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "实际工时配置")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "实际工时配置")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types[0].WorkTimeTracking = "not-a-mode"

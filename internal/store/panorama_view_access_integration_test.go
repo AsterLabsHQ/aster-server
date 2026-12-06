@@ -23,13 +23,13 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	missingHomeMembership := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
-	home, err := repo.CreateSpace(ctx, admin, "全景视图所属空间")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "全景视图所属空间")
 	must(t, err)
 	for _, actor := range []store.Principal{collaborator, reader, outsider} {
-		_, err = repo.SetSpaceMember(ctx, admin, home.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.ID, actor.MemberID, "member")
 		must(t, err)
 	}
-	homeGroup, err := repo.CreateSpaceUserGroup(ctx, admin, home.ID, store.CreateTenantPermissionGroupInput{
+	homeGroup, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), home.ID, store.CreateTenantPermissionGroupInput{
 		Name: "全景协作组", MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)
@@ -39,7 +39,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	newSource := func(name string) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		configuration := sampleProjectDefinition()
 		configuration.Revision = 1
@@ -55,9 +55,9 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		_, err = repo.SetProjectMember(ctx, admin, first.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
-	_, err = repo.SetSpaceMember(ctx, admin, second.SpaceID, outsider.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), second.SpaceID, outsider.MemberID, "member")
 	must(t, err)
-	wrongSpace, err := repo.CreateSpaceUserGroup(ctx, admin, second.SpaceID, store.CreateTenantPermissionGroupInput{
+	wrongSpace, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), second.SpaceID, store.CreateTenantPermissionGroupInput{
 		Name: "另一空间的组", MemberIDs: []string{outsider.MemberID},
 	})
 	must(t, err)
@@ -227,9 +227,9 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if policyNoOp.Revision != policy.Revision {
 		t.Fatalf("identical policy advanced the view revision: %+v", policyNoOp)
 	}
-	must(t, repo.RemoveSpaceMember(ctx, admin, home.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(admin), home.ID, reader.MemberID))
 	assertHidden(reader)
-	_, err = repo.SetSpaceMember(ctx, admin, home.ID, reader.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.ID, reader.MemberID, "member")
 	must(t, err)
 	_, err = repo.PanoramaView(ctx, reader, view.ID)
 	must(t, err)
@@ -327,10 +327,10 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	direct.Name = "直接授权成员保存配置"
 	_, err = repo.UpdatePanoramaView(ctx, collaborator, direct.ID, store.PanoramaViewEditInput{Revision: direct.Revision, Name: &direct.Name})
 	must(t, err)
-	must(t, repo.RemoveSpaceMember(ctx, admin, home.ID, collaborator.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(admin), home.ID, collaborator.MemberID))
 	_, err = repo.PanoramaView(ctx, collaborator, direct.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.SetSpaceMember(ctx, admin, home.ID, collaborator.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.ID, collaborator.MemberID, "member")
 	must(t, err)
 	reactivated, err := repo.PanoramaView(ctx, collaborator, direct.ID)
 	must(t, err)

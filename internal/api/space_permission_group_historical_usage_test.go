@@ -8,23 +8,26 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	definitionapi "ones.local/backend/internal/api/definition"
+	domain "ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type spacePermissionGroupHistoricalUsageHTTPStore struct {
 	applicationHTTPTestStore
-	actor   store.Principal
+	definitionapi.Service
+	actor   domain.Actor
 	spaceID string
 	groupID string
-	query   store.PermissionGroupHistoricalUsageQuery
-	page    store.PermissionGroupHistoricalUsagePage
+	query   domain.PermissionGroupHistoricalUsageQuery
+	page    domain.PermissionGroupHistoricalUsagePage
 	err     error
 	calls   int
 }
 
-func (s *spacePermissionGroupHistoricalUsageHTTPStore) SpacePermissionGroupHistoricalUsage(_ context.Context, actor store.Principal, spaceID, groupID string,
-	query store.PermissionGroupHistoricalUsageQuery,
-) (store.PermissionGroupHistoricalUsagePage, error) {
+func (s *spacePermissionGroupHistoricalUsageHTTPStore) SpacePermissionGroupHistoricalUsage(_ context.Context, actor domain.Actor, spaceID, groupID string,
+	query domain.PermissionGroupHistoricalUsageQuery,
+) (domain.PermissionGroupHistoricalUsagePage, error) {
 	s.actor, s.spaceID, s.groupID, s.query = actor, spaceID, groupID, query
 	s.calls++
 	return s.page, s.err
@@ -34,7 +37,7 @@ func TestSpacePermissionGroupHistoricalUsageTransport(t *testing.T) {
 	const path = "/open/v1/spaces/space-a/permission-groups/group-a/historical-usage"
 	const projectQuery = "projectId=project-a"
 	data := &spacePermissionGroupHistoricalUsageHTTPStore{
-		page: store.PermissionGroupHistoricalUsagePage{GroupID: "group-a", ProjectID: "project-a"},
+		page: domain.PermissionGroupHistoricalUsagePage{GroupID: "group-a", ProjectID: "project-a"},
 	}
 	server := testServer(t, data)
 	request := func(path, token string) *httptest.ResponseRecorder {
@@ -88,20 +91,20 @@ func TestSpacePermissionGroupHistoricalUsageTransport(t *testing.T) {
 	}
 
 	res := request(path+"?"+projectQuery, testToken)
-	var page store.PermissionGroupHistoricalUsagePage
+	var page domain.PermissionGroupHistoricalUsagePage
 	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil || res.Code != http.StatusOK ||
-		data.query != (store.PermissionGroupHistoricalUsageQuery{ProjectID: "project-a", Limit: 20}) ||
-		data.spaceID != "space-a" || data.groupID != "group-a" || data.actor.TenantID != "tenant" ||
-		data.actor.MemberID != "member" || data.actor.RequestID == "" || page.GroupID != "group-a" ||
+		data.query != (domain.PermissionGroupHistoricalUsageQuery{ProjectID: "project-a", Limit: 20}) ||
+		data.spaceID != "space-a" || data.groupID != "group-a" || data.actor.TenantID() != "tenant" ||
+		data.actor.MemberID() != "member" || data.actor.RequestID == "" || page.GroupID != "group-a" ||
 		page.ProjectID != "project-a" || page.Active || page.Items == nil || len(page.Items) != 0 ||
 		!strings.Contains(res.Body.String(), `"currentConfigRevision":0`) {
 		t.Fatalf("unpublished project's empty page lost scope or defaults: query=%+v actor=%+v status=%d %s (%v)",
 			data.query, data.actor, res.Code, res.Body, err)
 	}
 
-	data.page = store.PermissionGroupHistoricalUsagePage{
+	data.page = domain.PermissionGroupHistoricalUsagePage{
 		GroupID: "group-a", ProjectID: "project-a", Active: true, CurrentConfigRevision: 7, NextCursor: "next-a",
-		Items: []store.PermissionGroupHistoricalReference{
+		Items: []domain.PermissionGroupHistoricalReference{
 			{Kind: "pinned_form", ConfigRevision: 4, TypeID: "task", FieldID: "estimate", FieldName: "估时", WorkflowID: "standard",
 				FormID: "review", FormName: "评审", Permission: "field_read", ActiveRecordCount: 3, ArchivedRecordCount: 1},
 			{Kind: "retired_field", ConfigRevision: 4, TypeID: "task", FieldID: "estimate", FieldName: "估时", Permission: "field_write",
@@ -109,25 +112,25 @@ func TestSpacePermissionGroupHistoricalUsageTransport(t *testing.T) {
 		},
 	}
 	res = request(path+"?"+projectQuery+"&limit=100&cursor=previous-a&includeAudit=false", testToken)
-	page = store.PermissionGroupHistoricalUsagePage{}
+	page = domain.PermissionGroupHistoricalUsagePage{}
 	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil || res.Code != http.StatusOK ||
-		data.query != (store.PermissionGroupHistoricalUsageQuery{ProjectID: "project-a", Limit: 100, Cursor: "previous-a"}) ||
+		data.query != (domain.PermissionGroupHistoricalUsageQuery{ProjectID: "project-a", Limit: 100, Cursor: "previous-a"}) ||
 		page.CurrentConfigRevision != 7 || !page.Active || page.NextCursor != "next-a" || len(page.Items) != 2 ||
 		page.Items[0] != data.page.Items[0] || page.Items[1] != data.page.Items[1] ||
 		strings.Count(res.Body.String(), `"workflowId"`) != 1 || strings.Count(res.Body.String(), `"formId"`) != 1 ||
 		strings.Contains(res.Body.String(), `"recordIds"`) || strings.Contains(res.Body.String(), `"values"`) {
 		t.Fatalf("historical reference response lost aggregate metadata: query=%+v status=%d %s (%v)", data.query, res.Code, res.Body, err)
 	}
-	data.page.Items = []store.PermissionGroupHistoricalReference{
+	data.page.Items = []domain.PermissionGroupHistoricalReference{
 		{Kind: "audit_pinned_form", ConfigRevision: 3, TypeID: "task", FieldID: "estimate", FieldName: "估时", WorkflowID: "standard",
 			FormID: "review", FormName: "评审", Permission: "field_read", ActiveRecordCount: 2, ArchivedRecordCount: 1},
 		{Kind: "audit_retired_field", ConfigRevision: 4, TypeID: "task", FieldID: "assessment", FieldName: "评级", Permission: "field_read",
 			ActiveRecordCount: 3, ArchivedRecordCount: 2},
 	}
 	res = request(path+"?"+projectQuery+"&includeAudit=true&cursor=previous-audit", testToken)
-	page = store.PermissionGroupHistoricalUsagePage{}
+	page = domain.PermissionGroupHistoricalUsagePage{}
 	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil || res.Code != http.StatusOK ||
-		data.query != (store.PermissionGroupHistoricalUsageQuery{ProjectID: "project-a", Limit: 20, Cursor: "previous-audit", IncludeAudit: true}) ||
+		data.query != (domain.PermissionGroupHistoricalUsageQuery{ProjectID: "project-a", Limit: 20, Cursor: "previous-audit", IncludeAudit: true}) ||
 		page.NextCursor != "next-a" || len(page.Items) != 2 || page.Items[0] != data.page.Items[0] || page.Items[1] != data.page.Items[1] ||
 		strings.Count(res.Body.String(), `"workflowId"`) != 1 || strings.Count(res.Body.String(), `"formId"`) != 1 ||
 		strings.Contains(res.Body.String(), `"activePinnedFormRecordCount"`) || strings.Contains(res.Body.String(), `"archivedPinnedFormRecordCount"`) ||
@@ -135,7 +138,7 @@ func TestSpacePermissionGroupHistoricalUsageTransport(t *testing.T) {
 		strings.Contains(res.Body.String(), `"values"`) {
 		t.Fatalf("audit usage lost reference metadata or exposed private details: query=%+v status=%d %s (%v)", data.query, res.Code, res.Body, err)
 	}
-	for _, failure := range []store.Error{
+	for _, failure := range []errs.Error{
 		{Status: http.StatusForbidden, Code: "space_admin_required"},
 		{Status: http.StatusForbidden, Code: "project_admin_required"},
 		{Status: http.StatusNotFound, Code: "project_not_found"},

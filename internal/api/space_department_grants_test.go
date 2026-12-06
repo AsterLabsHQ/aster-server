@@ -10,41 +10,43 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type spaceDepartmentGrantsHTTPStore struct {
 	applicationHTTPTestStore
-	actor    store.Principal
+	definitionTestService
+	actor    definition.Actor
 	spaceID  string
-	input    store.SpaceDepartmentGrantsInput
-	response store.SpaceDepartmentGrants
+	input    definition.SpaceDepartmentGrantsInput
+	response definition.SpaceDepartmentGrants
 	err      error
 	reads    int
 	writes   int
 }
 
-func (s *spaceDepartmentGrantsHTTPStore) SpaceDepartmentGrants(_ context.Context, actor store.Principal, spaceID string) (store.SpaceDepartmentGrants, error) {
+func (s *spaceDepartmentGrantsHTTPStore) SpaceDepartmentGrants(_ context.Context, actor definition.Actor, spaceID string) (definition.SpaceDepartmentGrants, error) {
 	s.actor, s.spaceID = actor, spaceID
 	s.reads++
 	return s.response, s.err
 }
 
-func (s *spaceDepartmentGrantsHTTPStore) ReplaceSpaceDepartmentGrants(_ context.Context, actor store.Principal, spaceID string,
-	input store.SpaceDepartmentGrantsInput) (store.SpaceDepartmentGrants, error) {
+func (s *spaceDepartmentGrantsHTTPStore) ReplaceSpaceDepartmentGrants(_ context.Context, actor definition.Actor, spaceID string,
+	input definition.SpaceDepartmentGrantsInput) (definition.SpaceDepartmentGrants, error) {
 	s.actor, s.spaceID, s.input = actor, spaceID, input
 	s.writes++
 	if s.err != nil {
-		return store.SpaceDepartmentGrants{}, s.err
+		return definition.SpaceDepartmentGrants{}, s.err
 	}
-	s.response = store.SpaceDepartmentGrants{Revision: input.Revision + 1, AdminDepartmentIDs: input.AdminDepartmentIDs, MemberDepartmentIDs: input.MemberDepartmentIDs}
+	s.response = definition.SpaceDepartmentGrants{Revision: input.Revision + 1, AdminDepartmentIDs: input.AdminDepartmentIDs, MemberDepartmentIDs: input.MemberDepartmentIDs}
 	return s.response, nil
 }
 
-func (s *spaceDepartmentGrantsHTTPStore) SpaceUserGroups(_ context.Context, _ store.Principal, _ string) (store.SpaceUserGroupDirectory, error) {
-	return store.SpaceUserGroupDirectory{
+func (s *spaceDepartmentGrantsHTTPStore) SpaceUserGroups(_ context.Context, _ definition.Actor, _ string) (definition.SpaceUserGroupDirectory, error) {
+	return definition.SpaceUserGroupDirectory{
 		DepartmentGrantRevision: s.response.Revision,
-		SystemGroups: []store.SpaceSystemUserGroup{
+		SystemGroups: []definition.SpaceSystemUserGroup{
 			{ID: "admin", Name: "管理员", MemberIDs: []string{"member"}, DepartmentIDs: s.response.AdminDepartmentIDs},
 			{ID: "member", Name: "成员", MemberIDs: []string{"member"}, DepartmentIDs: s.response.MemberDepartmentIDs},
 		},
@@ -57,7 +59,7 @@ func TestSpaceDepartmentGrantsTransport(t *testing.T) {
 	const grantPath = spacePath + "/system-user-group-departments"
 	const department = "019b76da-a800-7afb-8cc7-19e3a0ae7724"
 	const empty = `{"revision":0,"adminDepartmentIds":[],"memberDepartmentIds":[]}`
-	data := &spaceDepartmentGrantsHTTPStore{response: store.SpaceDepartmentGrants{AdminDepartmentIDs: []string{}, MemberDepartmentIDs: []string{}}}
+	data := &spaceDepartmentGrantsHTTPStore{response: definition.SpaceDepartmentGrants{AdminDepartmentIDs: []string{}, MemberDepartmentIDs: []string{}}}
 	server := testServer(t, data)
 	request := func(method, path, token, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -90,7 +92,7 @@ func TestSpaceDepartmentGrantsTransport(t *testing.T) {
 		t.Fatalf("unauthorized or invalid space requests reached the store: %+v", data)
 	}
 	result := request(http.MethodGet, grantPath, testToken, "")
-	if result.Code != http.StatusOK || strings.TrimSpace(result.Body.String()) != empty || data.spaceID != "space-a" || data.actor.MemberID != "member" {
+	if result.Code != http.StatusOK || strings.TrimSpace(result.Body.String()) != empty || data.spaceID != "space-a" || data.actor.MemberID() != "member" {
 		t.Fatalf("initial grants did not preserve explicit empty arrays, revision zero and scope: %+v %d %s", data, result.Code, result.Body)
 	}
 	data.err = &store.Error{Status: http.StatusForbidden, Code: "space_admin_required", Message: "需要空间管理员权限"}
@@ -125,7 +127,7 @@ func TestSpaceDepartmentGrantsTransport(t *testing.T) {
 	for i := range many {
 		many[i] = fmt.Sprintf("00000000-0000-7000-8000-%012x", i)
 	}
-	tooMany, err := json.Marshal(store.SpaceDepartmentGrantsInput{AdminDepartmentIDs: many, MemberDepartmentIDs: []string{}})
+	tooMany, err := json.Marshal(definition.SpaceDepartmentGrantsInput{AdminDepartmentIDs: many, MemberDepartmentIDs: []string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,13 +137,13 @@ func TestSpaceDepartmentGrantsTransport(t *testing.T) {
 	}
 	const overlap = `{"revision":0,"adminDepartmentIds":["` + department + `"],"memberDepartmentIds":["` + department + `"]}`
 	result = request(http.MethodPut, grantPath, testToken, overlap)
-	if result.Code != http.StatusOK || data.input.Revision != 0 || data.spaceID != "space-a" || data.actor.MemberID != "member" ||
+	if result.Code != http.StatusOK || data.input.Revision != 0 || data.spaceID != "space-a" || data.actor.MemberID() != "member" ||
 		!slices.Equal(data.input.AdminDepartmentIDs, []string{department}) || !slices.Equal(data.input.MemberDepartmentIDs, []string{department}) ||
 		strings.TrimSpace(result.Body.String()) != strings.Replace(overlap, `"revision":0`, `"revision":1`, 1) {
 		t.Fatalf("valid department overlap did not reach the scoped store or response: %+v %d %s", data, result.Code, result.Body)
 	}
 	listed := request(http.MethodGet, spacePath+"/user-groups", testToken, "")
-	var directory store.SpaceUserGroupDirectory
+	var directory definition.SpaceUserGroupDirectory
 	if err := json.Unmarshal(listed.Body.Bytes(), &directory); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +159,7 @@ func TestSpaceDepartmentGrantsTransport(t *testing.T) {
 		strings.TrimSpace(result.Body.String()) != strings.Replace(empty, `"revision":0`, `"revision":2`, 1) {
 		t.Fatalf("explicit empty lists did not clear department grants: %+v %d %s", data.input, result.Code, result.Body)
 	}
-	atLimit, err := json.Marshal(store.SpaceDepartmentGrantsInput{Revision: 2, AdminDepartmentIDs: many[:1000], MemberDepartmentIDs: many[:1000]})
+	atLimit, err := json.Marshal(definition.SpaceDepartmentGrantsInput{Revision: 2, AdminDepartmentIDs: many[:1000], MemberDepartmentIDs: many[:1000]})
 	if err != nil {
 		t.Fatal(err)
 	}

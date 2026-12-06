@@ -17,7 +17,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	admin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, owner, "关注通知空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "关注通知空间")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
@@ -169,7 +169,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	reviewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	admin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, owner, "节点关注通知")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "节点关注通知")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Workflows[0].NodeFlow.Nodes[0].Restricted = true
@@ -250,7 +250,7 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	removed := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	follower := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, owner, "角色范围关注通知")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "角色范围关注通知")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Types[0].Visibility = "participants"

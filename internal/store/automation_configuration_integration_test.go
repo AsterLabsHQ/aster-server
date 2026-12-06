@@ -16,7 +16,7 @@ import (
 func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "自动化规则配置")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "自动化规则配置")
 	must(t, err)
 	draft := nodeFlowConfiguration()
 	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,

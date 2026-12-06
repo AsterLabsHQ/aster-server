@@ -8,6 +8,9 @@
 #
 # Each entry moves a registered write path from legacy internal/store into its
 # owning managed package while keeping the frozen baseline byte-reproducible.
+# Space governance uses statically checked SQL in internal/domain/definition.
+# Its inbound audit callback is AppendSpaceEventTx in space_audit.go.
+# The same transaction calls internal/eventkit/outbox.go:AppendSpaceEventOutbox.
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 migrations:

@@ -55,15 +55,15 @@ func exerciseTenantPermissionGroupManagement(t *testing.T, db *sql.DB, repo *sto
 		t.Fatalf("foreign tenant list exposed group %s: %+v", group.ID, foreignGroups)
 	}
 
-	space, err := repo.CreateSpace(ctx, spaceAdmin, "只公开权限组摘要")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(spaceAdmin), "只公开权限组摘要")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, spaceAdmin, space.ID, ordinary.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(spaceAdmin), space.ID, ordinary.MemberID, "member")
 	must(t, err)
-	_, err = repo.SpacePermissionGroups(ctx, ordinary, space.ID)
+	_, err = definitionServiceForTest(repo).SpacePermissionGroups(ctx, definitionActorForTest(ordinary), space.ID)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.SpacePermissionGroups(ctx, admin, space.ID)
+	_, err = definitionServiceForTest(repo).SpacePermissionGroups(ctx, definitionActorForTest(admin), space.ID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	catalog, err := repo.SpacePermissionGroups(ctx, spaceAdmin, space.ID)
+	catalog, err := definitionServiceForTest(repo).SpacePermissionGroups(ctx, definitionActorForTest(spaceAdmin), space.ID)
 	must(t, err)
 	body, err := json.Marshal(catalog)
 	must(t, err)
@@ -165,7 +165,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 		Name: "异租户项目权限组", MemberIDs: []string{foreign.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "动作授权组空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "动作授权组空间")
 	must(t, err)
 	draft := actionPolicyConfiguration()
 	makePolicy := func(id string) *store.WorkItemActionPolicy {
@@ -373,7 +373,7 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *sto
 		Name: "并发撤销工作项访问", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "数据授权撤权并发")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "数据授权撤权并发")
 	must(t, err)
 	draft := store.ProjectDefinition{
 		Revision: 1,

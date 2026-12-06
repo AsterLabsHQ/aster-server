@@ -18,7 +18,7 @@ import (
 func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "外发事件可见性验证")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "外发事件可见性验证")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Fields = append(config.Fields,

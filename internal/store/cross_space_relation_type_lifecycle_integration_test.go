@@ -14,13 +14,13 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	sourceAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	targetAdmin := store.Principal{TenantID: sourceAdmin.TenantID, MemberID: "zhou"}
-	source, err := repo.CreateSpace(ctx, sourceAdmin, "研发需求")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(sourceAdmin), "研发需求")
 	must(t, err)
-	target, err := repo.CreateSpace(ctx, targetAdmin, "缺陷交付")
+	target, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(targetAdmin), "缺陷交付")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, sourceAdmin, source.ID, targetAdmin.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(sourceAdmin), source.ID, targetAdmin.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, targetAdmin, target.ID, sourceAdmin.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(targetAdmin), target.ID, sourceAdmin.MemberID, "member")
 	must(t, err)
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(sourceAdmin), sourceAdmin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "可见交付类型", MemberIDs: []string{sourceAdmin.MemberID},

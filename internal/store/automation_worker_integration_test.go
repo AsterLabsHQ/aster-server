@@ -17,7 +17,7 @@ import (
 func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "自动化运行测试")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "自动化运行测试")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

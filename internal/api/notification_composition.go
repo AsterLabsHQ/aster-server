@@ -1,6 +1,7 @@
 package api
 
 import (
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/notification"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
@@ -12,7 +13,7 @@ func NewNotificationService(tx *platformdb.TxManager, config notification.Channe
 	return notification.NewService(tx, config, notification.ChannelCollaborators{
 		AuthorizeSpace:       store.AuthorizeSpaceNotificationChannelsTx,
 		AuthorizeProject:     store.AuthorizeProjectNotificationChannelsTx,
-		AppendAudit:          store.AppendNotificationChannelAuditTx,
+		AppendAudit:          definition.AppendNotificationChannelAuditTx,
 		CheckAutomationGrant: store.CheckNotificationAutomationGrantTx,
 		LoadMetricDigest:     store.LoadNotificationMetricDigestTx(holidays),
 		ReadPublicFormulas:   store.ReadNotificationChannelFormulasTx,

@@ -172,7 +172,7 @@ func (s *Store) UpdatePanoramaViewAccess(ctx context.Context, actor Principal, v
 	if err != nil {
 		return PanoramaViewAccessInput{}, err
 	}
-	if err := appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_updated"); err != nil {
+	if err := s.appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_updated"); err != nil {
 		return PanoramaViewAccessInput{}, err
 	}
 	view.AccessMode = settings.Mode

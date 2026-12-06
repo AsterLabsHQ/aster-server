@@ -11,9 +11,9 @@ import (
 func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "父子关系配置")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "父子关系配置")
 	must(t, err)
 
 	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "关系发布", SpaceID: space.ID})

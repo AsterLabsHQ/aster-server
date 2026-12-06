@@ -65,7 +65,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "模块权限模板", ProjectID: project.ID})
 	must(t, err)
 	// Templates belong to the space, so its members can read them.
-	_, err = repo.SetSpaceMember(ctx, admin, project.SpaceID, ungrouped.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, ungrouped.MemberID, "member")
 	must(t, err)
 	preview, err := repo.TemplateRelease(ctx, ungrouped, template.ID, template.Revision)
 	must(t, err)

@@ -20,7 +20,8 @@ import (
 func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	repo, identity := newIdentityTestRepository(workItemConfigurationHTTPDB(t, ctx))
+	db := workItemConfigurationHTTPDB(t, ctx)
+	repo, identity := newIdentityTestRepository(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "view-title", Name: "关联视图标题验收", AdminLogin: "view-title-admin", AdminName: "视图管理员",
 	})
@@ -38,7 +39,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Identity: identity}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

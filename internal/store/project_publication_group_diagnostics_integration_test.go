@@ -10,9 +10,9 @@ import (
 func TestTemplatePublicationSpaceGroupLocationsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "template-group-diagnostics"}
-	space, err := repo.CreateSpace(ctx, owner, "权限组诊断")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "权限组诊断")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "权限组模板", SpaceID: space.ID, DraftOnly: true,

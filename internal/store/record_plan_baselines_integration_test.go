@@ -12,12 +12,12 @@ import (
 func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "baseline-admin"}
 	roleEditor := store.Principal{TenantID: store.DemoTenantID, MemberID: "chen", RequestID: "baseline-role"}
 	viewer := store.Principal{TenantID: store.DemoTenantID, MemberID: "lin", RequestID: "baseline-viewer"}
 
-	space, err := repo.CreateSpace(ctx, admin, "基线配置空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "基线配置空间")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	// Add a baseline editor role and bind it to delivery.
@@ -247,10 +247,10 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "baseline-draft"}
 
-	space, err := repo.CreateSpace(ctx, admin, "草稿与批量基线空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "草稿与批量基线空间")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types[0].Baseline = &store.ProjectWorkItemBaselinePolicy{Enabled: true}

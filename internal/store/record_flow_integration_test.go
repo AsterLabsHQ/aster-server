@@ -13,7 +13,7 @@ import (
 func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, actor, "工作项运行空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "工作项运行空间")
 	must(t, err)
 	config := recordFlowTestConfiguration()
 	draft, err := saveDefinitionFixtureDraft(ctx, repo, actor, space.ID, config)

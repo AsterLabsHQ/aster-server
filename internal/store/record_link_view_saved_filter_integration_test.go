@@ -12,12 +12,12 @@ import (
 func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const formID, viewID, sourceID, relationID = "detail", "followups", "primary", "followup"
-	space, err := repo.CreateSpace(ctx, admin, "已保存筛选的关联视图")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "已保存筛选的关联视图")
 	must(t, err)
 	view := store.ProjectDetailRelatedView{ID: viewID, Name: "跟踪",
 		Columns:       []store.ProjectRelatedViewColumn{{Kind: "title"}},

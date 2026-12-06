@@ -38,7 +38,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	newProject := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name)
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
@@ -158,7 +158,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	const reverse = store.CrossSpaceSyncTargetToSource
 	newProject := func(name string, fields ...store.ProjectField) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name+"空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name+"空间")
 		must(t, err)
 		draft := sampleProjectDefinition()
 		draft.Revision = 1
@@ -176,7 +176,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	target := newProject("联动接收", store.ProjectField{ID: "receive-tags", Key: "receive-tags", Name: "接收分类", Kind: "multi_select",
 		Options: []store.Option{{ID: "uno", Label: "第一类"}, {ID: "dos", Label: "第二类"}}},
 		store.ProjectField{ID: "receive-note", Key: "receive-note", Name: "接收备注", Kind: "text"})
-	_, err := repo.SetSpaceMember(ctx, owner, target.SpaceID, observer.MemberID, "admin")
+	_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), target.SpaceID, observer.MemberID, "admin")
 	must(t, err)
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "联动执行关系", ReverseName: "反向联动执行关系",

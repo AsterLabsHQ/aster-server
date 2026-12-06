@@ -13,12 +13,12 @@ import (
 func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	author := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	peer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
-	space, err := repo.CreateSpace(ctx, admin, "工时验证空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工时验证空间")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Workflows[0].NodeFlow.Nodes[0].Restricted = true

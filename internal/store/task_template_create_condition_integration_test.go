@@ -19,7 +19,7 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *store.
 		Name: "保密工序权限组", MemberIDs: []string{grouped.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "按资产分类选择工序")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "按资产分类选择工序")
 	must(t, err)
 	parent := store.ProjectWorkItemType{ID: "asset", Key: "asset", Name: "资产", CreateFormID: "asset-create", FieldBindings: []store.ProjectFieldBinding{
 		{FieldID: "category", DefaultValue: json.RawMessage(`"character"`)},

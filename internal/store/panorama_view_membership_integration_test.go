@@ -20,19 +20,19 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	collaborator := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	home, err := repo.CreateSpace(ctx, owner, "全景评审工作台")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "全景评审工作台")
 	must(t, err)
 	first := createLinkTestProject(t, repo, owner, "需求平台一")
 	second := createLinkTestProject(t, repo, owner, "需求平台二")
 	for _, actor := range []store.Principal{collaborator, reader} {
-		_, err = repo.SetSpaceMember(ctx, owner, home.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), home.ID, actor.MemberID, "member")
 		must(t, err)
 		for _, project := range []store.Project{first, second} {
 			_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "viewer")
 			must(t, err)
 		}
 	}
-	team, err := repo.CreateSpaceUserGroup(ctx, owner, home.ID, store.CreateTenantPermissionGroupInput{
+	team, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), home.ID, store.CreateTenantPermissionGroupInput{
 		Name: "跨项目评审协作者", MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)

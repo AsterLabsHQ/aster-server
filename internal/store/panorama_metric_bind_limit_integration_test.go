@@ -18,9 +18,9 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	trace := &panoramaMetricBindTracer{}
-	repo := store.New(openProjectModelTestDBWithTracer(t, ctx, trace))
+	repo := newDefinitionTestStore(openProjectModelTestDBWithTracer(t, ctx, trace))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "全景度量参数验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "全景度量参数验收")
 	must(t, err)
 
 	const projectCount, typesPerProject = 4, 50
