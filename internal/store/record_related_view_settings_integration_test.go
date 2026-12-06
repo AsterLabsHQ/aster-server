@@ -13,12 +13,12 @@ import (
 func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	creator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	collaborator := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	space, err := repo.CreateSpace(ctx, admin, "实例关联视图设置")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "实例关联视图设置")
 	must(t, err)
 	newView := func(id string, rule *store.ProjectRelatedViewCollaborators) store.ProjectDetailRelatedView {
 		return store.ProjectDetailRelatedView{ID: id, Name: id, Collaborators: rule,

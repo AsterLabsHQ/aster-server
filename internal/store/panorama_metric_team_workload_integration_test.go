@@ -8,13 +8,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	tracer := &personalPlanProjectionTracer{}
-	repo := store.New(openProjectModelTestDBWithTracer(t, ctx, tracer))
+	repo := newDefinitionTestStore(openProjectModelTestDBWithTracer(t, ctx, tracer))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	first, second, analyst, outsider := member("zhou"), member("chen"), member("lin"), member("fang")
@@ -22,17 +23,17 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 		Name: "跨项目排期分析", MemberIDs: []string{analyst.MemberID},
 	})
 	must(t, err)
-	home, err := repo.CreateSpace(ctx, admin, "共享人员排期")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "共享人员排期")
 	must(t, err)
 	for _, actor := range []store.Principal{first, second, analyst, outsider} {
-		_, err := repo.SetSpaceMember(ctx, admin, home.ID, actor.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.ID, actor.MemberID, "member")
 		must(t, err)
 	}
 	teamRule := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{GroupIDs: []string{group.ID}, RoleIDs: []string{"lead"}}}
 	adminRule := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{}}
 	newSource := func(name, visibility string, policy *store.WorkItemActionPolicy, editablePlan bool) (store.Space, store.Project, store.Record) {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		config := nodeFlowConfiguration()
 		config.Roles[0].Multiple = true
@@ -177,10 +178,10 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	if decision := preview(admin, disabled, disabledItem); !decision.Read.Allowed || decision.TeamWorkload.Reason != "team_workload_forbidden" {
 		t.Fatalf("preview did not reflect the disabled team workload: %+v", decision)
 	}
-	usage, err := repo.SpacePermissionGroupUsage(ctx, admin, allowedSpace.ID, group.ID, store.PermissionGroupUsageQuery{SourceKind: "project"})
+	usage, err := definitionServiceForTest(repo).SpacePermissionGroupUsage(ctx, definitionActorForTest(admin), allowedSpace.ID, group.ID, definitionfixture.PermissionGroupUsageQuery{SourceKind: "project"})
 	must(t, err)
-	if !slices.ContainsFunc(usage.Items, func(source store.PermissionGroupUsageSource) bool {
-		return source.ID == allowed.ID && slices.ContainsFunc(source.References, func(ref store.PermissionGroupUsageReference) bool {
+	if !slices.ContainsFunc(usage.Items, func(source definitionfixture.PermissionGroupUsageSource) bool {
+		return source.ID == allowed.ID && slices.ContainsFunc(source.References, func(ref definitionfixture.PermissionGroupUsageReference) bool {
 			return ref.TypeID == "delivery" && ref.Permission == "team_workload"
 		})
 	}) {

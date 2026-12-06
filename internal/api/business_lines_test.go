@@ -7,15 +7,22 @@ import (
 	"strings"
 	"testing"
 
+	definitionapi "ones.local/backend/internal/api/definition"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
+	domain "ones.local/backend/internal/domain/definition"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type businessLineHTTPStore struct {
 	Store
+	workitemqueryapi.Reader
+	definitionapi.Service
 	resource                  string
 	actor                     store.Principal
-	directory                 store.ReplaceBusinessLineDirectoryInput
+	definitionActor           domain.Actor
+	directory                 domain.ReplaceBusinessLineDirectoryInput
 	assignment                *string
 	roleOverrides             map[string]bool
 	expectedDirectoryRevision *int64
@@ -28,26 +35,26 @@ func (*businessLineHTTPStore) ResolveApplicationToken(ctx context.Context, token
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *businessLineHTTPStore) SpaceBusinessLines(_ context.Context, actor store.Principal, id string) (store.BusinessLineDirectory, error) {
-	s.resource, s.actor = id, actor
-	return store.BusinessLineDirectory{Items: []store.BusinessLine{}}, nil
+func (s *businessLineHTTPStore) SpaceBusinessLines(_ context.Context, actor domain.Actor, id string) (domain.BusinessLineDirectory, error) {
+	s.resource, s.definitionActor = id, actor
+	return domain.BusinessLineDirectory{Items: []domain.BusinessLine{}}, nil
 }
 
-func (s *businessLineHTTPStore) ReplaceSpaceBusinessLines(_ context.Context, actor store.Principal, id string, input store.ReplaceBusinessLineDirectoryInput) (store.BusinessLineDirectory, error) {
-	s.resource, s.actor, s.directory = id, actor, input
+func (s *businessLineHTTPStore) ReplaceSpaceBusinessLines(_ context.Context, actor domain.Actor, id string, input domain.ReplaceBusinessLineDirectoryInput) (domain.BusinessLineDirectory, error) {
+	s.resource, s.definitionActor, s.directory = id, actor, input
 	if input.Revision != 0 {
-		return store.BusinessLineDirectory{}, &store.Error{Status: 409, Code: "stale_business_line_directory_revision"}
+		return domain.BusinessLineDirectory{}, &store.Error{Status: 409, Code: "stale_business_line_directory_revision"}
 	}
-	items := make([]store.BusinessLine, 0, len(input.Items))
+	items := make([]domain.BusinessLine, 0, len(input.Items))
 	for _, item := range input.Items {
-		items = append(items, store.BusinessLine{BusinessLineDefinition: item})
+		items = append(items, domain.BusinessLine{BusinessLineDefinition: item})
 	}
-	return store.BusinessLineDirectory{Revision: 1, Items: items}, nil
+	return domain.BusinessLineDirectory{Revision: 1, Items: items}, nil
 }
 
-func (s *businessLineHTTPStore) ProjectBusinessLines(_ context.Context, actor store.Principal, id string) (store.BusinessLineDirectory, error) {
-	s.resource, s.actor = id, actor
-	return store.BusinessLineDirectory{Items: []store.BusinessLine{}}, nil
+func (s *businessLineHTTPStore) ProjectBusinessLines(_ context.Context, actor domain.Actor, id string) (domain.BusinessLineDirectory, error) {
+	s.resource, s.definitionActor = id, actor
+	return domain.BusinessLineDirectory{Items: []domain.BusinessLine{}}, nil
 }
 
 func (s *businessLineHTTPStore) CreateWorkItem(_ context.Context, _ store.Principal, projectID string, input store.CreateRecordInput, _ string) (store.Record, error) {
@@ -66,9 +73,9 @@ func (s *businessLineHTTPStore) UpdateWorkItem(_ context.Context, _ store.Princi
 	return store.Record{ID: recordID}, nil
 }
 
-func (s *businessLineHTTPStore) QueryRecords(_ context.Context, _ store.Principal, projectID string, input store.RecordQueryInput) (store.RecordQueryPage, error) {
+func (s *businessLineHTTPStore) QueryRecords(_ context.Context, _ queryworkitem.Caller, projectID string, input queryworkitem.RecordQueryInput) (queryworkitem.RecordQueryPage, error) {
 	s.resource, s.query = projectID, input.BusinessLineID
-	return store.RecordQueryPage{Items: []store.RecordQueryItem{{ID: "item", BusinessLineID: input.BusinessLineID}}}, nil
+	return queryworkitem.RecordQueryPage{Items: []queryworkitem.RecordQueryItem{{ID: "item", BusinessLineID: input.BusinessLineID}}}, nil
 }
 
 func (s *businessLineHTTPStore) CreateRecordForm(_ context.Context, actor store.Principal, projectID, typeID string) (store.RecordForm, error) {
@@ -129,9 +136,12 @@ func TestBusinessLineDirectoryIdentity(t *testing.T) {
 	} {
 		data := &businessLineHTTPStore{}
 		response := serveBusinessLineRequest(testServer(t, data), tc.method, tc.path, tc.token, "")
+		if tc.application && data.definitionActor.Bearer.Subject() != data.definitionActor.Subject {
+			t.Errorf("%s %s did not pass the verified installation bearer to the definition service", tc.method, tc.path)
+		}
 		if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.bodyPart) ||
-			data.resource != tc.resource || data.actor.IsApplication() != tc.application {
-			t.Errorf("%s %s returned %d: %s; store recorded %q, %+v", tc.method, tc.path, response.Code, response.Body, data.resource, data.actor)
+			data.resource != tc.resource || data.definitionActor.IsApplication() != tc.application {
+			t.Errorf("%s %s returned %d: %s; store recorded %q, %+v", tc.method, tc.path, response.Code, response.Body, data.resource, data.definitionActor)
 		}
 	}
 }

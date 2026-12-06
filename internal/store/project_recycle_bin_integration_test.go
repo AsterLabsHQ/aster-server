@@ -13,7 +13,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	projectAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "chen", RequestID: "project-delete-audit"}
 	spaceAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "lin", RequestID: "project-restore-audit"}
@@ -27,7 +27,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, project.SpaceID, spaceAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), project.SpaceID, spaceAdmin.MemberID, "admin")
 	must(t, err)
 	record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "保留版本和工作项"}, "")
 	must(t, err)
@@ -92,7 +92,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	if metadata.Revision != deleted.Revision || metadata.DeletedAt == nil || !metadata.DeletedAt.Equal(*deleted.DeletedAt) {
 		t.Fatalf("home-space administrator could not obtain recycle lifecycle revision: %+v", metadata)
 	}
-	spaceAudit, err := repo.SpaceAudit(ctx, spaceAdmin, project.SpaceID, store.SpaceAuditQuery{EventType: "space.project_deleted"})
+	spaceAudit, err := definitionServiceForTest(repo).SpaceAudit(ctx, definitionActorForTest(spaceAdmin), project.SpaceID, store.SpaceAuditQuery{EventType: "space.project_deleted"})
 	must(t, err)
 	if len(spaceAudit.Items) != 1 || spaceAudit.Items[0].Actor.MemberID != projectAdmin.MemberID || spaceAudit.Items[0].Resource == nil ||
 		spaceAudit.Items[0].Resource.ID != project.ID || spaceAudit.Items[0].Resource.Revision != deleted.Revision {

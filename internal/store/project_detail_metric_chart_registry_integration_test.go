@@ -11,9 +11,9 @@ import (
 func TestProjectDetailMetricChartRegistryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "详情度量定义测试")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "详情度量定义测试")
 	must(t, err)
 	const anchorTypeID = "parent"
 	chart := store.ProjectDetailMetricChart{Key: "children", Name: "直属子项数量",

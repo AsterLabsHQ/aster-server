@@ -13,16 +13,16 @@ import (
 func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	other := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	home, err := repo.CreateSpace(ctx, owner, "排期收藏空间")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "排期收藏空间")
 	must(t, err)
-	separate, err := repo.CreateSpace(ctx, owner, "独立收藏空间")
+	separate, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "独立收藏空间")
 	must(t, err)
 	for _, member := range []store.Principal{reader, other} {
-		_, err = repo.SetSpaceMember(ctx, owner, home.ID, member.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), home.ID, member.MemberID, "member")
 		must(t, err)
 	}
 	release := publishDefinitionFixture(t, repo, owner, home.ID, nodeFlowConfiguration())

@@ -13,12 +13,12 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 	ctx := t.Context()
 	trace := &authorizationReadTracer{}
 	db := openProjectModelTestDBWithTracer(t, ctx, trace)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	subject := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "团队节点动作权限批量查询")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "团队节点动作权限批量查询")
 	must(t, err)
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "团队节点阅读组", MemberIDs: []string{viewer.MemberID},
@@ -75,7 +75,7 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 		actor store.Principal
 		role  string
 	}{{editor, "editor"}, {viewer, "viewer"}, {subject, "editor"}} {
-		_, err := repo.SetSpaceMember(ctx, admin, space.ID, entry.actor.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, entry.actor.MemberID, "member")
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, entry.actor.MemberID, entry.role)
 		must(t, err)

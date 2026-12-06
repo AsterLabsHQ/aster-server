@@ -17,7 +17,7 @@ import (
 func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: owner.TenantID, MemberID: id} }
 	worker, lead, head, replacement := member("lin"), member("zhou"), member("chen"), member("fang")
@@ -59,7 +59,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "主管访问范围", MemberIDs: []string{lead.MemberID}})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, owner, "组织动态权限空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "组织动态权限空间")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "组织动态权限模板", SpaceID: space.ID, DraftOnly: true,
@@ -263,14 +263,14 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	if item := assertRead(replacement, assigned, true); len(item.Values["memo"]) != 0 {
 		t.Fatal("dynamic row visibility bypassed field permissions")
 	}
-	page, err := repo.QueryRecords(ctx, lead, project.ID, store.RecordQueryInput{})
+	page, err := queryRecords(repo, ctx, lead, project.ID, store.RecordQueryInput{})
 	must(t, err)
 	if slices.ContainsFunc(page.Items, func(item store.RecordQueryItem) bool { return item.ID == assigned.ID || item.ID == reviewed.ID }) {
 		t.Fatal("query retained the transferred employee's work items at the old manager")
 	}
 	_, err = repo.RecordHistory(ctx, lead, project.ID, assigned.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	result, err := repo.ExportRecords(ctx, lead, project.ID, store.RecordExportInput{RecordIDs: []string{assigned.ID}, OmitUnavailable: true})
+	result, err := exportRecords(repo, ctx, lead, project.ID, recordExportInput{RecordIDs: []string{assigned.ID}, OmitUnavailable: true})
 	must(t, err)
 	if result.Count != 0 {
 		t.Fatal("export retained the transferred employee's work item at the old manager")

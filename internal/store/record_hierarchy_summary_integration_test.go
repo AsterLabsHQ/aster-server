@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
 func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
@@ -92,7 +93,7 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 				must(t, err)
 				assertSummary(id, item.Parent, item.ChildCount, expected.parent, expected.count)
 			}
-			page, err := repo.QueryRecords(ctx, member.actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"bug"}})
+			page, err := queryRecords(repo, ctx, member.actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"bug"}})
 			must(t, err)
 			if len(page.Items) != len(want) {
 				t.Fatalf("expected %d active bug records, got %+v", len(want), page.Items)
@@ -126,8 +127,8 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 	otherHidden, err := repo.CreateRecord(ctx, admin, other.ID, store.CreateRecordInput{TypeID: "requirement", Title: "另一内部子项"}, "")
 	must(t, err)
 	storeReplacementTestLink(t, repo, admin, other.ID, "private_children", otherRoot.ID, otherHidden.ID)
-	filter := store.RecordQueryInput{TypeIDs: []string{"bug"}, Search: "公开父项"}
-	across, err := repo.QueryRecordsAcrossProjects(ctx, viewer, store.CrossProjectRecordQueryInput{Projects: []store.CrossRecordProjectQuery{
+	filter := workitemqueryfixture.RecordQueryInput{TypeIDs: []string{"bug"}, Search: "公开父项"}
+	across, err := queryRecordsAcrossProjects(repo, ctx, viewer, workitemqueryfixture.CrossProjectRecordQueryInput{Projects: []workitemqueryfixture.CrossRecordProjectQuery{
 		{ProjectID: other.ID, Query: filter},
 		{ProjectID: project.ID, Query: filter},
 	}})
@@ -139,7 +140,7 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 		if item.ID != root.ID && item.ID != otherRoot.ID {
 			t.Fatalf("unexpected cross-project item: %+v", item)
 		}
-		assertSummary(item.ID, item.Parent, item.ChildCount, nil, 1)
+		assertSummary(item.ID, fromWorkItemRecordQueryItem(item.RecordQueryItem).Parent, item.ChildCount, nil, 1)
 	}
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, root.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, root.ID), true)
 	must(t, err)

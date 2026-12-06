@@ -5,22 +5,23 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	source, err := repo.CreateSpace(ctx, admin, "共享视图来源空间")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "共享视图来源空间")
 	must(t, err)
-	target, err := repo.CreateSpace(ctx, admin, "共享视图落地空间")
+	target, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "共享视图落地空间")
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, source.ID, store.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), source.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
 		{ID: "source-line", Name: "原审批业务", RoutingKey: "review", Active: true},
 	}})
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, target.ID, store.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), target.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
 		{ID: "local-department", Name: "目标审批业务", RoutingKey: "review", Active: true},
 		{ID: "child-department", ParentID: "local-department", Name: "后续协作", Active: true},
 		{ID: "source-line", Name: "同名标识的独立业务", RoutingKey: "other", Active: true},
@@ -84,7 +85,7 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		_, err := repo.CreateRecord(ctx, admin, newProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "目标事项", BusinessLineID: line}, "")
 		must(t, err)
 	}
-	hits, err := repo.QueryRecords(ctx, admin, newProject.ID, store.RecordQueryInput{ViewID: views[0].ID})
+	hits, err := queryRecords(repo, ctx, admin, newProject.ID, store.RecordQueryInput{ViewID: views[0].ID})
 	must(t, err)
 	found := make(map[string]bool, len(hits.Items))
 	for _, item := range hits.Items {

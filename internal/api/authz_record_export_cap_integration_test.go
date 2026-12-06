@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -61,17 +62,17 @@ func TestAuthorizationExportCapCountsOnlyExportableRowsOnPostgres(t *testing.T) 
 	exportPath := "/open/v1/projects/" + world.project.ID + "/records:export"
 	cases := []struct {
 		name  string
-		input store.RecordExportInput
+		input queryworkitem.RecordExportInput
 	}{
-		{name: "ordinary", input: store.RecordExportInput{
-			Query: &store.RecordQueryInput{TypeIDs: []string{typeID}, Sort: "title_asc"}, Columns: []string{"__id", "__title"},
+		{name: "ordinary", input: queryworkitem.RecordExportInput{
+			Query: &queryworkitem.RecordQueryInput{TypeIDs: []string{typeID}, Sort: "title_asc"}, Columns: []string{"__id", "__title"},
 		}},
-		{name: "formula sort", input: store.RecordExportInput{
-			Query:   &store.RecordQueryInput{TypeIDs: []string{typeID}, FormulaSort: &store.RecordFormulaSort{FieldID: formulaID, Direction: "asc"}},
+		{name: "formula sort", input: queryworkitem.RecordExportInput{
+			Query:   &queryworkitem.RecordQueryInput{TypeIDs: []string{typeID}, FormulaSort: &queryworkitem.RecordFormulaSort{FieldID: formulaID, Direction: "asc"}},
 			Columns: []string{"__id", "__title"},
 		}},
 	}
-	capture := func(t *testing.T, scenario string, input store.RecordExportInput) []testworld.Response {
+	capture := func(t *testing.T, scenario string, input queryworkitem.RecordExportInput) []testworld.Response {
 		t.Helper()
 		query := world.query(http.MethodPost, world.reader, "", func(string) (string, any) { return exportPath, input })
 		return captureAuthzWorld(t, scenario, query, http.StatusOK, 1)
@@ -87,7 +88,7 @@ func TestAuthorizationExportCapCountsOnlyExportableRowsOnPostgres(t *testing.T) 
 	}
 	deniedID := insertDenied(500, 500)
 	world.http.request(http.MethodGet, "/open/v1/projects/"+world.project.ID+"/records/"+deniedID, world.reader, nil, http.StatusOK)
-	world.http.expectProblem(http.MethodPost, exportPath, world.reader, store.RecordExportInput{RecordIDs: []string{deniedID}},
+	world.http.expectProblem(http.MethodPost, exportPath, world.reader, queryworkitem.RecordExportInput{RecordIDs: []string{deniedID}},
 		http.StatusNotFound, "record_export_unavailable")
 	for i, test := range cases {
 		t.Run(test.name, func(t *testing.T) {

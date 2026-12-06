@@ -12,7 +12,7 @@ import (
 
 func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	otherEditor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -29,7 +29,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	}
 	readers := createGroup("字段可读组", editor.MemberID, viewer.MemberID)
 	private := createGroup("字段私有组", admin.MemberID)
-	space, err := repo.CreateSpace(ctx, admin, "当前工作项字段权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "当前工作项字段权限")
 	must(t, err)
 
 	const publicField, roleField, groupField, privateField = "priority", "evidence", "group-review", "private-review"
@@ -52,7 +52,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 		actor store.Principal
 		role  string
 	}{{editor, "editor"}, {otherEditor, "editor"}, {viewer, "viewer"}} {
-		_, err := repo.SetSpaceMember(ctx, admin, space.ID, membership.actor.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, membership.actor.MemberID, "member")
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, membership.actor.MemberID, membership.role)
 		must(t, err)
@@ -102,7 +102,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			page, err := repo.QueryRecords(ctx, test.actor, project.ID, store.RecordQueryInput{
+			page, err := queryRecords(repo, ctx, test.actor, project.ID, store.RecordQueryInput{
 				TypeIDs: []string{"bug"}, FieldIDs: &fieldIDs,
 			})
 			must(t, err)

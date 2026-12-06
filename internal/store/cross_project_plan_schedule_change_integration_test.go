@@ -12,10 +12,10 @@ import (
 func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "跨项目单项联动")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨项目单项联动")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,

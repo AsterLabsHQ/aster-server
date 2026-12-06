@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/importexportfixture"
 )
 
 func TestRecordImportApplicationGrantEpochAndSecretRotationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	project := createLinkTestProject(t, repo, admin, "应用导入授权代际")
@@ -18,17 +20,17 @@ func TestRecordImportApplicationGrantEpochAndSecretRotationOnPostgres(t *testing
 	credential := installLinkTestApplication(t, repo, admin, project, "应用导入授权代际", "editor", scopes)
 	actor := issueEventTestPrincipal(t, repo, credential, scopes)
 
-	session, err := repo.CreateRecordImport(ctx, actor, project.ID, store.CreateRecordImportInput{
+	session, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, actor), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID: "bug", FileName: "authorization-epoch.csv",
 		Content: strings.NewReader("__title,priority\n名称,优先级\n已获授权的第一条,normal\n重新授权后不能续跑的第二条,normal\n"),
 	})
 	must(t, err)
-	preview, err := repo.PreviewRecordImport(ctx, actor, project.ID, session.ID)
+	preview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, actor), project.ID, session.ID)
 	must(t, err)
 	if preview.CreatableRows != 2 {
 		t.Fatalf("expected two creatable rows: %+v", preview)
 	}
-	_, err = repo.ApplyRecordImport(ctx, actor, project.ID, session.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, actor), project.ID, session.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash: preview.PreviewHash, IdempotencyKey: "authorization-epoch",
 	})
 	must(t, err)
@@ -38,32 +40,32 @@ func TestRecordImportApplicationGrantEpochAndSecretRotationOnPostgres(t *testing
 	if _, err := openPlatformTestService(repo).ApplicationIdentity(ctx, openPlatformBearer(actor)); err == nil {
 		t.Fatal("original application token remained valid after rotation")
 	}
-	worked, err := repo.RunNextRecordImportWithBudgetForTest(ctx, 100, 0)
+	worked, err := importer.RunNextRecordImportWithLimits(ctx, 100, 0)
 	must(t, err)
 	if !worked {
 		t.Fatal("the approved session did not run after secret rotation")
 	}
-	progress, err := repo.RecordImport(ctx, admin, project.ID, session.ID)
+	progress, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
-	if progress.Status != store.RecordImportStatusRunning || progress.CreatedRows != 1 {
+	if progress.Status != importexportfixture.RecordImportStatusRunning || progress.CreatedRows != 1 {
 		t.Fatalf("expected first batch to create a single row: %+v", progress)
 	}
 
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
-	worked, err = repo.RunNextRecordImport(ctx)
+	worked, err = importer.RunNextRecordImport(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("the worker did not finalize the session from the previous grant")
 	}
-	completed, err := repo.RecordImport(ctx, admin, project.ID, session.ID)
+	completed, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
-	if completed.Status != store.RecordImportStatusPartiallySucceeded || completed.CreatedRows != 1 ||
+	if completed.Status != importexportfixture.RecordImportStatusPartiallySucceeded || completed.CreatedRows != 1 ||
 		completed.SkippedRows != 1 || completed.ErrorCode != "record_import_authorization_changed" {
 		t.Fatalf("unexpected result after project grant reissue: %+v", completed)
 	}
-	worked, err = repo.RunNextRecordImport(ctx)
+	worked, err = importer.RunNextRecordImport(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("the previous grant's session could still run")

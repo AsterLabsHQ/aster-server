@@ -37,7 +37,7 @@ func newCrossScopeCauseFixture(t *testing.T) crossScopeCauseFixture {
 
 func (f crossScopeCauseFixture) release(t *testing.T, name string) (string, int64) {
 	t.Helper()
-	space, err := f.CreateSpace(t.Context(), f.owner, name)
+	space, err := definitionServiceForTest(f.Store).CreateSpace(t.Context(), definitionActorForTest(f.owner), name)
 	must(t, err)
 	statuses := []store.WorkflowStatus{{ID: "todo", Name: "待处理", Category: "todo"},
 		{ID: "active", Name: "处理中", Category: "in_progress"}, {ID: "done", Name: "完成", Category: "done"}}

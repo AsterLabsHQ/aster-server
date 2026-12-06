@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	domainimportexport "ones.local/backend/internal/domain/importexport"
 	"ones.local/backend/internal/store"
 )
 
@@ -28,7 +29,7 @@ func TestAuthorizationRecordImportHiddenMappingHTTPNoninterferenceOnPostgres(t *
 	// the whole sheet into field-ID mode and change the other columns.
 	const content = "名称," + hidden + ",审核备注,未知业务列\n导入工作项,填入值,审核值,其他值\n"
 	upload := authzImportUpload(t, importPath, "ticket-world", content)
-	uploadBefore := authzImportDecode[store.RecordImportSession](t, upload.query(world.http, world.reader), http.StatusCreated)
+	uploadBefore := authzImportDecode[domainimportexport.RecordImportSession](t, upload.query(world.http, world.reader), http.StatusCreated)
 	if uploadBefore.HeaderMode != "name" || uploadBefore.HeaderRows != 1 || len(uploadBefore.Columns) != 4 ||
 		uploadBefore.Columns[0].Target != "__title" || uploadBefore.Columns[1].ErrorCode != "unknown_column" ||
 		uploadBefore.Columns[2].ErrorCode != "field_write_forbidden" || uploadBefore.Columns[2].TargetName != "审核备注" ||
@@ -37,8 +38,8 @@ func TestAuthorizationRecordImportHiddenMappingHTTPNoninterferenceOnPostgres(t *
 	}
 
 	mapping := authzImportJSON(t, http.MethodPut, importPath+"/"+uploadBefore.ID+"/mapping", "",
-		store.UpdateRecordImportMappingInput{Columns: []store.RecordImportColumnMappingInput{{Index: 1, Target: hidden}}})
-	mappedBefore := authzImportDecode[store.RecordImportSession](t, mapping.query(world.http, world.reader), http.StatusOK)
+		domainimportexport.UpdateRecordImportMappingInput{Columns: []domainimportexport.RecordImportColumnMappingInput{{Index: 1, Target: hidden}}})
+	mappedBefore := authzImportDecode[domainimportexport.RecordImportSession](t, mapping.query(world.http, world.reader), http.StatusOK)
 	if mappedBefore.Columns[1].Target != hidden || mappedBefore.Columns[1].ErrorCode != "unknown_column" ||
 		mappedBefore.Columns[1].TargetName != "" || mappedBefore.Columns[1].TargetKind != "" {
 		t.Fatalf("explicit absent target produced unexpected mapping: %+v", mappedBefore.Columns[1])
@@ -53,20 +54,20 @@ func TestAuthorizationRecordImportHiddenMappingHTTPNoninterferenceOnPostgres(t *
 	})
 	draft.publish(draft.save(definition))
 
-	adminControl := authzImportDecode[store.RecordImportSession](t, upload.query(world.http, world.owner), http.StatusCreated)
+	adminControl := authzImportDecode[domainimportexport.RecordImportSession](t, upload.query(world.http, world.owner), http.StatusCreated)
 	if adminControl.HeaderMode != "id" || adminControl.Columns[1].Status != "matched" ||
 		adminControl.Columns[1].Target != hidden || adminControl.Columns[1].TargetName != "内部风控字段" {
 		t.Fatalf("administrator could not see the now-present optional field: %+v", adminControl)
 	}
-	uploadAfter := authzImportDecode[store.RecordImportSession](t, upload.query(world.http, world.reader), http.StatusCreated)
-	mappedAfter := authzImportDecode[store.RecordImportSession](t, mapping.query(world.http, world.reader), http.StatusOK)
+	uploadAfter := authzImportDecode[domainimportexport.RecordImportSession](t, upload.query(world.http, world.reader), http.StatusCreated)
+	mappedAfter := authzImportDecode[domainimportexport.RecordImportSession](t, mapping.query(world.http, world.reader), http.StatusOK)
 	if mappedAfter.ID != mappedBefore.ID || mappedAfter.MappingRevision != mappedBefore.MappingRevision+1 {
 		t.Fatalf("expected the same session to advance one mapping revision: before=%+v after=%+v", mappedBefore, mappedAfter)
 	}
 
 	// Uploads have different generated IDs and clocks. Reapplying the exact
 	// mapping on the same session legitimately advances its revision and clock.
-	for _, session := range []*store.RecordImportSession{&uploadBefore, &uploadAfter} {
+	for _, session := range []*domainimportexport.RecordImportSession{&uploadBefore, &uploadAfter} {
 		session.ID = ""
 		session.CreatedAt, session.UpdatedAt, session.ExpiresAt = time.Time{}, time.Time{}, time.Time{}
 	}

@@ -15,7 +15,7 @@ import (
 
 func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "后代汇总快照"})
 	must(t, err)
@@ -92,7 +92,7 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo, channels := store.NewTestNotificationChannelStore(t, db, bytes.Repeat([]byte{3}, 32), "https://workspace.example.test/projects/{projectId}/items/{workItemId}", func(context.Context, string) error { return nil })
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "公共后代汇总通知")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "公共后代汇总通知")
 	must(t, err)
 	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, space.ID, notificationfixture.CreateNotificationChannelInput{
 		Name: "后代统计", Kind: "webhook", EndpointURL: "https://receiver.example.test/hook",

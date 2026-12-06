@@ -1,0 +1,274 @@
+package importexport
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	recordImportExecuteBatchSize   = 100
+	recordImportBatchTimeBudget    = 200 * time.Millisecond
+	maxRecordImportAttempts        = 10
+	maxConcurrentImportsPerProject = 1
+	maxConcurrentImportsPerTenant  = 3
+)
+
+type ApplyRecordImportInput struct {
+	PreviewHash    string `json:"previewHash"`
+	IdempotencyKey string `json:"-"`
+}
+
+func validRecordImportPreviewHash(hash string) bool {
+	if len(hash) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil && hash == strings.ToLower(hash)
+}
+
+func (s *Service) ApplyRecordImport(ctx context.Context, actor Actor, projectID, importID string, input ApplyRecordImportInput) (RecordImportSession, error) {
+	if err := s.collaborators.RejectAutomationExecution(ctx, actor); err != nil {
+		return RecordImportSession{}, err
+	}
+	if !configIdentifier.MatchString(projectID) {
+		return RecordImportSession{}, missing("project_not_found", "项目不存在或无法访问")
+	}
+	if !ValidRecordImportID(importID) {
+		return RecordImportSession{}, recordImportNotFound()
+	}
+	key := strings.TrimSpace(input.IdempotencyKey)
+	if len(key) == 0 || len(key) > 128 {
+		return RecordImportSession{}, invalid("invalid_idempotency_key", "执行导入须提供 1 至 128 字节的幂等键")
+	}
+	hash := strings.TrimSpace(input.PreviewHash)
+	if !validRecordImportPreviewHash(hash) {
+		return RecordImportSession{}, invalid("invalid_preview_hash", "请提供有效的预览校验值 previewHash")
+	}
+	body, err := json.Marshal(struct {
+		PreviewHash string `json:"previewHash"`
+	}{PreviewHash: hash})
+	if err != nil {
+		return RecordImportSession{}, err
+	}
+	requestHash := sha256.Sum256(body)
+
+	execution := s.collaborators.Execution
+	return inTransaction(ctx, s.tx, nil, func(tx *sql.Tx) (RecordImportSession, error) {
+		if err := execution.LockTenantDirectory(ctx, tx, actor.TenantID()); err != nil {
+			return RecordImportSession{}, err
+		}
+		// Serialize per-tenant concurrency checks before taking any project lock.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('record_import:' || $1))`, actor.TenantID()); err != nil {
+			return RecordImportSession{}, err
+		}
+		revision, err := execution.ProjectWriteRevision(ctx, tx, actor, projectID)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		if revision == 0 {
+			return RecordImportSession{}, conflict("project_unpublished", "项目尚未发布工作项配置")
+		}
+		row, err := loadRecordImportSessionRow(ctx, tx, actor.TenantID(), projectID, importID, true)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		if !sessionActorMatches(actor, row.actorMemberID, row.actorInstallationID) {
+			return RecordImportSession{}, recordImportNotFound()
+		}
+		// Idempotent replay check before mutating or checking freshness.
+		if row.applyIdempotencyKey != "" {
+			if row.applyIdempotencyKey != key {
+				return RecordImportSession{}, conflict("record_import_already_applied", "该导入会话已提交执行，不能重复提交")
+			}
+			if !bytes.Equal(row.applyRequestHash, requestHash[:]) {
+				return RecordImportSession{}, conflict("idempotency_conflict", "该幂等键已用于不同的导入执行请求")
+			}
+			access, err := s.collaborators.LoadAccess(ctx, tx, actor, projectID)
+			if err != nil {
+				return RecordImportSession{}, err
+			}
+			session, _, err := s.projectRecordImportSession(ctx, actor, access, revision, row.session)
+			return session, err
+		}
+		if row.session.Status != RecordImportStatusPending || row.session.QueuedAt != nil {
+			return RecordImportSession{}, recordImportNotEditable()
+		}
+		if row.session.PreviewHash == "" || row.session.PreviewConfigRevision == nil || row.session.PreviewMappingRevision == nil {
+			return RecordImportSession{}, conflict("import_preview_required", "请先完成预览再执行导入")
+		}
+		if row.session.PreviewHash != hash || *row.session.PreviewConfigRevision != revision || *row.session.PreviewMappingRevision != row.session.MappingRevision {
+			return RecordImportSession{}, staleRecordImportPreview()
+		}
+		if row.session.ValidRows <= 0 {
+			return RecordImportSession{}, conflict("nothing_to_import", "当前预览没有可创建的工作项")
+		}
+		access, err := execution.LoadWriteAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		if err := access.CheckCreatable(ctx, row.session.TypeID); err != nil {
+			return RecordImportSession{}, err
+		}
+		schema, err := s.loadRecordImportSchemaContext(ctx, actor, access.ProjectAccess, revision, row.session.TypeID)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		source, err := resolveRecordImportSource(row.session.SourceFormat)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		if !recordImportMappingsWritable(source.EvaluateMappings(schema, row.session.Columns)) {
+			return RecordImportSession{}, staleRecordImportPreview()
+		}
+
+		var projectActive, tenantActive int
+		if err := tx.QueryRowContext(ctx, `SELECT
+				COUNT(*) FILTER (WHERE project_id = $2),
+				COUNT(*)
+			FROM record_import_sessions
+			WHERE tenant_id = $1 AND queued_at IS NOT NULL
+				AND status IN ('pending', 'running') AND expires_at > clock_timestamp()`,
+			actor.TenantID(), projectID).Scan(&projectActive, &tenantActive); err != nil {
+			return RecordImportSession{}, err
+		}
+		if projectActive >= maxConcurrentImportsPerProject {
+			return RecordImportSession{}, conflict("record_import_concurrency_limit", "当前项目已有运行中的导入任务，请等待完成后再提交")
+		}
+		if tenantActive >= maxConcurrentImportsPerTenant {
+			return RecordImportSession{}, conflict("record_import_concurrency_limit", "当前租户同时运行的导入任务数量已达上限（3 个），请稍后再试")
+		}
+
+		var actorScopes []string
+		var actorAuthorizationID sql.NullInt64
+		if actor.IsApplication() {
+			authorization, err := execution.SnapshotApplicationAuthorization(ctx, tx, actor, projectID)
+			if err != nil {
+				return RecordImportSession{}, err
+			}
+			actorScopes = authorization.Scopes
+			actorAuthorizationID = sql.NullInt64{Int64: authorization.GrantID, Valid: true}
+		}
+		if actorScopes == nil {
+			actorScopes = []string{}
+		}
+		var queuedAt, updatedAt time.Time
+		if err := tx.QueryRowContext(ctx, `UPDATE record_import_sessions
+			SET queued_at = clock_timestamp(),
+				apply_config_revision = $4,
+				apply_idempotency_key = $5,
+				apply_request_hash = $6,
+				actor_scopes = $7::text[],
+				actor_authorization_id = $8,
+				available_at = clock_timestamp(),
+				updated_at = GREATEST(updated_at, clock_timestamp())
+			WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid
+			RETURNING queued_at, updated_at`,
+			actor.TenantID(), projectID, importID, revision, key, requestHash[:], actorScopes, actorAuthorizationID).Scan(&queuedAt, &updatedAt); err != nil {
+			return RecordImportSession{}, err
+		}
+		session := row.session
+		session.Columns = projectRecordImportColumns(source, schema, session.HeaderMode, session.Columns, nil)
+		session.QueuedAt = &queuedAt
+		session.UpdatedAt = updatedAt
+		return session, nil
+	})
+}
+
+func (s *Service) CancelRecordImport(ctx context.Context, actor Actor, projectID, importID string) (RecordImportSession, error) {
+	execution := s.collaborators.Execution
+	ctx = execution.BindNotificationWriter(ctx)
+	if err := s.collaborators.RejectAutomationExecution(ctx, actor); err != nil {
+		return RecordImportSession{}, err
+	}
+	if !configIdentifier.MatchString(projectID) {
+		return RecordImportSession{}, missing("project_not_found", "项目不存在或无法访问")
+	}
+	if !ValidRecordImportID(importID) {
+		return RecordImportSession{}, recordImportNotFound()
+	}
+
+	return inTransaction(ctx, s.tx, nil, func(tx *sql.Tx) (RecordImportSession, error) {
+		revision, err := execution.ProjectWriteRevision(ctx, tx, actor, projectID)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		if revision == 0 {
+			return RecordImportSession{}, conflict("project_unpublished", "项目配置尚未发布")
+		}
+		access, err := s.collaborators.LoadAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		row, err := loadRecordImportSessionRow(ctx, tx, actor.TenantID(), projectID, importID, true)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		if !access.Admin && !sessionActorMatches(actor, row.actorMemberID, row.actorInstallationID) {
+			return RecordImportSession{}, recordImportNotFound()
+		}
+		switch row.session.Status {
+		case RecordImportStatusCanceled, RecordImportStatusPending, RecordImportStatusRunning:
+		default:
+			return RecordImportSession{}, conflict("record_import_not_cancelable", "导入任务已结束，无法取消")
+		}
+		result, _, err := s.projectRecordImportSession(ctx, actor, access, revision, row.session)
+		if err != nil || row.session.Status == RecordImportStatusCanceled {
+			return result, err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE record_import_rows
+			SET execution_status = 'skipped',
+				error_code = 'import_canceled',
+				error_column = NULL,
+				error_message = '导入任务已取消',
+				processed_at = clock_timestamp()
+			WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND execution_status = 'pending'`,
+			actor.TenantID(), projectID, importID)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		newlySkipped, err := res.RowsAffected()
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		var canceledAt, finishedAt, updatedAt time.Time
+		if err := tx.QueryRowContext(ctx, `UPDATE record_import_sessions
+			SET status = $4,
+				skipped_rows = skipped_rows + $5,
+				canceled_at = clock_timestamp(),
+				finished_at = clock_timestamp(),
+				updated_at = GREATEST(updated_at, clock_timestamp())
+			WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid
+			RETURNING canceled_at, finished_at, updated_at`,
+			actor.TenantID(), projectID, importID, RecordImportStatusCanceled, newlySkipped).Scan(&canceledAt, &finishedAt, &updatedAt); err != nil {
+			return RecordImportSession{}, err
+		}
+		result.Status = RecordImportStatusCanceled
+		result.SkippedRows += int(newlySkipped)
+		result.CanceledAt = &canceledAt
+		result.FinishedAt = &finishedAt
+		result.UpdatedAt = updatedAt
+		if row.session.QueuedAt != nil {
+			if err := s.appendRecordImportCompletedEvent(ctx, tx, actor, projectID, result); err != nil {
+				return RecordImportSession{}, err
+			}
+		}
+		return result, nil
+	})
+}
+
+func recordImportMappingsWritable(columns []RecordImportColumn) bool {
+	return !slices.ContainsFunc(columns, func(column RecordImportColumn) bool {
+		return !column.Ignored && column.Status != "matched"
+	})
+}
+
+func staleRecordImportPreview() error {
+	return conflict("stale_import_preview", "项目配置、列映射或预览结果已变化，请重新预览后再执行导入")
+}

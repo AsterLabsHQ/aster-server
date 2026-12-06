@@ -12,13 +12,13 @@ import (
 
 func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	const highRows, tied, pinned, missing = "chen", "fang", "zhou", "lin"
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: "排期排序观察", MemberIDs: []string{viewer.MemberID}})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "节点排期筛选")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "节点排期筛选")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	for _, node := range []*store.ProjectWorkflowNode{&config.Workflows[0].NodeFlow.Nodes[0], &config.Workflows[0].NodeFlow.Nodes[1]} {
@@ -29,7 +29,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "普通任务", IsTask: true, ActionPolicy: policy})
 	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	for _, member := range []string{highRows, tied, pinned, missing} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, member, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, member, "member")
 		must(t, err)
 	}
 	createProject := func(name string, members ...string) store.Project {

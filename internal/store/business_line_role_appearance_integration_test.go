@@ -7,20 +7,21 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	source, err := repo.CreateSpace(ctx, admin, "角色条件模板来源")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "角色条件模板来源")
 	must(t, err)
-	target, err := repo.CreateSpace(ctx, admin, "目标业务空间")
+	target, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "目标业务空间")
 	must(t, err)
 	installLine := func(spaceID, lineID string) {
 		t.Helper()
-		_, err := repo.ReplaceSpaceBusinessLines(ctx, admin, spaceID, store.ReplaceBusinessLineDirectoryInput{
+		_, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), spaceID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 			Items: []store.BusinessLineDefinition{{ID: lineID, Name: "审查业务", Active: true, RoutingKey: "review"}},
 		})
 		must(t, err)

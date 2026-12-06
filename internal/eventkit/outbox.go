@@ -1,5 +1,33 @@
 package eventkit
 
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"time"
+)
+
+// SpaceOutboxEntry describes a space event whose audit row has already been
+// written in the same transaction.
+type SpaceOutboxEntry struct {
+	EventID       string
+	TenantID      string
+	SpaceID       string
+	EventType     string
+	SchemaVersion int
+	Payload       json.RawMessage
+	OccurredAt    time.Time
+}
+
+// AppendSpaceEventOutbox joins the caller's space audit transaction.
+func AppendSpaceEventOutbox(ctx context.Context, tx *sql.Tx, event SpaceOutboxEntry) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO space_event_outbox
+		(event_id, tenant_id, space_id, event_type, schema_version, payload, occurred_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		event.EventID, event.TenantID, event.SpaceID, event.EventType, event.SchemaVersion, string(event.Payload), event.OccurredAt)
+	return err
+}
+
 const CrossSpaceLinkEventTypesSQL = `('work_item.cross_space_linked', 'work_item.cross_space_unlinked')`
 
 const CustomerSnapshotRequiredEventTypesSQL = `('project.config_published',

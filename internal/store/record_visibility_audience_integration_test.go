@@ -13,7 +13,7 @@ import (
 func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -21,7 +21,7 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 		Name: "末端来源可见组", MemberIDs: []string{viewer.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "关联权限链路")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "关联权限链路")
 	must(t, err)
 	config := store.ProjectDefinition{
 		Revision: 1,

@@ -161,17 +161,17 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	viewsReader := newTestViewsReader(t, db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	outside := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	formerAssignee := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	members := []store.Principal{reader, outside, formerAssignee}
-	space, err := repo.CreateSpace(ctx, admin, "视图历史类型范围")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "视图历史类型范围")
 	must(t, err)
 	for _, actor := range members {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
@@ -241,8 +241,8 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 	assertVisibility(reader, false)
 	assertVisibility(outside, false)
 	assertVisibility(admin, true)
-	_, err = repo.QueryRecords(ctx, reader, project.ID, store.RecordQueryInput{ViewID: view.ID})
+	_, err = queryRecords(repo, ctx, reader, project.ID, store.RecordQueryInput{ViewID: view.ID})
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.ExportRecords(ctx, reader, project.ID, store.RecordExportInput{Query: &store.RecordQueryInput{ViewID: view.ID}})
+	_, err = exportRecords(repo, ctx, reader, project.ID, recordExportInput{Query: &store.RecordQueryInput{ViewID: view.ID}})
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 }

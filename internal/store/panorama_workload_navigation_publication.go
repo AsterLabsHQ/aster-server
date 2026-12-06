@@ -69,7 +69,7 @@ func (s *Store) SetPanoramaWorkloadNavigation(ctx context.Context, actor Princip
 	if err != nil {
 		return PanoramaWorkloadNavigationPublication{}, err
 	}
-	if err := appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_updated"); err != nil {
+	if err := s.appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_updated"); err != nil {
 		return PanoramaWorkloadNavigationPublication{}, err
 	}
 	view.WorkloadNavigationPublished = input.Published

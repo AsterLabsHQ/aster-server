@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	domainimportexport "ones.local/backend/internal/domain/importexport"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -28,7 +30,7 @@ func authzImportUploadForPreview(t *testing.T, world authzWorkItemWorld, project
 	t.Helper()
 	path := projectPath + "/record-imports"
 	request := authzImportUpload(t, path, typeID, content)
-	session := authzImportDecode[store.RecordImportSession](t, request.query(world.http, authorization), http.StatusCreated)
+	session := authzImportDecode[domainimportexport.RecordImportSession](t, request.query(world.http, authorization), http.StatusCreated)
 	if session.ID == "" || session.HeaderRows != 2 {
 		t.Fatalf("upload did not recognize the two fixture headers: %+v", session)
 	}
@@ -45,7 +47,7 @@ func compareAuthzImportPreviews(t *testing.T, before, after []testworld.Response
 
 func requireAuthzImportPreviewRows(t *testing.T, observation []testworld.Response, total, ready int, rowErrors map[int]string) {
 	t.Helper()
-	var preview store.RecordImportPreviewResult
+	var preview domainimportexport.RecordImportPreviewResult
 	if err := json.Unmarshal(observation[0].Body, &preview); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +92,7 @@ func TestAuthorizationImportPreviewBoundedRelationNoninterferenceOnPostgres(t *t
 	requireAuthzImportPreviewRows(t, captureAuthzWorld(t, "admin preview with both positions free", adminPreview, http.StatusOK, 1), 3, 3, nil)
 
 	visible := world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
-		return projectPath + "/records:export", store.RecordExportInput{
+		return projectPath + "/records:export", queryworkitem.RecordExportInput{
 			RecordIDs: []string{anchor.ID},
 			Columns:   []string{"__title", "state-world", "__relation." + sourceCap, "__relation_reverse." + targetCap},
 			Format:    store.RecordImportFormatCSV, Importable: true,
@@ -148,7 +150,7 @@ func TestAuthorizationImportPreviewHierarchyNoninterferenceOnPostgres(t *testing
 	requireAuthzImportPreviewRows(t, captureAuthzWorld(t, "admin preview at depth zero", adminPreview, http.StatusOK, 1), 3, 3, nil)
 
 	visible := world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
-		return projectPath + "/records:export", store.RecordExportInput{
+		return projectPath + "/records:export", queryworkitem.RecordExportInput{
 			RecordIDs: []string{parent.ID}, Columns: []string{"__title", "state-world", "__parent"},
 			Format: store.RecordImportFormatCSV, Importable: true,
 		}

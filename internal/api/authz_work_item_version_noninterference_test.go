@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -21,9 +22,9 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 		return projectPath + "/records:query", store.RecordQueryInput{FieldIDs: &[]string{}, Limit: 1, Cursor: cursor, Sort: "title_desc"}
 	})
 	crossSortedQuery := world.query(http.MethodPost, world.reader, "nextCursor", func(cursor string) (string, any) {
-		return "/open/v1/records:query", store.CrossProjectRecordQueryInput{
-			Projects: []store.CrossRecordProjectQuery{{ProjectID: world.project.ID, Query: store.RecordQueryInput{FieldIDs: &[]string{}}}},
-			Sort:     &store.CrossProjectRecordSort{FieldKey: "priority-world", FieldKind: "number", Direction: "asc"},
+		return "/open/v1/records:query", queryworkitem.CrossProjectRecordQueryInput{
+			Projects: []queryworkitem.CrossRecordProjectQuery{{ProjectID: world.project.ID, Query: queryworkitem.RecordQueryInput{FieldIDs: &[]string{}}}},
+			Sort:     &queryworkitem.CrossProjectRecordSort{FieldKey: "priority-world", FieldKind: "number", Direction: "asc"},
 			Limit:    1, Cursor: cursor,
 		}
 	})
@@ -39,14 +40,14 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 		return result
 	}
 	initial := decode(detailBefore[0].Body)
-	var page store.WorkItemQueryPage
+	var page queryworkitem.RecordQueryPage
 	if err := json.Unmarshal(listBefore[0].Body, &page); err != nil || len(page.Items) != 1 ||
-		page.Items[0].ID != first.ID || page.Items[0].Revision != initial.Revision {
+		page.Items[0].ID != first.ID || string(page.Items[0].WorkItemRevision) != string(initial.Revision) {
 		t.Fatalf("sparse query and detail issued different revision scopes: %v, %s", err, listBefore[0].Body)
 	}
-	var sortedPage store.CrossProjectWorkItemQueryPage
+	var sortedPage queryworkitem.CrossProjectRecordQueryPage
 	if err := json.Unmarshal(crossSortedBefore[0].Body, &sortedPage); err != nil || len(sortedPage.Items) != 1 ||
-		sortedPage.Items[0].ID != first.ID || sortedPage.Items[0].Revision != initial.Revision || sortedPage.NextCursor == "" {
+		sortedPage.Items[0].ID != first.ID || string(sortedPage.Items[0].WorkItemRevision) != string(initial.Revision) || sortedPage.NextCursor == "" {
 		t.Fatalf("cross-project sorted query and detail issued different preconditions: %v, %s", err, crossSortedBefore[0].Body)
 	}
 	if _, leaked := initial.Values["notes-world"]; leaked {

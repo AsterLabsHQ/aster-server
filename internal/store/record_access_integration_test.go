@@ -13,10 +13,10 @@ import (
 
 func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, admin store.Principal) {
 	t.Helper()
-	space, err := repo.CreateSpace(ctx, admin, "工作项授权测试")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工作项授权测试")
 	must(t, err)
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err = repo.SetSpaceMember(ctx, admin, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, editor.MemberID, "member")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -150,7 +150,7 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 
 func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *store.Store, admin, editor store.Principal) {
 	t.Helper()
-	space, err := repo.CreateSpace(ctx, admin, "历史表单权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "历史表单权限")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -223,7 +223,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 		Name: "只看进行中", Visibility: "shared", Mode: "list", StatusID: "in_progress",
 	})
 	must(t, err)
-	oldView, err := repo.QueryRecords(ctx, other, project.ID, store.RecordQueryInput{ViewID: inProgress.ID})
+	oldView, err := queryRecords(repo, ctx, other, project.ID, store.RecordQueryInput{ViewID: inProgress.ID})
 	must(t, err)
 	if len(oldView.Items) != 0 {
 		t.Fatalf("view used the latest workflow before migration: %+v", oldView.Items)
@@ -244,7 +244,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	if len(migrated.Items) != 1 || migrated.Items[0].Status != closed {
 		t.Fatalf("wrong flow after explicit migration: %+v", migrated)
 	}
-	newView, err := repo.QueryRecords(ctx, other, project.ID, store.RecordQueryInput{ViewID: inProgress.ID})
+	newView, err := queryRecords(repo, ctx, other, project.ID, store.RecordQueryInput{ViewID: inProgress.ID})
 	must(t, err)
 	if len(newView.Items) != 1 || newView.Items[0].ID != record.ID {
 		t.Fatalf("view did not use the migrated workflow's status category: %+v", newView.Items)

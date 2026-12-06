@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
@@ -27,7 +28,7 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 	}
 	makeProject := func(name string, definition store.ProjectDefinition) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		definition.Revision = 1
 		release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
@@ -83,25 +84,25 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 	protected := create(second, "guarded-b", "mapping unreadable value with ready fallbacks", map[string]string{"same-b": "ready", "work-b": "ready", "protected-b": "ready"})
 	protectedEmpty := create(second, "guarded-b", "mapping unreadable empty with ready fallbacks", map[string]string{"same-b": "ready", "work-b": "ready"})
 
-	stageEq := store.CrossSpaceRelatedViewFilter{FieldKey: "stage", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"发布就绪"`)}
-	stageNe := store.CrossSpaceRelatedViewFilter{FieldKey: "stage", FieldKind: "select", Operator: "ne", Value: json.RawMessage(`"未就绪"`)}
-	base := store.CrossProjectRecordQueryInput{Limit: 1, Projects: []store.CrossRecordProjectQuery{
+	stageEq := workitemqueryfixture.PortableFilter{FieldKey: "stage", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"发布就绪"`)}
+	stageNe := workitemqueryfixture.PortableFilter{FieldKey: "stage", FieldKind: "select", Operator: "ne", Value: json.RawMessage(`"未就绪"`)}
+	base := workitemqueryfixture.CrossProjectRecordQueryInput{Limit: 1, Projects: []workitemqueryfixture.CrossRecordProjectQuery{
 		{ProjectID: first.ID},
-		{ProjectID: second.ID, FieldMappings: []store.CrossProjectRecordFieldMapping{
+		{ProjectID: second.ID, FieldMappings: []workitemqueryfixture.CrossProjectRecordFieldMapping{
 			{FieldKey: "stage", TypeKey: "private-key", ProjectFieldKey: "restricted-stage"},
 			{FieldKey: "stage", TypeKey: "release-key", ProjectFieldKey: "release-stage"},
 			{FieldKey: "stage", ProjectFieldKey: "work-stage"},
 			{FieldKey: "stage", TypeKey: "missing-key", ProjectFieldKey: "unpublished-stage"},
 			{FieldKey: "stage", TypeKey: "incompatible-key", ProjectFieldKey: "numeric-stage"},
 		}},
-	}, Shared: &store.CrossProjectRecordSharedCriteria{Search: "mapping", Filter: &store.CrossSpaceRelatedViewFilter{Any: []store.CrossSpaceRelatedViewFilter{stageEq, stageNe}}}}
-	query := func(actor store.Principal, input store.CrossProjectRecordQueryInput) store.CrossProjectRecordQueryPage {
+	}, Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{Search: "mapping", Filter: &workitemqueryfixture.PortableFilter{Any: []workitemqueryfixture.PortableFilter{stageEq, stageNe}}}}
+	query := func(actor store.Principal, input workitemqueryfixture.CrossProjectRecordQueryInput) workitemqueryfixture.CrossProjectRecordQueryPage {
 		t.Helper()
-		page, err := repo.QueryRecordsAcrossProjects(ctx, actor, input)
+		page, err := queryRecordsAcrossProjects(repo, ctx, actor, input)
 		must(t, err)
 		return page
 	}
-	assertIDs := func(page store.CrossProjectRecordQueryPage, want ...string) {
+	assertIDs := func(page workitemqueryfixture.CrossProjectRecordQueryPage, want ...string) {
 		t.Helper()
 		ids := make([]string, 0, len(page.Items))
 		for _, row := range page.Items {
@@ -128,41 +129,41 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 	changed.Projects = slices.Clone(continuation.Projects)
 	changed.Projects[1].FieldMappings = slices.Clone(continuation.Projects[1].FieldMappings)
 	changed.Projects[1].FieldMappings[0].ProjectFieldKey = "stage"
-	_, err := repo.QueryRecordsAcrossProjects(ctx, member, changed)
+	_, err := queryRecordsAcrossProjects(repo, ctx, member, changed)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
-	for _, bad := range [][]store.CrossProjectRecordFieldMapping{
+	for _, bad := range [][]workitemqueryfixture.CrossProjectRecordFieldMapping{
 		{{FieldKey: "unused", ProjectFieldKey: "stage"}},
 		{{FieldKey: "stage", ProjectFieldKey: "stage"}, {FieldKey: "stage", ProjectFieldKey: "second-stage"}},
 		{{FieldKey: "stage", ProjectFieldKey: "stage", TypeKey: "bad type"}},
 		{{FieldKey: "stage", ProjectFieldKey: "bad key", TypeKey: "release-key"}},
-		make([]store.CrossProjectRecordFieldMapping, store.MaxCrossProjectRecordFieldMappings+1),
+		make([]workitemqueryfixture.CrossProjectRecordFieldMapping, workitemqueryfixture.MaxCrossProjectRecordFieldMappings+1),
 	} {
 		invalid := base
 		invalid.Projects = slices.Clone(base.Projects)
 		invalid.Projects[1].FieldMappings = bad
-		_, err := repo.QueryRecordsAcrossProjects(ctx, member, invalid)
+		_, err := queryRecordsAcrossProjects(repo, ctx, member, invalid)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 	}
 
 	whole := base
 	whole.Limit = 10
 	assertIDs(query(admin, whole), fallbackA.ID, defaultB.ID, overrideB.ID, protected.ID)
-	nonMatching := store.CrossProjectRecordQueryInput{Projects: base.Projects, Shared: &store.CrossProjectRecordSharedCriteria{
+	nonMatching := workitemqueryfixture.CrossProjectRecordQueryInput{Projects: base.Projects, Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{
 		TypeKeys: []string{"missing-key", "incompatible-key", "private-key", "unbound-key"}, Filter: &stageNe,
 	}}
 	assertIDs(query(member, nonMatching))
-	nonMatching.Shared.Filter = &store.CrossSpaceRelatedViewFilter{FieldKey: "stage", FieldKind: "select", Operator: "is_empty"}
+	nonMatching.Shared.Filter = &workitemqueryfixture.PortableFilter{FieldKey: "stage", FieldKind: "select", Operator: "is_empty"}
 	assertIDs(query(member, nonMatching))
 	assertIDs(query(admin, nonMatching), protectedEmpty.ID)
 
-	noDefault := store.CrossProjectRecordQueryInput{Projects: []store.CrossRecordProjectQuery{
-		{ProjectID: second.ID, FieldMappings: []store.CrossProjectRecordFieldMapping{{FieldKey: "stage", TypeKey: "release-key", ProjectFieldKey: "release-stage"}}},
-	}, Shared: &store.CrossProjectRecordSharedCriteria{TypeKeys: []string{"task-key"}, Filter: &stageEq}}
+	noDefault := workitemqueryfixture.CrossProjectRecordQueryInput{Projects: []workitemqueryfixture.CrossRecordProjectQuery{
+		{ProjectID: second.ID, FieldMappings: []workitemqueryfixture.CrossProjectRecordFieldMapping{{FieldKey: "stage", TypeKey: "release-key", ProjectFieldKey: "release-stage"}}},
+	}, Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{TypeKeys: []string{"task-key"}, Filter: &stageEq}}
 	assertIDs(query(member, noDefault), fallbackB.ID)
 	noFilter := noDefault
-	noFilter.Shared = &store.CrossProjectRecordSharedCriteria{Search: "mapping"}
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, noFilter)
+	noFilter.Shared = &workitemqueryfixture.CrossProjectRecordSharedCriteria{Search: "mapping"}
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, noFilter)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
 	installation := installLinkTestApplication(t, repo, admin, first, "带字段映射的读取应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
@@ -173,6 +174,6 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 	appResume := base
 	appResume.Cursor = query(app, base).NextCursor
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, second.ID))
-	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appResume)
+	_, err = queryRecordsAcrossProjects(repo, ctx, app, appResume)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 }

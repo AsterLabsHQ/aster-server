@@ -7,13 +7,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	spaceAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "chen", RequestID: "space-delete-audit"}
 	tenantAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "lin", RequestID: "space-restore-audit"}
@@ -23,26 +24,26 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "空间回收待验证", TemplateID: "software"})
 	must(t, err)
 	spaceID := project.SpaceID
-	_, err = repo.SetSpaceMember(ctx, owner, spaceID, spaceAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), spaceID, spaceAdmin.MemberID, "admin")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, spaceID, viewer.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), spaceID, viewer.MemberID, "member")
 	must(t, err)
-	_, err = repo.SpaceSettings(ctx, tenantAdmin, spaceID)
+	_, err = definitionServiceForTest(repo).SpaceSettings(ctx, definitionActorForTest(tenantAdmin), spaceID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	input := store.DeleteSpaceInput{Revision: 1, ConfirmName: project.Name}
+	input := definitionfixture.DeleteSpaceInput{Revision: 1, ConfirmName: project.Name}
 	for _, actor := range []store.Principal{viewer, foreign} {
-		_, err = repo.SpaceLifecycle(ctx, actor, spaceID)
+		_, err = definitionServiceForTest(repo).SpaceLifecycle(ctx, definitionActorForTest(actor), spaceID)
 		requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-		_, err = repo.DeleteSpace(ctx, actor, spaceID, input)
+		_, err = definitionServiceForTest(repo).DeleteSpace(ctx, definitionActorForTest(actor), spaceID, input)
 		requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	}
-	_, err = repo.SpaceRecycleBin(ctx, store.Principal{TenantID: owner.TenantID, AppID: "application"}, store.RecordPageQuery{})
+	_, err = definitionServiceForTest(repo).SpaceRecycleBin(ctx, definitionActorForTest(store.Principal{TenantID: owner.TenantID, AppID: "application"}), definitionfixture.RecordPageQuery(store.RecordPageQuery{}))
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.DeleteSpace(ctx, spaceAdmin, spaceID, store.DeleteSpaceInput{Revision: 1, ConfirmName: project.Name + " "})
+	_, err = definitionServiceForTest(repo).DeleteSpace(ctx, definitionActorForTest(spaceAdmin), spaceID, definitionfixture.DeleteSpaceInput{Revision: 1, ConfirmName: project.Name + " "})
 	requireDomainError(t, err, http.StatusConflict, "space_confirmation_mismatch")
-	_, err = repo.DeleteSpace(ctx, spaceAdmin, spaceID, store.DeleteSpaceInput{Revision: 2, ConfirmName: project.Name})
+	_, err = definitionServiceForTest(repo).DeleteSpace(ctx, definitionActorForTest(spaceAdmin), spaceID, definitionfixture.DeleteSpaceInput{Revision: 2, ConfirmName: project.Name})
 	requireDomainError(t, err, http.StatusConflict, "stale_space_lifecycle_revision")
-	before, err := repo.SpaceLifecycle(ctx, tenantAdmin, spaceID)
+	before, err := definitionServiceForTest(repo).SpaceLifecycle(ctx, definitionActorForTest(tenantAdmin), spaceID)
 	must(t, err)
 	if before.ID != spaceID || before.Revision != 1 || before.DeletedAt != nil {
 		t.Fatalf("incorrect active lifecycle metadata: %+v", before)
@@ -62,10 +63,10 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	CREATE TRIGGER fail_space_recycle_outbox BEFORE INSERT ON space_event_outbox
 	FOR EACH ROW EXECUTE FUNCTION fail_space_recycle_outbox()`)
 	must(t, err)
-	if _, err := repo.DeleteSpace(ctx, spaceAdmin, spaceID, input); err == nil {
+	if _, err := definitionServiceForTest(repo).DeleteSpace(ctx, definitionActorForTest(spaceAdmin), spaceID, input); err == nil {
 		t.Fatal("outbox failure unexpectedly committed space recycling")
 	}
-	afterFailure, err := repo.SpaceLifecycle(ctx, tenantAdmin, spaceID)
+	afterFailure, err := definitionServiceForTest(repo).SpaceLifecycle(ctx, definitionActorForTest(tenantAdmin), spaceID)
 	must(t, err)
 	if afterFailure != before {
 		t.Fatalf("failed outbox write changed lifecycle metadata: %+v", afterFailure)
@@ -80,7 +81,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `DROP TRIGGER fail_space_recycle_outbox ON space_event_outbox`)
 	must(t, err)
-	deleted, err := repo.DeleteSpace(ctx, spaceAdmin, spaceID, input)
+	deleted, err := definitionServiceForTest(repo).DeleteSpace(ctx, definitionActorForTest(spaceAdmin), spaceID, input)
 	must(t, err)
 	if deleted.Revision != 2 || deleted.DeletedAt == nil || deleted.DeletedByMemberID != spaceAdmin.MemberID {
 		t.Fatalf("incorrect space tombstone: %+v", deleted)
@@ -89,32 +90,32 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.ProjectLifecycle(ctx, owner, child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	other, err := repo.CreateSpace(ctx, owner, "另一个回收空间")
+	other, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "另一个回收空间")
 	must(t, err)
-	_, err = repo.DeleteSpace(ctx, tenantAdmin, other.ID, store.DeleteSpaceInput{Revision: 1, ConfirmName: other.Name})
+	_, err = definitionServiceForTest(repo).DeleteSpace(ctx, definitionActorForTest(tenantAdmin), other.ID, definitionfixture.DeleteSpaceInput{Revision: 1, ConfirmName: other.Name})
 	must(t, err)
-	page, err := repo.SpaceRecycleBin(ctx, tenantAdmin, store.RecordPageQuery{Limit: 1})
+	page, err := definitionServiceForTest(repo).SpaceRecycleBin(ctx, definitionActorForTest(tenantAdmin), definitionfixture.RecordPageQuery(store.RecordPageQuery{Limit: 1}))
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != other.ID || page.NextCursor == "" {
 		t.Fatalf("unexpected first recycle bin page: %+v", page)
 	}
-	_, err = repo.SpaceRecycleBin(ctx, spaceAdmin, store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
+	_, err = definitionServiceForTest(repo).SpaceRecycleBin(ctx, definitionActorForTest(spaceAdmin), definitionfixture.RecordPageQuery(store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor}))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	page, err = repo.SpaceRecycleBin(ctx, tenantAdmin, store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
+	page, err = definitionServiceForTest(repo).SpaceRecycleBin(ctx, definitionActorForTest(tenantAdmin), definitionfixture.RecordPageQuery(store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor}))
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != spaceID || page.NextCursor != "" {
 		t.Fatalf("unexpected last recycle bin page: %+v", page)
 	}
-	page, err = repo.SpaceRecycleBin(ctx, viewer, store.RecordPageQuery{})
+	page, err = definitionServiceForTest(repo).SpaceRecycleBin(ctx, definitionActorForTest(viewer), definitionfixture.RecordPageQuery(store.RecordPageQuery{}))
 	must(t, err)
 	if len(page.Items) != 0 {
 		t.Fatalf("ordinary member saw recycle bin data: %+v", page)
 	}
-	_, err = repo.RestoreSpaceFromRecycleBin(ctx, viewer, spaceID, 2)
+	_, err = definitionServiceForTest(repo).RestoreSpaceFromRecycleBin(ctx, definitionActorForTest(viewer), spaceID, 2)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	_, err = repo.RestoreSpaceFromRecycleBin(ctx, tenantAdmin, spaceID, 1)
+	_, err = definitionServiceForTest(repo).RestoreSpaceFromRecycleBin(ctx, definitionActorForTest(tenantAdmin), spaceID, 1)
 	requireDomainError(t, err, http.StatusConflict, "stale_space_lifecycle_revision")
-	restored, err := repo.RestoreSpaceFromRecycleBin(ctx, tenantAdmin, spaceID, deleted.Revision)
+	restored, err := definitionServiceForTest(repo).RestoreSpaceFromRecycleBin(ctx, definitionActorForTest(tenantAdmin), spaceID, deleted.Revision)
 	must(t, err)
 	if restored.Revision != 3 || restored.DeletedAt != nil || restored.DeletedByMemberID != "" {
 		t.Fatalf("incorrect restored space: %+v", restored)

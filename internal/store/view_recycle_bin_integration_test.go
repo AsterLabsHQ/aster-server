@@ -26,16 +26,16 @@ func projectViewTombstoneRevisionFixture(t *testing.T, repo *store.Store, actor 
 func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	other := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "视图回收空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "视图回收空间")
 	must(t, err)
-	separate, err := repo.CreateSpace(ctx, admin, "其他视图空间")
+	separate, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "其他视图空间")
 	must(t, err)
 	for _, member := range []store.Principal{reader, other} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, member.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, member.MemberID, "member")
 		must(t, err)
 	}
 	release := publishDefinitionFixture(t, repo, admin, space.ID, nodeFlowConfiguration())
@@ -76,7 +76,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	viewsReader := newTestViewsReader(t, db, repo)
 	_, err = viewsReader.View(ctx, reader, project.ID, shared.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.QueryRecords(ctx, admin, project.ID, store.RecordQueryInput{ViewID: shared.ID})
+	_, err = queryRecords(repo, ctx, admin, project.ID, store.RecordQueryInput{ViewID: shared.ID})
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	active, err := viewsReader.Views(ctx, admin, project.ID)
 	must(t, err)
@@ -116,7 +116,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 		restored.Revision == next.Items[0].Revision {
 		t.Fatal("restored active token did not match the new lifecycle or fenced stale tokens")
 	}
-	fixed, err := repo.QueryRecords(ctx, reader, project.ID, store.RecordQueryInput{ViewID: shared.ID})
+	fixed, err := queryRecords(repo, ctx, reader, project.ID, store.RecordQueryInput{ViewID: shared.ID})
 	must(t, err)
 	if len(fixed.Items) != 1 || fixed.Items[0].ID != record.ID {
 		t.Fatalf("restoring project view lost grants or fixed membership: %+v", fixed)

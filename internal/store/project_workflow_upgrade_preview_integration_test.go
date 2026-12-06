@@ -10,9 +10,9 @@ import (
 func TestWorkflowUpgradePreviewUsesCandidateDefinitionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "发布预估")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "发布预估")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	graph := definition.Workflows[0].NodeFlow

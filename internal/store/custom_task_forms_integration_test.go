@@ -13,7 +13,7 @@ import (
 func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "自定义任务与表单")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "自定义任务与表单")
 	must(t, err)
 	publish := func(config store.ProjectDefinition) definitionVersion {
 		t.Helper()

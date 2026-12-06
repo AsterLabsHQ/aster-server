@@ -16,10 +16,10 @@ import (
 func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "供应商报价复合字段")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "供应商报价复合字段")
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
@@ -101,7 +101,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		{"is_set", admin, []string{item.ID, implicit.ID, newChoiceImplicit.ID, newChoiceExplicit.ID}}, {"is_empty", admin, []string{empty.ID}},
 		{"is_set", outsider, nil}, {"is_empty", outsider, nil},
 	} {
-		result, err := repo.QueryRecords(ctx, check.actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"purchase"},
+		result, err := queryRecords(repo, ctx, check.actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"purchase"},
 			Filter: &store.RecordQueryFilter{Operator: check.op, FieldID: "bids"}})
 		must(t, err)
 		var ids []string
@@ -113,7 +113,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		}
 	}
 	for _, actor := range []store.Principal{admin, outsider} {
-		result, err := repo.ExportRecords(ctx, actor, project.ID, store.RecordExportInput{RecordIDs: []string{item.ID}, Columns: []string{"__title", "bids"}})
+		result, err := exportRecords(repo, ctx, actor, project.ID, recordExportInput{RecordIDs: []string{item.ID}, Columns: []string{"__title", "bids"}})
 		must(t, err)
 		rows, err := csv.NewReader(bytes.NewReader(result.CSV)).ReadAll()
 		must(t, err)
@@ -125,7 +125,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 			t.Fatalf("%s export gave wrong compound CSV cell %q", actor.MemberID, cell)
 		}
 	}
-	masked, err := repo.ExportRecords(ctx, outsider, project.ID, store.RecordExportInput{RecordIDs: []string{item.ID}, Columns: []string{"bids"}})
+	masked, err := exportRecords(repo, ctx, outsider, project.ID, recordExportInput{RecordIDs: []string{item.ID}, Columns: []string{"bids"}})
 	must(t, err)
 	maskedRows, err := csv.NewReader(bytes.NewReader(masked.CSV)).ReadAll()
 	must(t, err)

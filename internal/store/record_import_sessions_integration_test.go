@@ -10,6 +10,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/importexportfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -33,6 +34,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -42,7 +44,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 		t.Fatal("expected demo member zhou to have a display name")
 	}
 
-	space, err := repo.CreateSpace(ctx, admin, "导入会话与字段解析空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入会话与字段解析空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -123,21 +125,21 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 		{"错误行校验", zhouMember.Name, "2026-12-10 ~ 2026-12-01", "备注2", "正常详情", "ftp://bad", "badnum", "120%", "maybe", "not-date", "2026-12-10 ~ 2026-12-01", "", "m1|后端", zhouMember.Name, admin.MemberID + "|" + admin.MemberID, "dup|dup", `[{"done":true}]`, "not-uuid", "99"},
 	})
 
-	session, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	session, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "bug",
-		FileFormat: store.RecordImportFormatXLSX,
+		FileFormat: importexportfixture.RecordImportFormatXLSX,
 		FileName:   "bugs.xlsx",
 		Content:    bytes.NewReader(xlsxBytes),
 	})
 	must(t, err)
-	if session.HeaderMode != "id" || session.HeaderRows != 2 || session.TotalRows != 2 || session.MappingRevision != 1 || session.Status != store.RecordImportStatusPending {
+	if session.HeaderMode != "id" || session.HeaderRows != 2 || session.TotalRows != 2 || session.MappingRevision != 1 || session.Status != importexportfixture.RecordImportStatusPending {
 		t.Fatalf("unexpected created import session: %+v", session)
 	}
 	if ttl := session.ExpiresAt.Sub(session.CreatedAt); ttl < 6*24*time.Hour || ttl > 8*24*time.Hour {
 		t.Fatalf("expected ~7 day session TTL, got %v", ttl)
 	}
 
-	fetched, err := repo.RecordImport(ctx, admin, project.ID, session.ID)
+	fetched, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
 	if fetched.Columns[3].Status != "error" || fetched.Columns[3].ErrorCode != "unknown_column" ||
 		fetched.Columns[18].Status != "error" || fetched.Columns[18].ErrorCode != "read_only_field" {
@@ -145,7 +147,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	}
 
 	// Preview while column errors exist must block previewHash and report column errors without writing any records.
-	blockedPreview, err := repo.PreviewRecordImport(ctx, admin, project.ID, session.ID)
+	blockedPreview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
 	if len(blockedPreview.ColumnErrors) != 2 || blockedPreview.CreatableRows != 0 || blockedPreview.PreviewHash != "" {
 		t.Fatalf("expected column errors to block preview: %+v", blockedPreview)
@@ -153,17 +155,17 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 
 	// Stale mapping revision returns 409.
 	staleRev := int64(99)
-	_, err = repo.UpdateRecordImportMapping(ctx, admin, project.ID, session.ID, store.UpdateRecordImportMappingInput{
+	_, err = importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, admin), project.ID, session.ID, importexportfixture.UpdateRecordImportMappingInput{
 		ExpectedMappingRevision: &staleRev,
-		Columns:                 []store.RecordImportColumnMappingInput{{Index: 18, Ignored: true}},
+		Columns:                 []importexportfixture.RecordImportColumnMappingInput{{Index: 18, Ignored: true}},
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_import_mapping_revision")
 
 	// Fix mappings: map col 3 -> imp_note, ignore col 18 (formula).
 	expectedRev := int64(1)
-	mapped, err := repo.UpdateRecordImportMapping(ctx, admin, project.ID, session.ID, store.UpdateRecordImportMappingInput{
+	mapped, err := importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, admin), project.ID, session.ID, importexportfixture.UpdateRecordImportMappingInput{
 		ExpectedMappingRevision: &expectedRev,
-		Columns: []store.RecordImportColumnMappingInput{
+		Columns: []importexportfixture.RecordImportColumnMappingInput{
 			{Index: 3, Target: "imp_note"},
 			{Index: 18, Ignored: true},
 		},
@@ -175,7 +177,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	}
 
 	// Preview again: row 3 valid (1 creatable), row 4 invalid across all bad columns, 0 records written.
-	preview, err := repo.PreviewRecordImport(ctx, admin, project.ID, session.ID)
+	preview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
 	if len(preview.ColumnErrors) != 0 || preview.TotalRows != 2 || preview.CreatableRows != 1 || preview.ErrorRows != 1 ||
 		len(preview.PreviewHash) != 64 || preview.ConfigRevision < 1 || preview.MappingRevision != 2 {
@@ -218,8 +220,8 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	}
 
 	// Updating mapping invalidates previous previewHash.
-	remapped, err := repo.UpdateRecordImportMapping(ctx, admin, project.ID, session.ID, store.UpdateRecordImportMappingInput{
-		Columns: []store.RecordImportColumnMappingInput{{Index: 3, Ignored: true}},
+	remapped, err := importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, admin), project.ID, session.ID, importexportfixture.UpdateRecordImportMappingInput{
+		Columns: []importexportfixture.RecordImportColumnMappingInput{{Index: 3, Ignored: true}},
 	})
 	must(t, err)
 	if remapped.PreviewHash != "" || remapped.PreviewConfigRevision != nil || remapped.MappingRevision != 3 {
@@ -233,9 +235,9 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 			expires_at = clock_timestamp() - interval '1 minute'
 		WHERE tenant_id = $1 AND id = $2::uuid`, admin.TenantID, session.ID)
 	must(t, err)
-	_, err = repo.RecordImport(ctx, admin, project.ID, session.ID)
+	_, err = importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_import_not_found")
-	cleaned, err := repo.CleanupExpiredRecordImports(ctx)
+	cleaned, err := importer.CleanupExpiredRecordImports(ctx)
 	must(t, err)
 	if cleaned != 1 {
 		t.Fatalf("expected CleanupExpiredRecordImports to delete 1 session, deleted %d", cleaned)
@@ -243,9 +245,9 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 
 	// Verify partial label-header mismatch (>= half match) still recognizes 2-row header, emits warning, and allows preview to pass.
 	renamedLabelCSV := "__title,imp_severity,imp_score\n名称,旧严重程度名称,导入评分\n改名模板可导入,致命,20\n"
-	warnSess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	warnSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "bug",
-		FileFormat: store.RecordImportFormatCSV,
+		FileFormat: importexportfixture.RecordImportFormatCSV,
 		FileName:   "renamed-label.csv",
 		Content:    strings.NewReader(renamedLabelCSV),
 	})
@@ -255,7 +257,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 		warnSess.Columns[0].WarningCode != "" || warnSess.Columns[2].WarningCode != "" {
 		t.Fatalf("expected 2-row header with label_header_mismatch warning on col 1: %+v", warnSess)
 	}
-	warnPreview, err := repo.PreviewRecordImport(ctx, admin, project.ID, warnSess.ID)
+	warnPreview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, warnSess.ID)
 	must(t, err)
 	if len(warnPreview.ColumnErrors) != 0 || warnPreview.CreatableRows != 1 || warnPreview.ErrorRows != 0 ||
 		len(warnPreview.PreviewHash) != 64 || warnPreview.Columns[1].WarningCode != "label_header_mismatch" {
@@ -264,9 +266,9 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 
 	// Verify mostly mismatched row 2 (< half: 1/3 match) is treated as a data row (headerRows=1).
 	dataRow2CSV := "__title,imp_severity,imp_score\n名称,s1,10\n第二条工作项,s2,20\n"
-	dataRow2Sess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	dataRow2Sess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "bug",
-		FileFormat: store.RecordImportFormatCSV,
+		FileFormat: importexportfixture.RecordImportFormatCSV,
 		FileName:   "single-header.csv",
 		Content:    strings.NewReader(dataRow2CSV),
 	})
@@ -274,7 +276,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	if dataRow2Sess.HeaderMode != "id" || dataRow2Sess.HeaderRows != 1 || dataRow2Sess.TotalRows != 2 {
 		t.Fatalf("mostly-mismatched row 2 should be treated as data row: %+v", dataRow2Sess)
 	}
-	dataRow2Preview, err := repo.PreviewRecordImport(ctx, admin, project.ID, dataRow2Sess.ID)
+	dataRow2Preview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, dataRow2Sess.ID)
 	must(t, err)
 	if dataRow2Preview.CreatableRows != 2 || dataRow2Preview.ErrorRows != 0 {
 		t.Fatalf("both data rows should be creatable when headerRows=1: %+v", dataRow2Preview)
@@ -285,10 +287,11 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "导入父子层级空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入父子层级空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -347,14 +350,14 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 		"级联孙项,#13",
 	}, "\n") + "\n"
 
-	session, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	session, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "requirement",
-		FileFormat: store.RecordImportFormatCSV,
+		FileFormat: importexportfixture.RecordImportFormatCSV,
 		FileName:   "reqs.csv",
 		Content:    strings.NewReader(csvContent),
 	})
 	must(t, err)
-	preview, err := repo.PreviewRecordImport(ctx, admin, project.ID, session.ID)
+	preview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
 	if preview.TotalRows != 12 || preview.CreatableRows != 3 || preview.ErrorRows != 9 || len(preview.PreviewHash) != 64 {
 		t.Fatalf("unexpected hierarchy preview counts: total=%d creatable=%d errors=%d hash=%q rowErrors=%+v",
@@ -391,14 +394,14 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 		"同文件缺陷父引用,#3",
 		"已有缺陷作父项," + existingBug.ID,
 	}, "\n") + "\n"
-	bugSession, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	bugSession, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "bug",
-		FileFormat: store.RecordImportFormatCSV,
+		FileFormat: importexportfixture.RecordImportFormatCSV,
 		FileName:   "bugs.csv",
 		Content:    strings.NewReader(bugCSV),
 	})
 	must(t, err)
-	bugPreview, err := repo.PreviewRecordImport(ctx, admin, project.ID, bugSession.ID)
+	bugPreview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, bugSession.ID)
 	must(t, err)
 	if bugPreview.CreatableRows != 1 || bugPreview.ErrorRows != 2 {
 		t.Fatalf("unexpected bug hierarchy preview: %+v", bugPreview)
@@ -415,6 +418,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
 	crossSpace := store.CrossSpaceServiceForTest(repo)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	editor2 := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -424,7 +428,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	space, err := repo.CreateSpace(ctx, admin, "导入权限与隐私空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入权限与隐私空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -453,7 +457,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Peer project with a participants-only bug type for cross-space non-disclosure testing.
-	peerSpace, err := repo.CreateSpace(ctx, admin, "对端隐私空间")
+	peerSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "对端隐私空间")
 	must(t, err)
 	peerDraft := sampleProjectDefinition()
 	peerDraft.Revision = 1
@@ -484,7 +488,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// 1. Viewer cannot create an import session.
-	_, err = repo.CreateRecordImport(ctx, editor2, project.ID, store.CreateRecordImportInput{
+	_, err = importer.CreateRecordImport(ctx, importExportActorForTest(t, editor2), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID: "bug", FileFormat: "csv", FileName: "v.csv", Content: strings.NewReader("__title\n名称\n测试\n"),
 	})
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
@@ -495,7 +499,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 
 	// 2. A readable column reports a write denial. An unreadable target looks missing.
 	permCSV := "__title,write_locked,secret_field\n名称,审核意见,任意标题\n测试行,值1,值2\n"
-	permSess, err := repo.CreateRecordImport(ctx, editor, project.ID, store.CreateRecordImportInput{
+	permSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, editor), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID: "bug", FileFormat: "csv", FileName: "perm.csv", Content: strings.NewReader(permCSV),
 	})
 	must(t, err)
@@ -506,7 +510,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	if permSess.Columns[2].Target != "" || permSess.Columns[2].TargetName != "" || permSess.Columns[2].TargetKind != "" || strings.Contains(permSess.Columns[2].ErrorMessage, "机密字段") {
 		t.Fatalf("hidden field leaked metadata: %+v", permSess.Columns[2])
 	}
-	permPreview, err := repo.PreviewRecordImport(ctx, editor, project.ID, permSess.ID)
+	permPreview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, editor), project.ID, permSess.ID)
 	must(t, err)
 	if len(permPreview.ColumnErrors) != 2 || permPreview.CreatableRows != 0 || permPreview.PreviewHash != "" {
 		t.Fatalf("forbidden columns must block preview: %+v", permPreview)
@@ -514,7 +518,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 
 	// Name-mode header guessing hidden field name must produce identical unknown_column as nonexistent field.
 	guessCSV := "名称,机密字段,完全不存在的字段\n行1,a,b\n"
-	guessSess, err := repo.CreateRecordImport(ctx, editor, project.ID, store.CreateRecordImportInput{
+	guessSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, editor), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID: "bug", FileFormat: "csv", FileName: "guess.csv", Content: strings.NewReader(guessCSV),
 	})
 	must(t, err)
@@ -556,16 +560,16 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 		"可见父项," + visibleReq.ID + ",,",
 	}, "\n") + "\n"
 
-	privSess, err := repo.CreateRecordImport(ctx, editor, project.ID, store.CreateRecordImportInput{
+	privSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, editor), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID: "bug", FileFormat: "csv", FileName: "privacy.csv", Content: strings.NewReader(privacyCSV),
 	})
 	must(t, err)
-	privPreview, err := repo.PreviewRecordImport(ctx, editor, project.ID, privSess.ID)
+	privPreview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, editor), project.ID, privSess.ID)
 	must(t, err)
 	if privPreview.CreatableRows != 1 || privPreview.ErrorRows != 7 {
 		t.Fatalf("unexpected privacy preview counts: %+v", privPreview)
 	}
-	rowErr := make(map[int]store.RecordImportRowError)
+	rowErr := make(map[int]importexportfixture.RecordImportRowError)
 	for _, e := range privPreview.RowErrors {
 		rowErr[e.RowNumber] = e
 	}
@@ -580,21 +584,21 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	}
 
 	// 4. Session ownership isolation: editor2 cannot GET/PUT/Preview editor's session; admin can GET only.
-	_, err = repo.RecordImport(ctx, editor2, project.ID, privSess.ID)
+	_, err = importer.RecordImport(ctx, importExportActorForTest(t, editor2), project.ID, privSess.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_import_not_found")
-	_, err = repo.UpdateRecordImportMapping(ctx, editor2, project.ID, privSess.ID, store.UpdateRecordImportMappingInput{
-		Columns: []store.RecordImportColumnMappingInput{{Index: 1, Ignored: true}},
+	_, err = importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, editor2), project.ID, privSess.ID, importexportfixture.UpdateRecordImportMappingInput{
+		Columns: []importexportfixture.RecordImportColumnMappingInput{{Index: 1, Ignored: true}},
 	})
 	requireDomainError(t, err, http.StatusNotFound, "record_import_not_found")
-	_, err = repo.PreviewRecordImport(ctx, editor2, project.ID, privSess.ID)
+	_, err = importer.PreviewRecordImport(ctx, importExportActorForTest(t, editor2), project.ID, privSess.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_import_not_found")
 
-	adminRead, err := repo.RecordImport(ctx, admin, project.ID, privSess.ID)
+	adminRead, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, privSess.ID)
 	must(t, err)
 	if adminRead.ID != privSess.ID {
 		t.Fatalf("project admin should be able to view session: %+v", adminRead)
 	}
-	_, err = repo.PreviewRecordImport(ctx, admin, project.ID, privSess.ID)
+	_, err = importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, privSess.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_import_not_found")
 
 	// 5. Application principal scopes & __assignees restriction.
@@ -606,7 +610,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, readInst.Installation.ID, project.ID, "editor")
 	must(t, err)
 	readAppActor := issueEventTestPrincipal(t, repo, readInst, readScopes)
-	_, err = repo.CreateRecordImport(ctx, readAppActor, project.ID, store.CreateRecordImportInput{
+	_, err = importer.CreateRecordImport(ctx, importExportActorForTest(t, readAppActor), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID: "bug", FileFormat: "csv", FileName: "app.csv", Content: strings.NewReader("__title\n名称\n测试\n"),
 	})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
@@ -620,23 +624,23 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	writeAppActor := issueEventTestPrincipal(t, repo, writeInst, writeScopes)
 
-	appSess, err := repo.CreateRecordImport(ctx, writeAppActor, project.ID, store.CreateRecordImportInput{
+	appSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, writeAppActor), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID: "bug", FileFormat: "csv", FileName: "app.csv", Content: strings.NewReader("__title,__assignees\n名称,执行成员 ID\n应用导入行," + admin.MemberID + "\n"),
 	})
 	must(t, err)
 	if appSess.Columns[1].Status != "error" || appSess.Columns[1].ErrorCode != "field_write_forbidden" {
 		t.Fatalf("application must get field_write_forbidden on __assignees: %+v", appSess.Columns)
 	}
-	appBlocked, err := repo.PreviewRecordImport(ctx, writeAppActor, project.ID, appSess.ID)
+	appBlocked, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, writeAppActor), project.ID, appSess.ID)
 	must(t, err)
 	if len(appBlocked.ColumnErrors) != 1 || appBlocked.PreviewHash != "" {
 		t.Fatalf("application preview with __assignees must be blocked: %+v", appBlocked)
 	}
-	_, err = repo.UpdateRecordImportMapping(ctx, writeAppActor, project.ID, appSess.ID, store.UpdateRecordImportMappingInput{
-		Columns: []store.RecordImportColumnMappingInput{{Index: 1, Ignored: true}},
+	_, err = importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, writeAppActor), project.ID, appSess.ID, importexportfixture.UpdateRecordImportMappingInput{
+		Columns: []importexportfixture.RecordImportColumnMappingInput{{Index: 1, Ignored: true}},
 	})
 	must(t, err)
-	appOK, err := repo.PreviewRecordImport(ctx, writeAppActor, project.ID, appSess.ID)
+	appOK, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, writeAppActor), project.ID, appSess.ID)
 	must(t, err)
 	if len(appOK.ColumnErrors) != 0 || appOK.CreatableRows != 1 || len(appOK.PreviewHash) != 64 {
 		t.Fatalf("application preview after ignoring __assignees should succeed: %+v", appOK)

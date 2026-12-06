@@ -15,7 +15,7 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "带关联字段的空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "带关联字段的空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

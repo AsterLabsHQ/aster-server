@@ -11,7 +11,7 @@ import (
 )
 
 func exerciseTypedFieldConfiguration(t *testing.T, ctx context.Context, repo *store.Store, actor store.Principal) {
-	space, err := repo.CreateSpace(ctx, actor, "字段兼容性测试")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "字段兼容性测试")
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, actor, space.ID)
 	must(t, err)

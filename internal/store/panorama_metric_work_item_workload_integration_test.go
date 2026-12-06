@@ -12,7 +12,7 @@ import (
 
 func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	first, second, analyst := member("zhou"), member("chen"), member("lin")
@@ -24,10 +24,10 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 		Name: "保密预算查看者", MemberIDs: []string{first.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "工作项整体排期")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工作项整体排期")
 	must(t, err)
 	for _, actor := range []store.Principal{first, second, analyst} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
 	config := nodeFlowConfiguration()

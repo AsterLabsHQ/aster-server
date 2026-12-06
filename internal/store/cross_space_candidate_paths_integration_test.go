@@ -15,7 +15,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	sourceSpace, err := repo.CreateSpace(ctx, admin, "需求空间")
+	sourceSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "需求空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -29,7 +29,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		Name: "需求", SpaceID: sourceSpace.ID}, release.Revision)
 	must(t, err)
 	roadmap := createLinkTestProject(t, repo, admin, "Roadmap 项目")
-	iterationSpace, err := repo.CreateSpace(ctx, admin, "迭代空间")
+	iterationSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "迭代空间")
 	must(t, err)
 	iterationDraft := sampleProjectDefinition()
 	iterationDraft.Revision = 1

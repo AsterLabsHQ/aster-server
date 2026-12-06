@@ -11,22 +11,7 @@ type WorkItemQuerySnapshot struct {
 	Revision WorkItemRevision `json:"revision"`
 }
 
-type WorkItemQueryPage struct {
-	RecordQueryPage
-	Items []WorkItemQuerySnapshot `json:"items"`
-}
-
 type UpdateWorkItemInput struct {
 	UpdateRecordInput
 	Revision WorkItemRevision `json:"revision"`
-}
-
-type CrossProjectWorkItemSnapshot struct {
-	CrossProjectRecordQueryItem
-	Revision WorkItemRevision `json:"revision"`
-}
-
-type CrossProjectWorkItemQueryPage struct {
-	CrossProjectRecordQueryPage
-	Items []CrossProjectWorkItemSnapshot `json:"items"`
 }

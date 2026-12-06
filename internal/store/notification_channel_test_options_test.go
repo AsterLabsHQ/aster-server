@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
@@ -27,7 +28,7 @@ func NewTestNotificationChannelStore(t *testing.T, db *sql.DB, signingKey []byte
 	service := notificationfixture.New(db, config, notificationfixture.ChannelCollaborators{
 		AuthorizeSpace:       AuthorizeSpaceNotificationChannelsTx,
 		AuthorizeProject:     AuthorizeProjectNotificationChannelsTx,
-		AppendAudit:          AppendNotificationChannelAuditTx,
+		AppendAudit:          definitionfixture.AppendNotificationChannelAuditTx,
 		CheckAutomationGrant: CheckNotificationAutomationGrantTx,
 		LoadMetricDigest:     LoadNotificationMetricDigestTx(nil),
 		ReadPublicFormulas:   ReadNotificationChannelFormulasTx,

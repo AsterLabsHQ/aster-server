@@ -204,7 +204,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 		t.Fatalf("revoked source still contributed to a formula: %+v", page)
 	}
 	noSourceReader := store.Principal{TenantID: owner.TenantID, MemberID: "fang"}
-	_, err = repo.SetSpaceMember(ctx, owner, view.SpaceID, noSourceReader.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), view.SpaceID, noSourceReader.MemberID, "member")
 	must(t, err)
 	spaceView, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
 		Name: "无来源权限的浏览场景", SpaceID: view.SpaceID, Visibility: "shared", Sources: view.Sources,

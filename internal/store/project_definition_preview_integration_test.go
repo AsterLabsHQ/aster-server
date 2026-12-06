@@ -16,11 +16,11 @@ import (
 func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	otherAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, owner, "项目定义影响预检")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "项目定义影响预检")
 	must(t, err)
 	reference := store.ProjectWorkItemType{ID: "reference", Key: "reference", Name: "独立参考资料"}
 	definition := nodeFlowConfiguration()
@@ -216,10 +216,10 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 func TestProjectDefinitionDraftPreviewReportsBlockersOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.CrossSpaceStoreForTest(db)
+	repo := store.AttachCrossSpaceForTest(newDefinitionTestStore(db))
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "项目定义预检问题")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "项目定义预检问题")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, owner, space.ID, nodeFlowConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "待修复项目定义", SpaceID: space.ID}, release.Revision)

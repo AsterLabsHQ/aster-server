@@ -10,7 +10,7 @@ import (
 func TestMyWorkTimeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	author := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	baseline, err := repo.TenantWorkCalendar(ctx, author)
@@ -49,7 +49,7 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 		t.Fatalf("old client silently reset standard work time: %+v", unchanged)
 	}
 
-	space, err := repo.CreateSpace(ctx, admin, "个人工时汇总")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "个人工时汇总")
 	must(t, err)
 	config := store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{
 		{ID: "entry", Key: "entry", Name: "日常工作"},

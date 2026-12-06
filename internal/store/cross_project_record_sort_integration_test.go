@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
@@ -21,7 +22,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	must(t, err)
 	makeProject := func(name string, fields []store.ProjectField, types ...store.ProjectWorkItemType) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1, Types: types, Fields: fields})
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
@@ -83,27 +84,27 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	empty := create(second, "task-local", "未设置预算", nil)
 	incompatible := create(second, "text-local", "格式不符视为空值", map[string]json.RawMessage{"text-effort": json.RawMessage(`"number-looking text"`)})
 
-	firstQuery := store.CrossRecordProjectQuery{ProjectID: first.ID, TypeQueries: []store.CrossProjectRecordTypeQuery{
-		{TypeID: "issue-local", Query: store.RecordQueryInput{FieldIDs: &[]string{"computed"}, Filter: &store.RecordQueryFilter{
+	firstQuery := workitemqueryfixture.CrossRecordProjectQuery{ProjectID: first.ID, TypeQueries: []workitemqueryfixture.CrossProjectRecordTypeQuery{
+		{TypeID: "issue-local", Query: workitemqueryfixture.RecordQueryInput{FieldIDs: &[]string{"computed"}, Filter: &workitemqueryfixture.RecordQueryFilter{
 			FieldID: "computed", Operator: "gte", Value: json.RawMessage(`5`),
 		}}},
-		{TypeID: "protected-local", Query: store.RecordQueryInput{FieldIDs: &[]string{}}},
+		{TypeID: "protected-local", Query: workitemqueryfixture.RecordQueryInput{FieldIDs: &[]string{}}},
 	}}
-	secondQuery := store.CrossRecordProjectQuery{ProjectID: second.ID, Query: store.RecordQueryInput{FieldIDs: &[]string{}}}
-	sortInput := store.CrossProjectRecordQueryInput{Limit: 2, Sort: &store.CrossProjectRecordSort{FieldKey: "effort", FieldKind: "number", Direction: "asc"},
-		Projects: []store.CrossRecordProjectQuery{firstQuery, secondQuery}}
-	sortInput.Projects[0].FieldMappings = []store.CrossProjectRecordFieldMapping{
+	secondQuery := workitemqueryfixture.CrossRecordProjectQuery{ProjectID: second.ID, Query: workitemqueryfixture.RecordQueryInput{FieldIDs: &[]string{}}}
+	sortInput := workitemqueryfixture.CrossProjectRecordQueryInput{Limit: 2, Sort: &workitemqueryfixture.CrossProjectRecordSort{FieldKey: "effort", FieldKind: "number", Direction: "asc"},
+		Projects: []workitemqueryfixture.CrossRecordProjectQuery{firstQuery, secondQuery}}
+	sortInput.Projects[0].FieldMappings = []workitemqueryfixture.CrossProjectRecordFieldMapping{
 		{FieldKey: "effort", ProjectFieldKey: "effort-local"},
 		{FieldKey: "effort", TypeKey: "protected", ProjectFieldKey: "team-effort"},
 	}
-	sortInput.Projects[1].FieldMappings = []store.CrossProjectRecordFieldMapping{{FieldKey: "effort", TypeKey: "other", ProjectFieldKey: "text-effort"}}
-	query := func(actor store.Principal, input store.CrossProjectRecordQueryInput) store.CrossProjectRecordQueryPage {
+	sortInput.Projects[1].FieldMappings = []workitemqueryfixture.CrossProjectRecordFieldMapping{{FieldKey: "effort", TypeKey: "other", ProjectFieldKey: "text-effort"}}
+	query := func(actor store.Principal, input workitemqueryfixture.CrossProjectRecordQueryInput) workitemqueryfixture.CrossProjectRecordQueryPage {
 		t.Helper()
-		page, err := repo.QueryRecordsAcrossProjects(ctx, actor, input)
+		page, err := queryRecordsAcrossProjects(repo, ctx, actor, input)
 		must(t, err)
 		return page
 	}
-	ids := func(rows []store.CrossProjectRecordQueryItem) []string {
+	ids := func(rows []workitemqueryfixture.CrossProjectRecordQueryItem) []string {
 		out := make([]string, 0, len(rows))
 		for _, row := range rows {
 			out = append(out, row.ID)
@@ -120,7 +121,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 		}
 		return out
 	}
-	var asc []store.CrossProjectRecordQueryItem
+	var asc []workitemqueryfixture.CrossProjectRecordQueryItem
 	next := sortInput
 	for pageNumber := 0; pageNumber < 4; pageNumber++ {
 		page := query(member, next)
@@ -135,7 +136,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	}
 
 	desc := sortInput
-	desc.Sort = &store.CrossProjectRecordSort{FieldKey: "effort", FieldKind: "number", Direction: "desc"}
+	desc.Sort = &workitemqueryfixture.CrossProjectRecordSort{FieldKey: "effort", FieldKind: "number", Direction: "desc"}
 	desc.Limit = 1
 	head := query(member, desc)
 	if len(head.Items) != 1 || head.Items[0].ID != tied.ID || head.NextCursor == "" {
@@ -149,7 +150,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	changed := desc
 	changed.Sort = sortInput.Sort
 	changed.Cursor = head.NextCursor
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, changed)
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, changed)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	desc.Cursor, desc.Limit = head.NextCursor, 10
 	if got := ids(query(member, desc).Items); !slices.Equal(got, []string{measurement.ID, slightlyLess.ID, negative.ID, incompatible.ID, empty.ID, protected.ID}) {
@@ -159,7 +160,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 		Values: map[string]json.RawMessage{"effort-b": json.RawMessage(`12`)},
 	})
 	must(t, err)
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, desc)
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, desc)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 
 	memberGroup, err := identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
@@ -176,7 +177,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	desc.Cursor = authorized.NextCursor
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, desc)
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, desc)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 
 	for _, scalar := range []struct {
@@ -187,9 +188,9 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 		{"sort-bool", "boolean", measurement.ID, negative.ID}, {"sort-url", "url", negative.ID, measurement.ID},
 		{"sort-pct", "percentage", measurement.ID, negative.ID},
 	} {
-		request := store.CrossProjectRecordQueryInput{Limit: 1, Projects: []store.CrossRecordProjectQuery{firstQuery, secondQuery},
-			Shared: &store.CrossProjectRecordSharedCriteria{Search: "排序标量探针"},
-			Sort:   &store.CrossProjectRecordSort{FieldKey: scalar.key, FieldKind: scalar.kind, Direction: "asc"}}
+		request := workitemqueryfixture.CrossProjectRecordQueryInput{Limit: 1, Projects: []workitemqueryfixture.CrossRecordProjectQuery{firstQuery, secondQuery},
+			Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{Search: "排序标量探针"},
+			Sort:   &workitemqueryfixture.CrossProjectRecordSort{FieldKey: scalar.key, FieldKind: scalar.kind, Direction: "asc"}}
 		firstPage := query(member, request)
 		request.Cursor = firstPage.NextCursor
 		lastPage := query(member, request)

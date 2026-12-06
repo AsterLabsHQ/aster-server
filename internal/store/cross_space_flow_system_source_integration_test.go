@@ -32,7 +32,7 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 			Edges: []store.ProjectNodeEdge{{From: automatic, To: review}}}})
 	project := func(name string) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name)
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 		result, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)

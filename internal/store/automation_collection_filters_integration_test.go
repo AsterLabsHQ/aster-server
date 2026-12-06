@@ -19,7 +19,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "周期规则流程筛选")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "周期规则流程筛选")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	graph := definition.Workflows[0].NodeFlow

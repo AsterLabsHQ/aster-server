@@ -17,10 +17,10 @@ import (
 func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "公式查询空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "公式查询空间")
 	must(t, err)
 	definition := rollupFixture()
 	addField := func(field store.ProjectField) {
@@ -115,7 +115,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	}
 	query := func(actor store.Principal, input store.RecordQueryInput) store.RecordQueryPage {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, actor, project.ID, input)
+		page, err := queryRecords(repo, ctx, actor, project.ID, input)
 		must(t, err)
 		return page
 	}
@@ -190,11 +190,11 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	sorted = rootQuery
 	sorted.FormulaSort = scoreAsc
 	sorted.Sort = "created_desc"
-	_, err = repo.QueryRecords(ctx, reader, project.ID, sorted)
+	_, err = queryRecords(repo, ctx, reader, project.ID, sorted)
 	if err == nil {
 		t.Fatal("explicit ordinary and formula sorts were both accepted")
 	}
-	export, err := repo.ExportRecords(ctx, reader, project.ID, store.RecordExportInput{
+	export, err := exportRecords(repo, ctx, reader, project.ID, recordExportInput{
 		Query:   &store.RecordQueryInput{TypeIDs: rootQuery.TypeIDs, FormulaSort: scoreAsc},
 		Columns: []string{"__id", "score"},
 	})
@@ -222,18 +222,18 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	}
 	paged.Cursor = first.NextCursor
 	checkPage(query(reader, paged), sameAmount[0])
-	_, err = repo.QueryRecords(ctx, admin, project.ID, paged)
+	_, err = queryRecords(repo, ctx, admin, project.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	changedQuery := paged
 	changedQuery.Filter = leaf("score", "is_set", "")
-	_, err = repo.QueryRecords(ctx, reader, project.ID, changedQuery)
+	_, err = queryRecords(repo, ctx, reader, project.ID, changedQuery)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	sibling, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "公式查询游标隔离", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, sibling.ID, reader.MemberID, "editor")
 	must(t, err)
-	_, err = repo.QueryRecords(ctx, reader, sibling.ID, paged)
+	_, err = queryRecords(repo, ctx, reader, sibling.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	viewInput := store.ViewInput{Name: "公式查询共享视图", TypeID: "portfolio", Mode: "list", Visibility: "shared",
 		Filter: leaf("saved-score", "gte", "9007199254740993.11"), FormulaSort: &store.RecordFormulaSort{FieldID: "saved-score", Direction: "asc"}}
@@ -254,7 +254,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	checkPage(query(reader, override), tie.ID, high.ID, low.ID)
 	override.Sort, override.FormulaSort = "", &store.RecordFormulaSort{FieldID: "score", Direction: "desc"}
 	checkPage(query(reader, override), descending[:3]...)
-	savedExport, err := repo.ExportRecords(ctx, reader, project.ID, store.RecordExportInput{
+	savedExport, err := exportRecords(repo, ctx, reader, project.ID, recordExportInput{
 		Query: &store.RecordQueryInput{ViewID: view.ID}, Columns: []string{"__id", "score"},
 	})
 	must(t, err)
@@ -265,7 +265,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	}
 	viewPage := paged
 	viewPage.ViewID = view.ID
-	_, err = repo.QueryRecords(ctx, reader, project.ID, viewPage)
+	_, err = queryRecords(repo, ctx, reader, project.ID, viewPage)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	viewPage.Cursor = ""
 	viewPage.Cursor = query(reader, viewPage).NextCursor
@@ -275,13 +275,13 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	viewInput.Name = "已更新的公式查询视图"
 	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
 	must(t, err)
-	_, err = repo.QueryRecords(ctx, reader, project.ID, viewPage)
+	_, err = queryRecords(repo, ctx, reader, project.ID, viewPage)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, lowAmount.ID, store.UpdateRecordInput{
 		Revision: lowAmount.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("9007199254740993.13")},
 	})
 	must(t, err)
-	_, err = repo.QueryRecords(ctx, reader, project.ID, paged)
+	_, err = queryRecords(repo, ctx, reader, project.ID, paged)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	paged.Cursor = ""
 	fresh := query(reader, paged)
@@ -295,7 +295,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	if staleConfig.Cursor == "" {
 		t.Fatal("formula query has no continuation to verify config revision")
 	}
-	_, err = repo.QueryRecords(ctx, reader, project.ID, staleConfig)
+	_, err = queryRecords(repo, ctx, reader, project.ID, staleConfig)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 
 	app := issueEventTestPrincipal(t, repo, installLinkTestApplication(t, repo, admin, project, "公式查询应用", "viewer",
@@ -312,7 +312,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	must(t, repo.DeleteLink(ctx, admin, project.ID, store.Link{
 		RelationID: "portfolio-work", SourceID: tie.ID, TargetID: tieAmount.ID,
 	}))
-	_, err = repo.QueryRecords(ctx, reader, project.ID, filtered)
+	_, err = queryRecords(repo, ctx, reader, project.ID, filtered)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 
 	// Clone valid scoped candidates without adding relationship or history rows.
@@ -324,7 +324,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 		WHERE (source.tenant_id,source.project_id,source.id)=($1,$2,$3)`, admin.TenantID, project.ID, empty.ID)
 	must(t, err)
 	paged.Limit = 2
-	_, err = repo.QueryRecords(ctx, reader, project.ID, paged)
+	_, err = queryRecords(repo, ctx, reader, project.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "formula_query_limit")
 	paged.Filter = &store.RecordQueryFilter{All: []store.RecordQueryFilter{
 		*leaf("marker", "eq", `"alpha"`), *leaf("score", "is_set", ""),

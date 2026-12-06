@@ -57,7 +57,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 	}
 	makeProject := func(name string, restrictWrite bool) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name+"空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name+"空间")
 		must(t, err)
 		config := sampleProjectDefinition()
 		config.Revision = 1

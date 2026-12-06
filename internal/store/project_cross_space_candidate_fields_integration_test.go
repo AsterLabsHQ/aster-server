@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
@@ -15,15 +16,15 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "关联范围来源")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "关联范围来源")
 	must(t, err)
-	peer, err := repo.CreateSpace(ctx, owner, "关联范围目标")
+	peer, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "关联范围目标")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, peer.ID, admin.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), peer.ID, admin.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, space.ID, owner.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, owner.MemberID, "member")
 	must(t, err)
-	group, err := repo.CreateSpaceUserGroup(ctx, owner, peer.ID, store.CreateTenantPermissionGroupInput{
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), peer.ID, store.CreateTenantPermissionGroupInput{
 		Name: "交付负责人", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)
@@ -35,7 +36,7 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "候选条件", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "mobile", Name: "移动端", Active: true}},
 	})
 	must(t, err)
@@ -112,7 +113,7 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	if saved.Revision != 1 || !reflect.DeepEqual(read().Bindings[0].CandidateScope, scope) {
 		t.Fatalf("candidate predicates were not persisted: %+v", saved)
 	}
-	must(t, repo.RemoveSpaceMember(ctx, owner, peer.ID, admin.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(owner), peer.ID, admin.MemberID))
 	if actual := read().Options[0].CandidateFields; len(actual) != 0 {
 		t.Fatalf("candidate catalogue still disclosed peer fields after revocation: %+v", actual)
 	}

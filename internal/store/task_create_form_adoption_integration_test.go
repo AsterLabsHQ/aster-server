@@ -12,7 +12,7 @@ import (
 
 func exerciseTaskCreateFormAdoption(t *testing.T, ctx context.Context, repo *store.Store, admin store.Principal) {
 	t.Helper()
-	space, err := repo.CreateSpace(ctx, admin, "任务表单版本")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "任务表单版本")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

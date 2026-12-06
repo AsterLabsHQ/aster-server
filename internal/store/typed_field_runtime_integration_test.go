@@ -14,7 +14,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	ctx := t.Context()
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	const removedMember = "lin"
-	space, err := repo.CreateSpace(ctx, admin, "类型字段与人员引用")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "类型字段与人员引用")
 	must(t, err)
 	draft := nodeFlowConfiguration()
 	labels := []store.Option{{ID: "alpha", Label: "First Label"}, {ID: "beta", Label: "Second Label"}}
@@ -72,7 +72,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 
 	queryIDs := func(actor store.Principal, filter *store.RecordQueryFilter, viewID string, want ...string) {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"delivery"}, Filter: filter, ViewID: viewID})
+		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"delivery"}, Filter: filter, ViewID: viewID})
 		must(t, err)
 		ids := make([]string, 0, len(page.Items))
 		for _, record := range page.Items {
@@ -107,7 +107,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 		{FieldID: "labels", Operator: "contains", Value: json.RawMessage(`"missing-option"`)},
 		{FieldID: "review-team", Operator: "eq", Value: json.RawMessage(`["lin","lin"]`)},
 	} {
-		_, err = repo.QueryRecords(ctx, reader, project.ID, store.RecordQueryInput{TypeIDs: []string{"delivery"}, Filter: &filter})
+		_, err = queryRecords(repo, ctx, reader, project.ID, store.RecordQueryInput{TypeIDs: []string{"delivery"}, Filter: &filter})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_record_filter")
 	}
 	view := func(search string) string {
@@ -216,7 +216,7 @@ func exerciseLegacyTypedFieldReferences(t *testing.T, repo *store.Store, admin s
 func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "固定表单类型边界")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "固定表单类型边界")
 	must(t, err)
 	draft := nodeFlowConfiguration()
 	draft.Fields = append(draft.Fields,

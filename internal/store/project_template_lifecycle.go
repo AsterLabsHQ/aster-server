@@ -82,7 +82,7 @@ func (s *Store) CreateTemplate(ctx context.Context, actor Principal, input Creat
 		data := projectTemplateEventData(template)
 		data["sourceTemplateId"], data["sourceTemplateRevision"] = input.SourceTemplateID, input.SourceTemplateRevision
 		data["draftRevision"] = draft.DraftRevision
-		if err := appendSpaceEvent(ctx, tx, actor, input.SpaceID, "space.project_template_draft_derived",
+		if err := s.appendSpaceEvent(ctx, tx, actor, input.SpaceID, "space.project_template_draft_derived",
 			eventResource{Type: "project_template", ID: template.ID, Revision: draft.DraftRevision},
 			time.Now().UTC(), data, data); err != nil {
 			return Template{}, err
@@ -94,7 +94,7 @@ func (s *Store) CreateTemplate(ctx context.Context, actor Principal, input Creat
 			return Template{}, err
 		}
 		template = release.Template
-		if err := appendSpaceProjectTemplatePublished(ctx, tx, actor, release.ProjectTemplateRelease); err != nil {
+		if err := s.appendSpaceProjectTemplatePublished(ctx, tx, actor, release.ProjectTemplateRelease); err != nil {
 			return Template{}, err
 		}
 		data := projectTemplateEventData(template)
@@ -360,7 +360,7 @@ func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templ
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
-	if err := appendSpaceProjectTemplatePublished(ctx, tx, actor, stored.ProjectTemplateRelease); err != nil {
+	if err := s.appendSpaceProjectTemplatePublished(ctx, tx, actor, stored.ProjectTemplateRelease); err != nil {
 		return ProjectTemplateRelease{}, err
 	}
 	result := stored.previewContents(&contents, true)
@@ -370,11 +370,11 @@ func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templ
 	return result, tx.Commit()
 }
 
-func appendSpaceProjectTemplatePublished(ctx context.Context, tx *sql.Tx, actor Principal, release ProjectTemplateRelease) error {
+func (s *Store) appendSpaceProjectTemplatePublished(ctx context.Context, tx *sql.Tx, actor Principal, release ProjectTemplateRelease) error {
 	data := projectTemplateEventData(release.Template)
 	data["templateRevision"], data["draftRevision"] = release.Revision, release.DraftRevision
 	data["autoUpgradeUnfinished"] = release.AutoUpgradeUnfinished
-	return appendSpaceEvent(ctx, tx, actor, release.SpaceID, "space.project_template_published",
+	return s.appendSpaceEvent(ctx, tx, actor, release.SpaceID, "space.project_template_published",
 		eventResource{Type: "project_template", ID: release.ID, Revision: release.Revision},
 		release.PublishedAt, data, data)
 }

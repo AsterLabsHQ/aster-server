@@ -7,22 +7,24 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/identitycontract"
 )
 
 type spaceUserGroupHTTPStore struct {
 	applicationHTTPTestStore
-	actor   store.Principal
+	definitionTestService
+	actor   definition.Actor
 	spaceID string
 	groupID string
-	input   store.UpdateTenantPermissionGroupInput
+	input   identitycontract.UpdateTenantPermissionGroupInput
 }
 
-func (s *spaceUserGroupHTTPStore) UpdateSpaceUserGroup(_ context.Context, actor store.Principal, spaceID, groupID string,
-	input store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
+func (s *spaceUserGroupHTTPStore) UpdateSpaceUserGroup(_ context.Context, actor definition.Actor, spaceID, groupID string,
+	input identitycontract.UpdateTenantPermissionGroupInput) (identitycontract.TenantPermissionGroup, error) {
 	s.actor, s.spaceID, s.groupID, s.input = actor, spaceID, groupID, input
-	return store.TenantPermissionGroup{
-		TenantPermissionGroupSummary: store.TenantPermissionGroupSummary{
+	return identitycontract.TenantPermissionGroup{
+		TenantPermissionGroupSummary: identitycontract.TenantPermissionGroupSummary{
 			ID: groupID, SpaceID: spaceID, Name: input.Name, Active: input.Active, Revision: input.Revision + 1,
 		},
 		MemberIDs: input.MemberIDs,
@@ -68,7 +70,7 @@ func TestSpaceUserGroupTransport(t *testing.T) {
 	}
 	result := request(http.MethodPut, root+"/group-a", testToken, update)
 	if result.Code != http.StatusOK || data.spaceID != "space-a" || data.groupID != "group-a" ||
-		data.actor.MemberID != "member" || data.input.Revision != 2 || data.input.Active || data.input.MemberIDs == nil ||
+		data.actor.MemberID() != "member" || data.input.Revision != 2 || data.input.Active || data.input.MemberIDs == nil ||
 		!strings.Contains(result.Body.String(), `"spaceId":"space-a"`) {
 		t.Fatalf("lost the scope or update intent: %+v %d %s", data, result.Code, result.Body)
 	}

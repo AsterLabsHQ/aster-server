@@ -22,13 +22,13 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	collaborator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "共享视图用户组")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "共享视图用户组")
 	must(t, err)
 	for _, actor := range []store.Principal{collaborator, reader, outsider} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
-	team, err := repo.CreateSpaceUserGroup(ctx, admin, space.ID, store.CreateTenantPermissionGroupInput{
+	team, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "评审协作组", MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)
@@ -36,11 +36,11 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		Name: "评审浏览组", MemberIDs: []string{collaborator.MemberID, reader.MemberID, "fang"},
 	})
 	must(t, err)
-	otherSpace, err := repo.CreateSpace(ctx, admin, "独立的空间")
+	otherSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "独立的空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, otherSpace.ID, outsider.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), otherSpace.ID, outsider.MemberID, "member")
 	must(t, err)
-	wrongScopeGroup, err := repo.CreateSpaceUserGroup(ctx, admin, otherSpace.ID, store.CreateTenantPermissionGroupInput{
+	wrongScopeGroup, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), otherSpace.ID, store.CreateTenantPermissionGroupInput{
 		Name: "异空间用户组", MemberIDs: []string{outsider.MemberID},
 	})
 	must(t, err)
@@ -124,9 +124,9 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		_, err = viewsReader.View(ctx, actor, project.ID, view.ID)
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 		query := store.RecordQueryInput{ViewID: view.ID}
-		_, err = repo.QueryRecords(ctx, actor, project.ID, query)
+		_, err = queryRecords(repo, ctx, actor, project.ID, query)
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-		_, err = repo.ExportRecords(ctx, actor, project.ID, store.RecordExportInput{Query: &query})
+		_, err = exportRecords(repo, ctx, actor, project.ID, recordExportInput{Query: &query})
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	}
 	assertHidden(outsider)
@@ -156,7 +156,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	updated, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, operation)
 	must(t, err)
 	fields := []string{"private-note"}
-	page, err := repo.QueryRecords(ctx, collaborator, project.ID, store.RecordQueryInput{ViewID: view.ID, FieldIDs: &fields})
+	page, err := queryRecords(repo, ctx, collaborator, project.ID, store.RecordQueryInput{ViewID: view.ID, FieldIDs: &fields})
 	must(t, err)
 	if len(page.Items) != 2 || slices.ContainsFunc(page.Items, func(item store.RecordQueryItem) bool { return item.ID == hidden.ID }) {
 		t.Fatalf("group grant changed underlying work item visibility: %+v", page.Items)
@@ -167,13 +167,13 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		}
 	}
 	query := store.RecordQueryInput{ViewID: view.ID}
-	export := store.RecordExportInput{Query: &query, Columns: []string{"__title", "private-note"}}
-	readerCSV, err := repo.ExportRecords(ctx, reader, project.ID, export)
+	export := recordExportInput{Query: &query, Columns: []string{"__title", "private-note"}}
+	readerCSV, err := exportRecords(repo, ctx, reader, project.ID, export)
 	must(t, err)
 	if readerCSV.Count != 1 || !strings.Contains(string(readerCSV.CSV), "评审备注保密") {
 		t.Fatalf("viewer export lost underlying field access: %s", readerCSV.CSV)
 	}
-	collaboratorCSV, err := repo.ExportRecords(ctx, collaborator, project.ID, export)
+	collaboratorCSV, err := exportRecords(repo, ctx, collaborator, project.ID, export)
 	must(t, err)
 	if collaboratorCSV.Count != 2 || strings.Contains(string(collaboratorCSV.CSV), "评审备注保密") {
 		t.Fatalf("collaborator export elevated underlying field access: %s", collaboratorCSV.CSV)
@@ -259,12 +259,12 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 			t.Fatalf("view update survived revocation of its collaborator grant: before=%d after=%d view=%+v", beforeRevision, persistedRevision, after)
 		}
 	})
-	team, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, team.ID, store.UpdateTenantPermissionGroupInput{
+	team, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, team.ID, store.UpdateTenantPermissionGroupInput{
 		Name: team.Name, Revision: team.Revision + 1, Active: true, MemberIDs: team.MemberIDs,
 	})
 	must(t, err)
 	assertAccess(collaborator, true)
-	_, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, team.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, team.ID, store.UpdateTenantPermissionGroupInput{
 		Name: team.Name, Revision: team.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)

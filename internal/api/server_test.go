@@ -11,7 +11,9 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	automationapi "ones.local/backend/internal/api/automation"
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
+	definitionapi "ones.local/backend/internal/api/definition"
 	identityapi "ones.local/backend/internal/api/identity"
+	importexportapi "ones.local/backend/internal/api/importexport"
 	metricsapi "ones.local/backend/internal/api/metrics"
 	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/api/openplatform"
@@ -19,6 +21,7 @@ import (
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
@@ -236,13 +239,16 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	searchReader, _ := data.(searchapi.Reader)
 	panoramaReader, _ := data.(panoramaapi.Reader)
 	metricsReader, _ := data.(metricsapi.Reader)
+	workItemQueryReader, _ := data.(workitemqueryapi.Reader)
 	automations, _ := data.(automationapi.Service)
 	crossSpace, _ := data.(crossspaceapi.Service)
 	notifications, _ := data.(notificationapi.Service)
+	imports, _ := data.(importexportapi.Service)
+	definition, _ := data.(definitionapi.Service)
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data), Views: viewsReader,
-		Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, Metrics: metricsReader,
-		Automation: automations, CrossSpace: crossSpace, Notifications: notifications,
+		Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader,
+		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Definition: definition,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -252,6 +258,8 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 type automationTestService = automationapi.Service
 
 type crossSpaceTestService = crossspaceapi.Service
+
+type definitionTestService = definitionapi.Service
 
 type testInstallationResolver interface {
 	ResolveApplicationToken(context.Context, string) (authz.InstallationBearer, error)

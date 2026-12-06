@@ -8,21 +8,22 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 
 	config := detailFormRoutingTestConfiguration()
-	source, err := repo.CreateSpace(ctx, admin, "详情布局模板来源")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "详情布局模板来源")
 	must(t, err)
-	target, err := repo.CreateSpace(ctx, admin, "采用详情布局的空间")
+	target, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "采用详情布局的空间")
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, source.ID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), source.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "source-review", Name: "原空间复核", Active: true, RoutingKey: "review"}},
 	})
 	must(t, err)
@@ -30,7 +31,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 		{ID: "verification", Name: "目标空间复核", Active: true},
 		{ID: "verification-child", Name: "子业务", Active: true, ParentID: "verification"},
 	}
-	directory, err := repo.ReplaceSpaceBusinessLines(ctx, admin, target.ID, store.ReplaceBusinessLineDirectoryInput{Items: lines})
+	directory, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), target.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: lines})
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
 		Name: "业务线详情表单模板", SpaceID: source.ID, DraftOnly: true,
@@ -49,7 +50,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	}) {
 		t.Fatal("import and release discarded the authored detail layout")
 	}
-	_, err = repo.SetSpaceMember(ctx, admin, target.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), target.ID, editor.MemberID, "member")
 	must(t, err)
 	build := definitionProjectInput(t, repo, admin, "使用复核详情布局", target.ID, release.Revision)
 	preflight, err := previewProjectInOwnSpace(repo, ctx, admin, build)
@@ -62,7 +63,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 		t.Fatalf("preflight did not report the layout's unmapped target-space routing key: %+v", preflight)
 	}
 	lines[0].RoutingKey = "review"
-	directory, err = repo.ReplaceSpaceBusinessLines(ctx, admin, target.ID, store.ReplaceBusinessLineDirectoryInput{
+	directory, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), target.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Revision: directory.Revision, Items: lines,
 	})
 	must(t, err)
@@ -175,7 +176,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	}
 
 	lines[0].Active = false
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, target.ID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), target.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Revision: directory.Revision, Items: lines,
 	})
 	must(t, err)

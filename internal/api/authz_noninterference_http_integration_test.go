@@ -18,9 +18,12 @@ import (
 
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
+	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domain "ones.local/backend/internal/domain/openplatform"
+	platformdb "ones.local/backend/internal/platform/db"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	querysearch "ones.local/backend/internal/query/search"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -30,6 +33,7 @@ type authzWorkItemWorld struct {
 	db       *sql.DB
 	repo     *store.Store
 	identity *domainidentity.Service
+	importer *domainimportexport.Service
 	platform *domain.Service
 	admin    store.Principal
 	editor   store.Principal
@@ -40,12 +44,13 @@ type authzWorkItemWorld struct {
 	http     configurationHTTP
 }
 
-func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
+func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) authzWorkItemWorld {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 	db := workItemConfigurationHTTPDB(t, ctx)
 	repo, identity := newIdentityTestRepository(db)
+	importer := api.NewImportExportService(platformdb.NewTxManager(db), repo)
 	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "noninterference", Name: "授权观察测试", AdminLogin: "world-admin", AdminName: "测试管理员",
@@ -59,7 +64,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 		return store.Principal{TenantID: admin.TenantID, MemberID: member.ID}
 	}
 	editor, viewer := addMember("world-editor"), addMember("world-viewer")
-	space := authzWorldResult(repo.CreateSpace(ctx, admin, "授权观察空间")).require(t)
+	space := authzWorldResult(newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, admin), "授权观察空间")).require(t)
 	definition := workItemDeliveryDefinition("world", "交付条目", "公开填写说明")
 	definition.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
 		Export: &store.WorkItemActionRule{ProjectEditors: true}, Recover: &store.WorkItemActionRule{ProjectEditors: true},
@@ -73,7 +78,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 		actor store.Principal
 		role  string
 	}{{editor, "editor"}, {viewer, "viewer"}} {
-		authzWorldResult(repo.SetSpaceMember(ctx, admin, space.ID, grant.actor.MemberID, "member")).require(t)
+		authzWorldResult(newDefinitionTestService(db, identity).SetSpaceMember(ctx, definitionActorForAPITest(t, admin), space.ID, grant.actor.MemberID, "member")).require(t)
 		authzWorldResult(repo.SetProjectMember(ctx, admin, project.ID, grant.actor.MemberID, grant.role)).require(t)
 	}
 	auth := func(actor store.Principal) string {
@@ -83,18 +88,21 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 		})).require(t)
 		return "Bearer " + token.Token
 	}
-	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
+	serverOptions := append([]kratoshttp.ServerOption{kratoshttp.Timeout(10 * time.Second)}, options...)
+	handler := kratoshttp.NewServer(serverOptions...)
 	if err := api.Register(handler, repo, api.Config{
-		Identity: identity, OpenPlatform: platform, Views: api.NewViewsReader(db),
-		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), Panorama: api.NewPanoramaReader(db),
-		Metrics: api.NewMetricsReader(db),
+		Identity: identity, Definition: newDefinitionTestService(db, identity),
+		OpenPlatform: platform, Views: api.NewViewsReader(db),
+		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db),
+		Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db),
+		WorkItemQuery: api.NewWorkItemQueryReader(db), ImportExport: importer,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return authzWorkItemWorld{
-		ctx: ctx, db: db, repo: repo, identity: identity, platform: platform, admin: admin, editor: editor, project: project,
+		ctx: ctx, db: db, repo: repo, identity: identity, importer: importer, platform: platform, admin: admin, editor: editor, project: project,
 		owner: auth(admin), reader: auth(editor), readOnly: auth(viewer), http: configurationHTTP{t, ctx, server},
 	}
 }
@@ -266,7 +274,7 @@ func TestAuthorizationWorkItemHTTPNoninterferenceOnPostgres(t *testing.T) {
 		{"record schema", world.get(world.reader, projectPath+"/record-schema"), 1},
 		{"record list pagination", recordList(world.reader), 2},
 		{"record csv export", world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
-			return projectPath + "/records:export", store.RecordExportInput{Columns: []string{"__id", "__title", "notes-world"}}
+			return projectPath + "/records:export", queryworkitem.RecordExportInput{Columns: []string{"__id", "__title", "notes-world"}}
 		}), 1},
 		{"record recycle bin pagination", world.query(http.MethodGet, world.reader, "nextCursor", func(cursor string) (string, any) {
 			query := url.Values{"limit": {"1"}}

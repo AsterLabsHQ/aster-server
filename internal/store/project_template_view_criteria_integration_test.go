@@ -12,12 +12,12 @@ import (
 func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "共享视图条件模板空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "共享视图条件模板空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, space.ID, member.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, member.MemberID, "member")
 	must(t, err)
 	definition := rollupFixture()
 	portfolio := &definition.Types[0]
@@ -127,7 +127,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	top := createAmount("满足新旧阈值", "2.3")
 	checkQuery := func(want ...string) {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, admin, project.ID, store.RecordQueryInput{ViewID: copied.ID})
+		page, err := queryRecords(repo, ctx, admin, project.ID, store.RecordQueryInput{ViewID: copied.ID})
 		must(t, err)
 		got := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -184,7 +184,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		}
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 		must(t, err)
-		page, err := repo.QueryRecords(ctx, member, project.ID, store.RecordQueryInput{ViewID: copied.ID})
+		page, err := queryRecords(repo, ctx, member, project.ID, store.RecordQueryInput{ViewID: copied.ID})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].ID != top {
 			t.Fatalf("the default view did not query by the newly published rollup: %+v", page.Items)

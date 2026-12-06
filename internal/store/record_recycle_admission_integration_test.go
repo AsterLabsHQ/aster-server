@@ -14,11 +14,11 @@ func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T)
 	repo := newIdentityStoreForTest(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "回收授权验证空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "回收授权验证空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, editor.MemberID, "member")
 	must(t, err)
-	privateGroup, err := repo.CreateSpaceUserGroup(ctx, admin, space.ID, store.CreateTenantPermissionGroupInput{
+	privateGroup, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "可访问受限类型", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)

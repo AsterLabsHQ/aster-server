@@ -11,10 +11,10 @@ import (
 func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.CrossSpaceStoreForTest(db)
+	repo := store.AttachCrossSpaceForTest(newDefinitionTestStore(db))
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "跨项目启动重试")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "跨项目启动重试")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "step", Key: "step", Name: "工序", IsTask: true})
@@ -48,7 +48,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	requireNodeState(t, waiting, "build", "waiting")
 
 	const direction, workflowID, automaticID = store.CrossSpaceSyncSourceToTarget, "delivery-flow", "accept-delivery"
-	receivingSpace, err := repo.CreateSpace(ctx, actor, "依赖启动联动接收")
+	receivingSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "依赖启动联动接收")
 	must(t, err)
 	receivingConfig := nodeFlowConfiguration()
 	receivingConfig.Workflows[0].NodeFlow = &store.ProjectNodeFlow{

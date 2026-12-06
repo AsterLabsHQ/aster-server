@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := openProjectModelTestDBWithTracer(t, ctx, tenantOnboardingPIDTracer{})
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "space-visibility"}
 	active, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "Space scope project", TemplateID: "software"})
 	must(t, err)
@@ -24,7 +25,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	work, err := repo.CreateRecord(ctx, owner, active.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Original work"}, "")
 	must(t, err)
-	settings, err := repo.SpaceSettings(ctx, owner, active.SpaceID)
+	settings, err := definitionServiceForTest(repo).SpaceSettings(ctx, definitionActorForTest(owner), active.SpaceID)
 	must(t, err)
 	credential := installLinkTestApplication(t, repo, owner, active, "Space scope application", "editor", []string{
 		store.ApplicationScopeProjectsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite,
@@ -91,18 +92,18 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	case <-writerCtx.Done():
 		t.Fatal("record creation did not recheck scope after the project lock")
 	}
-	spaces, err := repo.Spaces(ctx, owner)
+	spaces, err := definitionServiceForTest(repo).Spaces(ctx, definitionActorForTest(owner))
 	must(t, err)
 	if slices.ContainsFunc(spaces, func(space store.Space) bool { return space.ID == active.SpaceID }) {
 		t.Fatalf("ordinary directory exposed a recycled space: %+v", spaces)
 	}
-	_, err = repo.SpaceSettings(ctx, owner, active.SpaceID)
+	_, err = definitionServiceForTest(repo).SpaceSettings(ctx, definitionActorForTest(owner), active.SpaceID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	_, err = repo.SpaceAccessRequests(ctx, owner, active.SpaceID, store.SpaceAccessRequestQuery{})
+	_, err = definitionServiceForTest(repo).SpaceAccessRequests(ctx, definitionActorForTest(owner), active.SpaceID, definitionfixture.SpaceAccessRequestQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "space_access_request_unavailable")
-	_, err = repo.SubmitSpaceAccessRequest(ctx, owner, active.SpaceID, "parked-space-request", store.SubmitSpaceAccessRequestInput{Reason: "Blocked applicant"})
+	_, err = definitionServiceForTest(repo).SubmitSpaceAccessRequest(ctx, definitionActorForTest(owner), active.SpaceID, "parked-space-request", definitionfixture.SubmitSpaceAccessRequestInput{Reason: "Blocked applicant"})
 	requireDomainError(t, err, http.StatusNotFound, "space_access_request_unavailable")
-	_, err = repo.UpdateSpaceSettings(ctx, owner, active.SpaceID, store.UpdateSpaceSettingsInput{
+	_, err = definitionServiceForTest(repo).UpdateSpaceSettings(ctx, definitionActorForTest(owner), active.SpaceID, definitionfixture.UpdateSpaceSettingsInput{
 		ExpectedRevision: settings.Revision, Name: "Blocked rename", BaseTimeZone: "UTC",
 	})
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
@@ -110,7 +111,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	for _, actor := range []store.Principal{owner, app} {
 		assertProject(actor, active.ID, 0)
-		_, err = repo.QueryRecords(ctx, actor, active.ID, store.RecordQueryInput{})
+		_, err = queryRecords(repo, ctx, actor, active.ID, store.RecordQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 		_, err = repo.CreateRecord(ctx, actor, active.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Blocked write"}, "")
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
@@ -138,7 +139,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	if len(bin.Items) != 1 || bin.Items[0].ID != parked.ID || bin.Items[0].Revision != deleted.Revision {
 		t.Fatalf("space restoration changed the independent project lifecycle: %+v", bin)
 	}
-	records, err := repo.QueryRecords(ctx, app, active.ID, store.RecordQueryInput{})
+	records, err := queryRecords(repo, ctx, app, active.ID, store.RecordQueryInput{})
 	must(t, err)
 	if len(records.Items) != 1 || records.Items[0].ID != work.ID || records.Items[0].Revision != work.Revision {
 		t.Fatalf("restored space lost the original work item or revision: %+v", records.Items)

@@ -8,26 +8,27 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "筛选空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "筛选空间")
 	must(t, err)
-	foreign, err := repo.CreateSpace(ctx, admin, "相同标识的其他空间")
+	foreign, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "相同标识的其他空间")
 	must(t, err)
 	lines := []store.BusinessLineDefinition{
 		{ID: "parent", Name: "主业务线", Active: true, RoutingKey: "delivery"},
 		{ID: "child", Name: "子业务线", ParentID: "parent", Active: true},
 		{ID: "other", Name: "独立业务", Active: true},
 	}
-	directory, err := repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{Items: lines})
+	directory, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: lines})
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, foreign.ID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), foreign.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "other", Name: "其他空间相同标识", Active: true, RoutingKey: "delivery"}},
 	})
 	must(t, err)
@@ -54,7 +55,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	none := create("issue", "", "未分配记录")
 	hidden := create("limited", "child", "不对成员公开")
 	lines[1].Active = false
-	directory, err = repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
+	directory, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
 	must(t, err)
 	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
 		Name: "主线及未分配", Visibility: "shared", Mode: "list",
@@ -63,7 +64,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	must(t, err)
 	check := func(query store.RecordQueryInput, expected ...string) {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, member, project.ID, query)
+		page, err := queryRecords(repo, ctx, member, project.ID, query)
 		must(t, err)
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -83,7 +84,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	check(store.RecordQueryInput{BusinessLineFilter: &store.BusinessLineFilter{RoutingKeys: []string{"foreign"}, IncludeUnassigned: true}}, none)
 	check(store.RecordQueryInput{BusinessLineFilter: &store.BusinessLineFilter{LineIDs: []string{"parent"}, IncludeDescendants: true}}, parent, child)
 
-	result, err := repo.ExportRecords(ctx, member, project.ID, store.RecordExportInput{
+	result, err := exportRecords(repo, ctx, member, project.ID, recordExportInput{
 		Query: &store.RecordQueryInput{ViewID: view.ID}, Columns: []string{"__id", "__title"},
 	})
 	must(t, err)
@@ -101,16 +102,16 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	}
 
 	query := store.RecordQueryInput{ViewID: view.ID, Limit: 1}
-	page, err := repo.QueryRecords(ctx, member, project.ID, query)
+	page, err := queryRecords(repo, ctx, member, project.ID, query)
 	must(t, err)
 	if page.NextCursor == "" {
 		t.Fatal("expected a cursor for the saved view")
 	}
 	lines[0].RoutingKey, lines[2].RoutingKey = "", "delivery"
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
 	must(t, err)
 	query.Cursor = page.NextCursor
-	_, err = repo.QueryRecords(ctx, member, project.ID, query)
+	_, err = queryRecords(repo, ctx, member, project.ID, query)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	check(store.RecordQueryInput{ViewID: view.ID}, other, none)
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
@@ -18,16 +19,16 @@ func TestMemberNotificationReadMarksRecheckRevokedReviewerAfterLockOnPostgres(t 
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reviewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	applicant := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	space, err := repo.CreateSpace(ctx, owner, "通知已读并发撤权")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "通知已读并发撤权")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, reviewer.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, reviewer.MemberID, "member")
 	must(t, err)
-	policy, err := repo.ReplaceSpaceAccessPolicy(ctx, owner, space.ID, store.ReplaceSpaceAccessPolicyInput{
+	policy, err := definitionServiceForTest(repo).ReplaceSpaceAccessPolicy(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceSpaceAccessPolicyInput{
 		ExpectedRevision: 1, ApproverMemberIDs: []string{owner.MemberID, reviewer.MemberID},
 	})
 	must(t, err)
-	_, err = repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "notification-revocation-race",
-		store.SubmitSpaceAccessRequestInput{Reason: "请开通审核空间"})
+	_, err = definitionServiceForTest(repo).SubmitSpaceAccessRequest(ctx, definitionActorForTest(applicant), space.ID, "notification-revocation-race",
+		definitionfixture.SubmitSpaceAccessRequestInput{Reason: "请开通审核空间"})
 	must(t, err)
 	page, err := notifications.MemberNotifications(ctx, openPlatformSubject(reviewer), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
@@ -94,7 +95,7 @@ func TestMemberNotificationReadMarksRecheckRevokedReviewerAfterLockOnPostgres(t 
 		}
 	}
 
-	_, err = repo.ReplaceSpaceAccessPolicy(ctx, owner, space.ID, store.ReplaceSpaceAccessPolicyInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceAccessPolicy(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceSpaceAccessPolicyInput{
 		ExpectedRevision: policy.Revision + 1, ApproverMemberIDs: []string{owner.MemberID, reviewer.MemberID},
 	})
 	must(t, err)

@@ -30,6 +30,7 @@ import (
 	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -141,6 +142,7 @@ type readScenarioDef struct {
 	explainHierarchy bool
 	// run executes one sample (or a slice of per-chart durations for multi-chart scenarios).
 	run              func(ctx context.Context, repo *store.Store, httpClient *http.Client, baseURL string, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
+	runWorkItem      func(ctx context.Context, workItem *queryworkitem.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runViews         func(ctx context.Context, views *queryviews.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runSchedule      func(ctx context.Context, schedule *queryschedule.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runPanorama      func(ctx context.Context, panorama *querypanorama.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
@@ -148,7 +150,10 @@ type readScenarioDef struct {
 	runNotifications func(ctx context.Context, notifications *notification.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 }
 
-func (sc readScenarioDef) execute(ctx context.Context, repo *store.Store, views *queryviews.Service, schedule *queryschedule.Service, panorama *querypanorama.Service, metricsSvc *querymetrics.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity) ([]time.Duration, int, error) {
+func (sc readScenarioDef) execute(ctx context.Context, repo *store.Store, workItem *queryworkitem.Service, views *queryviews.Service, schedule *queryschedule.Service, panorama *querypanorama.Service, metricsSvc *querymetrics.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity) ([]time.Duration, int, error) {
+	if sc.runWorkItem != nil {
+		return sc.runWorkItem(ctx, workItem, id)
+	}
 	if sc.runSchedule != nil {
 		return sc.runSchedule(ctx, schedule, id)
 	}
@@ -237,11 +242,12 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 
 	tx := platformdb.NewTxManager(db)
 	identityService := identity.NewService(tx, identity.WithProjectMemberDeactivation(store.ApplyProjectMemberDeactivation))
-	repo := newBenchStore(db, store.WithSpacePermissionGroupMutations(identityService))
+	repo := newBenchStore(db)
 	viewsSvc := queryviews.NewService(tx)
 	scheduleSvc := queryschedule.NewService(tx)
 	panoramaSvc := querypanorama.NewService(tx)
 	metricsSvc := querymetrics.NewService(tx)
+	workItemSvc := queryworkitem.NewService(tx)
 	notifications := newBenchNotificationService(db)
 	identities := []benchIdentity{
 		{name: "admin", principal: manifest.Admin, token: BenchAdminToken},
@@ -251,7 +257,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 
 	// Precompute page-9 cursors for Scenario 2 ("3 个筛选条件 + 自定义字段排序 + 翻到第 10 页")
 	// per identity so each benchmark iteration measures deep page-10 latency cleanly.
-	p10Query, p10Cursors, p10Depth, err := preparePage10Scenario(ctx, repo, manifest, identities)
+	p10Query, p10Cursors, p10Depth, err := preparePage10Scenario(ctx, workItemSvc, manifest, identities)
 	if err != nil {
 		return ReadBenchReport{}, fmt.Errorf("prepare page-10 scenario: %w", err)
 	}
@@ -278,12 +284,14 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			PlainHTTP:        true,
 			HolidayCalendars: holidays,
 			Identity:         identityService,
+			Definition:       api.NewDefinitionService(tx, identityService),
 			OpenPlatform:     platform,
 			Views:            viewsSvc,
 			Schedule:         scheduleSvc,
 			Search:           searchSvc,
 			Panorama:         panoramaSvc,
 			Metrics:          metricsSvc,
+			WorkItemQuery:    workItemSvc,
 			Notifications:    notifications,
 			Automation:       api.AutomationHTTPService(api.NewAutomationService(db)),
 			CrossSpace:       api.CrossSpaceHTTPService(api.NewCrossSpaceService(db)),
@@ -300,6 +308,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	var (
 		tracedDB            *sql.DB
 		tracedRepo          *store.Store
+		tracedWorkItem      *queryworkitem.Service
 		tracedViews         *queryviews.Service
 		tracedSchedule      *queryschedule.Service
 		tracedPanorama      *querypanorama.Service
@@ -314,6 +323,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			defer tracedDB.Close()
 			tracedRepo = newBenchStore(tracedDB)
 			tracedTx := platformdb.NewTxManager(tracedDB)
+			tracedWorkItem = queryworkitem.NewService(tracedTx)
 			tracedViews = queryviews.NewService(tracedTx)
 			tracedSchedule = queryschedule.NewService(tracedTx)
 			tracedPanorama = querypanorama.NewService(tracedTx)
@@ -336,7 +346,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 				// Confirm member-only endpoint actually rejects app principal as expected.
 				note := "member-only endpoint (N/A for app)"
 				if sc.transport == "store" {
-					if _, _, err := sc.execute(ctx, repo, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id); err == nil {
+					if _, _, err := sc.execute(ctx, repo, workItemSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id); err == nil {
 						note = "UNEXPECTED: app principal was allowed on member-only endpoint"
 					}
 				}
@@ -349,12 +359,12 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 				continue
 			}
 
-			res := executeScenarioIdentity(ctx, sc, repo, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id, opts)
+			res := executeScenarioIdentity(ctx, sc, repo, workItemSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id, opts)
 
 			// Trace out of band so collecting SQL and executing EXPLAIN do not affect the measured latency.
 			if opts.ExplainSlow && sc.transport == "store" && (!res.Passed || sc.explainHierarchy) && res.Errors == 0 && tracedRepo != nil && tracer != nil {
 				tracer.reset(true)
-				_, _, traceErr := sc.execute(ctx, tracedRepo, tracedViews, tracedSchedule, tracedPanorama, tracedMetrics, tracedNotifications, nil, "", id)
+				_, _, traceErr := sc.execute(ctx, tracedRepo, tracedWorkItem, tracedViews, tracedSchedule, tracedPanorama, tracedMetrics, tracedNotifications, nil, "", id)
 				captured := tracer.snapshot()
 				tracer.reset(false)
 				if traceErr == nil {
@@ -383,10 +393,10 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	}, nil
 }
 
-func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *store.Store, viewsSvc *queryviews.Service, scheduleSvc *queryschedule.Service, panoramaSvc *querypanorama.Service, metricsSvc *querymetrics.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity, opts ReadBenchOptions) IdentityResult {
+func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *store.Store, workItemSvc *queryworkitem.Service, viewsSvc *queryviews.Service, scheduleSvc *queryschedule.Service, panoramaSvc *querypanorama.Service, metricsSvc *querymetrics.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity, opts ReadBenchOptions) IdentityResult {
 	// 1 warm-up call to prime caches / prepared statements (bounded to 60s).
 	warmCtx, warmCancel := context.WithTimeout(ctx, 60*time.Second)
-	_, _, warmErr := sc.execute(warmCtx, repo, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id)
+	_, _, warmErr := sc.execute(warmCtx, repo, workItemSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id)
 	warmCancel()
 	if warmErr != nil {
 		return IdentityResult{
@@ -410,7 +420,7 @@ func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *stor
 			break
 		}
 		iterCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		samples, rows, err := sc.execute(iterCtx, repo, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id)
+		samples, rows, err := sc.execute(iterCtx, repo, workItemSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id)
 		cancel()
 		iters++
 		if err != nil {
@@ -471,22 +481,22 @@ func percentile(sorted []float64, p float64) float64 {
 	return sorted[lower]*(1-frac) + sorted[upper]*frac
 }
 
-func preparePage10Scenario(ctx context.Context, repo *store.Store, m Manifest, identities []benchIdentity) (store.RecordQueryInput, map[string]string, int, error) {
+func preparePage10Scenario(ctx context.Context, workItemSvc *queryworkitem.Service, m Manifest, identities []benchIdentity) (queryworkitem.RecordQueryInput, map[string]string, int, error) {
 	// 3 filter conditions + custom formula field sort, narrowed safely under maxFormulaQueryCandidates=2000
 	// while still producing >= 10 pages (500+ rows) in M-scale!
 	// In M-scale (50K records -> ~27K requirements):
 	//   status IN (development, review) (~55%) * priority=normal (65%) * category=feature (55%) * score>=600 (~17%) ~= 900 rows (18 pages of 50).
-	baseQuery := store.RecordQueryInput{
+	baseQuery := queryworkitem.RecordQueryInput{
 		TypeIDs:   []string{"requirement"},
 		StatusIDs: []string{"development", "review"},
-		Filter: &store.RecordQueryFilter{
-			All: []store.RecordQueryFilter{
+		Filter: &queryworkitem.RecordQueryFilter{
+			All: []queryworkitem.RecordQueryFilter{
 				{FieldID: "requirement_priority", Operator: "eq", Value: json.RawMessage(`"normal"`)},
 				{FieldID: "requirement_category", Operator: "eq", Value: json.RawMessage(`"feature"`)},
 				{FieldID: "requirement_score", Operator: "gte", Value: json.RawMessage(`600`)},
 			},
 		},
-		FormulaSort: &store.RecordFormulaSort{FieldID: "requirement_weighted_score", Direction: "desc"},
+		FormulaSort: &queryworkitem.RecordFormulaSort{FieldID: "requirement_weighted_score", Direction: "desc"},
 		Limit:       50,
 	}
 
@@ -502,14 +512,18 @@ func preparePage10Scenario(ctx context.Context, repo *store.Store, m Manifest, i
 	cursors := make(map[string]string, len(identities))
 	depth := 1
 	for _, id := range identities {
+		caller, err := id.viewsCaller()
+		if err != nil {
+			return queryworkitem.RecordQueryInput{}, nil, 0, fmt.Errorf("build caller for %s: %w", id.name, err)
+		}
 		cursor := ""
 		reached := 1
 		for page := 1; page < 10; page++ {
 			q := baseQuery
 			q.Cursor = cursor
-			res, err := repo.QueryRecords(ctx, id.principal, m.LargestProjectID, q)
+			res, err := workItemSvc.QueryRecords(ctx, caller, m.LargestProjectID, q)
 			if err != nil {
-				return store.RecordQueryInput{}, nil, 0, fmt.Errorf("walk page %d for %s: %w", page, id.name, err)
+				return queryworkitem.RecordQueryInput{}, nil, 0, fmt.Errorf("walk page %d for %s: %w", page, id.name, err)
 			}
 			if res.NextCursor == "" {
 				break
@@ -525,11 +539,11 @@ func preparePage10Scenario(ctx context.Context, repo *store.Store, m Manifest, i
 	return baseQuery, cursors, depth, nil
 }
 
-func buildReadScenarios(m Manifest, p10Query store.RecordQueryInput, p10Cursors map[string]string, p10Depth int, includeHTTP bool) []readScenarioDef {
+func buildReadScenarios(m Manifest, p10Query queryworkitem.RecordQueryInput, p10Cursors map[string]string, p10Depth int, includeHTTP bool) []readScenarioDef {
 	crossCount := min(20, len(m.ProjectIDs))
-	crossProjects := make([]store.CrossRecordProjectQuery, crossCount)
+	crossProjects := make([]queryworkitem.CrossRecordProjectQuery, crossCount)
 	for i := 0; i < crossCount; i++ {
-		crossProjects[i] = store.CrossRecordProjectQuery{ProjectID: m.ProjectIDs[i]}
+		crossProjects[i] = queryworkitem.CrossRecordProjectQuery{ProjectID: m.ProjectIDs[i]}
 	}
 
 	defs := []readScenarioDef{
@@ -538,9 +552,13 @@ func buildReadScenarios(m Manifest, p10Query store.RecordQueryInput, p10Cursors 
 			label:       "单个项目工作项列表（第一页，默认排序）",
 			transport:   "store",
 			targetP95Ms: 200,
-			run: func(ctx context.Context, repo *store.Store, _ *http.Client, _ string, id benchIdentity) ([]time.Duration, int, error) {
+			runWorkItem: func(ctx context.Context, workItem *queryworkitem.Service, id benchIdentity) ([]time.Duration, int, error) {
+				caller, err := id.viewsCaller()
+				if err != nil {
+					return nil, 0, err
+				}
 				t0 := time.Now()
-				page, err := repo.QueryRecords(ctx, id.principal, m.LargestProjectID, store.RecordQueryInput{Limit: 50})
+				page, err := workItem.QueryRecords(ctx, caller, m.LargestProjectID, queryworkitem.RecordQueryInput{Limit: 50})
 				return []time.Duration{time.Since(t0)}, len(page.Items), err
 			},
 		},
@@ -549,11 +567,15 @@ func buildReadScenarios(m Manifest, p10Query store.RecordQueryInput, p10Cursors 
 			label:       fmt.Sprintf("单项目复杂查询（3 筛选 + 自定义公式排序 + 第 %d 页）", p10Depth),
 			transport:   "store",
 			targetP95Ms: 300,
-			run: func(ctx context.Context, repo *store.Store, _ *http.Client, _ string, id benchIdentity) ([]time.Duration, int, error) {
+			runWorkItem: func(ctx context.Context, workItem *queryworkitem.Service, id benchIdentity) ([]time.Duration, int, error) {
+				caller, err := id.viewsCaller()
+				if err != nil {
+					return nil, 0, err
+				}
 				q := p10Query
 				q.Cursor = p10Cursors[id.name]
 				t0 := time.Now()
-				page, err := repo.QueryRecords(ctx, id.principal, m.LargestProjectID, q)
+				page, err := workItem.QueryRecords(ctx, caller, m.LargestProjectID, q)
 				return []time.Duration{time.Since(t0)}, len(page.Items), err
 			},
 		},
@@ -562,9 +584,13 @@ func buildReadScenarios(m Manifest, p10Query store.RecordQueryInput, p10Cursors 
 			label:       fmt.Sprintf("跨项目工作项查询（%d 个项目）", crossCount),
 			transport:   "store",
 			targetP95Ms: 500,
-			run: func(ctx context.Context, repo *store.Store, _ *http.Client, _ string, id benchIdentity) ([]time.Duration, int, error) {
+			runWorkItem: func(ctx context.Context, workItem *queryworkitem.Service, id benchIdentity) ([]time.Duration, int, error) {
+				caller, err := id.viewsCaller()
+				if err != nil {
+					return nil, 0, err
+				}
 				t0 := time.Now()
-				page, err := repo.QueryRecordsAcrossProjects(ctx, id.principal, store.CrossProjectRecordQueryInput{
+				page, err := workItem.QueryRecordsAcrossProjects(ctx, caller, queryworkitem.CrossProjectRecordQueryInput{
 					Projects: crossProjects,
 					Limit:    50,
 				})

@@ -13,6 +13,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/importexportfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -27,11 +28,11 @@ func assertImportErrorCode(t *testing.T, err error, wantStatus int, wantCode str
 	}
 }
 
-func drainRecordImports(t *testing.T, ctx context.Context, repo *store.Store, maxSteps int) int {
+func drainRecordImports(t *testing.T, ctx context.Context, importer *importexportfixture.Service, maxSteps int) int {
 	t.Helper()
 	steps := 0
 	for range maxSteps {
-		worked, err := repo.RunNextRecordImport(ctx)
+		worked, err := importer.RunNextRecordImport(ctx)
 		must(t, err)
 		if !worked {
 			return steps
@@ -46,11 +47,12 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "导入创建一致性空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入创建一致性空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -96,19 +98,19 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 		"排期倒挂行," + editor.MemberID + ",2026-12-15 ~ 2026-12-01,正文,有值",
 	}, "\n") + "\n"
 
-	session, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	session, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "parity.csv",
 		Content:  strings.NewReader(csvBody),
 	})
 	must(t, err)
-	preview, err := repo.PreviewRecordImport(ctx, admin, project.ID, session.ID)
+	preview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
 	if preview.CreatableRows != 1 || preview.ErrorRows != 2 || preview.PreviewHash == "" {
 		t.Fatalf("unexpected preview: %+v", preview)
 	}
 
-	applied, err := repo.ApplyRecordImport(ctx, admin, project.ID, session.ID, store.ApplyRecordImportInput{
+	applied, err := importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    preview.PreviewHash,
 		IdempotencyKey: "apply-parity-1",
 	})
@@ -117,11 +119,11 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 		t.Fatalf("expected queuedAt after apply: %+v", applied)
 	}
 
-	drainRecordImports(t, ctx, repo, 5)
+	drainRecordImports(t, ctx, importer, 5)
 
-	done, err := repo.RecordImport(ctx, admin, project.ID, session.ID)
+	done, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
-	if done.Status != store.RecordImportStatusPartiallySucceeded || done.CreatedRows != 1 || done.FailedRows != 2 || done.SkippedRows != 0 {
+	if done.Status != importexportfixture.RecordImportStatusPartiallySucceeded || done.CreatedRows != 1 || done.FailedRows != 2 || done.SkippedRows != 0 {
 		t.Fatalf("unexpected final session: %+v", done)
 	}
 
@@ -206,10 +208,11 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "导入层级与断点续跑空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入层级与断点续跑空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -247,18 +250,18 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 		"级联跳过子行,#6",
 	}, "\n") + "\n"
 
-	session, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	session, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "hierarchy.csv",
 		Content:  strings.NewReader(csvBody),
 	})
 	must(t, err)
-	preview, err := repo.PreviewRecordImport(ctx, admin, project.ID, session.ID)
+	preview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
 	if preview.CreatableRows != 5 || preview.ErrorRows != 0 {
 		t.Fatalf("expected all 5 rows creatable at preview, got %+v", preview)
 	}
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, session.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    preview.PreviewHash,
 		IdempotencyKey: "apply-hierarchy-1",
 	})
@@ -268,11 +271,11 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archivedAfterPreview.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archivedAfterPreview.ID), true)
 	must(t, err)
 
-	drainRecordImports(t, ctx, repo, 10)
+	drainRecordImports(t, ctx, importer, 10)
 
-	done, err := repo.RecordImport(ctx, admin, project.ID, session.ID)
+	done, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
-	if done.Status != store.RecordImportStatusPartiallySucceeded || done.CreatedRows != 3 || done.FailedRows != 1 || done.SkippedRows != 1 {
+	if done.Status != importexportfixture.RecordImportStatusPartiallySucceeded || done.CreatedRows != 3 || done.FailedRows != 1 || done.SkippedRows != 1 {
 		t.Fatalf("unexpected hierarchy result: %+v", done)
 	}
 
@@ -304,25 +307,25 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, archivedAfterPreview.ID,
 		lifecycleFixtureRevision(t, repo, admin, project.ID, archivedAfterPreview.ID), false)
 	must(t, err)
-	failSess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	failSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "all-fail.csv",
 		Content:  strings.NewReader(allFailCSV),
 	})
 	must(t, err)
-	failPrev, err := repo.PreviewRecordImport(ctx, admin, project.ID, failSess.ID)
+	failPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, failSess.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, failSess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, failSess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    failPrev.PreviewHash,
 		IdempotencyKey: "apply-all-fail-1",
 	})
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, restored.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, restored.ID), true)
 	must(t, err)
-	drainRecordImports(t, ctx, repo, 5)
-	failDone, err := repo.RecordImport(ctx, admin, project.ID, failSess.ID)
+	drainRecordImports(t, ctx, importer, 5)
+	failDone, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, failSess.ID)
 	must(t, err)
-	if failDone.Status != store.RecordImportStatusFailed || failDone.CreatedRows != 0 || failDone.FailedRows != 1 {
+	if failDone.Status != importexportfixture.RecordImportStatusFailed || failDone.CreatedRows != 0 || failDone.FailedRows != 1 {
 		t.Fatalf("expected failed status when all rows fail, got %+v", failDone)
 	}
 
@@ -335,41 +338,41 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 		sb.WriteString(strconv.Itoa(i))
 		sb.WriteByte('\n')
 	}
-	batchSess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	batchSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "batch105.csv",
 		Content:  strings.NewReader(sb.String()),
 	})
 	must(t, err)
-	batchPrev, err := repo.PreviewRecordImport(ctx, admin, project.ID, batchSess.ID)
+	batchPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, batchSess.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, batchSess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, batchSess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    batchPrev.PreviewHash,
 		IdempotencyKey: "apply-batch-105",
 	})
 	must(t, err)
 
-	worked1, err := repo.RunNextRecordImport(ctx)
+	worked1, err := importer.RunNextRecordImport(ctx)
 	must(t, err)
 	if !worked1 {
 		t.Fatal("expected first batch to run")
 	}
-	mid, err := repo.RecordImport(ctx, admin, project.ID, batchSess.ID)
+	mid, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, batchSess.ID)
 	must(t, err)
-	if mid.Status != store.RecordImportStatusRunning || mid.CreatedRows < 1 || mid.CreatedRows > 100 || mid.FailedRows != 0 || mid.SkippedRows != 0 {
+	if mid.Status != importexportfixture.RecordImportStatusRunning || mid.CreatedRows < 1 || mid.CreatedRows > 100 || mid.FailedRows != 0 || mid.SkippedRows != 0 {
 		t.Fatalf("expected 1..100 created and running after batch 1, got %+v", mid)
 	}
 
-	remainingSteps := drainRecordImports(t, ctx, repo, 200)
+	remainingSteps := drainRecordImports(t, ctx, importer, 200)
 	if remainingSteps < 1 {
 		t.Fatal("expected at least one remaining batch to complete 105 rows")
 	}
-	finished, err := repo.RecordImport(ctx, admin, project.ID, batchSess.ID)
+	finished, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, batchSess.ID)
 	must(t, err)
-	if finished.Status != store.RecordImportStatusSucceeded || finished.CreatedRows != 105 {
+	if finished.Status != importexportfixture.RecordImportStatusSucceeded || finished.CreatedRows != 105 {
 		t.Fatalf("expected 105 created and succeeded after draining remaining batches, got %+v", finished)
 	}
-	workedAfter, err := repo.RunNextRecordImport(ctx)
+	workedAfter, err := importer.RunNextRecordImport(ctx)
 	must(t, err)
 	if workedAfter {
 		t.Fatal("expected no remaining work after completion")
@@ -386,10 +389,11 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "导入并发与取消空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入并发与取消空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -409,27 +413,27 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 	}
 
 	// 1. Stale preview (409) when mapping changes OR project config is republished.
-	s1, err := repo.CreateRecordImport(ctx, admin, projects[0].ID, store.CreateRecordImportInput{
+	s1, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "stale.csv",
 		Content:  strings.NewReader("__title\n标题\n测试行\n"),
 	})
 	must(t, err)
-	p1, err := repo.PreviewRecordImport(ctx, admin, projects[0].ID, s1.ID)
+	p1, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, s1.ID)
 	must(t, err)
 	// Update mapping -> preview becomes stale -> 409.
-	_, err = repo.UpdateRecordImportMapping(ctx, admin, projects[0].ID, s1.ID, store.UpdateRecordImportMappingInput{
-		Columns: []store.RecordImportColumnMappingInput{{Index: 0, Target: "__title"}},
+	_, err = importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, admin), projects[0].ID, s1.ID, importexportfixture.UpdateRecordImportMappingInput{
+		Columns: []importexportfixture.RecordImportColumnMappingInput{{Index: 0, Target: "__title"}},
 	})
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, projects[0].ID, s1.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, s1.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    p1.PreviewHash,
 		IdempotencyKey: "stale-mapping-key",
 	})
 	assertImportErrorCode(t, err, http.StatusConflict, "import_preview_required")
 
 	// Re-preview, then republish project config -> 409 stale_import_preview.
-	p1, err = repo.PreviewRecordImport(ctx, admin, projects[0].ID, s1.ID)
+	p1, err = importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, s1.ID)
 	must(t, err)
 	curDraft, err := repo.ProjectDefinitionDraft(ctx, admin, projects[0].ID)
 	must(t, err)
@@ -445,7 +449,7 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 		BaseProjectRevision: savedDraft.BaseProjectRevision,
 	})
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, projects[0].ID, s1.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, s1.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    p1.PreviewHash,
 		IdempotencyKey: "stale-config-key",
 	})
@@ -457,22 +461,22 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 	for i := 1; i <= 105; i++ {
 		sb.WriteString("取消测试-" + strconv.Itoa(i) + "\n")
 	}
-	cancelSess, err := repo.CreateRecordImport(ctx, admin, projects[0].ID, store.CreateRecordImportInput{
+	cancelSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "cancel105.csv",
 		Content:  strings.NewReader(sb.String()),
 	})
 	must(t, err)
-	cancelPrev, err := repo.PreviewRecordImport(ctx, admin, projects[0].ID, cancelSess.ID)
+	cancelPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, cancelSess.ID)
 	must(t, err)
 
-	applied1, err := repo.ApplyRecordImport(ctx, admin, projects[0].ID, cancelSess.ID, store.ApplyRecordImportInput{
+	applied1, err := importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, cancelSess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    cancelPrev.PreviewHash,
 		IdempotencyKey: "cancel-apply-key",
 	})
 	must(t, err)
 	// Same key + same hash -> idempotent replay.
-	appliedReplay, err := repo.ApplyRecordImport(ctx, admin, projects[0].ID, cancelSess.ID, store.ApplyRecordImportInput{
+	appliedReplay, err := importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, cancelSess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    cancelPrev.PreviewHash,
 		IdempotencyKey: "cancel-apply-key",
 	})
@@ -481,42 +485,42 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 		t.Fatalf("idempotent replay mismatch: %+v vs %+v", appliedReplay, applied1)
 	}
 	// Same key + different hash -> 409 idempotency_conflict.
-	_, err = repo.ApplyRecordImport(ctx, admin, projects[0].ID, cancelSess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, cancelSess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    strings.Repeat("a", 64),
 		IdempotencyKey: "cancel-apply-key",
 	})
 	assertImportErrorCode(t, err, http.StatusConflict, "idempotency_conflict")
 
 	// Per-project concurrency limit (max 1): second import in projects[0] rejected with 409.
-	p1Re, err := repo.PreviewRecordImport(ctx, admin, projects[0].ID, s1.ID)
+	p1Re, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, s1.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, projects[0].ID, s1.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, s1.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    p1Re.PreviewHash,
 		IdempotencyKey: "project-limit-key",
 	})
 	assertImportErrorCode(t, err, http.StatusConflict, "record_import_concurrency_limit")
 
 	// Run 1 batch (bounded by 100-row / 200ms dual cap), then cancel -> created rows preserved, remainder skipped.
-	worked, err := repo.RunNextRecordImport(ctx)
+	worked, err := importer.RunNextRecordImport(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("expected batch 1 to execute")
 	}
-	midCancel, err := repo.RecordImport(ctx, admin, projects[0].ID, cancelSess.ID)
+	midCancel, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, cancelSess.ID)
 	must(t, err)
-	if midCancel.Status != store.RecordImportStatusRunning || midCancel.CreatedRows < 1 || midCancel.CreatedRows > 100 {
+	if midCancel.Status != importexportfixture.RecordImportStatusRunning || midCancel.CreatedRows < 1 || midCancel.CreatedRows > 100 {
 		t.Fatalf("expected 1..100 created and running before cancel, got %+v", midCancel)
 	}
-	canceled, err := repo.CancelRecordImport(ctx, admin, projects[0].ID, cancelSess.ID)
+	canceled, err := importer.CancelRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, cancelSess.ID)
 	must(t, err)
-	if canceled.Status != store.RecordImportStatusCanceled ||
+	if canceled.Status != importexportfixture.RecordImportStatusCanceled ||
 		canceled.CreatedRows != midCancel.CreatedRows ||
 		canceled.SkippedRows != 105-midCancel.CreatedRows ||
 		canceled.CanceledAt == nil {
 		t.Fatalf("unexpected canceled session: %+v (before cancel created=%d)", canceled, midCancel.CreatedRows)
 	}
 	// Further worker ticks must not process canceled session.
-	workedAfterCancel, err := repo.RunNextRecordImport(ctx)
+	workedAfterCancel, err := importer.RunNextRecordImport(ctx)
 	must(t, err)
 	if workedAfterCancel {
 		t.Fatal("expected canceled import not to run further")
@@ -525,47 +529,47 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 	// 3. Per-tenant concurrency limit (max 3): enqueue 1 import in projects[0..2], 4th in projects[3] rejected with 409.
 	queuedIDs := make([]string, 3)
 	for i := range 3 {
-		sess, err := repo.CreateRecordImport(ctx, admin, projects[i].ID, store.CreateRecordImportInput{
+		sess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), projects[i].ID, importexportfixture.CreateRecordImportInput{
 			TypeID:   "bug",
 			FileName: "t.csv",
 			Content:  strings.NewReader("__title\n标题\n租户并发行\n"),
 		})
 		must(t, err)
-		prev, err := repo.PreviewRecordImport(ctx, admin, projects[i].ID, sess.ID)
+		prev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), projects[i].ID, sess.ID)
 		must(t, err)
-		_, err = repo.ApplyRecordImport(ctx, admin, projects[i].ID, sess.ID, store.ApplyRecordImportInput{
+		_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), projects[i].ID, sess.ID, importexportfixture.ApplyRecordImportInput{
 			PreviewHash:    prev.PreviewHash,
 			IdempotencyKey: "tenant-limit-" + strconv.Itoa(i),
 		})
 		must(t, err)
 		queuedIDs[i] = sess.ID
 	}
-	sess4, err := repo.CreateRecordImport(ctx, admin, projects[3].ID, store.CreateRecordImportInput{
+	sess4, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), projects[3].ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "t4.csv",
 		Content:  strings.NewReader("__title\n标题\n第四项目行\n"),
 	})
 	must(t, err)
-	prev4, err := repo.PreviewRecordImport(ctx, admin, projects[3].ID, sess4.ID)
+	prev4, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), projects[3].ID, sess4.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, projects[3].ID, sess4.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), projects[3].ID, sess4.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    prev4.PreviewHash,
 		IdempotencyKey: "tenant-limit-3",
 	})
 	assertImportErrorCode(t, err, http.StatusConflict, "record_import_concurrency_limit")
 
 	// Drain one queued import -> now project 4 can apply!
-	workedOne, err := repo.RunNextRecordImport(ctx)
+	workedOne, err := importer.RunNextRecordImport(ctx)
 	must(t, err)
 	if !workedOne {
 		t.Fatal("expected one tenant import to run")
 	}
-	_, err = repo.ApplyRecordImport(ctx, admin, projects[3].ID, sess4.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), projects[3].ID, sess4.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    prev4.PreviewHash,
 		IdempotencyKey: "tenant-limit-3-retry",
 	})
 	must(t, err)
-	drainRecordImports(t, ctx, repo, 10)
+	drainRecordImports(t, ctx, importer, 10)
 	_ = queuedIDs
 }
 
@@ -573,10 +577,11 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "错误报告重导与应用执行空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "错误报告重导与应用执行空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -595,23 +600,23 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	must(t, err)
 
 	csvBody := "__title,imp_sev\n标题,严重程度\n成功行,高\n错误行,不存在的选项\n"
-	session, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	session, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "partial.csv",
 		Content:  strings.NewReader(csvBody),
 	})
 	must(t, err)
-	prev, err := repo.PreviewRecordImport(ctx, admin, project.ID, session.ID)
+	prev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, session.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, session.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    prev.PreviewHash,
 		IdempotencyKey: "apply-err-report-1",
 	})
 	must(t, err)
-	drainRecordImports(t, ctx, repo, 5)
+	drainRecordImports(t, ctx, importer, 5)
 
 	// 1. Download CSV error report, fix the bad cell while keeping __import_error column, re-import directly!
-	csvReport, err := repo.RecordImportErrors(ctx, admin, project.ID, session.ID, store.RecordImportFormatCSV)
+	csvReport, err := importer.RecordImportErrors(ctx, importExportActorForTest(t, admin), project.ID, session.ID, importexportfixture.RecordImportFormatCSV)
 	must(t, err)
 	csvRows, err := csv.NewReader(bytes.NewReader(csvReport.Content)).ReadAll()
 	must(t, err)
@@ -623,31 +628,31 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	w := csv.NewWriter(&fixedCSV)
 	must(t, w.WriteAll(csvRows))
 
-	reCSV, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	reCSV, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: csvReport.Filename,
 		Content:  bytes.NewReader(fixedCSV.Bytes()),
 	})
 	must(t, err)
-	reCSVPrev, err := repo.PreviewRecordImport(ctx, admin, project.ID, reCSV.ID)
+	reCSVPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, reCSV.ID)
 	must(t, err)
 	if reCSVPrev.CreatableRows != 1 || reCSVPrev.ErrorRows != 0 || len(reCSVPrev.ColumnErrors) != 0 {
 		t.Fatalf("expected fixed CSV error report to preview cleanly, got %+v", reCSVPrev)
 	}
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, reCSV.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, reCSV.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    reCSVPrev.PreviewHash,
 		IdempotencyKey: "reimport-csv-1",
 	})
 	must(t, err)
-	drainRecordImports(t, ctx, repo, 5)
-	reCSVDone, err := repo.RecordImport(ctx, admin, project.ID, reCSV.ID)
+	drainRecordImports(t, ctx, importer, 5)
+	reCSVDone, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, reCSV.ID)
 	must(t, err)
-	if reCSVDone.Status != store.RecordImportStatusSucceeded || reCSVDone.CreatedRows != 1 {
+	if reCSVDone.Status != importexportfixture.RecordImportStatusSucceeded || reCSVDone.CreatedRows != 1 {
 		t.Fatalf("expected fixed CSV re-import to succeed, got %+v", reCSVDone)
 	}
 
 	// 2. Download XLSX error report, fix the bad cell, re-import directly!
-	xlsxReport, err := repo.RecordImportErrors(ctx, admin, project.ID, session.ID, store.RecordImportFormatXLSX)
+	xlsxReport, err := importer.RecordImportErrors(ctx, importExportActorForTest(t, admin), project.ID, session.ID, importexportfixture.RecordImportFormatXLSX)
 	must(t, err)
 	f, err := excelize.OpenReader(bytes.NewReader(xlsxReport.Content))
 	must(t, err)
@@ -657,13 +662,13 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	must(t, f.Write(&fixedXLSX))
 	_ = f.Close()
 
-	reXLSX, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	reXLSX, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: xlsxReport.Filename,
 		Content:  bytes.NewReader(fixedXLSX.Bytes()),
 	})
 	must(t, err)
-	reXLSXPrev, err := repo.PreviewRecordImport(ctx, admin, project.ID, reXLSX.ID)
+	reXLSXPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, reXLSX.ID)
 	must(t, err)
 	if reXLSXPrev.CreatableRows != 1 || reXLSXPrev.ErrorRows != 0 || len(reXLSXPrev.ColumnErrors) != 0 {
 		t.Fatalf("expected fixed XLSX error report to preview cleanly, got %+v", reXLSXPrev)
@@ -687,45 +692,45 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	appActor, err := resolveOpenPlatformTestPrincipal(ctx, repo, tok.AccessToken)
 	must(t, err)
 
-	appSess, err := repo.CreateRecordImport(ctx, appActor, project.ID, store.CreateRecordImportInput{
+	appSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, appActor), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "app.csv",
 		Content:  strings.NewReader("__title,imp_sev\n标题,严重程度\n应用导入行,高\n"),
 	})
 	must(t, err)
-	appPrev, err := repo.PreviewRecordImport(ctx, appActor, project.ID, appSess.ID)
+	appPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, appActor), project.ID, appSess.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, appActor, project.ID, appSess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, appActor), project.ID, appSess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    appPrev.PreviewHash,
 		IdempotencyKey: "app-import-1",
 	})
 	must(t, err)
-	drainRecordImports(t, ctx, repo, 5)
-	appDone, err := repo.RecordImport(ctx, appActor, project.ID, appSess.ID)
+	drainRecordImports(t, ctx, importer, 5)
+	appDone, err := importer.RecordImport(ctx, importExportActorForTest(t, appActor), project.ID, appSess.ID)
 	must(t, err)
-	if appDone.Status != store.RecordImportStatusSucceeded || appDone.CreatedRows != 1 {
+	if appDone.Status != importexportfixture.RecordImportStatusSucceeded || appDone.CreatedRows != 1 {
 		t.Fatalf("expected app background import to succeed, got %+v", appDone)
 	}
 
 	// Revoke installation before execution -> worker fails session cleanly without creating rows.
-	appSess2, err := repo.CreateRecordImport(ctx, appActor, project.ID, store.CreateRecordImportInput{
+	appSess2, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, appActor), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "app-revoked.csv",
 		Content:  strings.NewReader("__title,imp_sev\n标题,严重程度\n撤权后不应创建,高\n"),
 	})
 	must(t, err)
-	appPrev2, err := repo.PreviewRecordImport(ctx, appActor, project.ID, appSess2.ID)
+	appPrev2, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, appActor), project.ID, appSess2.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, appActor, project.ID, appSess2.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, appActor), project.ID, appSess2.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    appPrev2.PreviewHash,
 		IdempotencyKey: "app-import-revoked",
 	})
 	must(t, err)
 	must(t, openPlatformTestService(repo).UninstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, cred.Installation.ID))
-	drainRecordImports(t, ctx, repo, 5)
-	appDone2, err := repo.RecordImport(ctx, admin, project.ID, appSess2.ID)
+	drainRecordImports(t, ctx, importer, 5)
+	appDone2, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, appSess2.ID)
 	must(t, err)
-	if appDone2.Status != store.RecordImportStatusFailed || appDone2.CreatedRows != 0 {
+	if appDone2.Status != importexportfixture.RecordImportStatusFailed || appDone2.CreatedRows != 0 {
 		t.Fatalf("expected revoked app import to fail with 0 created, got %+v", appDone2)
 	}
 }
@@ -740,10 +745,11 @@ func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testi
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	space, err := repo.CreateSpace(ctx, admin, "导入时间预算空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入时间预算空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -781,18 +787,18 @@ func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testi
 		"独立工作项,,normal",
 	}, "\n") + "\n"
 
-	sess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	sess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "budget-zero.csv",
 		Content:  strings.NewReader(csvBody),
 	})
 	must(t, err)
-	prev, err := repo.PreviewRecordImport(ctx, admin, project.ID, sess.ID)
+	prev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
 	must(t, err)
 	if prev.TotalRows != 5 || prev.CreatableRows != 4 || prev.ErrorRows != 1 {
 		t.Fatalf("unexpected preview counts: %+v", prev)
 	}
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, sess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    prev.PreviewHash,
 		IdempotencyKey: "apply-budget-zero",
 	})
@@ -800,12 +806,12 @@ func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testi
 
 	// With timeBudget = 0 and batchSize = 100, each call must process EXACTLY 1 row.
 	for step := 1; step <= 5; step++ {
-		worked, err := repo.RunNextRecordImportWithBudgetForTest(ctx, 100, 0)
+		worked, err := importer.RunNextRecordImportWithLimits(ctx, 100, 0)
 		must(t, err)
 		if !worked {
 			t.Fatalf("step %d: expected worker to process 1 row", step)
 		}
-		cur, err := repo.RecordImport(ctx, admin, project.ID, sess.ID)
+		cur, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
 		must(t, err)
 		processed := cur.CreatedRows + cur.FailedRows + cur.SkippedRows
 		if processed != step {
@@ -813,11 +819,11 @@ func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testi
 				step, step, processed, cur.CreatedRows, cur.FailedRows, cur.SkippedRows, cur.Status)
 		}
 		if step < 5 {
-			if cur.Status != store.RecordImportStatusRunning || cur.FinishedAt != nil {
+			if cur.Status != importexportfixture.RecordImportStatusRunning || cur.FinishedAt != nil {
 				t.Fatalf("step %d: expected running before final row, got status=%s finishedAt=%v", step, cur.Status, cur.FinishedAt)
 			}
 		} else {
-			if cur.Status != store.RecordImportStatusPartiallySucceeded ||
+			if cur.Status != importexportfixture.RecordImportStatusPartiallySucceeded ||
 				cur.CreatedRows != 4 || cur.FailedRows != 1 || cur.SkippedRows != 0 || cur.FinishedAt == nil {
 				t.Fatalf("step %d: unexpected final session: %+v", step, cur)
 			}
@@ -825,7 +831,7 @@ func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testi
 	}
 
 	// No more work remains.
-	workedAfter, err := repo.RunNextRecordImportWithBudgetForTest(ctx, 100, 0)
+	workedAfter, err := importer.RunNextRecordImportWithLimits(ctx, 100, 0)
 	must(t, err)
 	if workedAfter {
 		t.Fatal("expected no remaining work after 5 one-row batches")

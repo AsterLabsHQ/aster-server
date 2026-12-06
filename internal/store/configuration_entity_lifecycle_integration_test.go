@@ -10,9 +10,9 @@ import (
 func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "Lifecycle timestamps")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "Lifecycle timestamps")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, actor, space.ID, nodeFlowConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{

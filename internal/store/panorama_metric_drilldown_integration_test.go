@@ -13,19 +13,19 @@ import (
 func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	other := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	home, err := repo.CreateSpace(ctx, owner, "多维度评审空间")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "多维度评审空间")
 	must(t, err)
 	for _, actor := range []store.Principal{reader, other} {
-		_, err = repo.SetSpaceMember(ctx, owner, home.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), home.ID, actor.MemberID, "member")
 		must(t, err)
 	}
 	createProject := func(prefix string) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, "来源空间 "+prefix)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "来源空间 "+prefix)
 		must(t, err)
 		work := store.ProjectWorkItemType{ID: "issue", Key: "issue", Name: "交付项", RoleIDs: []string{"review"}, FieldBindings: []store.ProjectFieldBinding{
 			{FieldID: "phase"}, {FieldID: "effort"}, {FieldID: "enabled"}, {FieldID: "secret", ReadRoleIDs: []string{"review"}},

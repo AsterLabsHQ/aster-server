@@ -179,7 +179,7 @@ func (s *Store) saveMetricBoardChart(ctx context.Context, actor Principal, board
 		return MetricBoardChart{}, err
 	}
 	if action != "" {
-		if err := appendMetricBoardChartEvent(ctx, tx, actor, board, chart, action); err != nil {
+		if err := s.appendMetricBoardChartEvent(ctx, tx, actor, board, chart, action); err != nil {
 			return MetricBoardChart{}, err
 		}
 	}
@@ -203,7 +203,7 @@ func (s *Store) DeleteMetricBoardChart(ctx context.Context, actor Principal, boa
 	if err != nil {
 		return err
 	}
-	if err := appendMetricBoardChartEvent(ctx, tx, actor, board, chart, "deleted"); err != nil {
+	if err := s.appendMetricBoardChartEvent(ctx, tx, actor, board, chart, "deleted"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -252,7 +252,7 @@ func (s *Store) RestoreMetricBoardChartFromRecycleBin(ctx context.Context, actor
 		return MetricChartRecycleBinEntry{}, err
 	}
 	chart := MetricChart{ID: entry.ID, Owner: entry.Owner, Revision: entry.Revision}
-	if err := appendMetricBoardChartEvent(ctx, tx, actor, board, chart, "restored"); err != nil {
+	if err := s.appendMetricBoardChartEvent(ctx, tx, actor, board, chart, "restored"); err != nil {
 		return MetricChartRecycleBinEntry{}, err
 	}
 	return entry, tx.Commit()
@@ -348,12 +348,12 @@ func sameMetricBoardChartSettings(ctx context.Context, tx *sql.Tx, a, b *string)
 	return same, err
 }
 
-func appendMetricBoardChartEvent(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, chart MetricChart, action string) error {
+func (s *Store) appendMetricBoardChartEvent(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, chart MetricChart, action string) error {
 	resource := eventResource{Type: "metric_chart", ID: chart.ID, Revision: chart.Revision}
 	details := metricChartEventDetails(chart)
 	if board.ProjectID != "" {
 		return appendEvent(ctx, tx, actor, board.ProjectID, "project.metric_chart_"+action, resource, details)
 	}
-	return appendSpaceEvent(ctx, tx, actor, board.SpaceID, "space.metric_chart_"+action, resource,
+	return s.appendSpaceEvent(ctx, tx, actor, board.SpaceID, "space.metric_chart_"+action, resource,
 		time.Now().UTC(), details, details)
 }

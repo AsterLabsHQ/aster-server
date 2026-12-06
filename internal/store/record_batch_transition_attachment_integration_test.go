@@ -13,10 +13,10 @@ import (
 func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	qa := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, owner, "批量流转附件表单空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "批量流转附件表单空间")
 	must(t, err)
 	definition := sampleProjectDefinition()
 	definition.Revision = 1

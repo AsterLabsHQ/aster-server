@@ -19,7 +19,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 
 	newProject := func(name string, config store.ProjectDefinition) (store.Project, int64) {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name+"空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name+"空间")
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{

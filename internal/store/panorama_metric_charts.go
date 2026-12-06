@@ -165,7 +165,7 @@ func (s *Store) savePanoramaMetricChart(ctx context.Context, actor Principal, vi
 		return MetricChart{}, err
 	}
 	if action != "" {
-		if err := appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, action); err != nil {
+		if err := s.appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, action); err != nil {
 			return MetricChart{}, err
 		}
 	}
@@ -192,7 +192,7 @@ func (s *Store) DeletePanoramaMetricChart(ctx context.Context, actor Principal, 
 	if err != nil {
 		return err
 	}
-	if err := appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, "deleted"); err != nil {
+	if err := s.appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, "deleted"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -283,11 +283,11 @@ func projectPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal
 	return nil
 }
 
-func appendPanoramaMetricChartEvent(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart MetricChart, action string) error {
+func (s *Store) appendPanoramaMetricChartEvent(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart MetricChart, action string) error {
 	if view.Visibility != "shared" {
 		return nil
 	}
 	resource := eventResource{Type: "metric_chart", ID: chart.ID, Revision: chart.Revision}
 	data := metricChartEventDetails(chart)
-	return appendSpaceEvent(ctx, tx, actor, view.SpaceID, "space.metric_chart_"+action, resource, time.Now().UTC(), data, data)
+	return s.appendSpaceEvent(ctx, tx, actor, view.SpaceID, "space.metric_chart_"+action, resource, time.Now().UTC(), data, data)
 }

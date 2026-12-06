@@ -12,9 +12,9 @@ import (
 
 func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "指标透视验证")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "指标透视验证")
 	must(t, err)
 	const typeID = "delivery"
 	var fields []store.ProjectField

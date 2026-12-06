@@ -17,20 +17,20 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	tracer := &personalPlanProjectionTracer{}
 	db := openProjectModelTestDBWithTracer(t, ctx, tracer)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	participant := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
-	home, err := repo.CreateSpace(ctx, admin, "个人投入度量")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "个人投入度量")
 	must(t, err)
 	for _, member := range []store.Principal{first, second, participant} {
-		_, err := repo.SetSpaceMember(ctx, admin, home.ID, member.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.ID, member.MemberID, "member")
 		must(t, err)
 	}
 	createSource := func(name, mode string, restricted bool) (store.Project, store.Record) {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		config := nodeFlowConfiguration()
 		config.Roles[0].Multiple = true

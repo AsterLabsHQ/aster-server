@@ -75,6 +75,7 @@ type packagePair struct{ source, target string }
 var sameLayerEdges = map[packagePair]string{
 	{"internal/crossspacekit", "internal/automationkit"}:   "cross-space work-item commands carry transaction-bound automation causation",
 	{"internal/crossspacekit", "internal/authz"}:           "cross-space context keeps the authorized subject",
+	{"internal/api", "internal/api/definition"}:            "HTTP composition root mounts the Definition adapter",
 	{"internal/automationkit", "internal/authz"}:           "automation context keeps the authorized subject",
 	{"internal/automationkit", "internal/eventkit"}:        "automation triggers consume the shared event vocabulary",
 	{"internal/automationkit", "internal/notificationkit"}: "automation actions share notification templates and chart references",
@@ -96,15 +97,25 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/api", "internal/api/crossspace"}:            "HTTP composition root mounts the cross-space adapter",
 	{"internal/api", "internal/api/automation"}:            "HTTP composition root mounts the automation adapter",
 	{"internal/api", "internal/api/notification"}:          "HTTP composition root mounts the notification adapter",
+	{"internal/importexportkit", "internal/authz"}:         "import collaborators carry authenticated subjects and installation proof",
+	{"internal/api", "internal/api/importexport"}:          "HTTP composition root mounts the import adapter",
+	{httpAdapterRoot, httpAdapterRoot + "/workitemquery"}:  "HTTP composition root mounts the work-item read/export adapter",
+	{"internal/query/workitem", "internal/query/views"}:    "work-item query reuses read-only saved view lookup",
 }
 
 var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/crossspacefixture", "internal/eventkit"}:              "integration fixtures use the production outbox authorization snapshot statement",
 	{"internal/testworld/crossspacefixture", "internal/domain/crossspace"}:     "integration fixtures exercise cross-space services",
 	{"internal/testworld/crossspacefixture", "internal/crossspacekit"}:         "integration fixtures share cross-space transaction contracts",
+	{"internal/testworld/definitionfixture", "internal/domain/definition"}:     "integration fixtures exercise Definition services",
+	{"internal/testworld/definitionfixture", "internal/domain/identity"}:       "integration fixtures attach Identity permission group commands",
+	{"internal/testworld/definitionfixture", "internal/platform/db"}:           "integration fixtures use the domain transaction manager",
 	{"internal/testworld/automationfixture", "internal/domain/automation"}:     "integration fixtures exercise automation services",
 	{"internal/testworld/automationfixture", "internal/automationkit"}:         "integration fixtures share automation contracts",
 	{"internal/testworld/automationfixture", "internal/notificationkit"}:       "integration fixtures attach notification writers",
+	{"internal/testworld/importexportfixture", "internal/domain/importexport"}: "integration fixtures exercise the import service and worker",
+	{"internal/testworld/importexportfixture", "internal/importexportkit"}:     "integration fixtures compose transaction-bound import collaborators",
+	{"internal/testworld/importexportfixture", "internal/platform/db"}:         "integration fixtures use the domain transaction manager",
 	{"internal/testworld/notificationfixture", "internal/domain/notification"}: "integration fixtures exercise the notification service",
 	{"internal/testworld/notificationfixture", "internal/notificationkit"}:     "integration fixtures expose shared notification writer inputs",
 	{"internal/testworld/notificationfixture", "internal/platform/db"}:         "integration fixtures use the domain transaction manager",
@@ -124,6 +135,10 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/metricsfixture", "internal/platform/db"}:              "integration fixtures use the metrics transaction manager",
 	{"internal/testworld/metricsfixture", "internal/authz"}:                    "integration fixtures construct metrics query callers",
 	{"internal/testworld/metricsfixture", "internal/notificationkit"}:          "integration fixtures share metric chart reference types",
+	{"internal/testworld/workitemqueryfixture", "internal/query/workitem"}:     "integration fixtures exercise the work-item query service",
+	{"internal/testworld/workitemqueryfixture", "internal/query/views"}:        "integration fixtures share query caller and filter types",
+	{"internal/testworld/workitemqueryfixture", "internal/platform/db"}:        "integration fixtures use the work-item query transaction manager",
+	{"internal/testworld/workitemqueryfixture", "internal/authz"}:              "integration fixtures construct work-item query subjects",
 	{"cmd/permission-docs", "internal/api"}:                                    "permission docs enumerate current routes",
 	{"cmd/archmap", "internal/archmap"}:                                        "architecture inventory entry point",
 	{"internal/archguard", "internal/archmap"}:                                 "architecture gate reuses the SQL parser",
@@ -221,13 +236,13 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case legacyStorePath:
 		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
-	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/metricsfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture":
+	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/metricsfixture", "internal/testworld/workitemqueryfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture", "internal/testworld/importexportfixture", "internal/testworld/definitionfixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
 	case "internal/eventbus", "internal/kafkaevents", "internal/memberoidc", "internal/webhook":
 		return packagePolicy{layer: 1, sql: SQLForbidden}, true
-	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit":
+	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit", "internal/importexportkit", "internal/definitionkit":
 		return packagePolicy{layer: 2, sql: SQLForbidden}, true
 	case "cmd/ones", "internal/api", "internal/bench":
 		return packagePolicy{layer: 5, sql: SQLUnmanaged}, true

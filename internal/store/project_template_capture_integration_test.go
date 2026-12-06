@@ -6,23 +6,24 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	otherAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	spaceMember := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	foreign := otherTenantAdmin(t, db)
-	space, err := repo.CreateSpace(ctx, owner, "保存项目模板的来源空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "保存项目模板的来源空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, otherAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, otherAdmin.MemberID, "admin")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, spaceMember.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, spaceMember.MemberID, "member")
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, owner, space.ID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "local-line", RoutingKey: "work", Name: "本地业务线", Active: true}},
 	})
 	must(t, err)

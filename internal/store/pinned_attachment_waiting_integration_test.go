@@ -12,7 +12,7 @@ import (
 func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	for _, tc := range []struct {
 		name        string
@@ -24,7 +24,7 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			space, err := repo.CreateSpace(ctx, admin, tc.name)
+			space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), tc.name)
 			must(t, err)
 			config := nodeFlowConfiguration()
 			config.Types = append(config.Types, store.ProjectWorkItemType{ID: "step", Key: "step", Name: "上游工序", IsTask: true})

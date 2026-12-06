@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func openUnmigratedSpacesTestDB(t *testing.T, ctx context.Context) *sql.DB {
@@ -52,7 +53,6 @@ func TestSpacesOnPostgres(t *testing.T) {
 	}
 	seedCurrentSpaceFixtureMembers(t, ctx, db)
 	repo, notifications := store.NewTestNotificationStore(t, db)
-	store.WithSpacePermissionGroupMutations(identityServiceForTest(repo))(repo)
 	owner := store.Principal{TenantID: "legacy", MemberID: "owner"}
 	editor := store.Principal{TenantID: "legacy", MemberID: "editor"}
 	viewer := store.Principal{TenantID: "legacy", MemberID: "viewer"}
@@ -65,7 +65,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 		id   string
 		role string
 	}{{editor.MemberID, "editor"}, {viewer.MemberID, "viewer"}} {
-		_, err = repo.SetSpaceMember(ctx, owner, fixtureSpaceID, member.id, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), fixtureSpaceID, member.id, "member")
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, owner, fixtureID, member.id, member.role)
 		must(t, err)
@@ -83,7 +83,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 		actor store.Principal
 		role  string
 	}{{owner, "admin"}, {editor, "member"}, {viewer, "member"}} {
-		spaces, err := repo.Spaces(ctx, test.actor)
+		spaces, err := definitionServiceForTest(repo).Spaces(ctx, definitionActorForTest(test.actor))
 		must(t, err)
 		if !slices.Equal(spaces, []store.Space{{ID: fixtureSpaceID, Name: fixture.Name, Role: test.role, LifecycleRevision: 1}}) {
 			t.Fatalf("wrong project space for %s: %+v", test.actor.MemberID, spaces)
@@ -109,35 +109,37 @@ func TestSpacesOnPostgres(t *testing.T) {
 	if len(history.Items) != 1 || history.Items[0].Actor != (store.RecordHistoryActor{ID: "owner", Name: "负责人"}) {
 		t.Fatalf("record history did not preserve its member actor: %+v", history)
 	}
-	_, err = repo.SpaceMemberCandidates(ctx, viewer, fixtureSpaceID)
+	_, err = definitionServiceForTest(repo).SpaceMemberCandidates(ctx, definitionActorForTest(viewer), fixtureSpaceID)
 	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
-	members, err := repo.SpaceMembers(ctx, viewer, fixtureSpaceID)
+	members, err := definitionServiceForTest(repo).SpaceMembers(ctx, definitionActorForTest(viewer), fixtureSpaceID)
 	must(t, err)
-	if len(members) != 3 || !slices.ContainsFunc(members, func(member store.SpaceMember) bool { return member.ID == "owner" && member.Role == "admin" }) {
+	if len(members) != 3 || !slices.ContainsFunc(members, func(member definitionfixture.SpaceMember) bool { return member.ID == "owner" && member.Role == "admin" }) {
 		t.Fatalf("wrong project space members: %+v", members)
 	}
-	_, err = repo.SpaceMembers(ctx, ungranted, fixtureSpaceID)
+	_, err = definitionServiceForTest(repo).SpaceMembers(ctx, definitionActorForTest(ungranted), fixtureSpaceID)
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
-	_, err = repo.SpaceMembers(ctx, other, fixtureSpaceID)
+	_, err = definitionServiceForTest(repo).SpaceMembers(ctx, definitionActorForTest(other), fixtureSpaceID)
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
 
-	space, err := repo.CreateSpace(ctx, owner, "  产品研发  ")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "  产品研发  ")
 	must(t, err)
 	if space.Name != "产品研发" || space.Role != "admin" || space.ID == "" {
 		t.Fatalf("wrong created space: %+v", space)
 	}
-	candidates, err := repo.SpaceMemberCandidates(ctx, owner, space.ID)
+	candidates, err := definitionServiceForTest(repo).SpaceMemberCandidates(ctx, definitionActorForTest(owner), space.ID)
 	must(t, err)
-	if len(candidates) != 3 || slices.ContainsFunc(candidates, func(member store.Member) bool { return member.ID == owner.MemberID || member.ID == "outside" }) {
+	if len(candidates) != 3 || slices.ContainsFunc(candidates, func(member definitionfixture.Member) bool {
+		return member.ID == owner.MemberID || member.ID == "outside"
+	}) {
 		t.Fatalf("wrong candidate scope: %+v", candidates)
 	}
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, "outside", "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, "outside", "member")
 	requireSpaceError(t, err, http.StatusNotFound, "tenant_member_not_found")
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "viewer")
 	requireSpaceError(t, err, http.StatusBadRequest, "invalid_project_role_definition")
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, editor, space.ID, viewer.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(editor), space.ID, viewer.MemberID, "admin")
 	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
 	memberProject, err := repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "空间成员建项", SpaceID: space.ID})
 	must(t, err)
@@ -161,17 +163,17 @@ func TestSpacesOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Workspace(ctx, editor, project.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	must(t, repo.RemoveSpaceMember(ctx, owner, fixtureSpaceID, editor.MemberID))
-	_, err = repo.SpaceMembers(ctx, editor, fixtureSpaceID)
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(owner), fixtureSpaceID, editor.MemberID))
+	_, err = definitionServiceForTest(repo).SpaceMembers(ctx, definitionActorForTest(editor), fixtureSpaceID)
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
 	workspace, err = repo.Workspace(ctx, editor, fixtureID)
 	must(t, err)
 	if workspace.Role != "editor" || workspace.Project.SpaceID != fixtureSpaceID {
 		t.Fatalf("space membership removal changed independent project access: %+v", workspace)
 	}
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, owner.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, owner.MemberID, "member")
 	requireSpaceError(t, err, http.StatusConflict, "last_space_admin")
-	requireSpaceError(t, repo.RemoveSpaceMember(ctx, owner, space.ID, owner.MemberID), http.StatusConflict, "last_space_admin")
+	requireSpaceError(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(owner), space.ID, owner.MemberID), http.StatusConflict, "last_space_admin")
 
 	var eventSpace string
 	must(t, db.QueryRowContext(ctx, `SELECT payload->'data'->>'spaceId' FROM event_outbox
@@ -198,7 +200,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 		t.Fatalf("project list lost creation scopes: %+v", projects)
 	}
 
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "admin")
 	must(t, err)
 	promoted, err := repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "空间管理员建项", SpaceID: space.ID})
 	must(t, err)
@@ -208,7 +210,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	demotions := make(chan error, 2)
 	for _, actor := range []store.Principal{owner, editor} {
 		go func() {
-			_, err := repo.SetSpaceMember(ctx, actor, space.ID, actor.MemberID, "member")
+			_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(actor), space.ID, actor.MemberID, "member")
 			demotions <- err
 		}()
 	}

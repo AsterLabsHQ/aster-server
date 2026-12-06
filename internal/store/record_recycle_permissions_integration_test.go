@@ -18,13 +18,13 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	otherEditor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
 	app := store.Principal{TenantID: admin.TenantID, AppID: "app", InstallationID: "installation"}
-	space, err := repo.CreateSpace(ctx, admin, "项目回收站授权空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "项目回收站授权空间")
 	must(t, err)
 	for _, actor := range []store.Principal{editor, otherEditor, viewer} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
-	group, err := repo.CreateSpaceUserGroup(ctx, admin, space.ID, store.CreateTenantPermissionGroupInput{
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "工作项回收组", MemberIDs: []string{editor.MemberID, viewer.MemberID},
 	})
 	must(t, err)
@@ -187,14 +187,14 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		_, err = repo.RestoreRecordFromRecycleBin(ctx, denied.actor, project.ID, groupItem.ID, recycleFixtureRevision(t, repo, denied.actor, project.ID, groupItem.ID))
 		requireDomainError(t, err, http.StatusForbidden, denied.code)
 	}
-	group, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+	group, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Active: true, Revision: group.Revision, MemberIDs: []string{viewer.MemberID},
 	})
 	must(t, err)
 	assertItems(list(editor, store.RecordPageQuery{}), mine)
 	_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, groupItem.ID, recycleFixtureRevision(t, repo, editor, project.ID, groupItem.ID))
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	group, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+	group, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Active: true, Revision: group.Revision, MemberIDs: []string{editor.MemberID, viewer.MemberID},
 	})
 	must(t, err)
@@ -206,7 +206,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	_, err = repo.Record(ctx, admin, project.ID, groupItem.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	assertItems(list(editor, store.RecordPageQuery{}), mine)
-	_, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Active: true, Revision: group.Revision, MemberIDs: []string{editor.MemberID, viewer.MemberID},
 	})
 	must(t, err)

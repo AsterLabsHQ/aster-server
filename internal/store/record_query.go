@@ -1,18 +1,13 @@
 package store
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"ones.local/backend/internal/authzsql"
 )
 
 type RecordQueryInput struct {
@@ -80,146 +75,6 @@ func parseRecordDisplayCode(code string) (prefix string, number int64, ok bool) 
 	prefix, digits, _ := strings.Cut(code, "-")
 	number, err := strconv.ParseInt(digits, 10, 64)
 	return prefix, number, err == nil
-}
-
-func (s *Store) QueryRecords(ctx context.Context, actor Principal, projectID string, input RecordQueryInput) (RecordQueryPage, error) {
-	if err := normalizeRecordQuery(&input); err != nil {
-		return RecordQueryPage{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	defer tx.Rollback()
-	configRevision, canEdit, err := authorizeRecordForm(ctx, tx, actor, projectID, false)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	plan, err := prepareProjectRecordQuery(ctx, access, input)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	scope, err := recordQueryFingerprint(actor, projectID, input)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	page, err := plan.page(ctx, input, scope, configRevision, canEdit)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	scopes := make([]recordHierarchyScope, len(page.Items))
-	ids := make([]string, len(page.Items))
-	for i, item := range page.Items {
-		scopes[i] = access.hierarchyScope(item.ID)
-		ids[i] = item.ID
-	}
-	revisions, err := access.loadWorkItemRevisions(ctx, ids, authzsql.Active)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	hierarchy, err := loadRecordHierarchySummaries(ctx, tx, actor, scopes)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	for i, summary := range hierarchy {
-		item := &page.Items[i]
-		item.Parent, item.ChildCount = summary.parent, &summary.childCount
-		item.WorkItemRevision = revisions[item.ID]
-		if item.WorkItemRevision == "" {
-			return RecordQueryPage{}, invisibleRecord()
-		}
-	}
-	return page, tx.Commit()
-}
-
-type projectRecordQuery struct {
-	access       recordAccess
-	view         SavedView
-	viewRevision ProjectViewReadRevision
-	order        recordQueryOrder
-	query        *recordQueryStatement
-}
-
-func prepareProjectRecordQuery(ctx context.Context, access recordAccess, input RecordQueryInput) (projectRecordQuery, error) {
-	view, err := loadRecordQueryView(ctx, access, input.ViewID)
-	if err != nil {
-		return projectRecordQuery{}, err
-	}
-	if view.Mode == "tree" {
-		return projectRecordQuery{}, invalid("tree_view_query_required", "请通过树形视图接口查询此视图")
-	}
-	query := newRecordQueryStatement(access)
-	query.includeProjectMetadata = true
-	query.allowFormulaCriteria = true
-	if err := query.addCriteria(ctx, access, input, view); err != nil {
-		return projectRecordQuery{}, err
-	}
-	viewRevision, err := projectViewReadRevision(ctx, access, view)
-	if err != nil {
-		return projectRecordQuery{}, err
-	}
-	return projectRecordQuery{access: access, view: view, viewRevision: viewRevision, order: recordQueryOrderFor(input.Sort, view), query: query}, nil
-}
-
-func (plan projectRecordQuery) page(ctx context.Context, input RecordQueryInput, scope string, configRevision int64, canEdit bool) (RecordQueryPage, error) {
-	query, access, view, sort := plan.query, plan.access, plan.view, plan.order
-	if query.formulaPlan != nil {
-		return query.formulaQueryPage(ctx, access, input, view, plan.viewRevision, sort, scope, configRevision, canEdit)
-	}
-	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, plan.viewRevision, query.businessLineDirectoryRevision, sort)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	requested := recordQueryFields(input, view)
-	formulas, err := query.prepareFormulaProjection(ctx, access, requested)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	statement := query.statement(input, view, sort, position)
-	rows, err := queryRows(ctx, access.tx, scanProjectRecordQueryRow, statement, query.args...)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	page := RecordQueryPage{
-		Items: make([]RecordQueryItem, 0, min(len(rows), input.Limit)), ConfigRevision: configRevision, ViewRevision: plan.viewRevision,
-	}
-	if len(rows) > input.Limit {
-		rows = rows[:input.Limit]
-		page.NextCursor, err = encodeRecordQueryCursor(scope, configRevision, plan.viewRevision, query.businessLineDirectoryRevision, sort, rows[len(rows)-1])
-		if err != nil {
-			return RecordQueryPage{}, err
-		}
-	}
-	if err := access.projectRecordQueryFormulas(ctx, rows, formulas, requested, false); err != nil {
-		return RecordQueryPage{}, err
-	}
-	for _, row := range rows {
-		row.CanEdit = canEdit
-		page.Items = append(page.Items, row.RecordQueryItem)
-	}
-	return page, nil
-}
-
-func loadRecordQueryView(ctx context.Context, access recordAccess, id string) (SavedView, error) {
-	if id == "" {
-		return SavedView{}, nil
-	}
-	scope, err := recordAuthorizationContext(access.tx, access.actor, access.projectID, "project_view.read")
-	if err != nil {
-		return SavedView{}, err
-	}
-	view, err := findView(ctx, scope.Transaction(), access.actor, scope.ProjectID(), id, access.admin)
-	if errors.Is(err, sql.ErrNoRows) {
-		return SavedView{}, missing("view_not_found", "视图不存在或无法访问")
-	}
-	if err != nil {
-		return SavedView{}, err
-	}
-	return view, requireProjectViewQueryAudience(view, access.admin)
 }
 
 func normalizeRecordQuerySearch(value string) (string, bool) {

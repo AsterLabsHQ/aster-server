@@ -23,7 +23,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: "可导出的观察成员", MemberIDs: []string{viewer.MemberID}})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "工作项导出")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工作项导出")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -69,9 +69,9 @@ func TestRecordExportOnPostgres(t *testing.T) {
 		}
 		return rows
 	}
-	selection := store.RecordExportInput{RecordIDs: []string{assigned.ID, review.ID},
+	selection := recordExportInput{RecordIDs: []string{assigned.ID, review.ID},
 		Columns: []string{"__id", "__title", "evidence", "export-score", "__schedule", "__assignees"}}
-	result, err := repo.ExportRecords(ctx, editor, project.ID, selection)
+	result, err := exportRecords(repo, ctx, editor, project.ID, selection)
 	must(t, err)
 	rows := parse(result)
 	if len(rows) != 3 || !reflect.DeepEqual(rows[0], []string{"工作项 ID", "名称", "evidence", "export-score", "排期", "执行成员 ID"}) ||
@@ -86,7 +86,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	if schedule.StartDate != "2025-02-01" || schedule.DueDate != "2025-02-04" {
 		t.Fatalf("unexpected schedule cell: %+v", schedule)
 	}
-	result, err = repo.ExportRecords(ctx, viewer, project.ID, selection)
+	result, err = exportRecords(repo, ctx, viewer, project.ID, selection)
 	must(t, err)
 	rows = parse(result)
 	if len(rows) != 3 || rows[2][2] != "" || rows[2][3] != "-9007199254740993.3" {
@@ -94,14 +94,14 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	}
 	const missingRecordID = "018fa000-0000-7000-8000-0000000000ee"
 	for _, unavailable := range []string{hidden.ID, denied.ID, archived.ID, missingRecordID} {
-		mixed := store.RecordExportInput{RecordIDs: []string{review.ID, unavailable}}
-		rejected, err := repo.ExportRecords(ctx, editor, project.ID, mixed)
+		mixed := recordExportInput{RecordIDs: []string{review.ID, unavailable}}
+		rejected, err := exportRecords(repo, ctx, editor, project.ID, mixed)
 		requireDomainError(t, err, http.StatusNotFound, "record_export_unavailable")
 		if rejected.Count != 0 || len(rejected.CSV) != 0 {
 			t.Fatalf("failed selection leaked partial output: %+v", rejected)
 		}
 		mixed.OmitUnavailable = true
-		permitted, err := repo.ExportRecords(ctx, editor, project.ID, mixed)
+		permitted, err := exportRecords(repo, ctx, editor, project.ID, mixed)
 		must(t, err)
 		if !reflect.DeepEqual(parse(permitted), [][]string{{"名称"}, {"'=FORMULA()"}}) {
 			t.Fatalf("permitted subset disclosed an unavailable record: %+v", permitted)
@@ -109,19 +109,19 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	}
 	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "需导出的缺陷", TypeID: "bug", Visibility: "shared", Search: "FORMULA", Mode: "list"})
 	must(t, err)
-	result, err = repo.ExportRecords(ctx, editor, project.ID, store.RecordExportInput{Query: &store.RecordQueryInput{ViewID: view.ID}})
+	result, err = exportRecords(repo, ctx, editor, project.ID, recordExportInput{Query: &store.RecordQueryInput{ViewID: view.ID}})
 	must(t, err)
 	if result.Count != 1 || parse(result)[1][0] != "'=FORMULA()" {
 		t.Fatalf("query criteria ignored the selected view: %+v", result)
 	}
-	result, err = repo.ExportRecords(ctx, editor, project.ID, store.RecordExportInput{Query: &store.RecordQueryInput{TypeIDs: []string{"bug"}}})
+	result, err = exportRecords(repo, ctx, editor, project.ID, recordExportInput{Query: &store.RecordQueryInput{TypeIDs: []string{"bug"}}})
 	must(t, err)
 	if result.Count != 2 {
 		t.Fatalf("query did not exclude denied or archived rows: %+v", result)
 	}
-	_, err = repo.ExportRecords(ctx, editor, project.ID, store.RecordExportInput{RecordIDs: []string{}})
+	_, err = exportRecords(repo, ctx, editor, project.ID, recordExportInput{RecordIDs: []string{}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_export")
-	_, err = repo.ExportRecords(ctx, editor, project.ID, store.RecordExportInput{RecordIDs: []string{"unknown-export-record"}})
+	_, err = exportRecords(repo, ctx, editor, project.ID, recordExportInput{RecordIDs: []string{"unknown-export-record"}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_export")
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
 	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "导出测试应用", Visibility: "private", Scopes: scopes})
@@ -131,13 +131,13 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	appActor := issueEventTestPrincipal(t, repo, installation, scopes)
-	result, err = repo.ExportRecords(ctx, appActor, project.ID, store.RecordExportInput{})
+	result, err = exportRecords(repo, ctx, appActor, project.ID, recordExportInput{})
 	must(t, err)
 	if result.Count != 0 {
 		t.Fatal("application read scope bypassed an explicit export restriction")
 	}
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID))
-	_, err = repo.ExportRecords(ctx, appActor, project.ID, store.RecordExportInput{})
+	_, err = exportRecords(repo, ctx, appActor, project.ID, recordExportInput{})
 	requireStatus(t, err, http.StatusNotFound)
 
 	insertRows := func(start, end int) {
@@ -150,8 +150,8 @@ func TestRecordExportOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	insertRows(1, 497)
-	paged := store.RecordExportInput{Query: &store.RecordQueryInput{TypeIDs: []string{"bug"}, Sort: "title_asc"}, Columns: []string{"__id"}}
-	result, err = repo.ExportRecords(ctx, admin, project.ID, paged)
+	paged := recordExportInput{Query: &store.RecordQueryInput{TypeIDs: []string{"bug"}, Sort: "title_asc"}, Columns: []string{"__id"}}
+	result, err = exportRecords(repo, ctx, admin, project.ID, paged)
 	must(t, err)
 	rows = parse(result)
 	unique := make(map[string]bool)
@@ -164,7 +164,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 		t.Fatalf("paging exported %d rows with %d distinct IDs", result.Count, len(unique))
 	}
 	slices.Reverse(ids)
-	result, err = repo.ExportRecords(ctx, admin, project.ID, store.RecordExportInput{RecordIDs: ids, Columns: []string{"__id"}})
+	result, err = exportRecords(repo, ctx, admin, project.ID, recordExportInput{RecordIDs: ids, Columns: []string{"__id"}})
 	must(t, err)
 	for index, row := range parse(result)[1:] {
 		if row[0] != ids[index] {
@@ -172,7 +172,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 		}
 	}
 	insertRows(498, 498)
-	result, err = repo.ExportRecords(ctx, admin, project.ID, paged)
+	result, err = exportRecords(repo, ctx, admin, project.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "record_export_limit")
 	if result.Count != 0 || len(result.CSV) != 0 {
 		t.Fatalf("over-limit export leaked partial data: %+v", result)

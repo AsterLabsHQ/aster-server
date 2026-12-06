@@ -283,21 +283,6 @@ const (
 		LIMIT 201
 	) grouped`
 
-	sqlBucketGrandTotalPrefix = `SELECT
-		NULL::text, NULL::text, NULL::text, NULL::text,
-		false,
-		count(*),`
-
-	sqlBucketMeasureAggs = `
-			CASE m_ops[1] WHEN 'count' THEN (count(*) FILTER (WHERE mc0))::text WHEN 'sum' THEN trim_scale(sum(mv0) FILTER (WHERE mc0))::text WHEN 'avg' THEN trim_scale(avg(mv0) FILTER (WHERE mc0))::text WHEN 'min' THEN trim_scale(min(mv0) FILTER (WHERE mc0))::text WHEN 'max' THEN trim_scale(max(mv0) FILTER (WHERE mc0))::text END AS c0,
-			CASE m_ops[2] WHEN 'count' THEN (count(*) FILTER (WHERE mc1))::text WHEN 'sum' THEN trim_scale(sum(mv1) FILTER (WHERE mc1))::text WHEN 'avg' THEN trim_scale(avg(mv1) FILTER (WHERE mc1))::text WHEN 'min' THEN trim_scale(min(mv1) FILTER (WHERE mc1))::text WHEN 'max' THEN trim_scale(max(mv1) FILTER (WHERE mc1))::text END AS c1,
-			CASE m_ops[3] WHEN 'count' THEN (count(*) FILTER (WHERE mc2))::text WHEN 'sum' THEN trim_scale(sum(mv2) FILTER (WHERE mc2))::text WHEN 'avg' THEN trim_scale(avg(mv2) FILTER (WHERE mc2))::text WHEN 'min' THEN trim_scale(min(mv2) FILTER (WHERE mc2))::text WHEN 'max' THEN trim_scale(max(mv2) FILTER (WHERE mc2))::text END AS c2,
-			CASE m_ops[4] WHEN 'count' THEN (count(*) FILTER (WHERE mc3))::text WHEN 'sum' THEN trim_scale(sum(mv3) FILTER (WHERE mc3))::text WHEN 'avg' THEN trim_scale(avg(mv3) FILTER (WHERE mc3))::text WHEN 'min' THEN trim_scale(min(mv3) FILTER (WHERE mc3))::text WHEN 'max' THEN trim_scale(max(mv3) FILTER (WHERE mc3))::text END AS c3,
-			CASE m_ops[5] WHEN 'count' THEN (count(*) FILTER (WHERE mc4))::text WHEN 'sum' THEN trim_scale(sum(mv4) FILTER (WHERE mc4))::text WHEN 'avg' THEN trim_scale(avg(mv4) FILTER (WHERE mc4))::text WHEN 'min' THEN trim_scale(min(mv4) FILTER (WHERE mc4))::text WHEN 'max' THEN trim_scale(max(mv4) FILTER (WHERE mc4))::text END AS c4,
-			CASE m_ops[6] WHEN 'count' THEN (count(*) FILTER (WHERE mc5))::text WHEN 'sum' THEN trim_scale(sum(mv5) FILTER (WHERE mc5))::text WHEN 'avg' THEN trim_scale(avg(mv5) FILTER (WHERE mc5))::text WHEN 'min' THEN trim_scale(min(mv5) FILTER (WHERE mc5))::text WHEN 'max' THEN trim_scale(max(mv5) FILTER (WHERE mc5))::text END AS c5,
-			CASE m_ops[7] WHEN 'count' THEN (count(*) FILTER (WHERE mc6))::text WHEN 'sum' THEN trim_scale(sum(mv6) FILTER (WHERE mc6))::text WHEN 'avg' THEN trim_scale(avg(mv6) FILTER (WHERE mc6))::text WHEN 'min' THEN trim_scale(min(mv6) FILTER (WHERE mc6))::text WHEN 'max' THEN trim_scale(max(mv6) FILTER (WHERE mc6))::text END AS c6,
-			CASE m_ops[8] WHEN 'count' THEN (count(*) FILTER (WHERE mc7))::text WHEN 'sum' THEN trim_scale(sum(mv7) FILTER (WHERE mc7))::text WHEN 'avg' THEN trim_scale(avg(mv7) FILTER (WHERE mc7))::text WHEN 'min' THEN trim_scale(min(mv7) FILTER (WHERE mc7))::text WHEN 'max' THEN trim_scale(max(mv7) FILTER (WHERE mc7))::text END AS c7`
-
 	// Dimension slot projection from src.d_i_* against record alias r.
 	sqlRecordDimProjection = `
 		CASE WHEN src.d0_mode = 'project' THEN r.project_id

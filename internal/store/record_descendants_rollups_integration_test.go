@@ -112,7 +112,7 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 		item, err := repo.Record(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		fields := []string{"desc-count"}
-		page, err := repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{
+		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{
 			TypeIDs: []string{"portfolio"}, FieldIDs: &fields,
 			Filter:      &store.RecordQueryFilter{FieldID: "desc-count", Operator: "gt", Value: json.RawMessage("1")},
 			FormulaSort: &store.RecordFormulaSort{FieldID: "desc-count", Direction: "asc"},

@@ -15,7 +15,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	follower := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "关注通知事务")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "关注通知事务")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1,

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
@@ -18,7 +20,7 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	makeProject := func(name, role string, configuration store.ProjectDefinition) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		configuration.Revision = 1
 		release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
@@ -83,23 +85,23 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	create(second, "external-note", "Ship ordinary note", map[string]json.RawMessage{"other-stage": json.RawMessage(`"external-ready"`)})
 	newBug := create(first, bugType, "Ship latest defect", bugValues("11", "local-ready"))
 
-	input := store.CrossProjectRecordQueryInput{Limit: 1, Projects: []store.CrossRecordProjectQuery{
-		{ProjectID: first.ID, TypeQueries: []store.CrossProjectRecordTypeQuery{
-			{TypeID: taskType, Query: store.RecordQueryInput{Search: " backend ", FieldIDs: &[]string{"queue"},
-				Filter: &store.RecordQueryFilter{FieldID: "queue", Operator: "eq", Value: json.RawMessage(`"Urgent"`)}}},
-			{TypeID: bugType, Query: store.RecordQueryInput{FieldIDs: &[]string{"score"},
-				Filter:             &store.RecordQueryFilter{FieldID: "score", Operator: "gte", Value: json.RawMessage(`5`)},
-				BusinessLineFilter: &store.BusinessLineFilter{RoutingKeys: []string{"release"}, IncludeUnassigned: true}}},
+	input := workitemqueryfixture.CrossProjectRecordQueryInput{Limit: 1, Projects: []workitemqueryfixture.CrossRecordProjectQuery{
+		{ProjectID: first.ID, TypeQueries: []workitemqueryfixture.CrossProjectRecordTypeQuery{
+			{TypeID: taskType, Query: workitemqueryfixture.RecordQueryInput{Search: " backend ", FieldIDs: &[]string{"queue"},
+				Filter: &workitemqueryfixture.RecordQueryFilter{FieldID: "queue", Operator: "eq", Value: json.RawMessage(`"Urgent"`)}}},
+			{TypeID: bugType, Query: workitemqueryfixture.RecordQueryInput{FieldIDs: &[]string{"score"},
+				Filter:             &workitemqueryfixture.RecordQueryFilter{FieldID: "score", Operator: "gte", Value: json.RawMessage(`5`)},
+				BusinessLineFilter: &workitemqueryfixture.BusinessLineFilter{RoutingKeys: []string{"release"}, IncludeUnassigned: true}}},
 			{TypeID: privateType},
-		}, TypeMappings: []store.CrossProjectRecordTypeMapping{
+		}, TypeMappings: []workitemqueryfixture.CrossProjectRecordTypeMapping{
 			{TypeKey: "incident", ProjectTypeKey: "defect"},
 			{TypeKey: "implementation", ProjectTypeKey: "task"},
-		}, FieldMappings: []store.CrossProjectRecordFieldMapping{
-			{FieldKey: "stage", ProjectFieldKey: "ticket-stage", OptionMappings: []store.CrossProjectRecordOptionMapping{{Label: "Ready", ProjectLabel: "验收通过"}}},
+		}, FieldMappings: []workitemqueryfixture.CrossProjectRecordFieldMapping{
+			{FieldKey: "stage", ProjectFieldKey: "ticket-stage", OptionMappings: []workitemqueryfixture.CrossProjectRecordOptionMapping{{Label: "Ready", ProjectLabel: "验收通过"}}},
 		}},
-		{ProjectID: second.ID, Query: store.RecordQueryInput{Search: "checklist", FieldIDs: &[]string{}}},
-	}, Shared: &store.CrossProjectRecordSharedCriteria{Search: "Ship", TypeKeys: []string{"implementation", "incident", "note", "private"},
-		Filter: &store.CrossSpaceRelatedViewFilter{FieldKey: "stage", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"Ready"`)}}}
+		{ProjectID: second.ID, Query: workitemqueryfixture.RecordQueryInput{Search: "checklist", FieldIDs: &[]string{}}},
+	}, Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{Search: "Ship", TypeKeys: []string{"implementation", "incident", "note", "private"},
+		Filter: &workitemqueryfixture.PortableFilter{FieldKey: "stage", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"Ready"`)}}}
 	rawProject, err := json.Marshal(input.Projects[0])
 	must(t, err)
 	var projectShape map[string]json.RawMessage
@@ -107,9 +109,9 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	if _, hasProjectQuery := projectShape["query"]; hasProjectQuery {
 		t.Fatalf("typed project DTO serialized an explicit empty project query: %s", rawProject)
 	}
-	query := func(actor store.Principal, input store.CrossProjectRecordQueryInput) store.CrossProjectRecordQueryPage {
+	query := func(actor store.Principal, input workitemqueryfixture.CrossProjectRecordQueryInput) workitemqueryfixture.CrossProjectRecordQueryPage {
 		t.Helper()
-		page, err := repo.QueryRecordsAcrossProjects(ctx, actor, input)
+		page, err := queryRecordsAcrossProjects(repo, ctx, actor, input)
 		must(t, err)
 		return page
 	}
@@ -149,13 +151,13 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	changed.Projects = slices.Clone(input.Projects)
 	changed.Projects[0].TypeQueries = slices.Clone(input.Projects[0].TypeQueries)
 	changed.Projects[0].TypeQueries[0].Query.Search = "frontend"
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, changed)
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, changed)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
 	all := input
 	all.Limit = 10
 	if adminPage := query(admin, all); len(adminPage.Items) != 5 ||
-		!slices.ContainsFunc(adminPage.Items, func(item store.CrossProjectRecordQueryItem) bool { return item.ID == private.ID }) {
+		!slices.ContainsFunc(adminPage.Items, func(item workitemqueryfixture.CrossProjectRecordQueryItem) bool { return item.ID == private.ID }) {
 		t.Fatalf("administrator did not retain per-record visibility: %+v", adminPage)
 	}
 	installation := installLinkTestApplication(t, repo, admin, first, "独立类型查询应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
@@ -169,58 +171,58 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, second.ID))
 	appResume := input
 	appResume.Cursor = appHead.NextCursor
-	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appResume)
+	_, err = queryRecordsAcrossProjects(repo, ctx, app, appResume)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	badField := input
 	badField.Projects = slices.Clone(input.Projects)
 	badField.Projects[0].TypeQueries = slices.Clone(input.Projects[0].TypeQueries)
-	badField.Projects[0].TypeQueries[0].Query.Filter = &store.RecordQueryFilter{FieldID: "unknown-field", Operator: "is_empty"}
-	_, err = repo.QueryRecordsAcrossProjects(ctx, app, badField)
+	badField.Projects[0].TypeQueries[0].Query.Filter = &workitemqueryfixture.RecordQueryFilter{FieldID: "unknown-field", Operator: "is_empty"}
+	_, err = queryRecordsAcrossProjects(repo, ctx, app, badField)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
 	capacity := all
 	capacity.Projects = slices.Clone(all.Projects)
 	capacity.Projects[0].TypeQueries = slices.Clone(all.Projects[0].TypeQueries)
-	for len(capacity.Projects[0].TypeQueries) < store.MaxCrossProjectRecordSources-1 {
-		capacity.Projects[0].TypeQueries = append(capacity.Projects[0].TypeQueries, store.CrossProjectRecordTypeQuery{
+	for len(capacity.Projects[0].TypeQueries) < workitemqueryfixture.MaxCrossProjectRecordSources-1 {
+		capacity.Projects[0].TypeQueries = append(capacity.Projects[0].TypeQueries, workitemqueryfixture.CrossProjectRecordTypeQuery{
 			TypeID: fmt.Sprintf("absent-%d", len(capacity.Projects[0].TypeQueries)),
 		})
 	}
 	if page := query(member, capacity); len(page.Items) != len(wantIDs) {
 		t.Fatalf("typed and ordinary sources at source limit returned unexpected rows: %+v", page)
 	}
-	capacity.Projects[0].TypeQueries = append(capacity.Projects[0].TypeQueries, store.CrossProjectRecordTypeQuery{TypeID: "one-over-cap"})
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, capacity)
+	capacity.Projects[0].TypeQueries = append(capacity.Projects[0].TypeQueries, workitemqueryfixture.CrossProjectRecordTypeQuery{TypeID: "one-over-cap"})
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, capacity)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
-	badQueries := []store.CrossProjectRecordTypeQuery{
-		{TypeID: "invalid id"}, {TypeID: bugType, Query: store.RecordQueryInput{TypeIDs: []string{taskType}}},
-		{TypeID: bugType, Query: store.RecordQueryInput{TypeIDs: []string{}}}, {TypeID: bugType, Query: store.RecordQueryInput{Limit: 1}},
-		{TypeID: bugType, Query: store.RecordQueryInput{Cursor: "cursor"}}, {TypeID: bugType, Query: store.RecordQueryInput{Sort: "created_desc"}},
-		{TypeID: bugType, Query: store.RecordQueryInput{FormulaSort: &store.RecordFormulaSort{FieldID: "score", Direction: "asc"}}},
-		{TypeID: bugType, Query: store.RecordQueryInput{ViewID: "view"}},
+	badQueries := []workitemqueryfixture.CrossProjectRecordTypeQuery{
+		{TypeID: "invalid id"}, {TypeID: bugType, Query: workitemqueryfixture.RecordQueryInput{TypeIDs: []string{taskType}}},
+		{TypeID: bugType, Query: workitemqueryfixture.RecordQueryInput{TypeIDs: []string{}}}, {TypeID: bugType, Query: workitemqueryfixture.RecordQueryInput{Limit: 1}},
+		{TypeID: bugType, Query: workitemqueryfixture.RecordQueryInput{Cursor: "cursor"}}, {TypeID: bugType, Query: workitemqueryfixture.RecordQueryInput{Sort: "created_desc"}},
+		{TypeID: bugType, Query: workitemqueryfixture.RecordQueryInput{FormulaSort: &workitemqueryfixture.RecordFormulaSort{FieldID: "score", Direction: "asc"}}},
+		{TypeID: bugType, Query: workitemqueryfixture.RecordQueryInput{ViewID: "view"}},
 	}
 	invalid := input
 	invalid.Projects = slices.Clone(input.Projects)
 	for _, bad := range badQueries {
-		invalid.Projects[0].TypeQueries = []store.CrossProjectRecordTypeQuery{bad}
-		_, err = repo.QueryRecordsAcrossProjects(ctx, member, invalid)
+		invalid.Projects[0].TypeQueries = []workitemqueryfixture.CrossProjectRecordTypeQuery{bad}
+		_, err = queryRecordsAcrossProjects(repo, ctx, member, invalid)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 	}
-	invalid.Projects[0].TypeQueries = []store.CrossProjectRecordTypeQuery{{TypeID: bugType}, {TypeID: bugType}}
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, invalid)
+	invalid.Projects[0].TypeQueries = []workitemqueryfixture.CrossProjectRecordTypeQuery{{TypeID: bugType}, {TypeID: bugType}}
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 	invalid.Projects[0].TypeQueries = input.Projects[0].TypeQueries
-	invalid.Projects[0].Query = store.RecordQueryInput{Search: "competing query"}
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, invalid)
+	invalid.Projects[0].Query = workitemqueryfixture.RecordQueryInput{Search: "competing query"}
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, first.SpaceID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), first.SpaceID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "release-line", Name: "新发布业务线", RoutingKey: "release", Active: true}},
 	})
 	must(t, err)
 	stale := input
 	stale.Cursor = head.NextCursor
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, stale)
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 }

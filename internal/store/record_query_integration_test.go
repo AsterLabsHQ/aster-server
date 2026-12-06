@@ -13,7 +13,7 @@ import (
 func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "分页查询测试")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "分页查询测试")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -53,7 +53,7 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	must(t, err)
 	query := func(actor store.Principal, input store.RecordQueryInput) store.RecordQueryPage {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, actor, project.ID, input)
+		page, err := queryRecords(repo, ctx, actor, project.ID, input)
 		must(t, err)
 		return page
 	}
@@ -100,7 +100,7 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	}}); !slices.Equal(ids(page), []string{sealed.ID}) {
 		t.Fatalf("project admin could not query the restricted field: %+v", page)
 	}
-	_, err = repo.QueryRecords(ctx, editor, project.ID, store.RecordQueryInput{
+	_, err = queryRecords(repo, ctx, editor, project.ID, store.RecordQueryInput{
 		Filter: &store.RecordQueryFilter{FieldID: "evidence", Operator: "is_set"},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "record_filter_requires_type")
@@ -118,11 +118,11 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	if len(second.Items) != 1 || second.NextCursor != "" || !slices.Equal(append(ids(first), ids(second)...), want) {
 		t.Fatalf("keyset pagination lost a row with the same title: %+v %+v", first, second)
 	}
-	_, err = repo.QueryRecords(ctx, viewer, project.ID, limited)
+	_, err = queryRecords(repo, ctx, viewer, project.ID, limited)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	wrongQuery := limited
 	wrongQuery.Search = "Echo"
-	_, err = repo.QueryRecords(ctx, editor, project.ID, wrongQuery)
+	_, err = queryRecords(repo, ctx, editor, project.ID, wrongQuery)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
 	columns := []string{"priority"}
@@ -133,7 +133,7 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	memberViewInput.Visibility = "private"
 	personal, err := repo.CreateView(ctx, editor, project.ID, memberViewInput)
 	must(t, err)
-	_, err = repo.QueryRecords(ctx, viewer, project.ID, store.RecordQueryInput{ViewID: personal.ID})
+	_, err = queryRecords(repo, ctx, viewer, project.ID, store.RecordQueryInput{ViewID: personal.ID})
 	requireStatus(t, err, http.StatusNotFound)
 	viewQuery := store.RecordQueryInput{ViewID: shared.ID, StatusIDs: []string{"open"}, Limit: 1}
 	viewPage := query(editor, viewQuery)
@@ -145,7 +145,7 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	_, err = repo.UpdateView(ctx, admin, project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: shared.SettingsRevision})
 	must(t, err)
 	viewQuery.Cursor = viewPage.NextCursor
-	_, err = repo.QueryRecords(ctx, editor, project.ID, viewQuery)
+	_, err = queryRecords(repo, ctx, editor, project.ID, viewQuery)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	fieldSearch, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
 		Name: "字段内容视图", TypeID: "bug", Visibility: "shared", Mode: "list", Search: "sealed",
@@ -171,10 +171,10 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	}) {
 		t.Fatalf("application query exceeded scope or permissions: %+v", appPage)
 	}
-	_, err = repo.QueryRecords(ctx, appActor, project.ID, store.RecordQueryInput{ViewID: shared.ID})
+	_, err = queryRecords(repo, ctx, appActor, project.ID, store.RecordQueryInput{ViewID: shared.ID})
 	requireStatus(t, err, http.StatusForbidden)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID))
-	_, err = repo.QueryRecords(ctx, appActor, project.ID, store.RecordQueryInput{Cursor: appPage.NextCursor})
+	_, err = queryRecords(repo, ctx, appActor, project.ID, store.RecordQueryInput{Cursor: appPage.NextCursor})
 	requireStatus(t, err, http.StatusNotFound)
 
 	closed := "closed"
@@ -187,7 +187,7 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, visible.ConfigRevision, nextRelease.Revision)
 	must(t, err)
-	_, err = repo.QueryRecords(ctx, editor, project.ID, limited)
+	_, err = queryRecords(repo, ctx, editor, project.ID, limited)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	current := create("bug", "新版工作项", nil, false)
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, current.ID, store.UpdateRecordInput{Revision: current.Revision, Status: &closed})

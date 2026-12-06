@@ -20,15 +20,15 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	sender := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	receiver := store.Principal{TenantID: sender.TenantID, MemberID: "zhou"}
-	source, err := repo.CreateSpace(ctx, sender, "同步来源空间")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(sender), "同步来源空间")
 	must(t, err)
-	target, err := repo.CreateSpace(ctx, receiver, "同步接收空间")
+	target, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(receiver), "同步接收空间")
 	must(t, err)
-	outside, err := repo.CreateSpace(ctx, sender, "同步第三空间")
+	outside, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(sender), "同步第三空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, sender, source.ID, receiver.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(sender), source.ID, receiver.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, receiver, target.ID, sender.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(receiver), target.ID, sender.MemberID, "member")
 	must(t, err)
 	sourceDraft := sampleProjectDefinition()
 	sourceDraft.Revision = 1
@@ -63,8 +63,8 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(receiver), target.ID, relation.ID, relation.Revision)
 	must(t, err)
 	// Once the relationship is approved, neither administrator needs membership in the other space.
-	must(t, repo.RemoveSpaceMember(ctx, sender, source.ID, receiver.MemberID))
-	must(t, repo.RemoveSpaceMember(ctx, receiver, target.ID, sender.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(sender), source.ID, receiver.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(receiver), target.ID, sender.MemberID))
 	const outbound = store.CrossSpaceSyncSourceToTarget
 	const inbound = store.CrossSpaceSyncTargetToSource
 	read := func(actor store.Principal, spaceID string) []store.CrossSpaceSyncDirection {

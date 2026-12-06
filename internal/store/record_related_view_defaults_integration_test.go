@@ -13,7 +13,7 @@ import (
 func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	trace := &relatedViewCapabilityTracer{}
-	repo := store.New(openProjectModelTestDBWithTracer(t, ctx, trace))
+	repo := newDefinitionTestStore(openProjectModelTestDBWithTracer(t, ctx, trace))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -36,7 +36,7 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	hidden := view
 	hidden.ID, hidden.Name = hiddenView, "内部分类为空"
 	hidden.DefaultOperations = &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{FieldID: "secret", Operator: "is_empty"}}
-	space, err := repo.CreateSpace(ctx, admin, "带默认操作的关联视图")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "带默认操作的关联视图")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1,
 		Types: []store.ProjectWorkItemType{

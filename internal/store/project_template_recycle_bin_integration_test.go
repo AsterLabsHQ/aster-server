@@ -14,13 +14,13 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "template-recycle"}
 	member := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	foreign := otherTenantAdmin(t, db)
-	space, err := repo.CreateSpace(ctx, owner, "Template recycle scope")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "Template recycle scope")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, member.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, member.MemberID, "member")
 	must(t, err)
 	tpl, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "Lifecycle template", SpaceID: space.ID, DraftOnly: true,
@@ -46,7 +46,7 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	_, err = repo.DeleteTemplate(ctx, owner, tpl.ID, 2)
 	requireDomainError(t, err, http.StatusConflict, "stale_template_lifecycle_revision")
 
-	otherSpace, err := repo.CreateSpace(ctx, owner, "Linked template scope")
+	otherSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "Linked template scope")
 	must(t, err)
 	definition.Revision = 1
 	otherDraft, err := saveDefinitionFixtureDraft(ctx, repo, owner, otherSpace.ID, definition)

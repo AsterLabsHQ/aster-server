@@ -12,9 +12,9 @@ import (
 func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "保留另一条已选分支")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "保留另一条已选分支")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Fields[1].Kind = "attachment"

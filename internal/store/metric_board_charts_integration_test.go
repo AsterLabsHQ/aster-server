@@ -16,7 +16,7 @@ import (
 func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "度量看板图表管理"})
 	must(t, err)
@@ -110,7 +110,7 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	projectA, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "全景来源甲"})
 	must(t, err)
@@ -182,7 +182,7 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 		}
 	}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	_, err = repo.SetSpaceMember(ctx, admin, projectA.SpaceID, viewer.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), projectA.SpaceID, viewer.MemberID, "member")
 	must(t, err)
 	for _, project := range []store.Project{projectA, projectB} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")

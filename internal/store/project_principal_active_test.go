@@ -8,12 +8,13 @@ import (
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/testworld/panoramafixture"
+	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
 func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	human, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
@@ -38,14 +39,14 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 
 	first := createLinkTestProject(t, repo, owner, "Project admission first")
 	second := createLinkTestProject(t, repo, owner, "Project admission second")
-	request := store.CrossProjectRecordQueryInput{}
+	request := workitemqueryfixture.CrossProjectRecordQueryInput{}
 	for _, project := range []store.Project{first, second} {
 		_, err := repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, agent.ID, "viewer")
 		must(t, err)
-		request.Projects = append(request.Projects, store.CrossRecordProjectQuery{
-			ProjectID: project.ID, Query: store.RecordQueryInput{TypeIDs: []string{"bug"}},
+		request.Projects = append(request.Projects, workitemqueryfixture.CrossRecordProjectQuery{
+			ProjectID: project.ID, Query: workitemqueryfixture.RecordQueryInput{TypeIDs: []string{"bug"}},
 		})
 	}
 	target, err := repo.CreateRecord(ctx, owner, first.ID, store.CreateRecordInput{
@@ -56,7 +57,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 		TypeID: "bug", Title: "Visible in the second project",
 	}, "")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, first.SpaceID, member.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), first.SpaceID, member.MemberID, "member")
 	must(t, err)
 	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
 		Name: "Project admission panorama", SpaceID: first.SpaceID, Visibility: "shared",
@@ -78,7 +79,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 				t.Fatalf("project %q missing from admitted list: %+v", id, projects)
 			}
 		}
-		page, err := repo.QueryRecordsAcrossProjects(ctx, actor, request)
+		page, err := queryRecordsAcrossProjects(repo, ctx, actor, request)
 		must(t, err)
 		if len(page.Items) != 2 || len(page.ProjectRevisions) != 2 {
 			t.Fatalf("expected records and revisions from both projects: %+v", page)
@@ -131,13 +132,13 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.Record(ctx, member, first.ID, target.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.QueryRecords(ctx, member, first.ID, store.RecordQueryInput{})
+	_, err = queryRecords(repo, ctx, member, first.ID, store.RecordQueryInput{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.RecordHistory(ctx, member, first.ID, target.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.CreateRecord(ctx, member, first.ID, store.CreateRecordInput{TypeID: "bug", Title: "Denied write"}, "")
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, request)
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	projects, err := repo.Projects(ctx, member)
 	must(t, err)

@@ -13,7 +13,9 @@ import (
 	contract "ones.local/backend/api"
 	automationapi "ones.local/backend/internal/api/automation"
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
+	definitionapi "ones.local/backend/internal/api/definition"
 	identityapi "ones.local/backend/internal/api/identity"
+	importexportapi "ones.local/backend/internal/api/importexport"
 	metricsapi "ones.local/backend/internal/api/metrics"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
@@ -22,6 +24,7 @@ import (
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
@@ -32,6 +35,7 @@ import (
 	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -91,40 +95,6 @@ type Store interface {
 	MetricBoardChartRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.MetricChartRecycleBinPage, error)
 	RestoreMetricBoardChartFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.MetricChartRecycleBinEntry, error)
 	RefreshMetricChartSnapshot(context.Context, store.Principal, store.MetricChartSnapshotRefreshInput) (store.MetricChartSnapshot, error)
-	Spaces(context.Context, store.Principal) ([]store.Space, error)
-	SpaceLifecycle(context.Context, store.Principal, string) (store.SpaceRecycleBinEntry, error)
-	SpaceRecycleBin(context.Context, store.Principal, store.RecordPageQuery) (store.SpaceRecycleBinPage, error)
-	DeleteSpace(context.Context, store.Principal, string, store.DeleteSpaceInput) (store.SpaceRecycleBinEntry, error)
-	RestoreSpaceFromRecycleBin(context.Context, store.Principal, string, int64) (store.SpaceRecycleBinEntry, error)
-	CreateSpace(context.Context, store.Principal, string) (store.Space, error)
-	SpaceSettings(context.Context, store.Principal, string) (store.SpaceSettings, error)
-	UpdateSpaceSettings(context.Context, store.Principal, string, store.UpdateSpaceSettingsInput) (store.SpaceSettings, error)
-	SpaceMembers(context.Context, store.Principal, string) ([]store.SpaceMember, error)
-	SpaceMemberCandidates(context.Context, store.Principal, string) ([]store.Member, error)
-	SpacePermissionGroups(context.Context, store.Principal, string) ([]store.TenantPermissionGroupSummary, error)
-	SpacePermissionGroupUsage(context.Context, store.Principal, string, string, store.PermissionGroupUsageQuery) (store.PermissionGroupUsagePage, error)
-	SpacePermissionGroupHistoricalUsage(context.Context, store.Principal, string, string, store.PermissionGroupHistoricalUsageQuery) (store.PermissionGroupHistoricalUsagePage, error)
-	SearchSpacePermissionGroupDepartments(context.Context, store.Principal, string, string) ([]store.OrganizationDepartmentOption, error)
-	SpaceUserGroups(context.Context, store.Principal, string) (store.SpaceUserGroupDirectory, error)
-	SpaceAccessPolicy(context.Context, store.Principal, string) (store.SpaceAccessPolicy, error)
-	ReplaceSpaceAccessPolicy(context.Context, store.Principal, string, store.ReplaceSpaceAccessPolicyInput) (store.SpaceAccessPolicy, error)
-	SpaceAccessRequests(context.Context, store.Principal, string, store.SpaceAccessRequestQuery) (store.SpaceAccessRequestPage, error)
-	SpaceAccessRequestDetail(context.Context, store.Principal, string, string) (store.SpaceAccessRequest, error)
-	SubmitSpaceAccessRequest(context.Context, store.Principal, string, string, store.SubmitSpaceAccessRequestInput) (store.SpaceAccessRequest, error)
-	DecideSpaceAccessRequest(context.Context, store.Principal, string, string, store.DecideSpaceAccessRequestInput) (store.SpaceAccessRequest, error)
-	SpaceDepartmentGrants(context.Context, store.Principal, string) (store.SpaceDepartmentGrants, error)
-	ReplaceSpaceDepartmentGrants(context.Context, store.Principal, string, store.SpaceDepartmentGrantsInput) (store.SpaceDepartmentGrants, error)
-	SpaceUserGroup(context.Context, store.Principal, string, string) (store.TenantPermissionGroup, error)
-	CreateSpaceUserGroup(context.Context, store.Principal, string, store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error)
-	UpdateSpaceUserGroup(context.Context, store.Principal, string, string, store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error)
-	SpaceBusinessLines(context.Context, store.Principal, string) (store.BusinessLineDirectory, error)
-	ReplaceSpaceBusinessLines(context.Context, store.Principal, string, store.ReplaceBusinessLineDirectoryInput) (store.BusinessLineDirectory, error)
-	SpaceBusinessLineNodeGrants(context.Context, store.Principal, string, string) (store.BusinessLineNodeGrants, error)
-	ReplaceSpaceBusinessLineNodeGrants(context.Context, store.Principal, string, string, store.ReplaceBusinessLineNodeGrantsInput) (store.BusinessLineNodeGrants, error)
-	SetSpaceMember(context.Context, store.Principal, string, string, string) (store.SpaceMember, error)
-	RemoveSpaceMember(context.Context, store.Principal, string, string) error
-	SpaceAudit(context.Context, store.Principal, string, store.SpaceAuditQuery) (store.SpaceAuditPage, error)
-	SpaceAuditEvent(context.Context, store.Principal, string, string) (store.SpaceAuditDetail, error)
 	Projects(context.Context, store.Principal) ([]store.Project, error)
 	CreateProject(context.Context, store.Principal, store.CreateProjectInput) (store.Project, error)
 	ProjectLifecycle(context.Context, store.Principal, string) (store.ProjectRecycleBinEntry, error)
@@ -151,7 +121,6 @@ type Store interface {
 	CreateWorkItemTypeReuse(context.Context, store.Principal, string, store.CreateWorkItemTypeReuseInput) (store.WorkItemTypeReuse, error)
 	ApproveWorkItemTypeReuse(context.Context, store.Principal, string, string) (store.WorkItemTypeReuse, error)
 	DetachWorkItemTypeReuse(context.Context, store.Principal, string, string) (store.WorkItemTypeReuse, error)
-	ProjectBusinessLines(context.Context, store.Principal, string) (store.BusinessLineDirectory, error)
 	ProjectRoleDefaultBindings(context.Context, store.Principal, string) (store.ProjectRoleDefaultBindings, error)
 	ReplaceProjectRoleDefaultBindings(context.Context, store.Principal, string, store.ReplaceProjectRoleDefaultBindingsInput) (store.ProjectRoleDefaultBindings, error)
 	ProjectCrossProjectDateRuleBindings(context.Context, store.Principal, string) (store.ProjectCrossProjectDateRuleBindings, error)
@@ -199,8 +168,6 @@ type Store interface {
 	Record(context.Context, store.Principal, string, string) (store.Record, error)
 	UploadWorkItemAttachment(context.Context, store.Principal, string, string, []byte) (store.WorkItemAttachment, error)
 	DownloadWorkItemAttachment(context.Context, store.Principal, string, string, string) (store.WorkItemAttachment, []byte, error)
-	QueryRecords(context.Context, store.Principal, string, store.RecordQueryInput) (store.RecordQueryPage, error)
-	QueryRecordsAcrossProjects(context.Context, store.Principal, store.CrossProjectRecordQueryInput) (store.CrossProjectRecordQueryPage, error)
 	RecordRecentSearchItem(context.Context, store.Principal, store.RecentSearchItemRef) error
 	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
 	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error)
@@ -210,15 +177,6 @@ type Store interface {
 	EnqueueRecordNodeIntentBatch(context.Context, store.Principal, string, store.RecordBatchNodeActionInput) (store.RecordNodeIntentReceipt, error)
 	PreviewRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error)
 	ApplyRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error)
-	ExportRecords(context.Context, store.Principal, string, store.RecordExportInput) (store.RecordExportResult, error)
-	RecordImportTemplate(context.Context, store.Principal, string, string, string) (store.RecordImportTemplateResult, error)
-	CreateRecordImport(context.Context, store.Principal, string, store.CreateRecordImportInput) (store.RecordImportSession, error)
-	RecordImport(context.Context, store.Principal, string, string) (store.RecordImportSession, error)
-	UpdateRecordImportMapping(context.Context, store.Principal, string, string, store.UpdateRecordImportMappingInput) (store.RecordImportSession, error)
-	PreviewRecordImport(context.Context, store.Principal, string, string) (store.RecordImportPreviewResult, error)
-	ApplyRecordImport(context.Context, store.Principal, string, string, store.ApplyRecordImportInput) (store.RecordImportSession, error)
-	CancelRecordImport(context.Context, store.Principal, string, string) (store.RecordImportSession, error)
-	RecordImportErrors(context.Context, store.Principal, string, string, string) (store.RecordImportTemplateResult, error)
 	RecordDetailForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
 	RecordRollups(context.Context, store.Principal, string, string) (store.RecordRollups, error)
 	UpdateWorkItem(context.Context, store.Principal, string, string, store.UpdateWorkItemInput) (store.Record, error)
@@ -311,8 +269,10 @@ type Config struct {
 	PlainHTTP         bool
 	WebhookSigningKey []byte
 	// MemberOIDC is nil when people sign in with local logins only.
-	MemberOIDC MemberOIDC
-	Identity   identityapi.Service
+	MemberOIDC   MemberOIDC
+	Identity     identityapi.Service
+	Definition   definitionapi.Service
+	ImportExport importexportapi.Service
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
@@ -336,6 +296,9 @@ type Config struct {
 	// Metrics serves the 14 read-only metric query, drilldown, snapshot read,
 	// and CSV export routes owned by internal/query/metrics.
 	Metrics metricsapi.Reader
+	// WorkItemQuery serves the read-only work-item list, query, cross-project
+	// query, and export routes owned by internal/query/workitem.
+	WorkItemQuery workitemqueryapi.Reader
 }
 
 // NewViewsReader constructs the read-only views query service backed by db.
@@ -363,6 +326,11 @@ func NewMetricsReader(db *sql.DB) metricsapi.Reader {
 	return querymetrics.NewService(platformdb.NewTxManager(db))
 }
 
+// NewWorkItemQueryReader constructs the read-only work-item query/export service backed by db.
+func NewWorkItemQueryReader(db *sql.DB) workitemqueryapi.Reader {
+	return queryworkitem.NewService(platformdb.NewTxManager(db))
+}
+
 type service struct {
 	storage          Store
 	holidayCalendars planningapi.HolidayCalendarStore
@@ -371,9 +339,12 @@ type service struct {
 	search           searchapi.Reader
 	panorama         panoramaapi.Reader
 	metrics          metricsapi.Reader
+	workItemQuery    workitemqueryapi.Reader
 	secureCookies    bool
 	memberOIDC       MemberOIDC
 	identity         identityapi.Service
+	importExport     importexportapi.Service
+	definition       definitionapi.Service
 	webhookKey       []byte
 	openPlatform     openplatformapi.Service
 	automation       automationapi.Service
@@ -394,9 +365,12 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		search:           cfg.Search,
 		panorama:         cfg.Panorama,
 		metrics:          cfg.Metrics,
+		workItemQuery:    cfg.WorkItemQuery,
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,
 		identity:         cfg.Identity,
+		importExport:     cfg.ImportExport,
+		definition:       cfg.Definition,
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
 		openPlatform:     cfg.OpenPlatform,
 		automation:       cfg.Automation,

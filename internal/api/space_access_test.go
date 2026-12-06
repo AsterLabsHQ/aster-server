@@ -10,69 +10,71 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type spaceAccessHTTPStore struct {
 	applicationHTTPTestStore
-	actor         store.Principal
+	definitionTestService
+	actor         definition.Actor
 	spaceID       string
 	requestID     string
 	key           string
-	policy        store.SpaceAccessPolicy
-	updatedPolicy store.ReplaceSpaceAccessPolicyInput
-	query         store.SpaceAccessRequestQuery
-	submission    store.SubmitSpaceAccessRequestInput
-	decision      store.DecideSpaceAccessRequestInput
-	page          store.SpaceAccessRequestPage
-	request       store.SpaceAccessRequest
+	policy        definition.SpaceAccessPolicy
+	updatedPolicy definition.ReplaceSpaceAccessPolicyInput
+	query         definition.SpaceAccessRequestQuery
+	submission    definition.SubmitSpaceAccessRequestInput
+	decision      definition.DecideSpaceAccessRequestInput
+	page          definition.SpaceAccessRequestPage
+	request       definition.SpaceAccessRequest
 	err           error
 	calls         int
 }
 
-func (s *spaceAccessHTTPStore) track(actor store.Principal, spaceID string) {
+func (s *spaceAccessHTTPStore) track(actor definition.Actor, spaceID string) {
 	s.calls++
 	s.actor, s.spaceID = actor, spaceID
 }
 
-func (s *spaceAccessHTTPStore) SpaceAccessPolicy(_ context.Context, actor store.Principal, spaceID string) (store.SpaceAccessPolicy, error) {
+func (s *spaceAccessHTTPStore) SpaceAccessPolicy(_ context.Context, actor definition.Actor, spaceID string) (definition.SpaceAccessPolicy, error) {
 	s.track(actor, spaceID)
 	return s.policy, s.err
 }
 
-func (s *spaceAccessHTTPStore) ReplaceSpaceAccessPolicy(_ context.Context, actor store.Principal, spaceID string,
-	input store.ReplaceSpaceAccessPolicyInput,
-) (store.SpaceAccessPolicy, error) {
+func (s *spaceAccessHTTPStore) ReplaceSpaceAccessPolicy(_ context.Context, actor definition.Actor, spaceID string,
+	input definition.ReplaceSpaceAccessPolicyInput,
+) (definition.SpaceAccessPolicy, error) {
 	s.track(actor, spaceID)
 	s.updatedPolicy = input
 	return s.policy, s.err
 }
 
-func (s *spaceAccessHTTPStore) SpaceAccessRequests(_ context.Context, actor store.Principal, spaceID string,
-	query store.SpaceAccessRequestQuery,
-) (store.SpaceAccessRequestPage, error) {
+func (s *spaceAccessHTTPStore) SpaceAccessRequests(_ context.Context, actor definition.Actor, spaceID string,
+	query definition.SpaceAccessRequestQuery,
+) (definition.SpaceAccessRequestPage, error) {
 	s.track(actor, spaceID)
 	s.query = query
 	return s.page, s.err
 }
 
-func (s *spaceAccessHTTPStore) SpaceAccessRequestDetail(_ context.Context, actor store.Principal, spaceID, requestID string) (store.SpaceAccessRequest, error) {
+func (s *spaceAccessHTTPStore) SpaceAccessRequestDetail(_ context.Context, actor definition.Actor, spaceID, requestID string) (definition.SpaceAccessRequest, error) {
 	s.track(actor, spaceID)
 	s.requestID = requestID
 	return s.request, s.err
 }
 
-func (s *spaceAccessHTTPStore) SubmitSpaceAccessRequest(_ context.Context, actor store.Principal, spaceID, key string,
-	input store.SubmitSpaceAccessRequestInput,
-) (store.SpaceAccessRequest, error) {
+func (s *spaceAccessHTTPStore) SubmitSpaceAccessRequest(_ context.Context, actor definition.Actor, spaceID, key string,
+	input definition.SubmitSpaceAccessRequestInput,
+) (definition.SpaceAccessRequest, error) {
 	s.track(actor, spaceID)
 	s.key, s.submission = key, input
 	return s.request, s.err
 }
 
-func (s *spaceAccessHTTPStore) DecideSpaceAccessRequest(_ context.Context, actor store.Principal, spaceID, requestID string,
-	input store.DecideSpaceAccessRequestInput,
-) (store.SpaceAccessRequest, error) {
+func (s *spaceAccessHTTPStore) DecideSpaceAccessRequest(_ context.Context, actor definition.Actor, spaceID, requestID string,
+	input definition.DecideSpaceAccessRequestInput,
+) (definition.SpaceAccessRequest, error) {
 	s.track(actor, spaceID)
 	s.requestID, s.decision = requestID, input
 	return s.request, s.err
@@ -88,7 +90,7 @@ func TestSpaceAccessTransport(t *testing.T) {
 	const replacePolicy = `{"expectedRevision":2,"approverMemberIds":["member","another"]}`
 	const submitBody = `{"reason":"协作","replacesRequestId":"prior-a"}`
 	const decisionBody = `{"decision":"approve"}`
-	data := &spaceAccessHTTPStore{policy: store.SpaceAccessPolicy{ApproverMemberIDs: []string{}}}
+	data := &spaceAccessHTTPStore{policy: definition.SpaceAccessPolicy{ApproverMemberIDs: []string{}}}
 	server := testServer(t, data)
 	request := func(method, path, token, body string, keys ...string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -183,7 +185,7 @@ func TestSpaceAccessTransport(t *testing.T) {
 
 	res := request(http.MethodGet, policyPath, testToken, "")
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"revision":0,"approverMemberIds":[]}` ||
-		data.spaceID != "space-a" || data.actor.MemberID != "member" || data.actor.RequestID == "" {
+		data.spaceID != "space-a" || data.actor.MemberID() != "member" || data.actor.RequestID == "" {
 		t.Fatalf("policy did not preserve zero revision, emptiness, or scope: %d %s", res.Code, res.Body)
 	}
 	res = request(http.MethodPut, policyPath, testToken, emptyPolicy)
@@ -191,7 +193,7 @@ func TestSpaceAccessTransport(t *testing.T) {
 		len(data.updatedPolicy.ApproverMemberIDs) != 0 {
 		t.Fatalf("explicit empty approver list was not propagated: %+v %d %s", data.updatedPolicy, res.Code, res.Body)
 	}
-	data.policy = store.SpaceAccessPolicy{Revision: 3, ApproverMemberIDs: []string{"member", "another"}}
+	data.policy = definition.SpaceAccessPolicy{Revision: 3, ApproverMemberIDs: []string{"member", "another"}}
 	res = request(http.MethodPut, policyPath, testToken, replacePolicy)
 	if res.Code != http.StatusOK || data.updatedPolicy.ExpectedRevision != 2 ||
 		!slices.Equal(data.updatedPolicy.ApproverMemberIDs, data.policy.ApproverMemberIDs) {
@@ -224,7 +226,7 @@ func TestSpaceAccessTransport(t *testing.T) {
 	data.err = nil
 
 	createdAt := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
-	data.request = store.SpaceAccessRequest{ID: "request-a", ApplicantMemberID: "member", Reason: "协作",
+	data.request = definition.SpaceAccessRequest{ID: "request-a", ApplicantMemberID: "member", Reason: "协作",
 		Status: "pending", CreatedAt: createdAt, ReplacesRequestID: "prior-a"}
 	res = request(http.MethodGet, detailPath, testToken, "")
 	if res.Code != http.StatusOK || data.spaceID != "space-a" || data.requestID != "request-a" ||
@@ -236,7 +238,7 @@ func TestSpaceAccessTransport(t *testing.T) {
 	data.err = nil
 	for index, body := range []string{`{"reason":"  协作  ","replacesRequestId":"prior-a"}`, submitBody} {
 		res = request(http.MethodPost, requestPath, testToken, body, "client.retry-1")
-		var created store.SpaceAccessRequest
+		var created definition.SpaceAccessRequest
 		if err := json.Unmarshal(res.Body.Bytes(), &created); err != nil {
 			t.Fatal(err)
 		}

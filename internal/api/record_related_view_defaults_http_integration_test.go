@@ -17,6 +17,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -42,7 +43,11 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{
+		Identity: identity, Definition: newDefinitionTestService(db, identity),
+		OpenPlatform:  newOpenPlatformTestService(db),
+		WorkItemQuery: api.NewWorkItemQueryReader(db),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -478,8 +483,8 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 		return input
 	}
 	h.expectProblem(http.MethodPost, projectPath+"/records", editor, createInView(deniedTitle, "waiting"), http.StatusConflict, mismatch)
-	denied := configurationHTTPDecode[store.WorkItemQueryPage](h, http.MethodPost, projectPath+"/records:query", editor,
-		store.RecordQueryInput{TypeIDs: []string{counterpartType}, Search: deniedTitle}, http.StatusOK)
+	denied := configurationHTTPDecode[queryworkitem.RecordQueryPage](h, http.MethodPost, projectPath+"/records:query", editor,
+		queryworkitem.RecordQueryInput{TypeIDs: []string{counterpartType}, Search: deniedTitle}, http.StatusOK)
 	if len(denied.Items) != 0 {
 		h.t.Fatalf("rejected guarded create left a persisted work item: %+v", denied.Items)
 	}

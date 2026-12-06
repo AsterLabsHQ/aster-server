@@ -74,7 +74,7 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 	builtinV1.TemplateRevision = 2
 	_, err := createProjectInOwnSpace(repo, ctx, owner, builtinV1)
 	requireSpaceError(t, err, http.StatusBadRequest, "invalid_template_revision")
-	otherSpace, err := repo.CreateSpace(ctx, owner, "另一个空间")
+	otherSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "另一个空间")
 	must(t, err)
 	for _, changed := range []store.CreateProjectInput{
 		{Name: "另一个项目", IdempotencyKey: key},
@@ -103,7 +103,7 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 	_, err = createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "幂等键不能探测原项目", IdempotencyKey: key})
 	requireSpaceError(t, err, http.StatusNotFound, "project_not_found")
 
-	space, err := repo.CreateSpace(ctx, owner, "幂等键的版本模板空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "幂等键的版本模板空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

@@ -12,9 +12,9 @@ import (
 func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "流程自动升级")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "流程自动升级")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	graph := definition.Workflows[0].NodeFlow
@@ -169,9 +169,9 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 func TestProjectWorkflowUpgradeBlocksAfterConsecutiveFailuresOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "流程升级重试")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "流程升级重试")
 	must(t, err)
 	definition := sampleProjectDefinition()
 	template := publishDefinitionFixture(t, repo, actor, space.ID, definition)

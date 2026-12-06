@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
@@ -42,7 +43,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 			FieldBindings: []store.ProjectFieldBinding{{FieldID: rankID}, {FieldID: summaryID}, {FieldID: bodyID}},
 		})
 	}
-	space, err := repo.CreateSpace(ctx, admin, "跨项目查询规模验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨项目查询规模验收")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 
@@ -53,7 +54,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 		values                map[string]json.RawMessage
 		canEdit               bool
 	}
-	var allProjects, baselineProjects []store.CrossRecordProjectQuery
+	var allProjects, baselineProjects []workitemqueryfixture.CrossRecordProjectQuery
 	var allRecords, baselineRecords []expectedRecord
 	startingTime := time.Date(2025, time.February, 10, 0, 0, 0, 0, time.UTC)
 	for projectIndex := range projectCount {
@@ -66,7 +67,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 		}
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, role)
 		must(t, err)
-		projectQuery := store.CrossRecordProjectQuery{ProjectID: project.ID}
+		projectQuery := workitemqueryfixture.CrossRecordProjectQuery{ProjectID: project.ID}
 		for typeIndex, kind := range configuration.Types {
 			index := projectIndex*typesPerProject + typeIndex
 			term := fmt.Sprintf("source-%03d", index)
@@ -91,7 +92,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 				_, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind.ID, Title: "仅匹配来源 " + term, Values: values}, "")
 				must(t, err)
 			}
-			query := store.RecordQueryInput{Search: term}
+			query := workitemqueryfixture.RecordQueryInput{Search: term}
 			projected := values
 			switch index % 3 {
 			case 1:
@@ -101,7 +102,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 				query.FieldIDs = &[]string{summaryID}
 				projected = map[string]json.RawMessage{summaryID: summary}
 			}
-			projectQuery.TypeQueries = append(projectQuery.TypeQueries, store.CrossProjectRecordTypeQuery{TypeID: kind.ID, Query: query})
+			projectQuery.TypeQueries = append(projectQuery.TypeQueries, workitemqueryfixture.CrossProjectRecordTypeQuery{TypeID: kind.ID, Query: query})
 			expected := expectedRecord{id: record.ID, projectID: project.ID, typeID: kind.ID, createdAt: createdAt,
 				rank: rank, values: projected, canEdit: role == "editor"}
 			allRecords = append(allRecords, expected)
@@ -116,20 +117,20 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 		}
 	}
 
-	queryInput := func(projects []store.CrossRecordProjectQuery, limit int, byRank bool) store.CrossProjectRecordQueryInput {
-		input := store.CrossProjectRecordQueryInput{Projects: slices.Clone(projects), Limit: limit,
-			Shared: &store.CrossProjectRecordSharedCriteria{Search: "验收"}}
+	queryInput := func(projects []workitemqueryfixture.CrossRecordProjectQuery, limit int, byRank bool) workitemqueryfixture.CrossProjectRecordQueryInput {
+		input := workitemqueryfixture.CrossProjectRecordQueryInput{Projects: slices.Clone(projects), Limit: limit,
+			Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{Search: "验收"}}
 		if byRank {
 			const logicalRank = "portable-rank"
-			input.Sort = &store.CrossProjectRecordSort{FieldKey: logicalRank, FieldKind: "number", Direction: "asc"}
+			input.Sort = &workitemqueryfixture.CrossProjectRecordSort{FieldKey: logicalRank, FieldKind: "number", Direction: "asc"}
 			for i := range input.Projects {
-				input.Projects[i].FieldMappings = []store.CrossProjectRecordFieldMapping{{FieldKey: logicalRank, ProjectFieldKey: rankID}}
+				input.Projects[i].FieldMappings = []workitemqueryfixture.CrossProjectRecordFieldMapping{{FieldKey: logicalRank, ProjectFieldKey: rankID}}
 			}
 		}
 		return input
 	}
 	for _, scope := range []struct {
-		projects []store.CrossRecordProjectQuery
+		projects []workitemqueryfixture.CrossRecordProjectQuery
 		records  []expectedRecord
 		limit    int
 	}{{baselineProjects, baselineRecords, 7}, {allProjects, allRecords, 73}} {
@@ -154,11 +155,11 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 					return cmp.Or(b.createdAt.Compare(a.createdAt), cmp.Compare(b.id, a.id), cmp.Compare(b.projectID, a.projectID))
 				})
 				input := queryInput(scope.projects, scope.limit, byRank)
-				var revisions []store.CrossRecordProjectRevision
+				var revisions []workitemqueryfixture.CrossRecordProjectRevision
 				for start := 0; start < len(want); start += scope.limit {
 					trace.queries.Store(0)
 					started := time.Now()
-					page, err := repo.QueryRecordsAcrossProjects(ctx, member, input)
+					page, err := queryRecordsAcrossProjects(repo, ctx, member, input)
 					elapsed := time.Since(started)
 					must(t, err)
 					end := min(len(want), start+scope.limit)
@@ -186,8 +187,8 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 	}
 
 	tooMany := queryInput(allProjects, 1, false)
-	tooMany.Projects[0].TypeQueries = append(slices.Clone(tooMany.Projects[0].TypeQueries), store.CrossProjectRecordTypeQuery{TypeID: "extra-type"})
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, tooMany)
+	tooMany.Projects[0].TypeQueries = append(slices.Clone(tooMany.Projects[0].TypeQueries), workitemqueryfixture.CrossProjectRecordTypeQuery{TypeID: "extra-type"})
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, tooMany)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
 	installation := installLinkTestApplication(t, repo, admin, store.Project{ID: allProjects[0].ProjectID}, "规模查询应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
@@ -197,14 +198,14 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 	}
 	app := issueEventTestPrincipal(t, repo, installation, nil)
 	appInput := queryInput(allProjects, 4, true)
-	head, err := repo.QueryRecordsAcrossProjects(ctx, app, appInput)
+	head, err := queryRecordsAcrossProjects(repo, ctx, app, appInput)
 	must(t, err)
-	if len(head.Items) != appInput.Limit || head.NextCursor == "" || slices.ContainsFunc(head.Items, func(item store.CrossProjectRecordQueryItem) bool { return item.CanEdit }) {
+	if len(head.Items) != appInput.Limit || head.NextCursor == "" || slices.ContainsFunc(head.Items, func(item workitemqueryfixture.CrossProjectRecordQueryItem) bool { return item.CanEdit }) {
 		t.Fatalf("wrong OAuth result at 200 sources: rows=%d cursor present=%t", len(head.Items), head.NextCursor != "")
 	}
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, allProjects[len(allProjects)-1].ProjectID))
 	appInput.Cursor = head.NextCursor
-	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appInput)
+	_, err = queryRecordsAcrossProjects(repo, ctx, app, appInput)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 }
 

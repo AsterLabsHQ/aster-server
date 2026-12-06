@@ -154,7 +154,7 @@ func (s *Store) UpdatePanoramaViewMembership(ctx context.Context, actor Principa
 	if err != nil {
 		return PanoramaView{}, err
 	}
-	if err := appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_updated"); err != nil {
+	if err := s.appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_updated"); err != nil {
 		return PanoramaView{}, err
 	}
 	visible.rowRevision = view.rowRevision

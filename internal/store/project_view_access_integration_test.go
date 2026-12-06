@@ -13,15 +13,15 @@ import (
 func TestProjectViewAccessOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	collaborator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	outside := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "视图访问控制验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "视图访问控制验收")
 	must(t, err)
 	for _, actor := range []store.Principal{collaborator, reader, outside} {
-		_, err := repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
@@ -104,9 +104,9 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		}
 		_, err = viewsReader.View(ctx, actor, project.ID, view.ID)
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-		_, err = repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{ViewID: view.ID})
+		_, err = queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{ViewID: view.ID})
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-		_, err = repo.ExportRecords(ctx, actor, project.ID, store.RecordExportInput{Query: &store.RecordQueryInput{ViewID: view.ID}})
+		_, err = exportRecords(repo, ctx, actor, project.ID, recordExportInput{Query: &store.RecordQueryInput{ViewID: view.ID}})
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	}
 	assertHidden(outside)
@@ -151,7 +151,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		t.Fatalf("incorrect fixed membership response: %+v", added)
 	}
 	list := store.RecordQueryInput{ViewID: view.ID, Sort: "created_asc"}
-	page, err := repo.QueryRecords(ctx, collaborator, project.ID, list)
+	page, err := queryRecords(repo, ctx, collaborator, project.ID, list)
 	must(t, err)
 	got := make([]string, 0, len(page.Items))
 	for _, item := range page.Items {
@@ -161,7 +161,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		t.Fatalf("view delegation changed underlying record authorization: %v", got)
 	}
 	list.Limit = 1
-	firstPage, err := repo.QueryRecords(ctx, collaborator, project.ID, list)
+	firstPage, err := queryRecords(repo, ctx, collaborator, project.ID, list)
 	must(t, err)
 	if firstPage.NextCursor == "" {
 		t.Fatal("expected a cursor for the restricted view")
@@ -187,7 +187,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		t.Fatalf("project-wide read with delegated edit did not persist: %+v", public)
 	}
 	assertModule(outside, true)
-	_, err = repo.QueryRecords(ctx, collaborator, project.ID, list)
+	_, err = queryRecords(repo, ctx, collaborator, project.ID, list)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	changedPolicy := store.ViewAccessInput{Revision: public.Revision, ViewAccessSettings: store.ViewAccessSettings{
 		Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: outside.MemberID, Role: "viewer"}},

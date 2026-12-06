@@ -13,14 +13,14 @@ import (
 func TestPlanDraftScopedDependencyReplacementRechecksGroupRevocationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "计划依赖读取权限", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "计划草稿并发撤权")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "计划草稿并发撤权")
 	must(t, err)
 	const targetType, predecessorType = "plan-task", "group-plan-task"
 	config := nodeFlowConfiguration()

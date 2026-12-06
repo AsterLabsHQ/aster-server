@@ -143,7 +143,7 @@ func (s *Store) UpdatePanoramaView(ctx context.Context, actor Principal, viewID 
 			return PanoramaView{}, err
 		}
 	}
-	if err := appendPanoramaViewEvent(ctx, tx, actor, next, "space.panorama_view_updated"); err != nil {
+	if err := s.appendPanoramaViewEvent(ctx, tx, actor, next, "space.panorama_view_updated"); err != nil {
 		return PanoramaView{}, err
 	}
 	visible, err := projectPanoramaViewDetail(ctx, tx, actor, next)

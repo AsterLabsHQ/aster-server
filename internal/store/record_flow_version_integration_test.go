@@ -8,9 +8,9 @@ import (
 
 func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "流程版本")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "流程版本")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, actor, space.ID, sampleProjectDefinition())
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "流程版本", SpaceID: space.ID}, release.Revision)
@@ -33,7 +33,7 @@ func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 	}
 	assertFilter := func(want bool, ids ...string) {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{HasNewWorkflowVersion: &want})
+		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{HasNewWorkflowVersion: &want})
 		must(t, err)
 		if len(page.Items) != len(ids) {
 			t.Fatalf("workflow version filter %t returned %d items, want %d", want, len(page.Items), len(ids))

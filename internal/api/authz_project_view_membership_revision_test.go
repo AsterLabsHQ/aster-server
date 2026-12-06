@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -100,9 +101,9 @@ func TestAuthorizationFixedViewMembershipScopedRemovalOnPostgres(t *testing.T) {
 		t.Fatal("a visible removal did not rotate the collaborator proof")
 	}
 	world.http.request(http.MethodPatch, membershipPath, world.reader, remove, http.StatusConflict)
-	public := configurationHTTPDecode[store.WorkItemQueryPage](world.http, http.MethodPost, projectPath+"/records:query",
+	public := configurationHTTPDecode[queryworkitem.RecordQueryPage](world.http, http.MethodPost, projectPath+"/records:query",
 		world.reader, store.RecordQueryInput{ViewID: adminView.ID}, http.StatusOK)
-	owner := configurationHTTPDecode[store.WorkItemQueryPage](world.http, http.MethodPost, projectPath+"/records:query",
+	owner := configurationHTTPDecode[queryworkitem.RecordQueryPage](world.http, http.MethodPost, projectPath+"/records:query",
 		world.owner, store.RecordQueryInput{ViewID: adminView.ID}, http.StatusOK)
 	if len(public.Items) != 0 || len(owner.Items) != 1 || owner.Items[0].ID != hidden.ID {
 		t.Fatalf("ordinary removal changed protected membership: editor=%+v admin=%+v", public.Items, owner.Items)

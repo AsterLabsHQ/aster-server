@@ -14,14 +14,14 @@ import (
 func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	other := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 
 	newSource := func(name string) (store.Project, store.ProjectDefinition) {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name)
 		must(t, err)
 		draft := sampleProjectDefinition()
 		draft.Revision = 1
@@ -44,7 +44,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	for _, memberID := range []string{viewer.MemberID, other.MemberID} {
-		_, err := repo.SetSpaceMember(ctx, owner, first.SpaceID, memberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), first.SpaceID, memberID, "member")
 		must(t, err)
 	}
 	issue := func(project store.Project, kind, title, priority string, qa bool) store.Record {

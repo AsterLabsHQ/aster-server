@@ -11,10 +11,10 @@ import (
 func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "节点日期覆盖验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "节点日期覆盖验收")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Workflows[0].NodeFlow.Nodes[1].Restricted = true

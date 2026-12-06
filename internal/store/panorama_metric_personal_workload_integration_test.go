@@ -10,12 +10,12 @@ import (
 
 func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	participant := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
-	space, err := repo.CreateSpace(ctx, admin, "个人负载时间窗口")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "个人负载时间窗口")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Roles[0].Multiple = true
@@ -30,7 +30,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 		Name: "多种节点排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{first, second, participant} {
-		_, err := repo.SetSpaceMember(ctx, admin, space.ID, member.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, member.MemberID, "member")
 		must(t, err)
 		role := "editor"
 		if member.MemberID == participant.MemberID {

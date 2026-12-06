@@ -14,6 +14,7 @@ import (
 	querypanorama "ones.local/backend/internal/query/panorama"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -42,9 +43,27 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("load manifest: %w", err)
 	}
 	repo := newBenchStore(db)
+	txMgr := platformdb.NewTxManager(db)
+	workItemSvc := queryworkitem.NewService(txMgr)
+
+	adminSub, err := m.Admin.AuthorizationSubject()
+	if err != nil {
+		return fmt.Errorf("verify admin identity: %w", err)
+	}
+	adminCaller := queryworkitem.MemberCaller(adminSub)
+	restrictedSub, err := m.RestrictedMember.AuthorizationSubject()
+	if err != nil {
+		return fmt.Errorf("verify restricted member identity: %w", err)
+	}
+	restrictedCaller := queryworkitem.MemberCaller(restrictedSub)
+	appSub, err := m.App.AuthorizationSubject()
+	if err != nil {
+		return fmt.Errorf("verify app identity: %w", err)
+	}
+	appCaller := queryworkitem.InstallationCaller(appSub, sha256.Sum256([]byte(BenchAppAccessToken)))
 
 	// 1. Single-project QueryRecords: verify admin, restricted member, and app permissions on bug (participants) vs requirement (project).
-	adminReqs, err := repo.QueryRecords(ctx, m.Admin, m.LargestProjectID, store.RecordQueryInput{
+	adminReqs, err := workItemSvc.QueryRecords(ctx, adminCaller, m.LargestProjectID, queryworkitem.RecordQueryInput{
 		TypeIDs: []string{"requirement"},
 		Limit:   20,
 	})
@@ -55,7 +74,7 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 		return errors.New("verify admin query requirements returned 0 items")
 	}
 
-	appReqs, err := repo.QueryRecords(ctx, m.App, m.LargestProjectID, store.RecordQueryInput{
+	appReqs, err := workItemSvc.QueryRecords(ctx, appCaller, m.LargestProjectID, queryworkitem.RecordQueryInput{
 		TypeIDs: []string{"requirement"},
 		Limit:   20,
 	})
@@ -66,14 +85,14 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 		return errors.New("verify app query requirements returned 0 items")
 	}
 
-	adminBugs, err := repo.QueryRecords(ctx, m.Admin, m.LargestProjectID, store.RecordQueryInput{
+	adminBugs, err := workItemSvc.QueryRecords(ctx, adminCaller, m.LargestProjectID, queryworkitem.RecordQueryInput{
 		TypeIDs: []string{"bug"},
 		Limit:   50,
 	})
 	if err != nil {
 		return fmt.Errorf("verify admin query bugs: %w", err)
 	}
-	memberBugs, err := repo.QueryRecords(ctx, m.RestrictedMember, m.LargestProjectID, store.RecordQueryInput{
+	memberBugs, err := workItemSvc.QueryRecords(ctx, restrictedCaller, m.LargestProjectID, queryworkitem.RecordQueryInput{
 		TypeIDs: []string{"bug"},
 		Limit:   50,
 	})
@@ -83,7 +102,7 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	if len(adminBugs.Items) > 0 && len(memberBugs.Items) >= len(adminBugs.Items) && len(adminBugs.Items) < 50 {
 		return fmt.Errorf("expected restricted member to see fewer bugs than admin (%d vs %d)", len(memberBugs.Items), len(adminBugs.Items))
 	}
-	appBugs, err := repo.QueryRecords(ctx, m.App, m.LargestProjectID, store.RecordQueryInput{
+	appBugs, err := workItemSvc.QueryRecords(ctx, appCaller, m.LargestProjectID, queryworkitem.RecordQueryInput{
 		TypeIDs: []string{"bug"},
 		Limit:   20,
 	})
@@ -95,17 +114,17 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	}
 
 	// 2. Single-project filtered + formula-sorted query (narrowed well within maxFormulaQueryCandidates=2000 across all scales)
-	filteredPage, err := repo.QueryRecords(ctx, m.Admin, m.LargestProjectID, store.RecordQueryInput{
+	filteredPage, err := workItemSvc.QueryRecords(ctx, adminCaller, m.LargestProjectID, queryworkitem.RecordQueryInput{
 		TypeIDs:   []string{"requirement"},
 		StatusIDs: []string{"development"},
-		Filter: &store.RecordQueryFilter{
-			All: []store.RecordQueryFilter{
+		Filter: &queryworkitem.RecordQueryFilter{
+			All: []queryworkitem.RecordQueryFilter{
 				{FieldID: "requirement_priority", Operator: "eq", Value: json.RawMessage(`"high"`)},
 				{FieldID: "requirement_category", Operator: "eq", Value: json.RawMessage(`"feature"`)},
 				{FieldID: "requirement_score", Operator: "gte", Value: json.RawMessage(`800`)},
 			},
 		},
-		FormulaSort: &store.RecordFormulaSort{FieldID: "requirement_weighted_score", Direction: "desc"},
+		FormulaSort: &queryworkitem.RecordFormulaSort{FieldID: "requirement_weighted_score", Direction: "desc"},
 		Limit:       20,
 	})
 	if err != nil {
@@ -117,11 +136,11 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 
 	// 3. Cross-project query
 	crossCount := min(4, len(m.ProjectIDs))
-	crossProjects := make([]store.CrossRecordProjectQuery, crossCount)
+	crossProjects := make([]queryworkitem.CrossRecordProjectQuery, crossCount)
 	for i := 0; i < crossCount; i++ {
-		crossProjects[i] = store.CrossRecordProjectQuery{ProjectID: m.ProjectIDs[i]}
+		crossProjects[i] = queryworkitem.CrossRecordProjectQuery{ProjectID: m.ProjectIDs[i]}
 	}
-	crossPage, err := repo.QueryRecordsAcrossProjects(ctx, m.RestrictedMember, store.CrossProjectRecordQueryInput{
+	crossPage, err := workItemSvc.QueryRecordsAcrossProjects(ctx, restrictedCaller, queryworkitem.CrossProjectRecordQueryInput{
 		Projects: crossProjects,
 		Limit:    20,
 	})
@@ -152,7 +171,6 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	}
 
 	// 5. Panorama view query & 2D metrics
-	txMgr := platformdb.NewTxManager(db)
 	restrictedSubject, err := m.RestrictedMember.AuthorizationSubject()
 	if err != nil {
 		return fmt.Errorf("verify panorama member identity: %w", err)

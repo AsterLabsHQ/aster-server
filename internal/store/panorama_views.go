@@ -320,7 +320,7 @@ func (s *Store) CreatePanoramaView(ctx context.Context, actor Principal, input P
 	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, "", "view", view.ID, view.Name); err != nil {
 		return PanoramaView{}, err
 	}
-	if err := appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_created"); err != nil {
+	if err := s.appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_created"); err != nil {
 		return PanoramaView{}, err
 	}
 	visible, err := projectPanoramaViewDetail(ctx, tx, actor, view)
@@ -379,7 +379,7 @@ func (s *Store) DeletePanoramaView(ctx context.Context, actor Principal, viewID 
 	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, "", "view", view.ID, ""); err != nil {
 		return err
 	}
-	if err := appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_deleted"); err != nil {
+	if err := s.appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_deleted"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -412,11 +412,11 @@ func marshalPanoramaViewSettings(input PanoramaViewInput, kinds map[string]strin
 	})
 }
 
-func appendPanoramaViewEvent(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, eventType string) error {
+func (s *Store) appendPanoramaViewEvent(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, eventType string) error {
 	if view.Visibility != "shared" {
 		return nil
 	}
 	resource := eventResource{Type: "panorama_view", ID: view.ID}
 	data := map[string]any{"viewId": view.ID}
-	return appendSpaceEvent(ctx, tx, actor, view.SpaceID, eventType, resource, time.Now().UTC(), data, data)
+	return s.appendSpaceEvent(ctx, tx, actor, view.SpaceID, eventType, resource, time.Now().UTC(), data, data)
 }

@@ -24,7 +24,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	other := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "通知节点操作")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "通知节点操作")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Types[0].IsTask, definition.Types[1].IsTask = true, true
@@ -48,7 +48,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "通知节点操作", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	originSpace, err := repo.CreateSpace(ctx, admin, "通知前置空间")
+	originSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "通知前置空间")
 	must(t, err)
 	originRelease := publishDefinitionFixture(t, repo, admin, originSpace.ID, definition)
 	originProject, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "通知前置项目", SpaceID: originSpace.ID},

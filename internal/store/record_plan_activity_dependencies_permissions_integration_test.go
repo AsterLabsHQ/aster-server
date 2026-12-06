@@ -10,11 +10,11 @@ import (
 
 func TestRecordPlanActivityDependenciesRestrictNodeEndpointsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	publisher := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	space, err := repo.CreateSpace(ctx, admin, "受限依赖节点")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "受限依赖节点")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "task", Key: "task", Name: "任务", IsTask: true})
