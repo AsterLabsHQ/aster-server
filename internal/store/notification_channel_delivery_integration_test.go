@@ -41,7 +41,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	definition := batchWorkflowMigrationConfiguration()
 	project := notificationMergeProject(t, repo, admin, "通知渠道投递", definition)
 	const endpoint, secret = "https://feishu.example/hooks/body-credential", "fixture-private-signing-secret"
-	created, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, store.CreateNotificationChannelInput{
+	created, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, notificationfixture.CreateNotificationChannelInput{
 		Name: "评审群", Kind: "feishu_bot", EndpointURL: endpoint, SigningSecret: secret,
 	})
 	must(t, err)
@@ -234,7 +234,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		_, err := repo.CreateRecord(bounded, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "并发新建工作项"}, "")
 		must(t, err)
 		off, on := false, true
-		disabled, err := channels.UpdateSpaceNotificationChannel(bounded, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+		disabled, err := channels.UpdateSpaceNotificationChannel(bounded, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, notificationfixture.UpdateNotificationChannelInput{
 			ExpectedRevision: channel.Revision, Enabled: &off,
 		})
 		must(t, err)
@@ -259,7 +259,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		if got := receipt(t, inFlight.ID); got.Status != "canceled" || got.FailureReason != "channel_changed" || got.LastStatusCode != 0 {
 			t.Fatalf("in-flight HTTP success overwrote cancellation: %+v", got)
 		}
-		recovered, err := channels.UpdateSpaceNotificationChannel(bounded, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+		recovered, err := channels.UpdateSpaceNotificationChannel(bounded, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, notificationfixture.UpdateNotificationChannelInput{
 			ExpectedRevision: disabled.Channel.Revision, Enabled: &on,
 		})
 		must(t, err)
@@ -279,12 +279,12 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	}
 
 	off, on := false, true
-	disabled, err := channels.UpdateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+	disabled, err := channels.UpdateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, notificationfixture.UpdateNotificationChannelInput{
 		ExpectedRevision: channel.Revision, Enabled: &off,
 	})
 	must(t, err)
 	unsafeEndpoint, lastValidatedEndpoint = true, ""
-	_, err = channels.UpdateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+	_, err = channels.UpdateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, notificationfixture.UpdateNotificationChannelInput{
 		ExpectedRevision: disabled.Channel.Revision, Enabled: &on,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_notification_channel_endpoint")
@@ -294,7 +294,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		t.Fatal("re-enabling did not validate the stored address or changed the rejected channel")
 	}
 	unsafeEndpoint = false
-	recovered, err := channels.UpdateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+	recovered, err := channels.UpdateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, notificationfixture.UpdateNotificationChannelInput{
 		ExpectedRevision: unchanged.Revision, Enabled: &on,
 	})
 	must(t, err)

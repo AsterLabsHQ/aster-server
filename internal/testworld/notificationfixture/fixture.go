@@ -11,13 +11,18 @@ import (
 )
 
 type (
-	Service                  = notification.Service
-	ChannelConfig            = notification.ChannelConfig
-	ChannelCollaborators     = notification.ChannelCollaborators
-	InboxCollaborators       = notification.InboxCollaborators
-	NotificationContent      = notification.NotificationContent
-	NotificationContentField = notification.NotificationContentField
-	NotificationLink         = notification.NotificationLink
+	MemberNotification             = notification.MemberNotification
+	MemberNotificationQuery        = notification.MemberNotificationQuery
+	MemberNotificationPage         = notification.MemberNotificationPage
+	CreateNotificationChannelInput = notification.CreateNotificationChannelInput
+	UpdateNotificationChannelInput = notification.UpdateNotificationChannelInput
+	Service                        = notification.Service
+	ChannelConfig                  = notification.ChannelConfig
+	ChannelCollaborators           = notification.ChannelCollaborators
+	InboxCollaborators             = notification.InboxCollaborators
+	NotificationContent            = notification.NotificationContent
+	NotificationContentField       = notification.NotificationContentField
+	NotificationLink               = notification.NotificationLink
 )
 
 func NewChannelConfig(signingKey []byte, workItemURL string) (ChannelConfig, error) {

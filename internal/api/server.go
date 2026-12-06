@@ -11,6 +11,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	contract "ones.local/backend/api"
+	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
 	scheduleapi "ones.local/backend/internal/api/schedule"
@@ -64,11 +65,6 @@ type Store interface {
 	PlanningTeam(context.Context, store.Principal, string) (store.PlanningTeam, error)
 	CreatePlanningTeam(context.Context, store.Principal, store.CreatePlanningTeamInput) (store.PlanningTeam, error)
 	UpdatePlanningTeam(context.Context, store.Principal, string, store.UpdatePlanningTeamInput) (store.PlanningTeam, error)
-	MemberNotifications(context.Context, store.Principal, store.MemberNotificationQuery) (store.MemberNotificationPage, error)
-	MemberMetricDigest(context.Context, store.Principal, string) (store.NotificationContent, error)
-	CountUnreadMemberNotifications(context.Context, store.Principal, string, string) (int64, error)
-	MarkMemberNotificationRead(context.Context, store.Principal, string) (store.MemberNotification, error)
-	MarkAllMemberNotificationsRead(context.Context, store.Principal, string) (int64, error)
 	MyWork(context.Context, store.Principal, store.MyWorkQuery) (store.MyWorkPage, error)
 	MyWorkTime(context.Context, store.Principal, store.WorkTimeEntryListInput) (store.MyWorkTimeOverview, error)
 	PanoramaViews(context.Context, store.Principal) ([]store.PanoramaView, error)
@@ -139,12 +135,6 @@ type Store interface {
 	CreateSpace(context.Context, store.Principal, string) (store.Space, error)
 	SpaceSettings(context.Context, store.Principal, string) (store.SpaceSettings, error)
 	UpdateSpaceSettings(context.Context, store.Principal, string, store.UpdateSpaceSettingsInput) (store.SpaceSettings, error)
-	ListSpaceNotificationChannels(context.Context, store.Principal, string) ([]store.NotificationChannel, error)
-	GetSpaceNotificationChannel(context.Context, store.Principal, string, string) (store.NotificationChannel, error)
-	CreateSpaceNotificationChannel(context.Context, store.Principal, string, store.CreateNotificationChannelInput) (store.NotificationChannelResult, error)
-	UpdateSpaceNotificationChannel(context.Context, store.Principal, string, string, store.UpdateNotificationChannelInput) (store.NotificationChannelResult, error)
-	DeleteSpaceNotificationChannel(context.Context, store.Principal, string, string, int64) error
-	ListProjectNotificationChannels(context.Context, store.Principal, string) ([]store.NotificationChannelChoice, error)
 	SpaceMembers(context.Context, store.Principal, string) ([]store.SpaceMember, error)
 	SpaceMemberCandidates(context.Context, store.Principal, string) ([]store.Member, error)
 	SpacePermissionGroups(context.Context, store.Principal, string) ([]store.TenantPermissionGroupSummary, error)
@@ -405,6 +395,7 @@ type Config struct {
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
 	OpenPlatform     openplatformapi.Service
+	Notifications    notificationapi.Service
 	// Views serves the read-only project views listing, detail, and tree query
 	// routes owned by internal/query/views.
 	Views viewsapi.Reader
@@ -441,6 +432,7 @@ type service struct {
 	memberOIDC       MemberOIDC
 	webhookKey       []byte
 	openPlatform     openplatformapi.Service
+	notifications    notificationapi.Service
 }
 
 // Register attaches the HTTP contract to a Kratos server.
@@ -458,6 +450,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		memberOIDC:       cfg.MemberOIDC,
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
 		openPlatform:     cfg.OpenPlatform,
+		notifications:    cfg.Notifications,
 	}
 
 	root := server.Route("/", captureAccessLogRoute)

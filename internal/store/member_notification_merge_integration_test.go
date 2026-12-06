@@ -11,7 +11,7 @@ import (
 func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	follower := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	project := notificationMergeProject(t, repo, admin, "关注通知合并", batchWorkflowMigrationConfiguration())
@@ -69,7 +69,7 @@ func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.
 			headerCount, receiptCount, merged)
 	}
 
-	marked, err := repo.MarkMemberNotificationRead(ctx, follower, merged.id)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(follower), merged.id)
 	must(t, err)
 	if marked.ReadAt == nil {
 		t.Fatal("merged notification was not marked read")
@@ -119,7 +119,7 @@ func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.
 func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, _ := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	follower := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -187,7 +187,7 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 func TestMemberNotificationMergeKeepsAutomationRuleIdentityOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, _ := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	project := notificationMergeProject(t, repo, admin, "按规则合并", batchWorkflowMigrationConfiguration())

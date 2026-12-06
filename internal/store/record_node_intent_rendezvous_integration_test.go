@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
@@ -51,7 +52,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 
 	command := func(member store.Principal, conclusion string, values map[string]json.RawMessage) store.RecordNodeActionInput {
 		t.Helper()
-		view, _, err := store.NodeSubmissionProjectionForTest(ctx, db, member, project.ID, record.ID, store.MemberNotification{})
+		view, _, err := store.NodeSubmissionProjectionForTest(ctx, db, member, project.ID, record.ID, notificationfixture.MemberNotification{})
 		must(t, err)
 		node := requireNodeState(t, view, "intake", "active")
 		if !node.CanSubmit || !node.SubmissionRevision.Valid() {
@@ -297,7 +298,7 @@ func TestRecordNodeIntentRendezvousDoesNotSplitBatchesOnPostgres(t *testing.T) {
 	}
 	item := func(actor store.Principal, record store.Record) store.RecordBatchNodeActionItem {
 		t.Helper()
-		view, _, err := store.NodeSubmissionProjectionForTest(ctx, db, actor, project.ID, record.ID, store.MemberNotification{})
+		view, _, err := store.NodeSubmissionProjectionForTest(ctx, db, actor, project.ID, record.ID, notificationfixture.MemberNotification{})
 		must(t, err)
 		node := requireNodeState(t, view, "intake", "active")
 		return store.RecordBatchNodeActionItem{ID: record.ID, NodeID: node.NodeID,

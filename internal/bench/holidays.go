@@ -15,11 +15,14 @@ func migrateBenchDB(ctx context.Context, db *sql.DB) error {
 	return store.Migrate(ctx, db, planning.SeedBuiltinHolidayCalendars)
 }
 
+func newBenchNotificationService(db *sql.DB) *notification.Service {
+	return api.NewNotificationService(platformdb.NewTxManager(db), notification.ChannelConfig{}, benchRegionalHolidayReader)
+}
+
 func newBenchStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
-	notifications := api.NewNotificationService(platformdb.NewTxManager(db), notification.ChannelConfig{}, benchRegionalHolidayReader)
-	all := make([]store.StoreOption, 0, len(opts)+5)
+	notifications := newBenchNotificationService(db)
+	all := make([]store.StoreOption, 0, len(opts)+3)
 	all = append(all, store.WithRegionalHolidays(benchRegionalHolidayReader), store.WithNotificationWriter(notification.Writer()),
-		store.WithNotificationChannelsService(notifications), store.WithNotificationInboxService(notifications),
 		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
 	all = append(all, opts...)
 	return store.New(db, all...)

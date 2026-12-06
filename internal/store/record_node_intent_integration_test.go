@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
@@ -53,7 +54,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	must(t, err)
 	itemFor := func(record store.Record) store.RecordBatchNodeActionItem {
 		t.Helper()
-		flow, _, err := store.NodeSubmissionProjectionForTest(ctx, db, owner, target.ID, record.ID, store.MemberNotification{})
+		flow, _, err := store.NodeSubmissionProjectionForTest(ctx, db, owner, target.ID, record.ID, notificationfixture.MemberNotification{})
 		must(t, err)
 		node := requireNodeState(t, flow, "intake", "active")
 		if !node.CanSubmit || !node.SubmissionRevision.Valid() {

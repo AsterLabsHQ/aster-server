@@ -94,7 +94,7 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "公共后代汇总通知")
 	must(t, err)
-	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, space.ID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, space.ID, notificationfixture.CreateNotificationChannelInput{
 		Name: "后代统计", Kind: "webhook", EndpointURL: "https://receiver.example.test/hook",
 	})
 	must(t, err)

@@ -11,87 +11,6 @@ import (
 	"ones.local/backend/internal/notificationkit"
 )
 
-type (
-	NotificationChannel            = notificationkit.NotificationChannel
-	NotificationChannelChoice      = notificationkit.NotificationChannelChoice
-	NotificationChannelResult      = notificationkit.NotificationChannelResult
-	CreateNotificationChannelInput = notificationkit.CreateNotificationChannelInput
-	UpdateNotificationChannelInput = notificationkit.UpdateNotificationChannelInput
-)
-
-// notificationChannels bridges the existing Store API until the HTTP adapter mounts the domain.
-type notificationChannels interface {
-	ListSpaceNotificationChannels(context.Context, authz.Subject, string) ([]NotificationChannel, error)
-	GetSpaceNotificationChannel(context.Context, authz.Subject, string, string) (NotificationChannel, error)
-	CreateSpaceNotificationChannel(context.Context, authz.Subject, string, string, CreateNotificationChannelInput) (NotificationChannelResult, error)
-	UpdateSpaceNotificationChannel(context.Context, authz.Subject, string, string, string, UpdateNotificationChannelInput) (NotificationChannelResult, error)
-	DeleteSpaceNotificationChannel(context.Context, authz.Subject, string, string, string, int64) error
-	ListProjectNotificationChannels(context.Context, authz.Subject, string) ([]NotificationChannelChoice, error)
-}
-
-// WithNotificationChannelsService connects the transitional Store API to channel commands.
-func WithNotificationChannelsService(channels notificationChannels) StoreOption {
-	return func(s *Store) { s.channels = channels }
-}
-
-func (s *Store) channelSubject(actor Principal) (authz.Subject, error) {
-	if actor.IsApplication() {
-		return authz.Subject{}, applicationOperationForbidden()
-	}
-	if s.channels == nil {
-		return authz.Subject{}, errors.New("notification channel service is required")
-	}
-	return actor.AuthorizationSubject()
-}
-
-func (s *Store) ListSpaceNotificationChannels(ctx context.Context, actor Principal, spaceID string) ([]NotificationChannel, error) {
-	subject, err := s.channelSubject(actor)
-	if err != nil {
-		return nil, err
-	}
-	return s.channels.ListSpaceNotificationChannels(ctx, subject, spaceID)
-}
-
-func (s *Store) GetSpaceNotificationChannel(ctx context.Context, actor Principal, spaceID, channelID string) (NotificationChannel, error) {
-	subject, err := s.channelSubject(actor)
-	if err != nil {
-		return NotificationChannel{}, err
-	}
-	return s.channels.GetSpaceNotificationChannel(ctx, subject, spaceID, channelID)
-}
-
-func (s *Store) CreateSpaceNotificationChannel(ctx context.Context, actor Principal, spaceID string, input CreateNotificationChannelInput) (NotificationChannelResult, error) {
-	subject, err := s.channelSubject(actor)
-	if err != nil {
-		return NotificationChannelResult{}, err
-	}
-	return s.channels.CreateSpaceNotificationChannel(ctx, subject, actor.RequestID, spaceID, input)
-}
-
-func (s *Store) UpdateSpaceNotificationChannel(ctx context.Context, actor Principal, spaceID, channelID string, input UpdateNotificationChannelInput) (NotificationChannelResult, error) {
-	subject, err := s.channelSubject(actor)
-	if err != nil {
-		return NotificationChannelResult{}, err
-	}
-	return s.channels.UpdateSpaceNotificationChannel(ctx, subject, actor.RequestID, spaceID, channelID, input)
-}
-
-func (s *Store) DeleteSpaceNotificationChannel(ctx context.Context, actor Principal, spaceID, channelID string, revision int64) error {
-	subject, err := s.channelSubject(actor)
-	if err != nil {
-		return err
-	}
-	return s.channels.DeleteSpaceNotificationChannel(ctx, subject, actor.RequestID, spaceID, channelID, revision)
-}
-
-func (s *Store) ListProjectNotificationChannels(ctx context.Context, actor Principal, projectID string) ([]NotificationChannelChoice, error) {
-	subject, err := s.channelSubject(actor)
-	if err != nil {
-		return nil, err
-	}
-	return s.channels.ListProjectNotificationChannels(ctx, subject, projectID)
-}
-
 // AuthorizeSpaceNotificationChannelsTx applies the legacy directory and space locks.
 func AuthorizeSpaceNotificationChannelsTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, spaceID string, write bool) (authz.Context, error) {
 	if subject.Kind() != authz.Member {
@@ -122,7 +41,7 @@ func AuthorizeProjectNotificationChannelsTx(ctx context.Context, tx *sql.Tx, sub
 }
 
 // AppendNotificationChannelAuditTx records the channel event in the owning space's outbox.
-func AppendNotificationChannelAuditTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID string, item NotificationChannel, operation string, invalidated bool) error {
+func AppendNotificationChannelAuditTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID string, item notificationkit.NotificationChannel, operation string, invalidated bool) error {
 	actor := Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
 	data := map[string]any{"kind": item.Kind, "enabled": item.Enabled, "deliveryConfigurationChanged": invalidated}
 	return appendSpaceEvent(ctx, tx, actor, item.SpaceID, "space.notification_channel_"+operation,

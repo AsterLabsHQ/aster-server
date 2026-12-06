@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	author := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	mentioned := store.Principal{TenantID: author.TenantID, MemberID: "lin"}
 	observer := store.Principal{TenantID: author.TenantID, MemberID: "chen"}
@@ -34,9 +35,9 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 		must(t, err)
 		must(t, repo.SetRecordFollower(ctx, follower, project.ID, record.ID, "", true))
 	}
-	inbox := func(actor store.Principal) store.MemberNotificationPage {
+	inbox := func(actor store.Principal) notificationfixture.MemberNotificationPage {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, actor, store.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(actor), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
 		return page
 	}

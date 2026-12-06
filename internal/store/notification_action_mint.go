@@ -41,7 +41,7 @@ func MintMemberNotificationActionsTx(ctx context.Context, tx *sql.Tx, subject au
 		}
 		legacy := notificationActionCandidate{
 			id: candidate.NotificationID, nodeID: candidate.NodeID, attempt: candidate.Attempt, seed: candidate.Seed,
-			record: notificationRecordReference{projectID: candidate.ProjectID, recordID: candidate.RecordID},
+			record: target,
 		}
 		actions, err := legacy.actions(actor, flow, expires)
 		if err != nil {

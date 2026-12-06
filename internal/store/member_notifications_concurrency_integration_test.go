@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestMemberNotificationReadMarksRecheckRevokedReviewerAfterLockOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, t.Context())
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
@@ -28,7 +29,7 @@ func TestMemberNotificationReadMarksRecheckRevokedReviewerAfterLockOnPostgres(t 
 	_, err = repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "notification-revocation-race",
 		store.SubmitSpaceAccessRequestInput{Reason: "请开通审核空间"})
 	must(t, err)
-	page, err := repo.MemberNotifications(ctx, reviewer, store.MemberNotificationQuery{})
+	page, err := notifications.MemberNotifications(ctx, openPlatformSubject(reviewer), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
 	if len(page.Items) != 1 || page.UnreadCount != 1 {
 		t.Fatalf("reviewer did not receive an unread notification: %+v", page)
@@ -57,11 +58,11 @@ func TestMemberNotificationReadMarksRecheckRevokedReviewerAfterLockOnPostgres(t 
 	}
 	results := make(chan result, 2)
 	go func() {
-		_, err := repo.MarkMemberNotificationRead(ctx, reviewer, notification.ID)
+		_, err := notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(reviewer), notification.ID)
 		results <- result{operation: "single", err: err}
 	}()
 	go func() {
-		count, err := repo.MarkAllMemberNotificationsRead(ctx, reviewer, "")
+		count, err := notifications.MarkAllMemberNotificationsRead(ctx, openPlatformSubject(reviewer), "")
 		results <- result{operation: "bulk", count: count, err: err}
 	}()
 	for {
@@ -97,7 +98,7 @@ func TestMemberNotificationReadMarksRecheckRevokedReviewerAfterLockOnPostgres(t 
 		ExpectedRevision: policy.Revision + 1, ApproverMemberIDs: []string{owner.MemberID, reviewer.MemberID},
 	})
 	must(t, err)
-	page, err = repo.MemberNotifications(ctx, reviewer, store.MemberNotificationQuery{})
+	page, err = notifications.MemberNotifications(ctx, openPlatformSubject(reviewer), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
 	if len(page.Items) != 1 || page.UnreadCount != 1 || page.Items[0].ID != notification.ID || page.Items[0].ReadAt != nil {
 		t.Fatalf("stale read marks modified the notification: %+v", page)

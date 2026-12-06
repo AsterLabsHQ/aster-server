@@ -13,8 +13,6 @@ import (
 
 type Store struct {
 	db                 *sql.DB
-	channels           notificationChannels
-	notificationInbox  notificationInbox
 	notificationIntent notificationIntentReader
 	notificationWriter notificationkit.Writer
 	regionalHolidays   RegionalHolidayReader

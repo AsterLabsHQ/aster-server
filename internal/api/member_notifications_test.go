@@ -11,16 +11,20 @@ import (
 	"testing"
 	"time"
 
+	notificationapi "ones.local/backend/internal/api/notification"
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/store"
 )
 
 type memberNotificationHTTPStore struct {
 	applicationHTTPTestStore
-	actor           store.Principal
-	query           store.MemberNotificationQuery
+	notificationapi.Service
+	actor           authz.Subject
+	query           notification.MemberNotificationQuery
 	notificationID  string
-	page            store.MemberNotificationPage
-	notification    store.MemberNotification
+	page            notification.MemberNotificationPage
+	notification    notification.MemberNotification
 	marked          int64
 	unreadCount     int64
 	countProjectID  string
@@ -33,29 +37,29 @@ type memberNotificationHTTPStore struct {
 	bulkMarkCalls   int
 }
 
-func (s *memberNotificationHTTPStore) MemberNotifications(_ context.Context, actor store.Principal,
-	query store.MemberNotificationQuery,
-) (store.MemberNotificationPage, error) {
+func (s *memberNotificationHTTPStore) MemberNotifications(_ context.Context, actor authz.Subject,
+	query notification.MemberNotificationQuery,
+) (notification.MemberNotificationPage, error) {
 	s.actor, s.query = actor, query
 	s.listCalls++
 	return s.page, s.err
 }
 
-func (s *memberNotificationHTTPStore) MarkMemberNotificationRead(_ context.Context, actor store.Principal,
+func (s *memberNotificationHTTPStore) MarkMemberNotificationRead(_ context.Context, actor authz.Subject,
 	notificationID string,
-) (store.MemberNotification, error) {
+) (notification.MemberNotification, error) {
 	s.actor, s.notificationID = actor, notificationID
 	s.singleMarkCalls++
 	return s.notification, s.err
 }
 
-func (s *memberNotificationHTTPStore) MarkAllMemberNotificationsRead(_ context.Context, actor store.Principal, projectID string) (int64, error) {
+func (s *memberNotificationHTTPStore) MarkAllMemberNotificationsRead(_ context.Context, actor authz.Subject, projectID string) (int64, error) {
 	s.actor, s.bulkProjectID = actor, projectID
 	s.bulkMarkCalls++
 	return s.marked, s.err
 }
 
-func (s *memberNotificationHTTPStore) CountUnreadMemberNotifications(_ context.Context, actor store.Principal, projectID, kind string) (int64, error) {
+func (s *memberNotificationHTTPStore) CountUnreadMemberNotifications(_ context.Context, actor authz.Subject, projectID, kind string) (int64, error) {
 	s.actor, s.countProjectID, s.countKind = actor, projectID, kind
 	s.countCalls++
 	return s.unreadCount, s.err
@@ -114,8 +118,8 @@ func TestMemberNotificationTransport(t *testing.T) {
 
 	res := request(http.MethodGet, list, testToken, nil)
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[],"unreadCount":0}` ||
-		data.query.Limit != 50 || data.query.UnreadOnly || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" ||
-		data.actor.RequestID == "" {
+		data.query.Limit != 50 || data.query.UnreadOnly || data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" ||
+		res.Header().Get("X-Request-ID") == "" {
 		t.Fatalf("default inbox request lost current member or pagination scope: %+v %d %s", data.query, res.Code, res.Body)
 	}
 	res = request(http.MethodGet, list+"?unreadOnly=false", testToken, nil)
@@ -123,11 +127,11 @@ func TestMemberNotificationTransport(t *testing.T) {
 		t.Fatalf("explicit false changed inbox filtering: %+v %d %s", data.query, res.Code, res.Body)
 	}
 	created := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
-	notice := store.MemberNotification{ID: "notice-a", Kind: "space_access_review", SpaceID: "space-a",
+	notice := notification.MemberNotification{ID: "notice-a", Kind: "space_access_review", SpaceID: "space-a",
 		RequestID: "request-a", Status: "pending", Actionable: true, CreatedAt: created, LatestAt: created, MergeCount: 1}
-	data.page = store.MemberNotificationPage{Items: []store.MemberNotification{notice}, NextCursor: "next-a", UnreadCount: 12}
+	data.page = notification.MemberNotificationPage{Items: []notification.MemberNotification{notice}, NextCursor: "next-a", UnreadCount: 12}
 	res = request(http.MethodGet, list+"?unreadOnly=true&limit=100&cursor=previous", testToken, nil)
-	var page store.MemberNotificationPage
+	var page notification.MemberNotificationPage
 	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +149,7 @@ func TestMemberNotificationTransport(t *testing.T) {
 	data.notification = notice
 	for range 2 {
 		res = request(http.MethodPost, markOne, testToken, nil)
-		var marked store.MemberNotification
+		var marked notification.MemberNotification
 		if err := json.Unmarshal(res.Body.Bytes(), &marked); err != nil {
 			t.Fatal(err)
 		}
@@ -169,10 +173,10 @@ func TestMemberNotificationTransport(t *testing.T) {
 		t.Fatalf("empty streamed command did not preserve zero marked count: %d %s", res.Code, res.Body)
 	}
 
-	reminder := store.MemberNotification{ID: "notice-b", Kind: "automation_work_item", ProjectID: "project-a",
-		RecordID: "record-a", Content: &store.NotificationContent{Title: "请检查 <反馈>"}, CreatedAt: created,
+	reminder := notification.MemberNotification{ID: "notice-b", Kind: "automation_work_item", ProjectID: "project-a",
+		RecordID: "record-a", Content: &notification.NotificationContent{Title: "请检查 <反馈>"}, CreatedAt: created,
 		LatestAt: created.Add(7 * time.Minute), MergeCount: 3}
-	data.page = store.MemberNotificationPage{Items: []store.MemberNotification{reminder}, UnreadCount: 1}
+	data.page = notification.MemberNotificationPage{Items: []notification.MemberNotification{reminder}, UnreadCount: 1}
 	res = request(http.MethodGet, list, testToken, nil)
 	var payload struct {
 		Items []map[string]json.RawMessage `json:"items"`
@@ -186,14 +190,14 @@ func TestMemberNotificationTransport(t *testing.T) {
 		string(payload.Items[0]["mergeCount"]) != "3" || string(payload.Items[0]["latestAt"]) != `"`+reminder.LatestAt.Format(time.RFC3339)+`"` {
 		t.Fatalf("automated inbox variant lost definition or exposed other notification metadata: %d %s", res.Code, res.Body)
 	}
-	var content store.NotificationContent
+	var content notification.NotificationContent
 	if err := json.Unmarshal(payload.Items[0]["content"], &content); err != nil || content.Title != reminder.Content.Title {
 		t.Fatalf("reminder content was not preserved: %d %s", res.Code, res.Body)
 	}
 	reminder.ReadAt = &readAt
 	data.notification = reminder
 	res = request(http.MethodPost, list+"/notice-b:read", testToken, nil)
-	var readReminder store.MemberNotification
+	var readReminder notification.MemberNotification
 	if err := json.Unmarshal(res.Body.Bytes(), &readReminder); err != nil {
 		t.Fatal(err)
 	}
@@ -202,12 +206,12 @@ func TestMemberNotificationTransport(t *testing.T) {
 		t.Fatalf("marking a reminder read lost its variant or read time: %d %s", res.Code, res.Body)
 	}
 
-	deletion := store.MemberNotification{ID: "notice-c", Kind: "followed_work_item", EventType: "work_item.deleted",
-		ProjectID: "project-a", Content: &store.NotificationContent{Title: "关注的工作项已移入回收站"}, CreatedAt: created,
+	deletion := notification.MemberNotification{ID: "notice-c", Kind: "followed_work_item", EventType: "work_item.deleted",
+		ProjectID: "project-a", Content: &notification.NotificationContent{Title: "关注的工作项已移入回收站"}, CreatedAt: created,
 		LatestAt: created, MergeCount: 1}
-	data.page = store.MemberNotificationPage{Items: []store.MemberNotification{deletion}, UnreadCount: 1}
+	data.page = notification.MemberNotificationPage{Items: []notification.MemberNotification{deletion}, UnreadCount: 1}
 	res = request(http.MethodGet, list, testToken, nil)
-	var followed store.MemberNotificationPage
+	var followed notification.MemberNotificationPage
 	if err := json.Unmarshal(res.Body.Bytes(), &followed); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +255,7 @@ func TestMemberNotificationFiltersAndCount(t *testing.T) {
 	}
 	unread = sendPanoramaMetricRequest(t, server, http.MethodGet, count+"?projectId=delivery&kind=comment_mention", "", testToken, http.StatusOK)
 	if strings.TrimSpace(unread.Body.String()) != `{"unreadCount":7}` ||
-		data.actor.TenantID != "tenant" || data.actor.MemberID != "member" ||
+		data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" ||
 		data.countProjectID != "delivery" || data.countKind != "comment_mention" || data.countCalls != 2 {
 		t.Fatalf("unread count lost its member or filters: %s %+v", unread.Body, data)
 	}
@@ -269,22 +273,22 @@ func TestMemberNotificationFiltersAndCount(t *testing.T) {
 func TestMemberNotificationActionsTransport(t *testing.T) {
 	const list = "/open/v1/me/notifications"
 	now := time.Date(2026, time.December, 3, 8, 0, 0, 0, time.UTC)
-	actor := store.MemberNotificationActor{Kind: "member", ID: "author", Name: "发起人"}
-	rule := store.MemberNotificationRule{ID: "reminder", Name: "交付提醒", Revision: 5}
-	actions := []store.NotificationAction{
+	actor := notification.MemberNotificationActor{Kind: "member", ID: "author", Name: "发起人"}
+	rule := notification.MemberNotificationRule{ID: "reminder", Name: "交付提醒", Revision: 5}
+	actions := []notification.NotificationAction{
 		{Action: "confirm", NodeID: "review", Attempt: 2, Revision: "8888888888888888888888888888888888888888888888888888888888888888", Token: "signed-confirm", ExpiresAt: now.Add(5 * time.Minute)},
 		{Action: "return", NodeID: "review", Attempt: 2, Revision: "8888888888888888888888888888888888888888888888888888888888888888", TargetNodeID: "draft", Token: "signed-return", ExpiresAt: now.Add(5 * time.Minute)},
 	}
-	item := store.MemberNotification{
+	item := notification.MemberNotification{
 		ID: "notice", Kind: "automation_work_item", ProjectID: "delivery", RecordID: httpTestRecordID,
 		Actionable: true, CreatedAt: now, LatestAt: now, MergeCount: 1, TriggerActor: &actor, SourceRule: &rule,
-		Content: &store.NotificationContent{Title: "审阅",
-			Link:    &store.NotificationLink{ProjectID: "delivery", WorkItemID: httpTestRecordID, NodeID: "review", NodeAttempt: 2},
+		Content: &notification.NotificationContent{Title: "审阅",
+			Link:    &notification.NotificationLink{ProjectID: "delivery", WorkItemID: httpTestRecordID, NodeID: "review", NodeAttempt: 2},
 			Actions: actions},
 	}
-	data := &memberNotificationHTTPStore{page: store.MemberNotificationPage{Items: []store.MemberNotification{item}}}
+	data := &memberNotificationHTTPStore{page: notification.MemberNotificationPage{Items: []notification.MemberNotification{item}}}
 	response := sendPanoramaMetricRequest(t, testServer(t, data), http.MethodGet, list, "", testToken, http.StatusOK)
-	var page store.MemberNotificationPage
+	var page notification.MemberNotificationPage
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
 		t.Fatalf("invalid inbox page: %v %s", err, response.Body)
 	}

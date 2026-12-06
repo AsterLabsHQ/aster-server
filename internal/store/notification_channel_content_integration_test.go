@@ -29,7 +29,7 @@ func TestNotificationChannelRendersOnlyLiveProjectPublicValues(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "外发通知空间")
 	must(t, err)
-	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, space.ID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, space.ID, notificationfixture.CreateNotificationChannelInput{
 		Name: "提醒", Kind: "webhook", EndpointURL: "https://receiver.example.test/hook",
 	})
 	must(t, err)

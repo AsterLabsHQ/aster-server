@@ -57,7 +57,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	var authorizationID int64
 	ok(db.QueryRowContext(ctx, `SELECT authorization_id FROM application_project_grants
 		WHERE (tenant_id,project_id,installation_id)=($1,$2,$3)`, admin.TenantID, DemoProjectID, installationID).Scan(&authorizationID))
-	channel, err := channels.CreateSpaceNotificationChannel(ctx, subject, admin.RequestID, homeSpaceID, CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, subject, admin.RequestID, homeSpaceID, notificationfixture.CreateNotificationChannelInput{
 		Name: "摘要授权测试频道", Kind: "webhook", EndpointURL: "https://hooks.example/digest",
 	})
 	ok(err)

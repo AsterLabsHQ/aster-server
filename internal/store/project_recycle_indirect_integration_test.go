@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	source := createLinkTestProject(t, repo, admin, "Active anchor project")
 	target := createLinkTestProject(t, repo, admin, "Recyclable peer project")
@@ -35,7 +36,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	drainAutomation(t, ctx, repo)
-	inbox, err := repo.MemberNotifications(ctx, admin, store.MemberNotificationQuery{})
+	inbox, err := notifications.MemberNotifications(ctx, openPlatformSubject(admin), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
 	if len(inbox.Items) != 1 || inbox.UnreadCount != 1 || inbox.Items[0].RecordID != peer.ID {
 		t.Fatalf("expected an unread notice for the peer: %+v", inbox)
@@ -89,7 +90,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 		if (len(links.Items) != 0) != visible || (len(links.Relations) != 0) != visible {
 			t.Fatalf("unexpected peer visibility in cross-space links: %+v, want %v", links, visible)
 		}
-		inbox, err := repo.MemberNotifications(ctx, admin, store.MemberNotificationQuery{})
+		inbox, err := notifications.MemberNotifications(ctx, openPlatformSubject(admin), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
 		if (len(inbox.Items) != 0) != visible || (inbox.UnreadCount != 0) != visible {
 			t.Fatalf("unexpected peer visibility in member inbox: %+v, want %v", inbox, visible)
@@ -104,7 +105,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	assertVisible(false)
 	_, err = repo.ListCrossSpaceLinkCandidates(ctx, admin, source.ID, anchor.ID, candidateQuery)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = repo.MarkMemberNotificationRead(ctx, admin, notificationID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(admin), notificationID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 	_, err = db.ExecContext(ctx, `UPDATE projects SET deleted_at=NULL,deleted_by_member_id=NULL,lifecycle_revision=3
 		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, target.ID)

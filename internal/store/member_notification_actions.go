@@ -38,7 +38,7 @@ type notificationActionClaims struct {
 
 type notificationActionCandidate struct {
 	id      string
-	record  notificationRecordReference
+	record  notificationActionTarget
 	nodeID  string
 	attempt int
 	seed    []byte

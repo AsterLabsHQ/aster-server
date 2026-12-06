@@ -100,7 +100,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	if len(history.Items) != 1 || history.Items[0].SourceRecordID != first.ID || history.Items[0].Status != "succeeded" {
 		t.Fatalf("rule deletion did not retain its only completed run: %+v", history)
 	}
-	inbox, err := repo.MemberNotifications(ctx, editor, store.MemberNotificationQuery{ProjectID: project.ID, Kind: "automation_work_item"})
+	inbox, err := channels.MemberNotifications(ctx, openPlatformSubject(editor), notificationfixture.MemberNotificationQuery{ProjectID: project.ID, Kind: "automation_work_item"})
 	must(t, err)
 	if len(inbox.Items) != 1 || inbox.Items[0].RecordID != first.ID || inbox.Items[0].SourceRule == nil || inbox.Items[0].SourceRule.ID != rule.ID {
 		t.Fatalf("deleted rule lost the previously delivered notification: %+v", inbox)
@@ -166,7 +166,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 		t.Fatal("deleted rule can still open or advance a collection batch")
 	}
 
-	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, notificationfixture.CreateNotificationChannelInput{
 		Name: "待发送通知", Kind: "webhook", EndpointURL: "https://notifications.example/receiver",
 	})
 	must(t, err)

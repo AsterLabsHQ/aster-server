@@ -8,10 +8,9 @@ import (
 	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
-func NewTestNotificationStore(t *testing.T, db *sql.DB) *Store {
+func NewTestNotificationStore(t *testing.T, db *sql.DB) (*Store, *notificationfixture.Service) {
 	t.Helper()
-	repo, _ := NewTestNotificationChannelStore(t, db, nil, "", nil)
-	return repo
+	return NewTestNotificationChannelStore(t, db, nil, "", nil)
 }
 
 func NewTestNotificationChannelStore(t *testing.T, db *sql.DB, signingKey []byte, workItemURL string,
@@ -41,9 +40,7 @@ func NewTestNotificationChannelStore(t *testing.T, db *sql.DB, signingKey []byte
 			RenderMetricDigest: RenderMemberNotificationMetricDigestTx(nil),
 		},
 	})
-	repo := New(db, WithNotificationChannelsService(service),
-		WithNotificationInboxService(service),
-		WithNotificationIntentReader(service.NotificationActionSeedTx, service.CheckNotificationActionCandidateTx),
+	repo := New(db, WithNotificationIntentReader(service.NotificationActionSeedTx, service.CheckNotificationActionCandidateTx),
 		WithNotificationWriter(notificationfixture.Writer()))
 	return repo, service
 }

@@ -51,7 +51,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 		must(t, store.Migrate(ctx, db))
 	}
 	seedCurrentSpaceFixtureMembers(t, ctx, db)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: "legacy", MemberID: "owner"}
 	editor := store.Principal{TenantID: "legacy", MemberID: "editor"}
 	viewer := store.Principal{TenantID: "legacy", MemberID: "viewer"}
@@ -231,7 +231,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 		exerciseAutomationTemplateLifecycle(t, repo, owner)
 	})
 	t.Run("migrate mixed workflow records as an atomic batch", func(t *testing.T) {
-		exerciseRecordWorkflowMigrationBatch(t, db, repo, owner, editor)
+		exerciseRecordWorkflowMigrationBatch(t, db, repo, notifications, owner, editor)
 	})
 	t.Run("project creation idempotency", func(t *testing.T) {
 		exerciseProjectCreationIdempotency(t, db, repo, owner, editor, other)

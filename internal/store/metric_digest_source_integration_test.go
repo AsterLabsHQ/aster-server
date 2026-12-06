@@ -58,7 +58,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	must(t, err)
 	projectChart, err := repo.CreateProjectViewMetricChart(ctx, admin, home.ID, view.ID, input)
 	must(t, err)
-	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, home.SpaceID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, home.SpaceID, notificationfixture.CreateNotificationChannelInput{
 		Name: "日报频道", Kind: "feishu_bot", EndpointURL: "https://bot.example/hooks/digest",
 	})
 	must(t, err)

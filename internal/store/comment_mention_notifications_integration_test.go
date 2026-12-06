@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{
@@ -47,9 +48,9 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 	must(t, err)
 	comment, err := repo.CreateRecordComment(ctx, owner, project.ID, item.ID, input, "comment-transaction")
 	must(t, err)
-	notice := func() store.MemberNotification {
+	notice := func() notificationfixture.MemberNotification {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, recipient, store.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(recipient), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].Kind != "comment_mention" || page.Items[0].EventType != "work_item.comment_mentioned" ||
 			page.Items[0].RecordID != item.ID || page.Items[0].Content == nil || page.Items[0].Content.Link == nil ||
@@ -69,18 +70,18 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 	if link := archived.Content.Link; archived.ID != before.ID || !link.Archived || link.RecycleBin || link.CommentID != "" {
 		t.Fatalf("mention notification did not follow the target into archive navigation: %+v", archived)
 	}
-	marked, err := repo.MarkMemberNotificationRead(ctx, recipient, before.ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(recipient), before.ID)
 	must(t, err)
 	if marked.ReadAt == nil || marked.Content == nil || marked.Content.Link == nil || !marked.Content.Link.Archived ||
 		marked.Content.Link.CommentID != "" {
 		t.Fatalf("mark read did not preserve the authorized archived projection: %+v", marked)
 	}
 	must(t, repo.RemoveProjectMember(ctx, owner, project.ID, recipient.MemberID))
-	hidden, err := repo.MemberNotifications(ctx, recipient, store.MemberNotificationQuery{})
+	hidden, err := notifications.MemberNotifications(ctx, openPlatformSubject(recipient), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
 	if len(hidden.Items) != 0 || hidden.UnreadCount != 0 {
 		t.Fatalf("former project member still sees protected mention notification: %+v", hidden)
 	}
-	_, err = repo.MarkMemberNotificationRead(ctx, recipient, before.ID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(recipient), before.ID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 }

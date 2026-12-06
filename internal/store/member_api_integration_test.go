@@ -14,8 +14,13 @@ import (
 // memberAPI serves the API to actor: requests without a credential carry an access token issued to that member.
 func memberAPI(t *testing.T, repo *store.Store, actor store.Principal) http.Handler {
 	t.Helper()
+	return memberAPIWithConfig(t, repo, actor, api.Config{})
+}
+
+func memberAPIWithConfig(t *testing.T, repo *store.Store, actor store.Principal, config api.Config) http.Handler {
+	t.Helper()
 	server := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	must(t, api.Register(server, repo, api.Config{}))
+	must(t, api.Register(server, repo, config))
 	issued, err := repo.IssueMemberAccessToken(t.Context(), actor, actor.MemberID, store.IssueMemberAccessTokenInput{Name: "integration test"})
 	must(t, err)
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {

@@ -9,13 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	nodeReviewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	nextLead := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
@@ -36,7 +38,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	call := func(actor store.Principal, method, path string, body, output any) {
 		t.Helper()
-		server := memberAPI(t, repo, actor)
+		server := memberAPIWithConfig(t, repo, actor, api.Config{Notifications: notifications})
 		var content []byte
 		if body != nil {
 			var err error
@@ -130,9 +132,9 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
-	inbox := func(actor store.Principal) []store.MemberNotification {
+	inbox := func(actor store.Principal) []notificationfixture.MemberNotification {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, actor, store.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(actor), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
 		return page.Items
 	}
@@ -161,7 +163,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	advanced, err := repo.RunNextDeadlineAutomation(ctx, now)
 	must(t, err)
-	var recipientInbox store.MemberNotificationPage
+	var recipientInbox notificationfixture.MemberNotificationPage
 	call(nodeReviewer, http.MethodGet, "/open/v1/me/notifications", nil, &recipientInbox)
 	if seen := recipientInbox.Items; !advanced || len(seen) != 1 || seen[0].RecordID != record.ID ||
 		seen[0].Content == nil || seen[0].Content.Title != "节点即将到期" || seen[0].Content.Link == nil ||
@@ -177,7 +179,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	advanced, err = repo.RunNextDwellAutomation(ctx, *dwell.ScheduledFor)
 	must(t, err)
-	if seen := inbox(nodeReviewer); !advanced || len(seen) != 2 || !slices.ContainsFunc(seen, func(item store.MemberNotification) bool {
+	if seen := inbox(nodeReviewer); !advanced || len(seen) != 2 || !slices.ContainsFunc(seen, func(item notificationfixture.MemberNotification) bool {
 		return item.RecordID == record.ID && item.Content != nil && item.Content.Title == "节点已停留一段时间"
 	}) {
 		t.Fatalf("node dwell did not use the scoped node assignment: %+v", seen)

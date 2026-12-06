@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "模板通知权限")
@@ -74,17 +75,17 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 	if !strings.Contains(stored, "{{field.evidence}}") || strings.Contains(stored, "private-evidence") {
 		t.Fatalf("persisted notification contained resolved field data: %s", stored)
 	}
-	inbox := func() map[string]store.MemberNotification {
+	inbox := func() map[string]notificationfixture.MemberNotification {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, recipient, store.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(recipient), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
-		result := make(map[string]store.MemberNotification)
+		result := make(map[string]notificationfixture.MemberNotification)
 		for _, item := range page.Items {
 			result[item.ProjectID] = item
 		}
 		return result
 	}
-	requireValue := func(item store.MemberNotification, project store.Project, value string) {
+	requireValue := func(item notificationfixture.MemberNotification, project store.Project, value string) {
 		t.Helper()
 		content := item.Content
 		if content == nil || content.Title != "BUG-1 待确认项" || len(content.Paragraphs) != 3 || len(content.Fields) != 1 ||
@@ -104,7 +105,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 	_, err = repo.UpdateRecord(ctx, admin, first.ID, firstRecord.ID,
 		store.UpdateRecordInput{Revision: firstRecord.Revision, AssigneeIDs: []string{}, RoleAssignments: map[string][]string{}})
 	must(t, err)
-	marked, err := repo.MarkMemberNotificationRead(ctx, recipient, visible[first.ID].ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(recipient), visible[first.ID].ID)
 	must(t, err)
 	requireValue(marked, first, "***")
 	must(t, repo.RemoveProjectMember(ctx, admin, first.ID, recipient.MemberID))

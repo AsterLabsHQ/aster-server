@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	follower := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -70,7 +71,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	}
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, change)
 	must(t, err)
-	page, err := repo.MemberNotifications(ctx, follower, store.MemberNotificationQuery{})
+	page, err := notifications.MemberNotifications(ctx, openPlatformSubject(follower), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].Kind != "followed_work_item" || page.Items[0].RecordID != record.ID {
 		t.Fatalf("retry did not commit one follower notification: %+v", page)

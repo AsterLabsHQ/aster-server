@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	other := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -97,9 +98,9 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		must(t, err)
 		return requireNodeState(t, flow, "review", "active").ActionRevision
 	}
-	read := func(actor store.Principal, id string) store.MemberNotification {
+	read := func(actor store.Principal, id string) notificationfixture.MemberNotification {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, actor, store.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(actor), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
 		for _, note := range page.Items {
 			if note.RecordID == item.ID && (id == "" || note.ID == id) {
@@ -110,7 +111,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 			}
 		}
 		t.Fatalf("expected an inbox notification for %s: %+v", actor.MemberID, page)
-		return store.MemberNotification{}
+		return notificationfixture.MemberNotification{}
 	}
 	blocked := read(owner, "")
 	if !blocked.Actionable || blocked.Content.Link.NodeID != "review" || len(blocked.Content.Actions) != 2 ||
@@ -121,7 +122,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	// The deferred route uses the same projected revision for direct admission
 	// and the real inbox candidate, independent of native readiness gates.
 	var submissionNode store.RecordNode
-	submissionActions := func(note store.MemberNotification) store.RecordNode {
+	submissionActions := func(note notificationfixture.MemberNotification) store.RecordNode {
 		t.Helper()
 		flow, notification, err := store.NodeSubmissionProjectionForTest(ctx, db, owner, project.ID, item.ID, note)
 		must(t, err)
@@ -282,7 +283,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	if !slices.ContainsFunc(active.Content.Actions, func(action store.NotificationAction) bool { return action.Action == "confirm" }) {
 		t.Fatalf("unblocked confirmation is missing: %+v", active.Content.Actions)
 	}
-	marked, err := repo.MarkMemberNotificationRead(ctx, owner, active.ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(owner), active.ID)
 	must(t, err)
 	if marked.ReadAt == nil || marked.Content == nil || len(marked.Content.Actions) != 2 {
 		t.Fatalf("read response did not preserve the live CTA projection: %+v", marked)

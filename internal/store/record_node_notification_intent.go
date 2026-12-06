@@ -133,3 +133,7 @@ func notificationNodeActionMAC(seed []byte, payload string) []byte {
 	mac.Write([]byte(notificationActionPurpose + "\x00" + payload))
 	return mac.Sum(nil)
 }
+
+func memberNotificationMissing() error {
+	return missing("member_notification_not_found", "通知不存在或无法访问")
+}

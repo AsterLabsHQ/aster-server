@@ -54,7 +54,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	refs := []store.MetricChartRef{newChart("shared", "事项统计"), newChart("private", privateName)}
 	installation := installStatusAutomationApp(t, repo, admin, project)
 	const endpoint = "https://bot.example/hooks/digest"
-	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, notificationfixture.CreateNotificationChannelInput{
 		Name: "例会群", Kind: "feishu_bot", EndpointURL: endpoint,
 	})
 	must(t, err)
@@ -94,9 +94,9 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	}
 	runBoth(*preview.ScheduledFor)
 
-	inbox := func(actor store.Principal) store.MemberNotification {
+	inbox := func(actor store.Principal) notificationfixture.MemberNotification {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, actor, store.MemberNotificationQuery{
+		page, err := channels.MemberNotifications(ctx, openPlatformSubject(actor), notificationfixture.MemberNotificationQuery{
 			ProjectID: project.ID, Kind: "metric_digest", UnreadOnly: true,
 		})
 		must(t, err)
@@ -113,20 +113,20 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 		return item
 	}
 	adminNotice, readerNotice := inbox(admin), inbox(reader)
-	_, err = repo.MemberMetricDigest(ctx, reader, adminNotice.ID)
+	_, err = channels.MemberMetricDigest(ctx, openPlatformSubject(reader), adminNotice.ID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
-	adminContent, err := repo.MemberMetricDigest(ctx, admin, adminNotice.ID)
+	adminContent, err := channels.MemberMetricDigest(ctx, openPlatformSubject(admin), adminNotice.ID)
 	must(t, err)
-	readerContent, err := repo.MemberMetricDigest(ctx, reader, readerNotice.ID)
+	readerContent, err := channels.MemberMetricDigest(ctx, openPlatformSubject(reader), readerNotice.ID)
 	must(t, err)
 	assertMetricDigestNotification(t, adminContent, privateName, 2, true)
 	assertMetricDigestNotification(t, readerContent, privateName, 1, false)
-	marked, err := repo.MarkMemberNotificationRead(ctx, reader, readerNotice.ID)
+	marked, err := channels.MarkMemberNotificationRead(ctx, openPlatformSubject(reader), readerNotice.ID)
 	must(t, err)
 	if marked.ReadAt == nil || marked.Content == nil || marked.Content.MetricDigest != nil {
 		t.Fatalf("mark-read did not use the summary permission path: %+v", marked)
 	}
-	count, err := repo.CountUnreadMemberNotifications(ctx, reader, project.ID, "metric_digest")
+	count, err := channels.CountUnreadMemberNotifications(ctx, openPlatformSubject(reader), project.ID, "metric_digest")
 	must(t, err)
 	if count != 0 {
 		t.Fatalf("count still reports read digest: %d", count)
@@ -149,12 +149,12 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 		t.Fatal("worker did not deliver the due metric digest")
 	}
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))
-	_, err = repo.MemberMetricDigest(ctx, reader, readerNotice.ID)
+	_, err = channels.MemberMetricDigest(ctx, openPlatformSubject(reader), readerNotice.ID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
-	_, err = repo.MarkMemberNotificationRead(ctx, reader, readerNotice.ID)
+	_, err = channels.MarkMemberNotificationRead(ctx, openPlatformSubject(reader), readerNotice.ID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 	runBoth(preview.ScheduledFor.AddDate(0, 0, 1))
-	count, err = repo.MarkAllMemberNotificationsRead(ctx, admin, project.ID)
+	count, err = channels.MarkAllMemberNotificationsRead(ctx, openPlatformSubject(admin), project.ID)
 	must(t, err)
 	if count != 2 {
 		t.Fatalf("project mark-all should settle two separate digest receipts, marked %d", count)

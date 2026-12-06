@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	notificationapi "ones.local/backend/internal/api/notification"
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/store"
 )
 
@@ -443,8 +446,9 @@ func (s *recordImportTestStore) RecordImportErrors(_ context.Context, _ store.Pr
 
 type recordImportStep4APIStore struct {
 	Store
+	notificationapi.Service
 	savedRule store.AutomationRuleInput
-	notiQuery store.MemberNotificationQuery
+	notiQuery notification.MemberNotificationQuery
 }
 
 func (s *recordImportStep4APIStore) PutAutomationRule(_ context.Context, _ store.Principal, projectID, ruleID string, input store.AutomationRuleInput) (store.AutomationRule, error) {
@@ -460,10 +464,10 @@ func (s *recordImportStep4APIStore) PutAutomationRule(_ context.Context, _ store
 	}, nil
 }
 
-func (s *recordImportStep4APIStore) MemberNotifications(_ context.Context, _ store.Principal, query store.MemberNotificationQuery) (store.MemberNotificationPage, error) {
+func (s *recordImportStep4APIStore) MemberNotifications(_ context.Context, _ authz.Subject, query notification.MemberNotificationQuery) (notification.MemberNotificationPage, error) {
 	s.notiQuery = query
-	return store.MemberNotificationPage{
-		Items: []store.MemberNotification{
+	return notification.MemberNotificationPage{
+		Items: []notification.MemberNotification{
 			{
 				ID:        httpTestRecordID,
 				Kind:      "record_import_completed",
@@ -471,7 +475,7 @@ func (s *recordImportStep4APIStore) MemberNotifications(_ context.Context, _ sto
 				ImportID:  httpTestRecordID,
 				Status:    store.RecordImportStatusPartiallySucceeded,
 				EventType: "work_item.import_completed",
-				Content: &store.NotificationContent{
+				Content: &notification.NotificationContent{
 					Title:          "工作项批量导入部分成功",
 					ErrorReportURL: "/open/v1/projects/proj/record-imports/" + httpTestRecordID + "/errors",
 				},

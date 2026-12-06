@@ -12,6 +12,8 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	notificationapi "ones.local/backend/internal/api/notification"
+	"ones.local/backend/internal/domain/notification"
 	domain "ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
@@ -28,7 +30,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	channelConfig, err := notificationfixture.NewChannelConfig(nil, "")
 	requireAuthzEventSuccess(t, err)
 	notifications := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, nil)
-	repo := store.New(db, store.WithNotificationInboxService(notifications), store.WithNotificationWriter(notificationfixture.Writer()))
+	repo := store.New(db, store.WithNotificationWriter(notificationfixture.Writer()))
 	admin, project := newAuthzEventProject(t, repo, "Inbox noninterference", "project")
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
@@ -36,7 +38,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	credential, err := repo.IssueMemberAccessToken(ctx, viewer, viewer.MemberID,
 		store.IssueMemberAccessTokenInput{Name: "Inbox noninterference reader"})
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, repo, newOpenPlatformTestService(db), credential.Token)
+	probe := newAuthzEventHTTPProbe(t, repo, newOpenPlatformTestService(db), notifications, credential.Token)
 
 	notifyFollower := func(typeID, title string) store.Record {
 		t.Helper()
@@ -101,7 +103,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 			Fetch: probe(http.MethodPost, markPath),
 		}, http.StatusNotFound, 1)
 		for i, record := range []store.Record{newer, older} {
-			var page store.MemberNotificationPage
+			var page notification.MemberNotificationPage
 			requireAuthzEventSuccess(t, json.Unmarshal(pages[i].Body, &page))
 			if page.UnreadCount != 2 || len(page.Items) != 1 || page.Items[0].RecordID != record.ID ||
 				page.Items[0].EventType != "work_item.comment_created" || page.Items[0].Content == nil ||
@@ -170,7 +172,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	token, err := platform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, repo, platform, token.AccessToken)
+	probe := newAuthzEventHTTPProbe(t, repo, platform, nil, token.AccessToken)
 
 	// Remove definition bootstrap events before subscribing so that enrollment starts at the zero anchor.
 	_, err = db.ExecContext(ctx, `DELETE FROM event_outbox WHERE tenant_id=$1 AND project_id=$2`, admin.TenantID, project.ID)
@@ -301,10 +303,10 @@ func createAuthzEventRecord(t *testing.T, repo *store.Store, actor store.Princip
 	return item
 }
 
-func newAuthzEventHTTPProbe(t *testing.T, repo *store.Store, platform *domain.Service, token string) func(string, string) testworld.Fetch {
+func newAuthzEventHTTPProbe(t *testing.T, repo *store.Store, platform *domain.Service, notifications notificationapi.Service, token string) func(string, string) testworld.Fetch {
 	t.Helper()
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	requireAuthzEventSuccess(t, api.Register(handler, repo, api.Config{OpenPlatform: platform}))
+	requireAuthzEventSuccess(t, api.Register(handler, repo, api.Config{OpenPlatform: platform, Notifications: notifications}))
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	h := configurationHTTP{t: t, ctx: t.Context(), server: server}

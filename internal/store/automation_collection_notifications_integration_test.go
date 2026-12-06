@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	original := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	replacement := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
@@ -138,9 +139,9 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 			t.Fatalf("preview disclosed %q: %s", field, raw)
 		}
 	}
-	inbox := func(actor store.Principal) store.MemberNotificationPage {
+	inbox := func(actor store.Principal) notificationfixture.MemberNotificationPage {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, actor, store.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(actor), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
 		return page
 	}
@@ -223,7 +224,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 		t.Fatalf("current recipients were duplicated, missed, or taken from an old page: %+v %+v", originalInbox, replacementInbox)
 	}
 	for _, id := range []string{first.ID, sameRecipient.ID} {
-		if !slices.ContainsFunc(originalInbox.Items, func(item store.MemberNotification) bool {
+		if !slices.ContainsFunc(originalInbox.Items, func(item notificationfixture.MemberNotification) bool {
 			return item.RecordID == id && item.Content != nil && item.Content.Title == message
 		}) {
 			t.Fatalf("separate work items were not kept separate in the inbox: %+v", originalInbox)

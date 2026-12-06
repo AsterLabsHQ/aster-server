@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
@@ -95,10 +96,10 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 	notice := func(actor store.Principal, kind string, count int) {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, actor, store.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(actor), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
 		if len(page.Items) != count || page.UnreadCount != int64(count) ||
-			slices.ContainsFunc(page.Items, func(n store.MemberNotification) bool {
+			slices.ContainsFunc(page.Items, func(n notificationfixture.MemberNotification) bool {
 				return n.Kind != kind || n.RecordID != item.ID || n.MergeCount != 1
 			}) {
 			t.Fatalf("member %s expected %d %s notifications: %+v", actor.MemberID, count, kind, page)

@@ -342,6 +342,7 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 	viewsReader := queryviews.NewService(txManager)
 	scheduleReader := queryschedule.NewService(txManager)
 	searchReader := querysearch.NewService(txManager)
+	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader)
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
 		WebhookSigningKey: webhookSigningKey,
@@ -351,13 +352,12 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 		Views:             viewsReader,
 		Schedule:          scheduleReader,
 		Search:            searchReader,
+		Notifications:     notifications,
 	}
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
-	channels := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader)
-	repo := newStore(db, store.WithNotificationChannelsService(channels), store.WithNotificationInboxService(channels),
-		store.WithNotificationIntentReader(channels.NotificationActionSeedTx, channels.CheckNotificationActionCandidateTx))
+	repo := newStore(db, store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}

@@ -15,10 +15,10 @@ import (
 
 func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, t.Context())
-	repo := store.NewTestNotificationStore(t, db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 
 	t.Run("two producers merge under shared project locks", func(t *testing.T) {
-		f := newNotificationLockFixture(t, db, repo, "chen")
+		f := newNotificationLockFixture(t, db, repo, notifications, "chen")
 		first, firstPID := f.beginWriter(t)
 		must(t, f.write(first, 0, "chen"))
 		second, secondPID := f.beginWriter(t)
@@ -30,7 +30,7 @@ func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *t
 	})
 
 	t.Run("mark one first opens a new unread head", func(t *testing.T) {
-		f := newNotificationLockFixture(t, db, repo, "chen")
+		f := newNotificationLockFixture(t, db, repo, notifications, "chen")
 		f.publish(t, 0, "chen")
 		before := f.page(t, "chen", false).Items[0]
 
@@ -43,7 +43,7 @@ func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *t
 
 		marked := make(chan markedNotificationResult, 1)
 		go func() {
-			item, err := repo.MarkMemberNotificationRead(f.ctx, f.actor("chen"), before.ID)
+			item, err := notifications.MarkMemberNotificationRead(f.ctx, openPlatformSubject(f.actor("chen")), before.ID)
 			marked <- markedNotificationResult{item: item, err: err}
 		}()
 		markPID := awaitNotificationLock(t, f.ctx, db, headerLockPID, 0, "")
@@ -65,8 +65,8 @@ func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *t
 	})
 
 	t.Run("merge first and mark all across projects", func(t *testing.T) {
-		f := newNotificationLockFixture(t, db, repo, "zhou")
-		other := newNotificationLockFixture(t, db, repo, "zhou")
+		f := newNotificationLockFixture(t, db, repo, notifications, "zhou")
+		other := newNotificationLockFixture(t, db, repo, notifications, "zhou")
 		f.publish(t, 0, "zhou")
 		other.publish(t, 0, "zhou")
 		producer, producerPID := f.beginWriter(t)
@@ -74,16 +74,16 @@ func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *t
 
 		marked := make(chan markedNotificationResult, 1)
 		go func() {
-			count, err := repo.MarkAllMemberNotificationsRead(f.ctx, f.actor("zhou"), "")
+			count, err := notifications.MarkAllMemberNotificationsRead(f.ctx, openPlatformSubject(f.actor("zhou")), "")
 			marked <- markedNotificationResult{count: count, err: err}
 		}()
 		awaitNotificationLock(t, f.ctx, db, producerPID, 0, "advisory")
 		must(t, producer.Commit())
 		result := <-marked
 		must(t, result.err)
-		page, err := repo.MemberNotifications(f.ctx, f.actor("zhou"), store.MemberNotificationQuery{UnreadOnly: true})
+		page, err := notifications.MemberNotifications(f.ctx, openPlatformSubject(f.actor("zhou")), notificationfixture.MemberNotificationQuery{UnreadOnly: true})
 		must(t, err)
-		count, err := repo.CountUnreadMemberNotifications(f.ctx, f.actor("zhou"), "", "")
+		count, err := notifications.CountUnreadMemberNotifications(f.ctx, openPlatformSubject(f.actor("zhou")), "", "")
 		must(t, err)
 		all := f.page(t, "zhou", false)
 		if result.count != 2 || count != 0 || page.UnreadCount != 0 || len(page.Items) != 0 ||
@@ -93,7 +93,7 @@ func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *t
 	})
 
 	t.Run("reverse recipients acquire the same physical order", func(t *testing.T) {
-		f := newNotificationLockFixture(t, db, repo, "chen", "lin")
+		f := newNotificationLockFixture(t, db, repo, notifications, "chen", "lin")
 		ordered := f.recipientsInLockOrder(t, []string{"chen", "lin"})
 		barrier, barrierPID := f.beginWriter(t)
 		must(t, notificationfixture.LockMemberNotificationRecipientsTx(f.ctx, barrier, f.admin.TenantID, []string{f.projectID}, ordered[1:]))
@@ -119,7 +119,7 @@ func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *t
 }
 
 type markedNotificationResult struct {
-	item  store.MemberNotification
+	item  notificationfixture.MemberNotification
 	count int64
 	err   error
 }
@@ -127,7 +127,7 @@ type markedNotificationResult struct {
 type notificationLockFixture struct {
 	ctx                 context.Context
 	db                  *sql.DB
-	repo                *store.Store
+	notifications       *notificationfixture.Service
 	admin               store.Principal
 	projectID, recordID string
 	sources             [2]struct {
@@ -136,11 +136,11 @@ type notificationLockFixture struct {
 	}
 }
 
-func newNotificationLockFixture(t *testing.T, db *sql.DB, repo *store.Store, recipients ...string) notificationLockFixture {
+func newNotificationLockFixture(t *testing.T, db *sql.DB, repo *store.Store, notifications *notificationfixture.Service, recipients ...string) notificationLockFixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
-	f := notificationLockFixture{ctx: ctx, db: db, repo: repo, admin: store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}}
+	f := notificationLockFixture{ctx: ctx, db: db, notifications: notifications, admin: store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}}
 	project := notificationMergeProject(t, repo, f.admin, "通知锁序测试", batchWorkflowMigrationConfiguration())
 	f.projectID = project.ID
 	for _, member := range recipients {
@@ -209,9 +209,9 @@ func (f notificationLockFixture) writeAndCommit(tx *sql.Tx, i int, members ...st
 	return result
 }
 
-func (f notificationLockFixture) page(t *testing.T, member string, unread bool) store.MemberNotificationPage {
+func (f notificationLockFixture) page(t *testing.T, member string, unread bool) notificationfixture.MemberNotificationPage {
 	t.Helper()
-	page, err := f.repo.MemberNotifications(f.ctx, f.actor(member), store.MemberNotificationQuery{ProjectID: f.projectID, UnreadOnly: unread})
+	page, err := f.notifications.MemberNotifications(f.ctx, openPlatformSubject(f.actor(member)), notificationfixture.MemberNotificationQuery{ProjectID: f.projectID, UnreadOnly: unread})
 	must(t, err)
 	return page
 }
