@@ -11,7 +11,7 @@ import (
 func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{

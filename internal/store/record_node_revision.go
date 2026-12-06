@@ -9,14 +9,10 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/notificationkit"
 )
 
-// RecordNodeRevision is opaque and bound to one admitted node operation.
-type RecordNodeRevision string
-
-func (revision RecordNodeRevision) Valid() bool {
-	return WorkItemRevision(revision).Valid()
-}
+type RecordNodeRevision = notificationkit.RecordNodeRevision
 
 type recordNodeRevisionPurpose string
 

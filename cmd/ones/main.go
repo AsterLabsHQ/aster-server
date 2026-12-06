@@ -234,7 +234,7 @@ func printPasswordSetup(output io.Writer, setup store.PasswordSetup) {
 func newStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
 	all := make([]store.StoreOption, 0, len(opts)+2)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
-		store.WithNotificationChannelWriter(notification.EnqueueChannelDeliveryTx, notification.CancelRuleChannelDeliveriesTx))
+		store.WithNotificationWriter(notification.Writer()))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -356,7 +356,8 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	channels := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader)
-	repo := newStore(db, store.WithNotificationChannelsService(channels, channelConfig.WorkItemURL()))
+	repo := newStore(db, store.WithNotificationChannelsService(channels), store.WithNotificationInboxService(channels),
+		store.WithNotificationIntentReader(channels.NotificationActionSeedTx, channels.CheckNotificationActionCandidateTx))
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}

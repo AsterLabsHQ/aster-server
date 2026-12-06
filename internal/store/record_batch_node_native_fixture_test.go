@@ -53,6 +53,7 @@ func (s *Store) PreviewNativeRecordBatchNodeActions(ctx context.Context, actor P
 }
 
 func (s *Store) ApplyNativeRecordBatchNodeActions(ctx context.Context, actor Principal, projectID string, input RecordBatchNodeActionInput) error {
+	ctx = s.withNotificationWriter(ctx)
 	if actor.IsApplication() {
 		return applicationOperationForbidden()
 	}

@@ -47,13 +47,16 @@ type UpdateNotificationChannelInput struct {
 	RotateWebhookSecret bool    `json:"rotateWebhookSecret,omitempty"`
 }
 
-// ChannelContent is the outbound projection. Inbox action capabilities stay out of this payload.
-type ChannelContent struct {
-	Title        string                     `json:"title"`
-	Paragraphs   []string                   `json:"paragraphs,omitempty"`
-	Fields       []NotificationContentField `json:"fields,omitempty"`
-	Link         *NotificationLink          `json:"link,omitempty"`
-	MetricDigest *MetricDigestContent       `json:"metricDigest,omitempty"`
+// Content is the rendered notification projection. The outbound sender selects public fields only.
+type Content struct {
+	Title          string                     `json:"title"`
+	Paragraphs     []string                   `json:"paragraphs,omitempty"`
+	Fields         []NotificationContentField `json:"fields,omitempty"`
+	Link           *NotificationLink          `json:"link,omitempty"`
+	Actions        []NotificationAction       `json:"actions,omitempty"`
+	MetricDigest   *MetricDigestContent       `json:"metricDigest,omitempty"`
+	DigestURL      string                     `json:"digestUrl,omitempty"`
+	ErrorReportURL string                     `json:"errorReportUrl,omitempty"`
 }
 
 type NotificationContentField struct {

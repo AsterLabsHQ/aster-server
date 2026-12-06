@@ -38,6 +38,7 @@ func saveCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, ac
 }
 
 func (s *Store) UndoCrossProjectPlanSchedule(ctx context.Context, actor Principal, applicationID string) (CrossProjectPlanScheduleApplyResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	id, err := uuid.Parse(applicationID)
 	if err != nil || id.String() != applicationID {
 		return CrossProjectPlanScheduleApplyResult{}, invalid("invalid_cross_project_plan_schedule_application", "须提供有效的联合排期应用标识")

@@ -11,7 +11,7 @@ import (
 func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	source := createLinkTestProject(t, repo, admin, "Active anchor project")
 	target := createLinkTestProject(t, repo, admin, "Recyclable peer project")

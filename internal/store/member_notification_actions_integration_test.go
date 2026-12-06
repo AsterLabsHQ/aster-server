@@ -17,7 +17,7 @@ import (
 func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	other := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}

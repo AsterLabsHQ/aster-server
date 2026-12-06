@@ -13,8 +13,10 @@ import (
 
 	"ones.local/backend/internal/api"
 	domain "ones.local/backend/internal/domain/openplatform"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 const authzEventVisibleType = "visible-item"
@@ -23,10 +25,13 @@ const authzEventRestrictedType = "restricted-item"
 func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := nativeHTTPTestDB(t, ctx)
-	repo := store.New(db)
+	channelConfig, err := notificationfixture.NewChannelConfig(nil, "")
+	requireAuthzEventSuccess(t, err)
+	notifications := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, nil)
+	repo := store.New(db, store.WithNotificationInboxService(notifications), store.WithNotificationWriter(notificationfixture.Writer()))
 	admin, project := newAuthzEventProject(t, repo, "Inbox noninterference", "project")
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
 	requireAuthzEventSuccess(t, err)
 	credential, err := repo.IssueMemberAccessToken(ctx, viewer, viewer.MemberID,
 		store.IssueMemberAccessTokenInput{Name: "Inbox noninterference reader"})

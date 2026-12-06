@@ -13,7 +13,7 @@ import (
 func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "度量摘要排程空间")
 	must(t, err)

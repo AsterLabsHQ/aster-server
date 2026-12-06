@@ -34,6 +34,7 @@ type recordReviewNodeScope struct {
 
 func (s *Store) TrimRecordReviewElement(ctx context.Context, actor Principal, projectID, recordID, nodeID string,
 	input TrimRecordReviewElementInput) (RecordNodeFlow, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if !ValidWorkItemID(input.DeliverableID) {
 		return RecordNodeFlow{}, invalid("invalid_review_element_record", "请选择有效的要素工作项")
 	}
@@ -45,6 +46,7 @@ func (s *Store) TrimRecordReviewElement(ctx context.Context, actor Principal, pr
 
 func (s *Store) AddRecordReviewElement(ctx context.Context, actor Principal, projectID, recordID, nodeID string,
 	input AddRecordReviewElementInput) (RecordNodeFlow, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if !configIdentifier.MatchString(input.ElementKey) {
 		return RecordNodeFlow{}, invalid("invalid_review_element_key", "请选择有效的共享评审要素")
 	}

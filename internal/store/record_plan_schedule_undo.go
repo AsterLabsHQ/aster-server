@@ -95,6 +95,7 @@ func saveRecordPlanScheduleApplication(ctx context.Context, access recordAccess,
 }
 
 func (s *Store) UndoRecordPlanSchedule(ctx context.Context, actor Principal, projectID, recordID, applicationID string) (RecordPlanScheduleApplyResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	id, err := uuid.Parse(applicationID)
 	if err != nil || id.String() != applicationID {
 		return RecordPlanScheduleApplyResult{}, invalid("invalid_record_plan_schedule_application", "须提供有效的排期应用标识")

@@ -191,6 +191,7 @@ func (s *Store) ApplyRecordBatchUpdate(ctx context.Context, actor Principal, pro
 }
 
 func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, projectID string, plan recordBatchUpdatePlan, previewHash, idempotencyKey string) (WorkItemBatchResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if previewHash != hex.EncodeToString(plan.digest[:]) {
 		return WorkItemBatchResult{}, conflict("invalid_record_batch_preview", "批量修改内容或修订号已变化，请重新预检")
 	}

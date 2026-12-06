@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"ones.local/backend/internal/notificationkit"
@@ -24,27 +23,6 @@ type NotificationChannelDeliveryReceipt struct {
 	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
 }
 
-type notificationChannelEnqueuer func(context.Context, *sql.Tx, notificationkit.ChannelDelivery) error
-type notificationChannelCanceler func(context.Context, *sql.Tx, string, string, string) error
-type notificationChannelWriterKey struct{}
-
-// WithNotificationChannelWriter supplies channel commands for automation's existing transactions.
-func WithNotificationChannelWriter(enqueue notificationChannelEnqueuer, cancel notificationChannelCanceler) StoreOption {
-	return func(s *Store) {
-		s.enqueueChannelDelivery = enqueue
-		s.cancelRuleChannelDeliveries = cancel
-	}
-}
-
-func (s *Store) withNotificationChannelWriter(ctx context.Context) context.Context {
-	if s.enqueueChannelDelivery == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, notificationChannelWriterKey{}, s.enqueueChannelDelivery)
-}
-
-var errMissingNotificationChannelWriter = errors.New("notification channel writer is required")
-
 func enqueueNotificationChannelDelivery(ctx context.Context, access recordAccess, source Record, action AutomationAction, dryRun bool) error {
 	command, err := requireAutomationAction(ctx, access, source, automationSendChannelMessage, dryRun)
 	if err != nil || command.action.ChannelID != action.ChannelID {
@@ -61,9 +39,9 @@ func enqueueNotificationChannelDelivery(ctx context.Context, access recordAccess
 	if err != nil {
 		return err
 	}
-	enqueue, _ := ctx.Value(notificationChannelWriterKey{}).(notificationChannelEnqueuer)
+	enqueue := notificationWriterFrom(ctx).EnqueueChannelDelivery
 	if enqueue == nil {
-		return errMissingNotificationChannelWriter
+		return errMissingNotificationWriter
 	}
 	return enqueue(ctx, access.tx, notificationkit.ChannelDelivery{
 		TenantID: access.actor.TenantID, ProjectID: access.projectID, RunID: command.runID, RecordID: source.ID,
@@ -77,10 +55,10 @@ func (s *Store) enqueueChannelMetricDigest(ctx context.Context, tx *sql.Tx, rule
 	if err != nil {
 		return err
 	}
-	if s.enqueueChannelDelivery == nil {
-		return errMissingNotificationChannelWriter
+	if s.notificationWriter.EnqueueChannelDelivery == nil {
+		return errMissingNotificationWriter
 	}
-	return s.enqueueChannelDelivery(ctx, tx, notificationkit.ChannelDelivery{
+	return s.notificationWriter.EnqueueChannelDelivery(ctx, tx, notificationkit.ChannelDelivery{
 		TenantID: rule.TenantID, ProjectID: rule.ProjectID, RunID: runID,
 		SpaceID: reference.spaceID, ChannelID: rule.Action.ChannelID, ChannelKind: reference.kind, Generation: reference.generation,
 	})

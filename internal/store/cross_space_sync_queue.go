@@ -197,6 +197,7 @@ func crossSpaceSyncEnqueueAuthorized(ctx context.Context, tx *sql.Tx, tenantID s
 // RunNextCrossSpaceSync processes one ready job. Job selection takes no locks;
 // the consume transaction always takes projects, spaces, job, then relation.
 func (s *Store) RunNextCrossSpaceSync(ctx context.Context) (bool, error) {
+	ctx = s.withNotificationWriter(ctx)
 	candidates, err := queryRows(ctx, s.db, func(row scanner) (crossSpaceSyncJob, error) {
 		var job crossSpaceSyncJob
 		err := row.Scan(&job.TenantID, &job.ID, &job.SourceProjectID, &job.TargetProjectID)

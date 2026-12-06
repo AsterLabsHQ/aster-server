@@ -209,6 +209,7 @@ func (s *Store) ApplyRecordImport(ctx context.Context, actor Principal, projectI
 }
 
 func (s *Store) CancelRecordImport(ctx context.Context, actor Principal, projectID, importID string) (RecordImportSession, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if automationExecutionForActor(ctx, actor) != nil {
 		return RecordImportSession{}, applicationOperationForbidden()
 	}
@@ -393,6 +394,7 @@ func (s *Store) RunNextRecordImport(ctx context.Context) (bool, error) {
 }
 
 func (s *Store) runNextRecordImportWithLimits(ctx context.Context, batchSize int, timeBudget time.Duration) (bool, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if batchSize <= 0 {
 		batchSize = recordImportExecuteBatchSize
 	}

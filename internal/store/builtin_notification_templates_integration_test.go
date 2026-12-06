@@ -9,7 +9,7 @@ import (
 
 func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := store.NewTestNotificationStore(t, openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	nodeOwner := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	retained := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}

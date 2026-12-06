@@ -1,16 +1,18 @@
-package store
+package notification
 
 import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+
+	platformid "ones.local/backend/internal/platform/id"
 )
 
 func newMemberNotificationAddresses(count int, nodeLinked bool) ([]string, [][]byte, error) {
 	ids := make([]string, count)
 	seeds := make([][]byte, count)
 	for i := range ids {
-		id, err := newSystemID()
+		id, err := platformid.NewString()
 		if err != nil {
 			return nil, nil, err
 		}
@@ -25,11 +27,11 @@ func newMemberNotificationAddresses(count int, nodeLinked bool) ([]string, [][]b
 	return ids, seeds, nil
 }
 
-// Writers take the same transaction locks for each project/recipient pair,
+// LockMemberNotificationRecipientsTx takes the same transaction locks for each project/recipient pair,
 // before taking any notification-header locks. The two-integer advisory key
 // space uses prefix 0x4e for notifications, with the remaining 56 bits derived
 // from the scope. Sort and deduplicate the actual keys, including hash collisions.
-func lockMemberNotificationRecipients(ctx context.Context, tx *sql.Tx, tenantID string, projectIDs, memberIDs []string) error {
+func LockMemberNotificationRecipientsTx(ctx context.Context, tx *sql.Tx, tenantID string, projectIDs, memberIDs []string) error {
 	if len(projectIDs) == 0 || len(memberIDs) == 0 {
 		return nil
 	}

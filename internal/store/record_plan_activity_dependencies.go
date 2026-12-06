@@ -112,6 +112,7 @@ func readPlanActivityPatch(input UpdateRecordPlanActivityDependenciesInput) (pla
 }
 
 func (s *Store) UpdateRecordPlanActivityDependencies(ctx context.Context, actor Principal, projectID, rootID string, input UpdateRecordPlanActivityDependenciesInput) (RecordPlanActivityDependencyResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	patch, err := readPlanActivityPatch(input)
 	if err != nil {
 		return RecordPlanActivityDependencyResult{}, err

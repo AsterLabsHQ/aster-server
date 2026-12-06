@@ -87,6 +87,7 @@ var sameLayerEdges = map[packagePair]string{
 
 var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/notificationfixture", "internal/domain/notification"}: "integration fixtures exercise the notification service",
+	{"internal/testworld/notificationfixture", "internal/notificationkit"}:     "integration fixtures expose shared notification writer inputs",
 	{"internal/testworld/notificationfixture", "internal/platform/db"}:         "integration fixtures use the domain transaction manager",
 	{"internal/testworld/notificationfixture", "internal/webhook"}:             "integration fixtures use webhook delivery results",
 	{"internal/testworld/openplatformfixture", "internal/domain/openplatform"}: "integration fixtures exercise the OpenPlatform service",

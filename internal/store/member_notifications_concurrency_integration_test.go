@@ -11,7 +11,7 @@ import (
 
 func TestMemberNotificationReadMarksRecheckRevokedReviewerAfterLockOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, t.Context())
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}

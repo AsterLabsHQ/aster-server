@@ -12,7 +12,7 @@ import (
 func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	admin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
@@ -163,7 +163,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	reviewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
@@ -245,7 +245,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	removed := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	follower := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}

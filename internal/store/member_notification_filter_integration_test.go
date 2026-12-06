@@ -9,7 +9,7 @@ import (
 
 func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := store.NewTestNotificationStore(t, openProjectModelTestDB(t, ctx))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	space, err := repo.CreateSpace(ctx, owner, "通知筛选")

@@ -9,7 +9,6 @@ import (
 )
 
 const (
-	memberNotificationReadPermission            = "member_notification.read"
 	memberNotificationAckPermission             = "member_notification.acknowledge"
 	notificationChannelManagePermission         = "notification_channel.manage"
 	projectNotificationChannelChoicesPermission = "notification_channel.list_choices"
@@ -22,7 +21,12 @@ func authorizeNotificationMember(ctx context.Context, tx *sql.Tx, actor Principa
 	return actor.AuthorizationSubject()
 }
 
-func authorizeMemberNotification(ctx context.Context, tx *sql.Tx, actor Principal, permissionID string) (authz.Context, error) {
+// AuthorizeMemberNotificationTx reuses the legacy tenant-directory lock and live membership check.
+func AuthorizeMemberNotificationTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, permissionID string) (authz.Context, error) {
+	if subject.Kind() != authz.Member {
+		return authz.Context{}, applicationOperationForbidden()
+	}
+	actor := Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
 	if permissionID == memberNotificationAckPermission {
 		if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
 			return authz.Context{}, err

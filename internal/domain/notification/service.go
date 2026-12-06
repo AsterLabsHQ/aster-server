@@ -12,7 +12,7 @@ import (
 )
 
 type (
-	NotificationContent      = notificationkit.ChannelContent
+	NotificationContent      = notificationkit.Content
 	NotificationContentField = notificationkit.NotificationContentField
 	NotificationLink         = notificationkit.NotificationLink
 	MetricDigestContent      = notificationkit.MetricDigestContent
@@ -24,6 +24,7 @@ type (
 // ChannelCollaborators supply authority and data owned by legacy packages.
 // Each receives the domain's current transaction so checks and writes share locks.
 type ChannelCollaborators struct {
+	Inbox                InboxCollaborators
 	AuthorizeSpace       func(context.Context, *sql.Tx, authz.Subject, string, bool) (authz.Context, error)
 	AuthorizeProject     func(context.Context, *sql.Tx, authz.Subject, string) (authz.Context, error)
 	AppendAudit          func(context.Context, *sql.Tx, authz.Subject, string, NotificationChannel, string, bool) error

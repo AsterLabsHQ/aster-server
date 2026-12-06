@@ -14,7 +14,7 @@ import (
 func TestAutomationNotificationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	lin := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	zhou := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
@@ -241,7 +241,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	space, err := repo.CreateSpace(ctx, admin, "排期通知")

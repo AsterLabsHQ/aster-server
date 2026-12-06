@@ -51,7 +51,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 		must(t, store.Migrate(ctx, db))
 	}
 	seedCurrentSpaceFixtureMembers(t, ctx, db)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: "legacy", MemberID: "owner"}
 	editor := store.Principal{TenantID: "legacy", MemberID: "editor"}
 	viewer := store.Principal{TenantID: "legacy", MemberID: "viewer"}

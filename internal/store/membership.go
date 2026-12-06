@@ -141,6 +141,7 @@ func (s *Store) SetProjectMember(ctx context.Context, principal Principal, proje
 }
 
 func (s *Store) RemoveProjectMember(ctx context.Context, principal Principal, projectID, memberID string) error {
+	ctx = s.withNotificationWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

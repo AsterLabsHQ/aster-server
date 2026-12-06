@@ -13,7 +13,6 @@ const (
 	MaxNotificationTemplateCharacters = 500
 	MaxNotificationTemplateReferences = 20
 	MaxNotificationTemplateParagraphs = 20
-	notificationMaskedValue           = "***"
 )
 
 // NotificationTemplate keeps authored text and referenced fields separate.
@@ -21,16 +20,7 @@ const (
 type NotificationTemplate notificationkit.NotificationTemplate
 type NotificationTemplateField = notificationkit.NotificationTemplateField
 
-type NotificationContent struct {
-	Title          string                     `json:"title"`
-	Paragraphs     []string                   `json:"paragraphs,omitempty"`
-	Fields         []NotificationContentField `json:"fields,omitempty"`
-	Link           *NotificationLink          `json:"link,omitempty"`
-	Actions        []NotificationAction       `json:"actions,omitempty"`
-	MetricDigest   *MetricDigestContent       `json:"metricDigest,omitempty"`
-	DigestURL      string                     `json:"digestUrl,omitempty"`
-	ErrorReportURL string                     `json:"errorReportUrl,omitempty"`
-}
+type NotificationContent = notificationkit.Content
 
 type NotificationContentField = notificationkit.NotificationContentField
 type NotificationLink = notificationkit.NotificationLink
@@ -148,11 +138,6 @@ func validateNotificationTemplate(template *NotificationTemplate, fields []Field
 		return invalidAutomationDefinition("通知模板限 500 字和 20 个引用")
 	}
 	return nil
-}
-
-func (template NotificationTemplate) render(resolve func(string) string, link *NotificationLink) (NotificationContent, error) {
-	content, err := notificationkit.NotificationTemplate(template).Render(resolve, link)
-	return NotificationContent{Title: content.Title, Paragraphs: content.Paragraphs, Fields: content.Fields, Link: content.Link}, err
 }
 
 func notificationFieldText(value json.RawMessage) string { return notificationkit.FieldText(value) }

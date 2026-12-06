@@ -10,7 +10,27 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/authz"
 )
+
+type notificationIntentSeedReader func(context.Context, *sql.Tx, authz.Subject, string, string, string) ([]byte, error)
+type notificationIntentCandidateChecker func(context.Context, *sql.Tx, authz.Subject, string, string, string, string, int) error
+
+type notificationIntentReader struct {
+	seed           notificationIntentSeedReader
+	checkCandidate notificationIntentCandidateChecker
+}
+
+type notificationIntentReaderKey struct{}
+
+var errMissingNotificationIntentReader = errors.New("notification intent reader is required")
+
+// WithNotificationIntentReader binds the retained workitem intent operation to
+// notification's read-only authority checks on the caller's transaction.
+func WithNotificationIntentReader(seed notificationIntentSeedReader, check notificationIntentCandidateChecker) StoreOption {
+	return func(s *Store) { s.notificationIntent = notificationIntentReader{seed: seed, checkCandidate: check} }
+}
 
 const notificationNodeIntent = "notification_node_action"
 
@@ -35,6 +55,7 @@ func (s *Store) EnqueueRecordNodeNotificationIntent(ctx context.Context, actor P
 	if err != nil {
 		return RecordNodeIntentReceipt{}, err
 	}
+	ctx = context.WithValue(ctx, notificationIntentReaderKey{}, s.notificationIntent)
 	return s.enqueueRecordNodeIntent(ctx, actor, projectID, nodeIntentPlan{
 		operation: notificationNodeIntent, idempotencyKey: key, notification: &proof,
 		items: []RecordBatchNodeActionItem{{ID: recordID, NodeID: nodeID, RecordNodeActionInput: input}},
@@ -77,15 +98,11 @@ func (access recordAccess) verifyNotificationNodeIntent(ctx context.Context, pro
 	// Take the exact recipient header under the project and source locks
 	// already held by node admission. Receipt replay can use a retained
 	// visible notification even when the original attempt closed or expired.
-	var seed []byte
-	err = scope.Transaction().QueryRowContext(ctx, `SELECT notification.action_seed`+memberNotificationFrom+
-		` WHERE `+memberNotificationVisibility+` AND notification.id=$3
-            AND (r.project_id,r.id)=($4,$5) AND notification.action_seed IS NOT NULL
-            FOR SHARE OF notification`,
-		scope.Subject().TenantID(), scope.Subject().MemberID(), proof.claims.NotificationID, scope.ProjectID(), proof.claims.WorkItemID).Scan(&seed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return memberNotificationMissing()
+	reader, _ := ctx.Value(notificationIntentReaderKey{}).(notificationIntentReader)
+	if reader.seed == nil {
+		return errMissingNotificationIntentReader
 	}
+	seed, err := reader.seed(ctx, scope.Transaction(), scope.Subject(), proof.claims.NotificationID, scope.ProjectID(), proof.claims.WorkItemID)
 	if err != nil {
 		return err
 	}
@@ -99,19 +116,16 @@ func (access recordAccess) requireCurrentNotificationNodeIntent(ctx context.Cont
 	if !time.Unix(proof.claims.ExpiresAt, 0).After(time.Now()) {
 		return memberNotificationMissing()
 	}
-	candidate, err := scanNotificationActionCandidate(access.tx.QueryRowContext(ctx, memberNotificationActionCandidatesQuery,
-		access.actor.TenantID, access.actor.MemberID, []string{proof.claims.NotificationID}))
-	if errors.Is(err, sql.ErrNoRows) {
-		return memberNotificationMissing()
+	reader, _ := ctx.Value(notificationIntentReaderKey{}).(notificationIntentReader)
+	if reader.checkCandidate == nil {
+		return errMissingNotificationIntentReader
 	}
+	subject, err := access.actor.AuthorizationSubject()
 	if err != nil {
 		return err
 	}
-	if candidate.record.projectID != proof.claims.ProjectID || candidate.record.recordID != proof.claims.WorkItemID ||
-		candidate.nodeID != proof.claims.NodeID || candidate.attempt != proof.claims.Attempt {
-		return memberNotificationMissing()
-	}
-	return nil
+	return reader.checkCandidate(ctx, access.tx, subject, proof.claims.NotificationID, proof.claims.ProjectID,
+		proof.claims.WorkItemID, proof.claims.NodeID, proof.claims.Attempt)
 }
 
 func notificationNodeActionMAC(seed []byte, payload string) []byte {

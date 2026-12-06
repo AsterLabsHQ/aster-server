@@ -54,7 +54,7 @@ type automationCollectionBatchState struct {
 // RunNextAutomationCollection opens a due batch or advances one bounded page.
 // The project lock covers selection, permission checks, receipts and progress.
 func (s *Store) RunNextAutomationCollection(ctx context.Context, now time.Time) (bool, error) {
-	ctx = s.withNotificationChannelWriter(ctx)
+	ctx = s.withNotificationWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err

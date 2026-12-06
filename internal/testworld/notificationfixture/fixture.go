@@ -14,6 +14,7 @@ type (
 	Service                  = notification.Service
 	ChannelConfig            = notification.ChannelConfig
 	ChannelCollaborators     = notification.ChannelCollaborators
+	InboxCollaborators       = notification.InboxCollaborators
 	NotificationContent      = notification.NotificationContent
 	NotificationContentField = notification.NotificationContentField
 	NotificationLink         = notification.NotificationLink
@@ -27,12 +28,8 @@ func New(conn *sql.DB, config ChannelConfig, collaborators ChannelCollaborators)
 	return notification.NewService(platformdb.NewTxManager(conn), config, collaborators)
 }
 
-func EnqueueChannelDeliveryTx(ctx context.Context, tx *sql.Tx, delivery notification.ChannelDelivery) error {
-	return notification.EnqueueChannelDeliveryTx(ctx, tx, delivery)
-}
-
-func CancelRuleChannelDeliveriesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, ruleID string) error {
-	return notification.CancelRuleChannelDeliveriesTx(ctx, tx, tenantID, projectID, ruleID)
+func LockMemberNotificationRecipientsTx(ctx context.Context, tx *sql.Tx, tenantID string, projectIDs, memberIDs []string) error {
+	return notification.LockMemberNotificationRecipientsTx(ctx, tx, tenantID, projectIDs, memberIDs)
 }
 
 type SenderFunc func(context.Context, string, string, []byte, string, NotificationContent) webhook.DeliveryResult

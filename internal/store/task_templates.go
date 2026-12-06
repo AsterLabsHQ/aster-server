@@ -213,6 +213,7 @@ func hasBlockedTaskTemplateInput(definition ProjectDefinition, entry TaskTemplat
 }
 
 func (s *Store) ApplyTaskTemplate(ctx context.Context, principal Principal, projectID, recordID, templateID string, input ApplyTaskTemplateInput) (ApplyTaskTemplateResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	input, err := normalizeTaskTemplateInput(principal, input)
 	if err != nil {
 		return ApplyTaskTemplateResult{}, err

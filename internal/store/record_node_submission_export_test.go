@@ -5,8 +5,8 @@ import (
 	"database/sql"
 )
 
-// NodeSubmissionProjectionForTest exercises the deferred form of both issuers
-// without switching either official route away from its synchronous command.
+// NodeSubmissionProjectionForTest pairs the deferred work-item projection with the
+// notification already read through the inbox's production action issuer.
 func NodeSubmissionProjectionForTest(ctx context.Context, db *sql.DB, actor Principal, projectID, recordID string,
 	notification MemberNotification,
 ) (RecordNodeFlow, MemberNotification, error) {
@@ -26,16 +26,7 @@ func NodeSubmissionProjectionForTest(ctx context.Context, db *sql.DB, actor Prin
 	if err != nil {
 		return RecordNodeFlow{}, MemberNotification{}, err
 	}
-	items := []MemberNotification{notification}
-	if notification.Content != nil {
-		content := *notification.Content
-		content.Actions = nil
-		items[0].Content, items[0].Actionable = &content, false
-	}
-	if err := attachMemberNotificationActions(ctx, tx, actor, items); err != nil {
-		return RecordNodeFlow{}, MemberNotification{}, err
-	}
-	return flow, items[0], tx.Commit()
+	return flow, notification, tx.Commit()
 }
 
 func AdmitRecordNodeSubmissionForTest(ctx context.Context, db *sql.DB, actor Principal, projectID, recordID, nodeID string,

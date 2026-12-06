@@ -16,5 +16,13 @@ func NewNotificationService(tx *platformdb.TxManager, config notification.Channe
 		CheckAutomationGrant: store.CheckNotificationAutomationGrantTx,
 		LoadMetricDigest:     store.LoadNotificationMetricDigestTx(holidays),
 		ReadPublicFormulas:   store.ReadNotificationChannelFormulasTx,
+		Inbox: notification.InboxCollaborators{
+			Authorize:          store.AuthorizeMemberNotificationTx,
+			ProjectFields:      store.ProjectNotificationFieldsTx,
+			NodeLinkVisible:    store.NotificationNodeLinkVisibleTx,
+			RecycleLinkVisible: store.NotificationRecycleLinkVisibleTx,
+			MintActions:        store.MintMemberNotificationActionsTx,
+			RenderMetricDigest: store.RenderMemberNotificationMetricDigestTx(holidays),
+		},
 	})
 }

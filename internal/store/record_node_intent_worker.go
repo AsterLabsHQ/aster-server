@@ -38,6 +38,7 @@ type nodeIntentItem struct {
 // identifies a pending member command; current same-transaction member
 // authority and its exact durable admission fences are still required.
 func (s *Store) RunNextRecordNodeIntent(ctx context.Context) (bool, error) {
+	ctx = s.withNotificationWriter(ctx)
 	candidates, err := queryRows(ctx, s.db, func(row scanner) (nodeIntentCoordinate, error) {
 		var candidate nodeIntentCoordinate
 		err := row.Scan(&candidate.tenantID, &candidate.projectID, &candidate.id, &candidate.memberID)

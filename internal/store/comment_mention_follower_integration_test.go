@@ -11,7 +11,7 @@ import (
 func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	author := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	mentioned := store.Principal{TenantID: author.TenantID, MemberID: "lin"}
 	observer := store.Principal{TenantID: author.TenantID, MemberID: "chen"}

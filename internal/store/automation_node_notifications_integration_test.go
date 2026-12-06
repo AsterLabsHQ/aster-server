@@ -15,7 +15,7 @@ import (
 func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	nodeReviewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	nextLead := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}

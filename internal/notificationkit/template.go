@@ -85,8 +85,8 @@ func (template *NotificationTemplate) FieldIDs() []string {
 	return slices.Sorted(maps.Keys(found))
 }
 
-func (template NotificationTemplate) Render(resolve func(string) string, link *NotificationLink) (ChannelContent, error) {
-	result := ChannelContent{Link: link}
+func (template NotificationTemplate) Render(resolve func(string) string, link *NotificationLink) (Content, error) {
+	result := Content{Link: link}
 	renderText := func(text string) (string, error) {
 		parts, err := ParseTemplateText(text)
 		if err != nil {
@@ -105,12 +105,12 @@ func (template NotificationTemplate) Render(resolve func(string) string, link *N
 	var err error
 	result.Title, err = renderText(template.Title)
 	if err != nil {
-		return ChannelContent{}, err
+		return Content{}, err
 	}
 	for _, paragraph := range template.Paragraphs {
 		rendered, err := renderText(paragraph)
 		if err != nil {
-			return ChannelContent{}, err
+			return Content{}, err
 		}
 		result.Paragraphs = append(result.Paragraphs, rendered)
 	}

@@ -8,12 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, t.Context())
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 
 	t.Run("two producers merge under shared project locks", func(t *testing.T) {
 		f := newNotificationLockFixture(t, db, repo, "chen")
@@ -94,7 +96,7 @@ func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *t
 		f := newNotificationLockFixture(t, db, repo, "chen", "lin")
 		ordered := f.recipientsInLockOrder(t, []string{"chen", "lin"})
 		barrier, barrierPID := f.beginWriter(t)
-		must(t, store.LockMemberNotificationRecipientsForTest(f.ctx, barrier, f.admin.TenantID, []string{f.projectID}, ordered[1:]))
+		must(t, notificationfixture.LockMemberNotificationRecipientsTx(f.ctx, barrier, f.admin.TenantID, []string{f.projectID}, ordered[1:]))
 
 		first, firstPID := f.beginWriter(t)
 		reversed := slices.Clone(ordered)
@@ -179,8 +181,13 @@ func (f notificationLockFixture) beginWriter(t *testing.T) (*sql.Tx, int) {
 
 func (f notificationLockFixture) write(tx *sql.Tx, i int, members ...string) error {
 	source := f.sources[i]
-	return store.WriteFollowerNotificationForConcurrencyTest(f.ctx, tx, f.admin.TenantID, f.projectID,
-		f.recordID, source.commentID, source.eventID, source.at, members)
+	return notificationfixture.WriteFollowerNotificationsTx(f.ctx, tx, notificationkit.FollowerWrite{
+		Event: notificationkit.NotificationEvent{
+			TenantID: f.admin.TenantID, ProjectID: f.projectID, ID: source.eventID,
+			Type: "work_item.comment_created", OccurredAt: source.at,
+		},
+		RecordID: f.recordID, CommentID: source.commentID,
+	}, members)
 }
 
 func (f notificationLockFixture) publish(t *testing.T, i int, members ...string) {
@@ -237,7 +244,7 @@ func (f notificationLockFixture) recipientsInLockOrder(t *testing.T, members []s
 	keys := make([]keyedRecipient, 0, len(members))
 	for _, member := range members {
 		tx, pid := f.beginWriter(t)
-		must(t, store.LockMemberNotificationRecipientsForTest(f.ctx, tx, f.admin.TenantID, []string{f.projectID}, []string{member}))
+		must(t, notificationfixture.LockMemberNotificationRecipientsTx(f.ctx, tx, f.admin.TenantID, []string{f.projectID}, []string{member}))
 		var key int64
 		must(t, tx.QueryRowContext(f.ctx, `SELECT (classid::bigint << 32) | (objid::bigint # 2147483648) FROM pg_locks
 			WHERE pid=$1 AND locktype='advisory' AND granted`, pid).Scan(&key))

@@ -8,15 +8,16 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/notificationkit"
 )
 
 type Store struct {
-	db                          *sql.DB
-	channels                    notificationChannels
-	notificationWorkItemURL     string
-	enqueueChannelDelivery      notificationChannelEnqueuer
-	cancelRuleChannelDeliveries notificationChannelCanceler
-	regionalHolidays            RegionalHolidayReader
+	db                 *sql.DB
+	channels           notificationChannels
+	notificationInbox  notificationInbox
+	notificationIntent notificationIntentReader
+	notificationWriter notificationkit.Writer
+	regionalHolidays   RegionalHolidayReader
 }
 
 type StoreOption func(*Store)

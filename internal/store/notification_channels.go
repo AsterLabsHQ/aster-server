@@ -30,11 +30,8 @@ type notificationChannels interface {
 }
 
 // WithNotificationChannelsService connects the transitional Store API to channel commands.
-func WithNotificationChannelsService(channels notificationChannels, workItemURL string) StoreOption {
-	return func(s *Store) {
-		s.channels = channels
-		s.notificationWorkItemURL = workItemURL
-	}
+func WithNotificationChannelsService(channels notificationChannels) StoreOption {
+	return func(s *Store) { s.channels = channels }
 }
 
 func (s *Store) channelSubject(actor Principal) (authz.Subject, error) {
@@ -140,8 +137,8 @@ func CheckNotificationAutomationGrantTx(ctx context.Context, tx *sql.Tx, tenantI
 
 // LoadNotificationMetricDigestTx locks the authority on the worker's snapshot
 // and returns a renderer bound to that transaction.
-func LoadNotificationMetricDigestTx(holidays RegionalHolidayReader) func(context.Context, *sql.Tx, notificationkit.MetricDigestRequest) (func(string) (notificationkit.ChannelContent, error), error) {
-	return func(ctx context.Context, tx *sql.Tx, request notificationkit.MetricDigestRequest) (func(string) (notificationkit.ChannelContent, error), error) {
+func LoadNotificationMetricDigestTx(holidays RegionalHolidayReader) func(context.Context, *sql.Tx, notificationkit.MetricDigestRequest) (func(string) (notificationkit.Content, error), error) {
+	return func(ctx context.Context, tx *sql.Tx, request notificationkit.MetricDigestRequest) (func(string) (notificationkit.Content, error), error) {
 		var action AutomationAction
 		if err := json.Unmarshal(request.Action, &action); err != nil {
 			return nil, err
@@ -151,16 +148,16 @@ func LoadNotificationMetricDigestTx(holidays RegionalHolidayReader) func(context
 		if err != nil {
 			return nil, err
 		}
-		return func(baseURL string) (notificationkit.ChannelContent, error) {
+		return func(baseURL string) (notificationkit.Content, error) {
 			if !authority.matches(tx, request.TenantID, request.ProjectID, request.SpaceID) {
-				return notificationkit.ChannelContent{}, automationAuthorityUnavailable()
+				return notificationkit.Content{}, automationAuthorityUnavailable()
 			}
 			authority.holidays = holidays
 			result, err := renderMetricDigest(request.Title, authority.charts, request.ScheduledFor.Time, baseURL,
 				func(ref MetricChartRef) (savedMetricChartData, error) {
 					return authority.readChart(ctx, tx, ref)
 				})
-			return notificationkit.ChannelContent{Title: result.Title, MetricDigest: result.MetricDigest}, err
+			return notificationkit.Content{Title: result.Title, MetricDigest: result.MetricDigest}, err
 		}, nil
 	}
 }

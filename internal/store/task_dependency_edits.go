@@ -44,6 +44,7 @@ func loadTaskDependencies(ctx context.Context, tx *sql.Tx, tenantID, projectID, 
 }
 
 func (s *Store) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Principal, projectID, rootID, taskID string, input UpdateRecordPlanTaskDependenciesInput) (RecordPlanTaskDependencyResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	endpoints, err := taskDependencyEditEndpoints(taskID, input)
 	if err != nil {
 		return RecordPlanTaskDependencyResult{}, err

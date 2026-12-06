@@ -36,6 +36,7 @@ func (s *Store) RecordNodeFlow(ctx context.Context, actor Principal, projectID, 
 }
 
 func (s *Store) ActOnRecordNode(ctx context.Context, actor Principal, projectID, recordID, nodeID string, input RecordNodeActionInput) (RecordNodeFlow, error) {
+	ctx = s.withNotificationWriter(ctx)
 	input = normalizeRecordNodeAction(input)
 	if err := validateRecordNodeAction(input); err != nil {
 		return RecordNodeFlow{}, err

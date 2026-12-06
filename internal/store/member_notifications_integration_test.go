@@ -13,7 +13,7 @@ import (
 func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	initialReviewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	laterReviewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}

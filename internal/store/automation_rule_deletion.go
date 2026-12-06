@@ -32,10 +32,10 @@ func (s *Store) DeleteAutomationRule(ctx context.Context, actor Principal, proje
 		WHERE (tenant_id,project_id,rule_id)=($1,$2,$3) AND status='running'`, actor.TenantID, projectID, ruleID); err != nil {
 		return err
 	}
-	if s.cancelRuleChannelDeliveries == nil {
-		return errMissingNotificationChannelWriter
+	if s.notificationWriter.CancelRuleChannelDeliveries == nil {
+		return errMissingNotificationWriter
 	}
-	if err := s.cancelRuleChannelDeliveries(ctx, tx, actor.TenantID, projectID, ruleID); err != nil {
+	if err := s.notificationWriter.CancelRuleChannelDeliveries(ctx, tx, actor.TenantID, projectID, ruleID); err != nil {
 		return err
 	}
 	rule.Enabled = false // The audit records the effective state; the last revision is immutable.

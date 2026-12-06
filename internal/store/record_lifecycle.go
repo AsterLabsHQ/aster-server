@@ -121,6 +121,7 @@ func (s *Store) ArchivedRecords(ctx context.Context, actor Principal, projectID 
 }
 
 func (s *Store) SetRecordArchived(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision, archived bool) (Record, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if actor.IsApplication() {
 		return Record{}, applicationOperationForbidden()
 	}

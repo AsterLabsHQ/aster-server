@@ -17,7 +17,7 @@ import (
 func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	original := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	replacement := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}

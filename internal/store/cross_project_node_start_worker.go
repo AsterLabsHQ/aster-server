@@ -12,6 +12,7 @@ const crossProjectNodeStartActorID = "cross-project-node-start"
 // RunNextCrossProjectNodeStart reconciles one due target under its project write lock.
 // On a reconciliation error it keeps the job with a retry delay, even though the caller also receives the error.
 func (s *Store) RunNextCrossProjectNodeStart(ctx context.Context) (bool, error) {
+	ctx = s.withNotificationWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
