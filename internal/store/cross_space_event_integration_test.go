@@ -129,7 +129,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	pull(customer, targetFeed.ID, 3)
 
 	auditor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, auditor.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, auditor.MemberID))
 	_, err = repo.SetProjectMember(ctx, owner, source.ID, auditor.MemberID, "admin")
 	must(t, err)
 	pull(auditor, sourceFeed.ID, 0)

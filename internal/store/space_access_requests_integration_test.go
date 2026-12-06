@@ -213,7 +213,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 
 	pending, err := repo.SubmitSpaceAccessRequest(ctx, another, space.ID, "await-review", requestInput)
 	must(t, err)
-	_, err = repo.SetTenantMemberActive(ctx, owner, reviewer.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, reviewer.MemberID, false)
 	must(t, err)
 	_, err = repo.DecideSpaceAccessRequest(ctx, reviewer, space.ID, pending.ID, approve)
 	if err == nil {
@@ -236,7 +236,7 @@ func TestSpaceAccessDecisionConcurrencyOnPostgres(t *testing.T) {
 	reviewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	applicant := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	promoted := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	space, err := repo.CreateSpace(ctx, owner, "并发审批空间")
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, reviewer.MemberID, "member")
@@ -250,13 +250,13 @@ func TestSpaceAccessDecisionConcurrencyOnPostgres(t *testing.T) {
 	reject := store.DecideSpaceAccessRequestInput{Decision: "reject"}
 	beforeDisable, err := repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "before-disable", request)
 	must(t, err)
-	_, err = repo.SetTenantMemberActive(ctx, owner, applicant.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, applicant.MemberID, false)
 	must(t, err)
 	_, err = repo.DecideSpaceAccessRequest(ctx, reviewer, space.ID, beforeDisable.ID, approve)
 	requireDomainError(t, err, http.StatusConflict, "space_access_request_applicant_inactive")
 	_, err = repo.DecideSpaceAccessRequest(ctx, reviewer, space.ID, beforeDisable.ID, reject)
 	must(t, err)
-	_, err = repo.SetTenantMemberActive(ctx, owner, applicant.MemberID, true)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, applicant.MemberID, true)
 	must(t, err)
 
 	pending, err := repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "competing-decisions", request)

@@ -151,7 +151,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 
 	create := store.CreateRecordInput{TypeID: "delivery", Title: "依赖日期预设的交付",
 		ExpectedBusinessLineDirectoryRevision: &directory.Revision}
-	must(t, repo.GrantTenantAdmin(ctx, operator.TenantID, operator.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, operator.TenantID, operator.MemberID))
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_auto_date_rules
 		CHECK (event_type <> 'work_item.cross_project_plan_date_rule_updated') NOT VALID`)
 	must(t, err)

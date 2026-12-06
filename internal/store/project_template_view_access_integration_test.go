@@ -19,7 +19,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "视图授权模板隔离")
 	must(t, err)
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "只授予本项目的视图协作组", MemberIDs: []string{member.MemberID},
 	})
 	must(t, err)

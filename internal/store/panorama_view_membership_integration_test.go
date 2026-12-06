@@ -15,7 +15,7 @@ import (
 func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	collaborator := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}

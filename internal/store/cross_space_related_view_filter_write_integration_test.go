@@ -14,7 +14,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, slotID = "release-view", "peer-slot"
 	const proofColumnID, proofFieldID = "approval-proof", "proof-id"
 	publicFilter := store.CrossSpaceRelatedViewFilter{FieldKey: "peer-ready", FieldKind: "boolean", Operator: "eq", Value: json.RawMessage(`true`)}

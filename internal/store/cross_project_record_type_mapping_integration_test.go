@@ -14,7 +14,7 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	repo := store.New(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	createProject := func(name string, types []store.ProjectWorkItemType, fields ...store.ProjectField) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)

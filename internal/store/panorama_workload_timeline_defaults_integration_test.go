@@ -20,7 +20,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	const scheduledMember, unplannedMember, unusedMember = "zhou", "chen", "fang"
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "默认排期查看组", MemberIDs: []string{viewer.MemberID},
 	})
 	must(t, err)

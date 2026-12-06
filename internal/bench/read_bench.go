@@ -20,6 +20,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
@@ -213,10 +214,11 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		commit = detectGitCommit()
 	}
 
-	repo := newBenchStore(db)
-	txMgr := platformdb.NewTxManager(db)
-	viewsSvc := queryviews.NewService(txMgr)
-	scheduleSvc := queryschedule.NewService(txMgr)
+	tx := platformdb.NewTxManager(db)
+	identityService := identity.NewService(tx, identity.WithProjectMemberDeactivation(store.ApplyProjectMemberDeactivation))
+	repo := newBenchStore(db, store.WithSpacePermissionGroupMutations(identityService))
+	viewsSvc := queryviews.NewService(tx)
+	scheduleSvc := queryschedule.NewService(tx)
 	notifications := newBenchNotificationService(db)
 	identities := []benchIdentity{
 		{name: "admin", principal: manifest.Admin, token: BenchAdminToken},
@@ -246,12 +248,18 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	needsHTTP := slices.ContainsFunc(selected, func(d readScenarioDef) bool { return d.transport == "http" })
 	if needsHTTP {
 		kratosSrv := kratoshttp.NewServer(kratoshttp.Timeout(60 * time.Second))
-		tx := platformdb.NewTxManager(db)
 		holidays := planning.NewHolidayCalendarService(tx)
 		platform := openplatform.NewService(tx)
 		searchSvc := querysearch.NewService(tx)
 		if err := api.Register(kratosSrv, repo, api.Config{
-			PlainHTTP: true, HolidayCalendars: holidays, OpenPlatform: platform, Views: viewsSvc, Schedule: scheduleSvc, Search: searchSvc, Notifications: notifications,
+			PlainHTTP:        true,
+			HolidayCalendars: holidays,
+			Identity:         identityService,
+			OpenPlatform:     platform,
+			Views:            viewsSvc,
+			Schedule:         scheduleSvc,
+			Search:           searchSvc,
+			Notifications:    notifications,
 		}); err != nil {
 			return ReadBenchReport{}, fmt.Errorf("register benchmark HTTP API: %w", err)
 		}

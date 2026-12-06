@@ -180,7 +180,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 		t.Fatalf("standalone task role default or its idempotency guard failed: %+v / %+v", applied, taskReplay)
 	}
 
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	scopes := []string{"work_items:read", "work_items:write"}
 	application, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "验证角色配置的应用", Scopes: scopes})
 	must(t, err)

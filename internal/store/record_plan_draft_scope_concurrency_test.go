@@ -16,7 +16,7 @@ func TestPlanDraftScopedDependencyReplacementRechecksGroupRevocationOnPostgres(t
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "计划依赖读取权限", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
@@ -91,7 +91,7 @@ func TestPlanDraftScopedDependencyReplacementRechecksGroupRevocationOnPostgres(t
 
 	// Restore the grant for the reverse order. The same replacement must now
 	// commit while the editor still has permission and before the revoke.
-	restoredGroup, err := repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	restoredGroup, err := identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Revision: group.Revision, Name: group.Name, Active: true, MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
@@ -120,7 +120,7 @@ func TestPlanDraftScopedDependencyReplacementRechecksGroupRevocationOnPostgres(t
 	savePID := waitForBlockedDraftOperation(t, overlap, db, headPID, "UPDATE record_plan_drafts", saveDone)
 	revokeDone := make(chan error, 1)
 	go func() {
-		_, err := repo.UpdateTenantPermissionGroup(overlap, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+		_, err := identityServiceForTest(repo).UpdateTenantPermissionGroup(overlap, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 			Revision: restoredGroup.Revision, Name: group.Name, Active: false,
 		})
 		revokeDone <- err

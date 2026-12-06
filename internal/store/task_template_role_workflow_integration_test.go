@@ -252,10 +252,10 @@ func exerciseInheritedTaskTemplateInactiveMembers(t *testing.T, repo *store.Stor
 	}, "")
 	must(t, err)
 	for _, id := range []string{"zhou", "chen"} {
-		_, err := repo.SetTenantMemberActive(ctx, admin, id, false)
+		_, err := identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, id, false)
 		must(t, err)
 		defer func() {
-			_, err := repo.SetTenantMemberActive(ctx, admin, id, true)
+			_, err := identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, id, true)
 			must(t, err)
 		}()
 	}

@@ -16,7 +16,7 @@ import (
 func permissionGroupFixture(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) store.Principal {
 	t.Helper()
 	ctx := t.Context()
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	return otherTenantAdmin(t, db)
 }
 
@@ -29,27 +29,27 @@ func exerciseTenantPermissionGroupManagement(t *testing.T, db *sql.DB, repo *sto
 	ordinary := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	members := []string{ordinary.MemberID, spaceAdmin.MemberID}
 	input := store.CreateTenantPermissionGroupInput{Name: "  审核权限组  ", MemberIDs: []string{spaceAdmin.MemberID, ordinary.MemberID}}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, input)
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, input)
 	must(t, err)
 	if group.ID == "" || group.Name != "审核权限组" || group.Revision != 1 || !group.Active || !slices.Equal(group.MemberIDs, members) {
 		t.Fatalf("initial group state was not normalized: %+v", group)
 	}
-	_, err = repo.CreateTenantPermissionGroup(ctx, admin, input)
+	_, err = identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, input)
 	requireDomainError(t, err, http.StatusConflict, "permission_group_name_conflict")
-	_, err = repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: "租户边界", MemberIDs: []string{foreign.MemberID}})
+	_, err = identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: "租户边界", MemberIDs: []string{foreign.MemberID}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_permission_group_members")
-	_, err = repo.CreateTenantPermissionGroup(ctx, ordinary, input)
+	_, err = identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(ordinary), ordinary.RequestID, input)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
-	_, err = repo.TenantPermissionGroups(ctx, spaceAdmin)
+	_, err = identityServiceForTest(repo).TenantPermissionGroups(ctx, identitySubjectForTest(spaceAdmin))
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
-	_, err = repo.TenantPermissionGroup(ctx, spaceAdmin, group.ID)
+	_, err = identityServiceForTest(repo).TenantPermissionGroup(ctx, identitySubjectForTest(spaceAdmin), group.ID)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
-	_, err = repo.TenantPermissionGroup(ctx, foreign, group.ID)
+	_, err = identityServiceForTest(repo).TenantPermissionGroup(ctx, identitySubjectForTest(foreign), group.ID)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
 	change := store.UpdateTenantPermissionGroupInput{Revision: 1, Name: input.Name, Active: true, MemberIDs: input.MemberIDs}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, foreign, group.ID, change)
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(foreign), foreign.RequestID, group.ID, change)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
-	foreignGroups, err := repo.TenantPermissionGroups(ctx, foreign)
+	foreignGroups, err := identityServiceForTest(repo).TenantPermissionGroups(ctx, identitySubjectForTest(foreign))
 	must(t, err)
 	if slices.ContainsFunc(foreignGroups, func(item store.TenantPermissionGroupSummary) bool { return item.ID == group.ID }) {
 		t.Fatalf("foreign tenant list exposed group %s: %+v", group.ID, foreignGroups)
@@ -71,7 +71,7 @@ func exerciseTenantPermissionGroupManagement(t *testing.T, db *sql.DB, repo *sto
 		t.Fatalf("space group catalog exposed a roster or omitted group: %s", body)
 	}
 
-	unchanged, err := repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, change)
+	unchanged, err := identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, change)
 	must(t, err)
 	if unchanged.Revision != group.Revision {
 		t.Fatalf("reordered identical group consumed a revision: %+v", unchanged)
@@ -84,7 +84,7 @@ func exerciseTenantPermissionGroupManagement(t *testing.T, db *sql.DB, repo *sto
 			<-start
 			next := change
 			next.Name = name
-			_, err := repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, next)
+			_, err := identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, next)
 			results <- err
 		}()
 	}
@@ -99,7 +99,7 @@ func exerciseTenantPermissionGroupManagement(t *testing.T, db *sql.DB, repo *sto
 			stale++
 		}
 	}
-	current, err := repo.TenantPermissionGroup(ctx, admin, group.ID)
+	current, err := identityServiceForTest(repo).TenantPermissionGroup(ctx, identitySubjectForTest(admin), group.ID)
 	must(t, err)
 	if saved != 1 || stale != 1 || current.ID != group.ID || current.Revision != 2 || !slices.Equal(current.MemberIDs, members) {
 		t.Fatalf("concurrent group edits did not preserve identity or CAS: saved=%d stale=%d group=%+v", saved, stale, current)
@@ -112,13 +112,13 @@ func exerciseTenantPermissionGroupManagement(t *testing.T, db *sql.DB, repo *sto
 		_, err := db.Exec(`ALTER TABLE tenant_permission_group_events DROP CONSTRAINT IF EXISTS test_permission_group_audit_failure`)
 		must(t, err)
 	})
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Revision: current.Revision, Name: "审计强制回滚", Active: false, MemberIDs: []string{"lin"},
 	})
 	if err == nil {
 		t.Fatal("injected group audit failure did not fail the update")
 	}
-	retained, err := repo.TenantPermissionGroup(ctx, admin, group.ID)
+	retained, err := identityServiceForTest(repo).TenantPermissionGroup(ctx, identitySubjectForTest(admin), group.ID)
 	must(t, err)
 	if retained.TenantPermissionGroupSummary != current.TenantPermissionGroupSummary || !slices.Equal(retained.MemberIDs, current.MemberIDs) {
 		t.Fatalf("audit failure committed part of the edit: before=%+v after=%+v", current, retained)
@@ -157,11 +157,11 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	observer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "工作项执行权限", MemberIDs: []string{editor.MemberID, observer.MemberID},
 	})
 	must(t, err)
-	foreignGroup, err := repo.CreateTenantPermissionGroup(ctx, foreign, store.CreateTenantPermissionGroupInput{
+	foreignGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(foreign), foreign.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "异租户项目权限组", MemberIDs: []string{foreign.MemberID},
 	})
 	must(t, err)
@@ -247,7 +247,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	updateGroup := func(active bool, ids ...string) {
 		t.Helper()
 		var err error
-		group, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+		group, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 			Name: group.Name, Revision: group.Revision, Active: active, MemberIDs: ids,
 		})
 		must(t, err)
@@ -365,11 +365,11 @@ func assertPermissionGroupRevocationOverlap(t *testing.T, db *sql.DB, editor sto
 func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *store.Store, admin, editor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	fieldGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	fieldGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "并发撤销字段写入", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
-	typeGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	typeGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "并发撤销工作项访问", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)

@@ -17,7 +17,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	author, peer, analyst, outsider := member("zhou"), member("chen"), member("lin"), member("fang")
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "工时分析", MemberIDs: []string{analyst.MemberID, author.MemberID},
 	})
 	must(t, err)
@@ -176,7 +176,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	if len(personal.Items) != 0 {
 		t.Fatalf("aggregate access granted private entry access: %+v", personal)
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{author.MemberID},
 	})
 	must(t, err)

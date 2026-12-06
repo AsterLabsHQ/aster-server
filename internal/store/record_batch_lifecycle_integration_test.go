@@ -14,14 +14,14 @@ import (
 func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "批量归档与恢复的工序依赖", TemplateID: "software"})
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "admin")
 	must(t, err)
-	must(t, repo.GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
 	parent, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
@@ -221,7 +221,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	space, err := repo.CreateSpace(ctx, owner, "批量生命周期的逐项权限")

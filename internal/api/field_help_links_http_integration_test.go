@@ -14,6 +14,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/api"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
@@ -22,8 +23,8 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo := store.New(db)
-	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	repo, identity := newIdentityTestRepository(db)
+	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "field-help-links", Name: "字段说明链接验收", AdminLogin: "field-help-admin", AdminName: "空间管理员",
 	})
 	if err != nil {
@@ -32,7 +33,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	memberAuth := func(memberID string) string {
 		t.Helper()
 		actor := store.Principal{TenantID: tenant.TenantID, MemberID: memberID}
-		credential, err := repo.IssueMemberAccessToken(ctx, actor, memberID, store.IssueMemberAccessTokenInput{Name: "字段说明链接验收"})
+		credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, actor), memberID, domainidentity.IssueMemberAccessTokenInput{Name: "字段说明链接验收"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,7 +41,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	}
 	admin := memberAuth(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -48,9 +49,9 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	h := configurationHTTP{t, ctx, server}
 	const spaces, projects, templates = "/open/v1/spaces", "/open/v1/projects", "/open/v1/templates"
 	const typeID, ordinaryID, compoundID = "delivery", "summary", "review-details"
-	addMember := func(login, name string) store.TenantMember {
-		return configurationHTTPDecode[store.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,
-			store.CreateTenantMemberInput{Kind: "human", Name: name, Login: login}, http.StatusCreated)
+	addMember := func(login, name string) domainidentity.TenantMember {
+		return configurationHTTPDecode[domainidentity.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,
+			domainidentity.CreateTenantMemberInput{Kind: "human", Name: name, Login: login}, http.StatusCreated)
 	}
 	reviewer := addMember("field-help-reviewer", "评审人")
 	editor := addMember("field-help-editor", "项目编辑")
@@ -108,7 +109,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 		t.Helper()
 		project := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, admin,
 			store.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
-		for _, member := range []store.TenantMember{editor, reviewer} {
+		for _, member := range []domainidentity.TenantMember{editor, reviewer} {
 			h.request(http.MethodPut, projects+"/"+project.ID+"/members/"+member.ID, admin, map[string]string{"role": "editor"}, http.StatusOK)
 		}
 		return project

@@ -17,6 +17,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
@@ -27,6 +28,7 @@ type authzWorkItemWorld struct {
 	ctx      context.Context
 	db       *sql.DB
 	repo     *store.Store
+	identity *domainidentity.Service
 	platform *domain.Service
 	admin    store.Principal
 	editor   store.Principal
@@ -42,15 +44,15 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo := store.New(db)
+	repo, identity := newIdentityTestRepository(db)
 	platform := newOpenPlatformTestService(db)
-	tenant := authzWorldResult(repo.CreateTenant(ctx, store.CreateTenantInput{
+	tenant := authzWorldResult(identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "noninterference", Name: "授权观察测试", AdminLogin: "world-admin", AdminName: "测试管理员",
 	})).require(t)
 	admin := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
 	addMember := func(name string) store.Principal {
 		t.Helper()
-		member := authzWorldResult(repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{
+		member := authzWorldResult(identity.CreateTenantMember(ctx, identityTestSubject(t, admin), admin.RequestID, domainidentity.CreateTenantMemberInput{
 			Kind: "human", Name: name, Login: name,
 		})).require(t)
 		return store.Principal{TenantID: admin.TenantID, MemberID: member.ID}
@@ -75,19 +77,22 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	}
 	auth := func(actor store.Principal) string {
 		t.Helper()
-		token := authzWorldResult(repo.IssueMemberAccessToken(ctx, actor, actor.MemberID, store.IssueMemberAccessTokenInput{
+		token := authzWorldResult(identity.IssueMemberAccessToken(ctx, identityTestSubject(t, actor), actor.MemberID, domainidentity.IssueMemberAccessTokenInput{
 			Name: "Authorization observation fixture",
 		})).require(t)
 		return "Bearer " + token.Token
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{OpenPlatform: platform, Views: api.NewViewsReader(db), Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{
+		Identity: identity, OpenPlatform: platform, Views: api.NewViewsReader(db),
+		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return authzWorkItemWorld{
-		ctx: ctx, db: db, repo: repo, platform: platform, admin: admin, editor: editor, project: project,
+		ctx: ctx, db: db, repo: repo, identity: identity, platform: platform, admin: admin, editor: editor, project: project,
 		owner: auth(admin), reader: auth(editor), readOnly: auth(viewer), http: configurationHTTP{t, ctx, server},
 	}
 }

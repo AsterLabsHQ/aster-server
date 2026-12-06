@@ -113,14 +113,14 @@ func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, preview.ProjectRevision, second.Revision)
 	requireDomainError(t, err, http.StatusConflict, "role_default_bindings_incompatible")
 
-	_, err = repo.SetTenantMemberActive(ctx, owner, editor.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, editor.MemberID, false)
 	must(t, err)
 	cleared := read(project.ID)
 	if cleared.Revision != 2 || len(cleared.Candidates) != 1 || len(cleared.Bindings) != 1 ||
 		!slices.Equal(cleared.Bindings[0].MemberIDs, []string{owner.MemberID}) {
 		t.Fatalf("deactivated member was not removed from every mapping: %+v", cleared)
 	}
-	_, err = repo.SetTenantMemberActive(ctx, owner, editor.MemberID, true)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, editor.MemberID, true)
 	must(t, err)
 	reinstated := read(project.ID)
 	if reinstated.Revision != cleared.Revision || len(reinstated.Candidates) != 2 || len(reinstated.Bindings) != 1 {

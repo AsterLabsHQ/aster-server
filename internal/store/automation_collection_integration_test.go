@@ -77,7 +77,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "周期条件筛选验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	installed := installLinkTestApplication(t, repo, admin, project, "周期集合执行者", "editor", scopes)
 	server := memberAPI(t, repo, admin)

@@ -16,7 +16,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.CreateSpace(ctx, admin, "导入事件与订阅空间")
 	must(t, err)
@@ -217,7 +217,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.CreateSpace(ctx, admin, "导入自动化触发空间")
 	must(t, err)
@@ -380,7 +380,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.CreateSpace(ctx, admin, "导入通知空间")
 	must(t, err)

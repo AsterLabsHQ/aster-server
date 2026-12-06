@@ -12,10 +12,11 @@ import (
 )
 
 type Store struct {
-	db                 *sql.DB
-	notificationIntent notificationIntentReader
-	notificationWriter notificationkit.Writer
-	regionalHolidays   RegionalHolidayReader
+	db                            *sql.DB
+	notificationIntent            notificationIntentReader
+	notificationWriter            notificationkit.Writer
+	regionalHolidays              RegionalHolidayReader
+	spacePermissionGroupMutations SpacePermissionGroupMutations
 }
 
 type StoreOption func(*Store)

@@ -8,23 +8,16 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-func (s service) me(ctx kratoshttp.Context, actor store.Principal) error {
-	if actor.IsApplication() {
-		bearer, err := actor.InstallationBearer()
-		if err != nil {
-			return s.storeError(ctx, actor.RequestID, err)
-		}
-		identity, err := s.openPlatform.ApplicationIdentity(ctx, bearer)
-		if err != nil {
-			return s.storeError(ctx, actor.RequestID, err)
-		}
-		return ctx.JSON(http.StatusOK, identity)
-	}
-	member, err := s.storage.Me(ctx, actor)
+func (s service) applicationIdentity(ctx kratoshttp.Context, actor store.Principal) error {
+	bearer, err := actor.InstallationBearer()
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, member)
+	identity, err := s.openPlatform.ApplicationIdentity(ctx, bearer)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, identity)
 }
 
 func (s service) myWork(ctx kratoshttp.Context, actor store.Principal) error {

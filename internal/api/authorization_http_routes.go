@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	identityapi "ones.local/backend/internal/api/identity"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
@@ -63,9 +64,6 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	member := func(method, path string, handler func(kratoshttp.Context, store.Principal) error) authorizationHTTPBinding {
 		return gated(method, path, authz.MemberCredentials, ignoreSessionToken(handler))
-	}
-	session := func(method, path string, handler authorizationHTTPHandler) authorizationHTTPBinding {
-		return gated(method, path, authz.CredentialMemberSession, handler)
 	}
 	memberOrInstallation := func(method, path string, handler func(kratoshttp.Context, store.Principal) error, applicationScopes ...[]string) authorizationHTTPBinding {
 		return gated(method, path, authz.MemberOrInstallationCredentials, ignoreSessionToken(handler), applicationScopes...)
@@ -163,6 +161,34 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		},
 		LogFailure: logRequestFailure,
 	})
+	identityHandler := identityapi.NewHandler(svc.identity, svc.memberOIDC, svc.secureCookies, identityapi.Hooks{
+		ReadJSON:                readJSONInto,
+		JSONBodyLimit:           maxJSONBody,
+		ValidateObject:          validateObject,
+		ValidateObjectMembers:   validateObjectMembers,
+		ReadPermissionGroupJSON: readPermissionGroupJSON,
+		ValidIdentifier:         validIdentifier,
+		LimitRequestBody:        limitRequestBody,
+		RequestID:               ensureRequestID,
+		WriteError:              writeError,
+		WriteOAuthError:         writeOAuthError,
+		ReportError:             svc.storeError,
+		ObserveErrorCode:        captureAccessLogErrorCode,
+		ObserveMember: func(ctx context.Context, tenantID, memberID string) {
+			captureAccessLogActor(ctx, store.Principal{TenantID: tenantID, MemberID: memberID})
+		},
+		LogFailure: logRequestFailure,
+	})
+	meEntry := authz.HTTPEntry{
+		Method: http.MethodGet, Path: "/open/v1/me",
+		Credentials: authz.MemberOrInstallationCredentials, ApplicationScopes: [][]string{nil},
+	}
+	meHandler := svc.authorizeAuthenticated(meEntry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+		if subject.Kind() == authz.Installation {
+			return svc.applicationIdentity(ctx, authenticated.actor)
+		}
+		return identityHandler.Me(ctx, subject, authenticated.actor.RequestID)
+	})
 	oauthEntry, oauthHandler := platformHandler.TokenRoute()
 	notificationHandler := notificationapi.NewHandler(svc.notifications, notificationapi.Hooks{
 		ReadJSON: func(ctx kratoshttp.Context, target any, validate func([]byte) error) bool {
@@ -182,37 +208,21 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		raw(http.MethodGet, "/healthz", authz.CredentialAnonymous, svc.health),
 		raw(http.MethodGet, "/open/v1/openapi.yaml", authz.CredentialAnonymous, serveOpenAPI),
 		{entry: oauthEntry, handler: oauthHandler},
-		raw(http.MethodGet, "/open/v1/auth/oidc/start", authz.CredentialAnonymous, svc.startMemberLogin),
-		raw(http.MethodGet, "/open/v1/auth/oidc/callback", authz.CredentialOIDCBrowserExchange, svc.completeMemberLogin),
-		raw(http.MethodPost, "/open/v1/auth/oidc/backchannel-logout", authz.CredentialOIDCLogoutToken, svc.logoutMemberProviderSession),
-		raw(http.MethodGet, "/open/v1/auth/methods", authz.CredentialAnonymous, svc.signInMethods),
-		raw(http.MethodGet, "/open/v1/auth/session", authz.CredentialMemberSession, svc.memberSession),
-		raw(http.MethodPost, "/open/v1/auth/session", authz.CredentialPassword, svc.passwordLogin),
-		raw(http.MethodPost, "/open/v1/auth/password-setup:inspect", authz.CredentialPasswordSetupToken, svc.inspectPasswordSetup),
-		raw(http.MethodPost, "/open/v1/auth/password-setup:complete", authz.CredentialPasswordSetupToken, svc.completePasswordSetup),
-		session(http.MethodPut, "/open/v1/me/password", svc.changePassword),
-		raw(http.MethodDelete, "/open/v1/auth/session", authz.CredentialAnonymous|authz.CredentialMemberSession, svc.logoutMemberSession),
-		member(http.MethodGet, "/open/v1/tenant", svc.tenantProfile),
-		member(http.MethodGet, "/open/v1/tenant/members", svc.tenantMembers),
-		member(http.MethodPost, "/open/v1/tenant/members", svc.createTenantMember),
-		member(http.MethodGet, "/open/v1/tenant/members/{memberId}", svc.tenantMember),
-		member(http.MethodPut, "/open/v1/tenant/members/{memberId}/profile", svc.updateTenantMemberProfile),
-		member(http.MethodPut, "/open/v1/tenant/members/{memberId}/active", svc.setTenantMemberActive),
-		member(http.MethodPut, "/open/v1/tenant/members/{memberId}/login", svc.setTenantMemberLogin),
-		session(http.MethodPost, "/open/v1/tenant/members/{memberId}/password-setup", svc.issuePasswordSetup),
-		member(http.MethodGet, "/open/v1/tenant/members/{memberId}/access-tokens", svc.memberAccessTokens),
-		session(http.MethodPost, "/open/v1/tenant/members/{memberId}/access-tokens", svc.issueMemberAccessToken),
-		member(http.MethodDelete, "/open/v1/tenant/members/{memberId}/access-tokens/{tokenId}", svc.revokeMemberAccessToken),
-		member(http.MethodGet, "/open/v1/tenant/organization-directory", svc.organizationDirectory),
-		member(http.MethodPut, "/open/v1/tenant/organization-directory", svc.replaceOrganizationDirectory),
-		member(http.MethodGet, "/open/v1/tenant/permission-groups", svc.tenantPermissionGroups),
-		member(http.MethodPost, "/open/v1/tenant/permission-groups", svc.createTenantPermissionGroup),
-		member(http.MethodGet, "/open/v1/tenant/permission-groups/{groupId}", svc.tenantPermissionGroup),
-		member(http.MethodPut, "/open/v1/tenant/permission-groups/{groupId}", svc.updateTenantPermissionGroup),
+	}
+	for _, route := range identityHandler.Routes() {
+		handler := route.Raw
+		if handler == nil {
+			handler = svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+				return route.Authorized(ctx, subject, authenticated.actor.RequestID, authenticated.sessionToken)
+			})
+		}
+		bindings = append(bindings, authorizationHTTPBinding{entry: route.Entry, handler: handler})
+	}
+	bindings = append(bindings,
 		member(http.MethodGet, "/open/v1/tenant/work-calendar", svc.tenantWorkCalendar),
 		member(http.MethodPut, "/open/v1/tenant/work-calendar", svc.updateTenantWorkCalendar),
 		member(http.MethodPost, "/open/v1/tenant/work-calendar:preview", svc.previewTenantWorkCalendar),
-	}
+	)
 	mountNotification := func(routes ...notificationapi.Route) {
 		for _, route := range routes {
 			bindings = append(bindings, authorizationHTTPBinding{
@@ -231,7 +241,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/planning-teams", svc.createPlanningTeam),
 		member(http.MethodGet, "/open/v1/planning-teams/{teamId}", svc.planningTeam),
 		member(http.MethodPut, "/open/v1/planning-teams/{teamId}", svc.updatePlanningTeam),
-		memberOrInstallation(http.MethodGet, "/open/v1/me", svc.me, nil),
+		authorizationHTTPBinding{entry: meEntry, handler: meHandler},
 		mountSearch(searchHandler.RecentSearchItemsRoute()),
 		member(http.MethodPost, "/open/v1/me/recent-items", svc.recordRecentSearchItem),
 	)

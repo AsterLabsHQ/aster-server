@@ -15,6 +15,7 @@ import (
 
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -30,8 +31,8 @@ func exerciseEventSubscriptions(t *testing.T, db *sql.DB, repo *store.Store, own
 	ctx := t.Context()
 	otherOwner := otherTenantAdmin(t, db)
 	otherOwner.RequestID = "foreign-event-tenant"
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	must(t, repo.GrantTenantAdmin(ctx, otherOwner.TenantID, otherOwner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, otherOwner.TenantID, otherOwner.MemberID))
 	scopes := []string{"events:read", "events:manage"}
 	definition, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "应用订阅验证", Visibility: "shared", Scopes: scopes})
 	must(t, err)
@@ -47,11 +48,11 @@ func exerciseEventSubscriptions(t *testing.T, db *sql.DB, repo *store.Store, own
 		EventTypes: []string{"work_item.created", "work_item.updated"}}
 	_, err = openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(projectOnlyAdmin), input)
 	requireStatus(t, err, http.StatusForbidden)
-	tenantOnly, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
-		Kind: store.MemberKindAgent, Name: "Tenant-only event administrator",
+	tenantOnly, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
+		Kind: identityfixture.MemberKindAgent, Name: "Tenant-only event administrator",
 	})
 	must(t, err)
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, tenantOnly.ID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, tenantOnly.ID))
 	tenantOnlyAdmin := store.Principal{TenantID: owner.TenantID, MemberID: tenantOnly.ID}
 	_, err = openPlatformTestService(repo).EventSubscriptions(ctx, openPlatformEventActor(tenantOnlyAdmin), first.project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
@@ -211,7 +212,7 @@ func assertSubscriptionWorkItem(t *testing.T, item eventkit.SubscriptionEvent, i
 func exerciseWebhookDelivery(t *testing.T, db *sql.DB, repo *store.Store, owner store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	scopes := []string{"events:read", "events:manage"}
 	definition, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "Webhook 验证应用", Visibility: "private", Scopes: scopes})
 	must(t, err)

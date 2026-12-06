@@ -17,8 +17,8 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "可读取锚点筛选值", MemberIDs: []string{reviewer.MemberID},
 	})
 	must(t, err)
@@ -284,7 +284,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	if beforeRevoke.NextCursor == "" {
 		t.Fatal("missing cursor before permission-group revocation")
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -51,13 +52,13 @@ func TestApplicationProjectGrantWritesSerializeActorAuthorityOnPostgres(t *testi
 			t.Run(name, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 				defer cancel()
-				member, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
-					Kind: store.MemberKindHuman, Name: "授权管理者",
+				member, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
+					Kind: identityfixture.MemberKindHuman, Name: "授权管理者",
 					Login: fmt.Sprintf("grant-operator-%d-%d", index, order),
 				})
 				must(t, err)
 				actor := store.Principal{TenantID: owner.TenantID, MemberID: member.ID}
-				must(t, repo.GrantTenantAdmin(ctx, actor.TenantID, actor.MemberID))
+				must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, actor.TenantID, actor.MemberID))
 				project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: name})
 				must(t, err)
 				_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "admin")

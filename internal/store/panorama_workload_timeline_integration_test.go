@@ -16,7 +16,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	first := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "时间轴团队排期授权", MemberIDs: []string{viewer.MemberID},
 	})
 	must(t, err)
@@ -281,7 +281,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 			t.Fatalf("filtered task source suppressed or double-counted unrestricted parent expansion for %s: %+v", scenario.nodeID, matches)
 		}
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)

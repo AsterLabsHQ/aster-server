@@ -27,7 +27,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	const projectCount, typesPerProject = 8, 25
 	const rankID, summaryID, bodyID = "scale-rank", "scale-summary", "scale-body"

@@ -14,21 +14,6 @@ type ProjectMember struct {
 	Role string `json:"role"`
 }
 
-const tenantMemberQuery = `SELECT m.id, COALESCE(m.name, u.nickname, u.name)
-	FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
-	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL`
-
-func (s *Store) Me(ctx context.Context, principal Principal) (Member, error) {
-	if principal.IsApplication() {
-		return Member{}, applicationOperationForbidden()
-	}
-	member, err := scanMember(s.db.QueryRowContext(ctx, tenantMemberQuery, principal.TenantID, principal.MemberID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Member{}, &Error{Code: "tenant_membership_required", Message: "需要组织成员权限", Status: 403}
-	}
-	return member, err
-}
-
 func (s *Store) ProjectMembers(ctx context.Context, principal Principal, projectID string) ([]ProjectMember, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {

@@ -17,7 +17,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, slot = "deliveries", "peer-deliveries"
 	sourceSpace, err := repo.CreateSpace(ctx, admin, "批量关联来源")
 	must(t, err)

@@ -16,7 +16,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	contributor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "工时数据汇总", MemberIDs: []string{reader.MemberID},
 	})
 	must(t, err)
@@ -315,7 +315,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 		t.Fatalf("expected a continuation before grant revocation: %+v", page)
 	}
 	drill.Cursor = page.NextCursor
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)

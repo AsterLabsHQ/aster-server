@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -21,42 +22,42 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	member := func(id string) store.Principal { return store.Principal{TenantID: owner.TenantID, MemberID: id} }
 	worker, lead, head, replacement := member("lin"), member("zhou"), member("chen"), member("fang")
 	foreign := permissionGroupFixture(t, db, repo, owner)
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	empty, err := repo.OrganizationDirectory(ctx, owner)
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	empty, err := identityServiceForTest(repo).OrganizationDirectory(ctx, identitySubjectForTest(owner))
 	must(t, err)
 	if empty.ReportingLines == nil || len(empty.ReportingLines) != 0 || empty.Revision != 0 {
 		t.Fatalf("new directory did not expose an empty reporting graph: %+v", empty)
 	}
-	departments := []store.OrganizationDepartmentInput{}
-	noLines := []store.OrganizationReportingLine{}
-	lines := []store.OrganizationReportingLine{{MemberID: worker.MemberID, ManagerID: lead.MemberID},
+	departments := []identityfixture.OrganizationDepartmentInput{}
+	noLines := []identityfixture.OrganizationReportingLine{}
+	lines := []identityfixture.OrganizationReportingLine{{MemberID: worker.MemberID, ManagerID: lead.MemberID},
 		{MemberID: lead.MemberID, ManagerID: head.MemberID}, {MemberID: replacement.MemberID, ManagerID: head.MemberID},
 		{MemberID: owner.MemberID, ManagerID: head.MemberID}}
-	for _, bad := range [][]store.OrganizationReportingLine{
+	for _, bad := range [][]identityfixture.OrganizationReportingLine{
 		{{MemberID: worker.MemberID, ManagerID: foreign.MemberID}},
 		{{MemberID: worker.MemberID, ManagerID: worker.MemberID}},
 		{{MemberID: worker.MemberID, ManagerID: lead.MemberID}, {MemberID: lead.MemberID, ManagerID: worker.MemberID}},
 		{{MemberID: worker.MemberID, ManagerID: lead.MemberID}, {MemberID: worker.MemberID, ManagerID: head.MemberID}},
 	} {
-		_, err := repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Departments: departments, ReportingLines: &bad})
+		_, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Departments: departments, ReportingLines: &bad})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_organization_reporting_lines")
 	}
-	directory, err := repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Departments: departments, ReportingLines: &lines})
+	directory, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Departments: departments, ReportingLines: &lines})
 	must(t, err)
 	if directory.Revision != 1 || len(directory.ReportingLines) != len(lines) {
 		t.Fatalf("reporting graph was not published at revision 1: %+v", directory)
 	}
-	unchanged, err := repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: departments})
+	unchanged, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: departments})
 	must(t, err)
 	if unchanged.Revision != directory.Revision || !slices.Equal(unchanged.ReportingLines, directory.ReportingLines) {
 		t.Fatalf("omitted reporting graph was not preserved: %+v", unchanged)
 	}
-	_, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{
+	_, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{
 		Revision: 0, Departments: departments, ReportingLines: &noLines,
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_organization_directory_revision")
 
-	group, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{Name: "主管访问范围", MemberIDs: []string{lead.MemberID}})
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "主管访问范围", MemberIDs: []string{lead.MemberID}})
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, owner, "组织动态权限空间")
 	must(t, err)
@@ -215,44 +216,44 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 		t.Fatalf("failed reassignment changed the work item: %+v", item)
 	}
 
-	_, err = repo.SetTenantMemberActive(ctx, owner, lead.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, lead.MemberID, false)
 	must(t, err)
 	assertRead(head, reviewed, false)
-	_, err = repo.SetTenantMemberActive(ctx, owner, lead.MemberID, true)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, lead.MemberID, true)
 	must(t, err)
 	assertRead(head, reviewed, true)
 
 	transferred := slices.Clone(lines)
 	transferred[0].ManagerID = replacement.MemberID
-	input := store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: departments, ReportingLines: &transferred}
+	input := identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: departments, ReportingLines: &transferred}
 	projectLock, err := db.BeginTx(ctx, nil)
 	must(t, err)
 	defer projectLock.Rollback()
 	_, err = projectLock.ExecContext(ctx, `SELECT id FROM projects WHERE (tenant_id, id) = ($1, $2) FOR UPDATE`, owner.TenantID, project.ID)
 	must(t, err)
 	blocked, cancel := context.WithTimeout(ctx, 180*time.Millisecond)
-	_, err = repo.ReplaceOrganizationDirectory(blocked, owner, input)
+	_, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(blocked, identitySubjectForTest(owner), owner.RequestID, input)
 	cancel()
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("reporting change committed or did not wait for an in-flight project write: %v", err)
 	}
 	blocked, cancel = context.WithTimeout(ctx, 180*time.Millisecond)
-	_, err = repo.SetTenantMemberActive(blocked, owner, replacement.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(blocked, identitySubjectForTest(owner), owner.RequestID, replacement.MemberID, false)
 	cancel()
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a reporting member's deactivation bypassed the in-flight project write: %v", err)
 	}
 	must(t, projectLock.Rollback())
-	directory, err = repo.ReplaceOrganizationDirectory(ctx, owner, input)
+	directory, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, input)
 	must(t, err)
 	assertRead(lead, assigned, false)
 	assertRead(lead, reviewed, false)
 	assertRead(lead, followUp, false)
 	assertRead(head, reviewed, true)
-	_, err = repo.SetTenantMemberActive(ctx, owner, replacement.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, replacement.MemberID, false)
 	must(t, err)
 	assertRead(head, reviewed, false)
-	_, err = repo.SetTenantMemberActive(ctx, owner, replacement.MemberID, true)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, replacement.MemberID, true)
 	must(t, err)
 	assertRead(head, reviewed, true)
 	_, err = repo.Record(ctx, replacement, project.ID, assigned.ID)
@@ -274,7 +275,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	if result.Count != 0 {
 		t.Fatal("export retained the transferred employee's work item at the old manager")
 	}
-	directory, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{
+	directory, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{
 		Revision: directory.Revision, Departments: departments, ReportingLines: &noLines,
 	})
 	must(t, err)

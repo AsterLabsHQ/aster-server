@@ -14,7 +14,7 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	repo := store.New(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const (
 		viewID      = "deliveries"
 		aggregateID = "delivery-priority"

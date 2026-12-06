@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
@@ -33,7 +34,7 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 	must(t, err)
 
 	type outcome struct {
-		member store.TenantMember
+		member identityfixture.TenantMember
 		err    error
 	}
 	type onboarding struct {
@@ -46,8 +47,8 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 		results := make(chan outcome, 1)
 		go func() {
 			requestCtx := context.WithValue(raceCtx, tenantOnboardingPIDKey{}, pids)
-			member, err := repo.CreateTenantMember(requestCtx, actor, store.CreateTenantMemberInput{
-				Kind: store.MemberKindHuman, Name: name, Issuer: issuer, Subject: subject,
+			member, err := identityServiceForTest(repo).CreateTenantMember(requestCtx, identitySubjectForTest(actor), actor.RequestID, identityfixture.CreateTenantMemberInput{
+				Kind: identityfixture.MemberKindHuman, Name: name, Issuer: issuer, Subject: subject,
 			})
 			results <- outcome{member, err}
 		}()
@@ -80,7 +81,7 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	readOutcome := func(write onboarding) store.TenantMember {
+	readOutcome := func(write onboarding) identityfixture.TenantMember {
 		t.Helper()
 		select {
 		case result := <-write.result:
@@ -89,7 +90,7 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 		case <-raceCtx.Done():
 			t.Fatalf("backend %d did not finish after the barrier opened: %v", write.pid, raceCtx.Err())
 		}
-		return store.TenantMember{}
+		return identityfixture.TenantMember{}
 	}
 
 	first := start(leader, leaderName)
@@ -106,7 +107,7 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 		firstMember.Name != leaderName || secondMember.Name != leaderName {
 		t.Fatalf("onboarding did not create independent memberships with the original profile: %+v and %+v", firstMember, secondMember)
 	}
-	_, err = repo.CreateTenantMember(ctx, follower, store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: followerName, Issuer: issuer, Subject: subject})
+	_, err = identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(follower), follower.RequestID, identityfixture.CreateTenantMemberInput{Kind: identityfixture.MemberKindHuman, Name: followerName, Issuer: issuer, Subject: subject})
 	requireDomainError(t, err, http.StatusConflict, "tenant_member_already_exists")
 
 	var accounts, bindings, memberships, matchingMemberships int
@@ -135,11 +136,11 @@ func TestPasswordSetupWaitsForConcurrentTenantAttachmentOnPostgres(t *testing.T)
 	repo := store.New(db)
 	local := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	foreign := otherTenantAdmin(t, db)
-	input := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Shared person", Login: "shared.person",
+	input := identityfixture.CreateTenantMemberInput{Kind: identityfixture.MemberKindHuman, Name: "Shared person", Login: "shared.person",
 		Issuer: "https://identity.example.test/parallel-password-setup", Subject: "existing-account"}
-	member, err := repo.CreateTenantMember(ctx, local, input)
+	member, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(local), local.RequestID, input)
 	must(t, err)
-	setup, err := repo.IssuePasswordSetup(ctx, local, member.ID)
+	setup, err := identityServiceForTest(repo).IssuePasswordSetup(ctx, identitySubjectForTest(local), member.ID)
 	must(t, err)
 	input.Login = ""
 
@@ -186,12 +187,12 @@ func TestPasswordSetupWaitsForConcurrentTenantAttachmentOnPostgres(t *testing.T)
 		}
 	}
 	onboardingPID, onboarded := start(func(requestCtx context.Context) error {
-		_, err := repo.CreateTenantMember(requestCtx, foreign, input)
+		_, err := identityServiceForTest(repo).CreateTenantMember(requestCtx, identitySubjectForTest(foreign), foreign.RequestID, input)
 		return err
 	})
 	waitUntilBlocked(onboardingPID, barrierPID, onboarded)
 	redemptionPID, redeemed := start(func(requestCtx context.Context) error {
-		_, err := repo.CompletePasswordSetup(requestCtx, setup.Token, "a sufficiently long password")
+		_, err := identityServiceForTest(repo).CompletePasswordSetup(requestCtx, setup.Token, "a sufficiently long password")
 		return err
 	})
 	waitUntilBlocked(redemptionPID, onboardingPID, redeemed)

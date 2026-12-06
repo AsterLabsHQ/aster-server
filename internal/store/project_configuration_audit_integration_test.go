@@ -133,7 +133,7 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 	_, err = repo.ProjectConfigurationAuditEvent(ctx, admin, project.ID, capture.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	scopes := []string{"events:read", "work_items:read", "work_items:write"}
 	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "配置审计规则执行应用", Scopes: scopes})
 	must(t, err)

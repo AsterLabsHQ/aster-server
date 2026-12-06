@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 // memberAPI serves the API to actor: requests without a credential carry an access token issued to that member.
@@ -20,8 +21,12 @@ func memberAPI(t *testing.T, repo *store.Store, actor store.Principal) http.Hand
 func memberAPIWithConfig(t *testing.T, repo *store.Store, actor store.Principal, config api.Config) http.Handler {
 	t.Helper()
 	server := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
+	identity := identityServiceForTest(repo)
+	if config.Identity == nil {
+		config.Identity = identity
+	}
 	must(t, api.Register(server, repo, config))
-	issued, err := repo.IssueMemberAccessToken(t.Context(), actor, actor.MemberID, store.IssueMemberAccessTokenInput{Name: "integration test"})
+	issued, err := identity.IssueMemberAccessToken(t.Context(), identitySubjectForTest(actor), actor.MemberID, identityfixture.IssueMemberAccessTokenInput{Name: "integration test"})
 	must(t, err)
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") == "" {

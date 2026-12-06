@@ -16,7 +16,7 @@ import (
 
 func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDBWithTracer(t, ctx, permissionGroupHistoricalPageTracer{}))
+	repo := newIdentityStoreForTest(openProjectModelTestDBWithTracer(t, ctx, permissionGroupHistoricalPageTracer{}))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reviewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
@@ -288,7 +288,7 @@ func (permissionGroupHistoricalPageTracer) TraceQueryEnd(context.Context, *pgx.C
 
 func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newIdentityStoreForTest(openProjectModelTestDB(t, ctx))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, owner, "节点审计历史权限核查")
 	must(t, err)

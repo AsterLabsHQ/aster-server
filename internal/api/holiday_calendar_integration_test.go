@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -102,29 +103,29 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repo := store.New(db, store.WithRegionalHolidays(planningHolidayReader))
+	repo, identity := newIdentityTestRepository(db, store.WithRegionalHolidays(planningHolidayReader))
 	holidays := planning.NewHolidayCalendarService(platformdb.NewTxManager(db))
 
-	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "holiday-http", Name: "节假日验证组织", AdminLogin: "holiday-admin", AdminName: "租户管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	tenantAdmin := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
-	ordinaryMember, err := repo.CreateTenantMember(ctx, tenantAdmin, store.CreateTenantMemberInput{
-		Kind: store.MemberKindHuman, Name: "Ordinary member", Login: "ordinary.holiday",
+	ordinaryMember, err := identity.CreateTenantMember(ctx, identityTestSubject(t, tenantAdmin), tenantAdmin.RequestID, domainidentity.CreateTenantMemberInput{
+		Kind: domainidentity.MemberKindHuman, Name: "Ordinary member", Login: "ordinary.holiday",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	platformOnlyMember, err := repo.CreateTenantMember(ctx, tenantAdmin, store.CreateTenantMemberInput{
-		Kind: store.MemberKindHuman, Name: "Platform holiday admin", Login: "platform.holiday",
+	platformOnlyMember, err := identity.CreateTenantMember(ctx, identityTestSubject(t, tenantAdmin), tenantAdmin.RequestID, domainidentity.CreateTenantMemberInput{
+		Kind: domainidentity.MemberKindHuman, Name: "Platform holiday admin", Login: "platform.holiday",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.GrantPlatformAdmin(ctx, platformOnlyMember.TenantID, platformOnlyMember.ID); err != nil {
+	if err := identity.GrantPlatformAdmin(ctx, platformOnlyMember.TenantID, platformOnlyMember.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -152,7 +153,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	authFor := func(memberID string) string {
 		t.Helper()
 		principal := store.Principal{TenantID: tenant.TenantID, MemberID: memberID}
-		issued, err := repo.IssueMemberAccessToken(ctx, principal, memberID, store.IssueMemberAccessTokenInput{Name: "holiday http test"})
+		issued, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, principal), memberID, domainidentity.IssueMemberAccessTokenInput{Name: "holiday http test"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +165,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	appAuth := "Bearer " + appToken.AccessToken
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{HolidayCalendars: holidays, OpenPlatform: platform}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, HolidayCalendars: holidays, OpenPlatform: platform}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -323,17 +324,17 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 		t.Fatal(err)
 	}
 
-	repo := store.New(db, store.WithRegionalHolidays(planningHolidayReader))
+	repo, identity := newIdentityTestRepository(db, store.WithRegionalHolidays(planningHolidayReader))
 	holidays := planning.NewHolidayCalendarService(platformdb.NewTxManager(db))
 
-	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "holiday-schedule", Name: "节假日排期组织", AdminLogin: "schedule-admin", AdminName: "排期管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	admin := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID, RequestID: "holiday-schedule"}
-	if err := repo.GrantPlatformAdmin(ctx, admin.TenantID, admin.MemberID); err != nil {
+	if err := identity.GrantPlatformAdmin(ctx, admin.TenantID, admin.MemberID); err != nil {
 		t.Fatal(err)
 	}
 

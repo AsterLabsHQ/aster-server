@@ -6,31 +6,32 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	human, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
-		Kind: store.MemberKindHuman, Name: "Space admission member", Login: "space.admission",
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	human, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
+		Kind: identityfixture.MemberKindHuman, Name: "Space admission member", Login: "space.admission",
 	})
 	must(t, err)
-	setup, err := repo.IssuePasswordSetup(ctx, owner, human.ID)
+	setup, err := identityServiceForTest(repo).IssuePasswordSetup(ctx, identitySubjectForTest(owner), human.ID)
 	must(t, err)
-	session, err := repo.CompletePasswordSetup(ctx, setup.Token, "correct horse battery")
+	session, err := identityServiceForTest(repo).CompletePasswordSetup(ctx, setup.Token, "correct horse battery")
 	must(t, err)
-	resolved, err := repo.ResolveMemberSession(ctx, session.Token)
+	resolved, err := identityServiceForTest(repo).ResolveMemberSession(ctx, session.Token)
 	must(t, err)
 	member := store.Principal{TenantID: resolved.TenantID, MemberID: resolved.MemberID}
 	if member.MemberID != human.ID {
 		t.Fatalf("resolved member %q, expected %q", member.MemberID, human.ID)
 	}
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, member.MemberID))
-	agent, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
-		Kind: store.MemberKindAgent, Name: "Space admission agent",
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, member.MemberID))
+	agent, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
+		Kind: identityfixture.MemberKindAgent, Name: "Space admission agent",
 	})
 	must(t, err)
 	agentActor := store.Principal{TenantID: agent.TenantID, MemberID: agent.ID}
@@ -42,14 +43,14 @@ func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, owner, project.SpaceID, agent.ID, "member")
 	must(t, err)
-	directory, err := repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{
-		Departments: []store.OrganizationDepartmentInput{
+	directory, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{
+		Departments: []identityfixture.OrganizationDepartmentInput{
 			{Key: "leads", Name: "Leads", Active: true, MemberIDs: []string{}},
 			{Key: "leads-child", ParentKey: "leads", Name: "Team leads", Active: true, MemberIDs: []string{member.MemberID}},
 		},
 	})
 	must(t, err)
-	lead := slices.IndexFunc(directory.Departments, func(department store.OrganizationDepartment) bool { return department.Key == "leads" })
+	lead := slices.IndexFunc(directory.Departments, func(department identityfixture.OrganizationDepartment) bool { return department.Key == "leads" })
 	if lead == -1 {
 		t.Fatal("missing parent department")
 	}
@@ -88,7 +89,7 @@ func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 	if changed != 1 {
 		t.Fatalf("suspended %d user accounts, expected one", changed)
 	}
-	_, err = repo.ResolveMemberSession(ctx, session.Token)
+	_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, session.Token)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
 
 	// Internal callers can hold a previously resolved principal after its session is revoked.

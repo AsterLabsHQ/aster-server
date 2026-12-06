@@ -17,11 +17,11 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	analyst := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "待排期查看授权", MemberIDs: []string{analyst.MemberID},
 	})
 	must(t, err)
-	privateGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	privateGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "不公开工作量字段", MemberIDs: []string{second.MemberID},
 	})
 	must(t, err)

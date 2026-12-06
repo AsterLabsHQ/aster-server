@@ -18,7 +18,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	creator := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	privateSource, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	privateSource, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "上游数据读权限", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)
@@ -181,7 +181,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	err = repo.ApplyRecordPlanPendingDateRules(ctx, creator, project.ID, second.ID, pending.Revision)
 	requireStatus(t, err, http.StatusForbidden)
 	localAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, localAdmin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, localAdmin.MemberID))
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, localAdmin.MemberID, "admin")
 	must(t, err)
 	for _, sourceID := range []string{upstreamProject.ID, windowProject.ID} {
@@ -197,7 +197,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	if current := read(admin, second.ID); current.PendingCrossProjectDateRules == nil || nodeSchedule(current, "intake") != nil {
 		t.Fatal("incomplete administrator authority changed the planned dates or cleared the pending entry")
 	}
-	privateSource, err = repo.UpdateTenantPermissionGroup(ctx, admin, privateSource.ID, store.UpdateTenantPermissionGroupInput{
+	privateSource, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, privateSource.ID, store.UpdateTenantPermissionGroupInput{
 		Revision: privateSource.Revision, Name: privateSource.Name, Active: true, MemberIDs: []string{admin.MemberID, creator.MemberID},
 	})
 	must(t, err)
@@ -231,7 +231,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 		createDone <- err
 	}()
 	waitForBlockedDraftOperation(t, raceCtx, db, blocker, "WITH accessible_projects", createDone)
-	privateSource, err = repo.UpdateTenantPermissionGroup(raceCtx, admin, privateSource.ID, store.UpdateTenantPermissionGroupInput{
+	privateSource, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(raceCtx, identitySubjectForTest(admin), admin.RequestID, privateSource.ID, store.UpdateTenantPermissionGroupInput{
 		Revision: privateSource.Revision, Name: privateSource.Name, Active: true, MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)
@@ -242,7 +242,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 		serialize(createdAfterRevocation) != serialize(second) {
 		t.Fatal("revocation after source discovery changed creation or supplied dates from the revoked source")
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, privateSource.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, privateSource.ID, store.UpdateTenantPermissionGroupInput{
 		Revision: privateSource.Revision, Name: privateSource.Name, Active: true, MemberIDs: []string{admin.MemberID, creator.MemberID},
 	})
 	must(t, err)

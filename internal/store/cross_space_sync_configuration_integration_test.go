@@ -16,7 +16,7 @@ import (
 func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	sender := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	receiver := store.Principal{TenantID: sender.TenantID, MemberID: "zhou"}
 	source, err := repo.CreateSpace(ctx, sender, "同步来源空间")

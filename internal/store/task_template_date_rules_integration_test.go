@@ -125,7 +125,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 		TaskTemplate:    &store.CreateRecordTaskTemplateInput{Skip: true},
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}}}, "")
 	must(t, err)
-	must(t, repo.GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
 	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, replayParent.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, replayParent.ID, store.UpdateRecordInput{Revision: read(replayParent.ID).RecordRevision,

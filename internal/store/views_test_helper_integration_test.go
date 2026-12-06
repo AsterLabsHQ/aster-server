@@ -15,24 +15,25 @@ import (
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 const (
-	testViewsMemberToken = store.MemberAccessTokenPrefix + "views_test_reader_token"
+	testViewsMemberToken = identityfixture.MemberAccessTokenPrefix + "views_test_reader_token"
 	testViewsAppToken    = openplatformfixture.ApplicationTokenPrefix + "views_test_reader_token"
 )
 
-type testViewsAuthStore struct {
-	*store.Store
+type testViewsIdentity struct {
+	*identityfixture.Service
 	actor store.Principal
 }
 
-func (s testViewsAuthStore) ResolveMemberAccessToken(_ context.Context, token string) (store.Principal, error) {
+func (s testViewsIdentity) ResolveMemberAccessToken(_ context.Context, token string) (authz.Subject, error) {
 	if token == testViewsMemberToken && !s.actor.IsApplication() {
-		return s.actor, nil
+		return s.actor.AuthorizationSubject()
 	}
-	return store.Principal{}, &store.Error{Code: "unauthenticated", Status: http.StatusUnauthorized}
+	return authz.Subject{}, &store.Error{Code: "unauthenticated", Status: http.StatusUnauthorized}
 }
 
 type testViewsOpenPlatform struct {
@@ -62,8 +63,9 @@ func newTestViewsReader(t *testing.T, db *sql.DB, repo *store.Store) testViewsRe
 
 func (r testViewsReader) do(ctx context.Context, actor store.Principal, method, path string, body any) (*httptest.ResponseRecorder, error) {
 	srv := kratoshttp.NewServer()
-	if err := api.Register(srv, testViewsAuthStore{Store: r.repo, actor: actor}, api.Config{
+	if err := api.Register(srv, r.repo, api.Config{
 		PlainHTTP:    true,
+		Identity:     testViewsIdentity{Service: identityServiceForTest(r.repo), actor: actor},
 		OpenPlatform: testViewsOpenPlatform{Service: openplatformfixture.New(r.db), actor: actor},
 		Views:        api.NewViewsReader(r.db),
 		Schedule:     api.NewScheduleReader(r.db),

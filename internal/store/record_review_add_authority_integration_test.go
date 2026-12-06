@@ -16,8 +16,8 @@ func TestAddReviewElementRequiresCompleteAuthorityBeforeHiddenBindingOnPostgres(
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	projectAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	tenantAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, tenantAdmin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, tenantAdmin.MemberID))
 
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "Manual review elements"})
 	must(t, err)

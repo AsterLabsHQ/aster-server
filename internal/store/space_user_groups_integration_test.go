@@ -17,7 +17,7 @@ import (
 func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	tenantAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	foreign := permissionGroupFixture(t, db, repo, tenantAdmin)
 	admin := store.Principal{TenantID: tenantAdmin.TenantID, MemberID: "zhou", RequestID: "space-group-directory"}
@@ -49,7 +49,7 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	input := store.CreateTenantPermissionGroupInput{Name: "审核组", MemberIDs: []string{member.MemberID}}
-	global, err := repo.CreateTenantPermissionGroup(ctx, tenantAdmin, input)
+	global, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(tenantAdmin), tenantAdmin.RequestID, input)
 	must(t, err)
 	local, err := repo.CreateSpaceUserGroup(ctx, admin, first.ID, input)
 	must(t, err)
@@ -68,11 +68,11 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
 	_, err = repo.SpaceUserGroup(ctx, admin, second.ID, local.ID)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
-	_, err = repo.TenantPermissionGroup(ctx, tenantAdmin, local.ID)
+	_, err = identityServiceForTest(repo).TenantPermissionGroup(ctx, identitySubjectForTest(tenantAdmin), local.ID)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
 
 	change := store.UpdateTenantPermissionGroupInput{Name: local.Name, Revision: local.Revision, Active: true, MemberIDs: local.MemberIDs}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, tenantAdmin, local.ID, change)
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(tenantAdmin), tenantAdmin.RequestID, local.ID, change)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
 	_, err = repo.UpdateSpaceUserGroup(ctx, admin, second.ID, local.ID, change)
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
@@ -102,7 +102,7 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 			t.Fatalf("expected group IDs %v, got %+v", want, groups)
 		}
 	}
-	catalog, err := repo.TenantPermissionGroups(ctx, tenantAdmin)
+	catalog, err := identityServiceForTest(repo).TenantPermissionGroups(ctx, identitySubjectForTest(tenantAdmin))
 	must(t, err)
 	assertCatalog(catalog, global.ID)
 	directory, err = repo.SpaceUserGroups(ctx, admin, first.ID)
@@ -142,7 +142,7 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	must(t, err)
 	pruned, err := repo.SpaceUserGroup(ctx, admin, first.ID, local.ID)
 	must(t, err)
-	globalAfter, err := repo.TenantPermissionGroup(ctx, tenantAdmin, global.ID)
+	globalAfter, err := identityServiceForTest(repo).TenantPermissionGroup(ctx, identitySubjectForTest(tenantAdmin), global.ID)
 	must(t, err)
 	if pruned.Revision != retired.Revision+1 || pruned.MemberIDs == nil || len(pruned.MemberIDs) != 0 || globalAfter.Revision != global.Revision ||
 		!slices.Equal(global.MemberIDs, globalAfter.MemberIDs) {
@@ -164,7 +164,7 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 func TestSpaceUserGroupRemovalRetriesWithoutHoldingOtherGroupsOnPostgres(t *testing.T) {
 	busy := make(chan struct{}, 1)
 	db := openProjectModelTestDBWithTracer(t, t.Context(), spaceGroupLockTracer{busy: busy})
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	memberID := "chen"
 	space, err := repo.CreateSpace(t.Context(), admin, "并发移除权限组成员")

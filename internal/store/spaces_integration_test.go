@@ -52,6 +52,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	}
 	seedCurrentSpaceFixtureMembers(t, ctx, db)
 	repo, notifications := store.NewTestNotificationStore(t, db)
+	store.WithSpacePermissionGroupMutations(identityServiceForTest(repo))(repo)
 	owner := store.Principal{TenantID: "legacy", MemberID: "owner"}
 	editor := store.Principal{TenantID: "legacy", MemberID: "editor"}
 	viewer := store.Principal{TenantID: "legacy", MemberID: "viewer"}

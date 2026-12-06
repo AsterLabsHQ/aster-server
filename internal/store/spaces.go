@@ -298,7 +298,7 @@ func (s *Store) removeSpaceMember(ctx context.Context, actor Principal, spaceID,
 	if err != nil {
 		return err
 	}
-	if err := removeMemberFromSpaceUserGroups(ctx, tx, actor, spaceID, memberID); err != nil {
+	if err := s.removeMemberFromSpaceUserGroups(ctx, tx, actor, spaceID, memberID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM space_members WHERE tenant_id = $1 AND space_id = $2 AND member_id = $3`,
@@ -314,10 +314,6 @@ func (s *Store) removeSpaceMember(ctx context.Context, actor Principal, spaceID,
 		return err
 	}
 	return tx.Commit()
-}
-
-func requireAnotherSpaceAdmin(ctx context.Context, tx *sql.Tx, tenantID, spaceID, memberID string) error {
-	return requireEffectiveSpaceAdmin(ctx, tx, tenantID, spaceID, memberID)
 }
 
 func requireAnyEffectiveSpaceAdmin(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) error {

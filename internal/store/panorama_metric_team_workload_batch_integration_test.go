@@ -19,7 +19,7 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 	subject := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	space, err := repo.CreateSpace(ctx, admin, "团队节点动作权限批量查询")
 	must(t, err)
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "团队节点阅读组", MemberIDs: []string{viewer.MemberID},
 	})
 	must(t, err)

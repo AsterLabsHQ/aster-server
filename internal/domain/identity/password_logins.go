@@ -83,8 +83,8 @@ func validatePassword(password string) error {
 	return nil
 }
 
-// savePasswordLogin names the account's local login; renaming keeps the password already set.
-func savePasswordLogin(ctx context.Context, tx *sql.Tx, userID uuid.UUID, login string) error {
+// setPasswordLogin names the account's local login; renaming keeps the password already set.
+func setPasswordLogin(ctx context.Context, tx *sql.Tx, userID uuid.UUID, login string) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO user_password_logins (user_id, login) VALUES ($1, $2)
 		ON CONFLICT (user_id) DO UPDATE SET login = excluded.login`, userID, login)
 	var duplicate *pgconn.PgError
@@ -132,7 +132,7 @@ func (s *Service) SetTenantMemberLogin(ctx context.Context, actor authz.Subject,
 		if err := requireAccountWithinTenant(ctx, tx, actor.TenantID(), userID); err != nil {
 			return err
 		}
-		if err := savePasswordLogin(ctx, tx, userID, login); err != nil {
+		if err := setPasswordLogin(ctx, tx, userID, login); err != nil {
 			return err
 		}
 		member, err := loadTenantDirectoryMember(ctx, tx, actor.TenantID(), memberID)
@@ -221,7 +221,7 @@ func (s *Service) IssuePasswordSetup(ctx context.Context, actor authz.Subject, m
 		if err := requireAccountWithinTenant(ctx, tx, actor.TenantID(), userID); err != nil {
 			return err
 		}
-		setup, err := createPasswordSetup(ctx, tx, userID, actor.TenantID(), memberID, actor.MemberID())
+		setup, err := issuePasswordSetup(ctx, tx, userID, actor.TenantID(), memberID, actor.MemberID())
 		if err != nil {
 			return err
 		}
@@ -233,7 +233,7 @@ func (s *Service) IssuePasswordSetup(ctx context.Context, actor authz.Subject, m
 }
 
 // An empty issuer records a link issued by the operator rather than by an administrator.
-func createPasswordSetup(ctx context.Context, tx *sql.Tx, userID uuid.UUID, tenantID, memberID, issuerMemberID string) (PasswordSetup, error) {
+func issuePasswordSetup(ctx context.Context, tx *sql.Tx, userID uuid.UUID, tenantID, memberID, issuerMemberID string) (PasswordSetup, error) {
 	if _, err := tx.ExecContext(ctx, `UPDATE user_password_setups SET revoked_at = clock_timestamp()
 		WHERE user_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL`, userID); err != nil {
 		return PasswordSetup{}, err

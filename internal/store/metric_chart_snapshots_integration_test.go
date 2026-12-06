@@ -16,7 +16,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "图表快照验收"})
 	must(t, err)
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: "快照受限字段组", MemberIDs: []string{admin.MemberID}})
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: "快照受限字段组", MemberIDs: []string{admin.MemberID}})
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, store.ProjectDefinition{
 		Types: []store.ProjectWorkItemType{{ID: "work", Key: "work", Name: "事项",

@@ -17,7 +17,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	creator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	collaborator := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	space, err := repo.CreateSpace(ctx, admin, "实例关联视图设置")
 	must(t, err)
 	newView := func(id string, rule *store.ProjectRelatedViewCollaborators) store.ProjectDetailRelatedView {

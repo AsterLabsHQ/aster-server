@@ -17,7 +17,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	tracer := viewGroupWriteTracer{locking: make(chan int32, 1)}
 	db := openProjectModelTestDBWithTracer(t, ctx, tracer)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	collaborator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
@@ -32,7 +32,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		Name: "评审协作组", MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)
-	tenantGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	tenantGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "评审浏览组", MemberIDs: []string{collaborator.MemberID, reader.MemberID, "fang"},
 	})
 	must(t, err)
@@ -44,7 +44,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		Name: "异空间用户组", MemberIDs: []string{outsider.MemberID},
 	})
 	must(t, err)
-	typeGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	typeGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "机密工作项类型读者", MemberIDs: []string{reader.MemberID},
 	})
 	must(t, err)
@@ -269,7 +269,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	assertAccess(collaborator, false)
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, tenantGroup.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, tenantGroup.ID, store.UpdateTenantPermissionGroupInput{
 		Name: tenantGroup.Name, Revision: tenantGroup.Revision, Active: false, MemberIDs: tenantGroup.MemberIDs,
 	})
 	must(t, err)

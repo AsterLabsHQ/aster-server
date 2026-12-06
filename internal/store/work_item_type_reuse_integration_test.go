@@ -16,7 +16,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "type-reuse"}
 	space, err := repo.CreateSpace(ctx, actor, "Reusable Types")
 	must(t, err)
@@ -192,7 +192,7 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	targetAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "reuse-target"}
 	sourceAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: "zhou", RequestID: "reuse-source"}
 	source, err := createProjectInOwnSpace(repo, ctx, sourceAdmin, store.CreateProjectInput{Name: "Source"})
@@ -305,7 +305,7 @@ func TestWorkItemTypeReuseNewWorkflowCancelsEarlierAutoUpgradeOnPostgres(t *test
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			db := openProjectModelTestDB(t, ctx)
-			repo := store.New(db)
+			repo := newIdentityStoreForTest(db)
 			actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 			source, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "Source"})
 			must(t, err)

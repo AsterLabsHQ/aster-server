@@ -28,8 +28,8 @@ type CreatedTenant struct {
 	Setup    PasswordSetup
 }
 
-// ProvisionTenant is a trusted operator command; it is not reachable via the application API.
-func (s *Service) ProvisionTenant(ctx context.Context, input CreateTenantInput) (CreatedTenant, error) {
+// CreateTenant is a trusted operator command; it is not reachable via the application API.
+func (s *Service) CreateTenant(ctx context.Context, input CreateTenantInput) (CreatedTenant, error) {
 	input.Name, input.AdminName = strings.TrimSpace(input.Name), strings.TrimSpace(input.AdminName)
 	if !tenantSlugPattern.MatchString(input.Slug) {
 		return CreatedTenant{}, invalid("invalid_tenant_slug", "组织标识须以小写字母开头，只含小写字母、数字和连字符，最长 63 个字符")
@@ -72,10 +72,10 @@ func (s *Service) ProvisionTenant(ctx context.Context, input CreateTenantInput) 
 		if _, err := tx.ExecContext(ctx, `INSERT INTO tenant_admins (tenant_id, member_id) VALUES ($1, $2)`, tenantID, memberID); err != nil {
 			return err
 		}
-		if err := savePasswordLogin(ctx, tx, userID, login); err != nil {
+		if err := setPasswordLogin(ctx, tx, userID, login); err != nil {
 			return err
 		}
-		setup, err := createPasswordSetup(ctx, tx, userID, tenantID, memberID, "")
+		setup, err := issuePasswordSetup(ctx, tx, userID, tenantID, memberID, "")
 		if err != nil {
 			return err
 		}
@@ -101,7 +101,7 @@ func (s *Service) OperatorPasswordSetup(ctx context.Context, tenantID, memberID 
 		if member.Login == nil {
 			return conflict("member_login_required", "请先为该成员指定登录名")
 		}
-		setup, err := createPasswordSetup(ctx, tx, userID, tenantID, memberID, "")
+		setup, err := issuePasswordSetup(ctx, tx, userID, tenantID, memberID, "")
 		if err != nil {
 			return err
 		}

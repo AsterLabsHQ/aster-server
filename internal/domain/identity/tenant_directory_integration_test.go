@@ -21,9 +21,9 @@ func TestIdentityTenantDirectoryOnPostgres(t *testing.T) {
 	svc := identity.NewService(platformdb.NewTxManager(db))
 
 	input := identity.CreateTenantInput{Slug: "test-directory", Name: "Directory tenant", AdminLogin: "owner@example.test", AdminName: "Owner"}
-	tenant, err := svc.ProvisionTenant(ctx, input)
+	tenant, err := svc.CreateTenant(ctx, input)
 	mustIdentity(t, err)
-	_, err = svc.ProvisionTenant(ctx, input)
+	_, err = svc.CreateTenant(ctx, input)
 	requireIdentityError(t, err, http.StatusConflict, "tenant_slug_taken")
 	admin, err := authz.NewMemberSubject(tenant.TenantID, tenant.Setup.MemberID)
 	mustIdentity(t, err)

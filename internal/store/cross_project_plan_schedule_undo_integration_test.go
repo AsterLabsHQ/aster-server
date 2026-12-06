@@ -51,7 +51,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	operator := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, operator.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, operator.MemberID))
 	for _, project := range []store.Project{source, target} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, operator.MemberID, "admin")
 		must(t, err)
@@ -141,7 +141,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 		_, err = undo(undoActor, id)
 		requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, operator.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, operator.MemberID))
 	setPeerRole("editor")
 	_, err = undo(undoActor, applied.ApplicationID)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")

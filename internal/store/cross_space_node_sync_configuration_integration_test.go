@@ -13,7 +13,7 @@ import (
 func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	sender := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	receiver := store.Principal{TenantID: sender.TenantID, MemberID: "zhou"}
 	member := store.Principal{TenantID: sender.TenantID, MemberID: "chen"}

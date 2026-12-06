@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
@@ -21,8 +22,8 @@ func deterministicBenchToken(prefix, label string) string {
 
 var (
 	// Deterministic HTTP tokens seeded for benchmark HTTP control scenarios (valid 32-byte opaque credentials).
-	BenchAdminToken            = deterministicBenchToken(store.MemberAccessTokenPrefix, "admin")
-	BenchRestrictedMemberToken = deterministicBenchToken(store.MemberAccessTokenPrefix, "restricted-member")
+	BenchAdminToken            = deterministicBenchToken(identity.MemberAccessTokenPrefix, "admin")
+	BenchRestrictedMemberToken = deterministicBenchToken(identity.MemberAccessTokenPrefix, "restricted-member")
 	BenchAppAccessToken        = deterministicBenchToken(openplatform.ApplicationTokenPrefix, "app")
 )
 

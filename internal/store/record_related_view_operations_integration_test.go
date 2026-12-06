@@ -22,7 +22,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	repo := store.New(openProjectModelTestDBWithTracer(t, ctx, trace))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, relationID, slot = "mapped-view", "local-followup", "peer-followup"
 	mapped := func(id, kind string, mappings ...store.ProjectRelatedViewColumnMapping) store.ProjectRelatedViewColumn {
 		return store.ProjectRelatedViewColumn{Kind: "field", ID: id, Name: id, FieldKind: kind, Mappings: mappings}

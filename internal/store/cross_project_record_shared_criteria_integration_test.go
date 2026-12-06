@@ -16,7 +16,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	const analyst = "analyst"
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	makeProject := func(suffix, flagKind, role string) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, "共享查询 "+suffix)

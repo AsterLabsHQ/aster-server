@@ -140,11 +140,11 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	mixed.AppID = "unexpected-application"
 	_, err = repo.FollowedRecords(ctx, mixed, store.FollowedRecordQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.SetTenantMemberActive(ctx, admin, viewer.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, viewer.MemberID, false)
 	must(t, err)
 	_, err = repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
-	_, err = repo.SetTenantMemberActive(ctx, admin, viewer.MemberID, true)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, viewer.MemberID, true)
 	must(t, err)
 	resumed, err := repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{ProjectID: otherProject.ID})
 	must(t, err)

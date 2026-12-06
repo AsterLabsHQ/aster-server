@@ -9,21 +9,22 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Store, owner store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	viewer, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
-		Kind: store.MemberKindHuman, Name: "权限预览观察者", Issuer: "https://identity.example.test/ones", Subject: "permission-preview-viewer",
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	viewer, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
+		Kind: identityfixture.MemberKindHuman, Name: "权限预览观察者", Issuer: "https://identity.example.test/ones", Subject: "permission-preview-viewer",
 	})
 	must(t, err)
-	team, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{
+	team, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "预览项目组", MemberIDs: []string{"zhou", "lin", viewer.ID},
 	})
 	must(t, err)
-	quality, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{
+	quality, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "预览质量组", MemberIDs: []string{"zhou"},
 	})
 	must(t, err)
@@ -173,7 +174,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	check(archived.Record.Restore, "")
 	item, err = repo.SetRecordArchived(ctx, member("zhou"), project.ID, item.ID, lifecycleFixtureRevision(t, repo, member("zhou"), project.ID, item.ID), false)
 	must(t, err)
-	_, err = repo.UpdateTenantPermissionGroup(ctx, owner, team.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, team.ID, store.UpdateTenantPermissionGroupInput{
 		Name: team.Name, Revision: team.Revision, Active: true, MemberIDs: []string{"zhou", viewer.ID},
 	})
 	must(t, err)
@@ -184,7 +185,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	must(t, err)
 	must(t, repo.RemoveProjectMember(ctx, owner, project.ID, "lin"))
 	check(preview("lin").Record.Read, "project_membership_required")
-	_, err = repo.SetTenantMemberActive(ctx, owner, viewer.ID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, viewer.ID, false)
 	must(t, err)
 	check(preview(viewer.ID).Record.Read, "member_disabled")
 }

@@ -196,7 +196,7 @@ func createHumanTenantMember(ctx context.Context, tx *sql.Tx, actor authz.Subjec
 		}
 	}
 	if input.Login != "" {
-		return savePasswordLogin(ctx, tx, userID, input.Login)
+		return setPasswordLogin(ctx, tx, userID, input.Login)
 	}
 	return nil
 }

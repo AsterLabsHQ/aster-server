@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
@@ -13,23 +14,23 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	human, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
-		Kind: store.MemberKindHuman, Name: "Project admission member", Login: "project.admission",
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	human, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
+		Kind: identityfixture.MemberKindHuman, Name: "Project admission member", Login: "project.admission",
 	})
 	must(t, err)
-	setup, err := repo.IssuePasswordSetup(ctx, owner, human.ID)
+	setup, err := identityServiceForTest(repo).IssuePasswordSetup(ctx, identitySubjectForTest(owner), human.ID)
 	must(t, err)
-	session, err := repo.CompletePasswordSetup(ctx, setup.Token, "correct horse battery")
+	session, err := identityServiceForTest(repo).CompletePasswordSetup(ctx, setup.Token, "correct horse battery")
 	must(t, err)
-	resolved, err := repo.ResolveMemberSession(ctx, session.Token)
+	resolved, err := identityServiceForTest(repo).ResolveMemberSession(ctx, session.Token)
 	must(t, err)
 	member := store.Principal{TenantID: resolved.TenantID, MemberID: resolved.MemberID}
 	if member.MemberID != human.ID {
 		t.Fatalf("resolved member %q, expected %q", member.MemberID, human.ID)
 	}
-	agent, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
-		Kind: store.MemberKindAgent, Name: "Project admission agent",
+	agent, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.CreateTenantMemberInput{
+		Kind: identityfixture.MemberKindAgent, Name: "Project admission agent",
 	})
 	must(t, err)
 	agentActor := store.Principal{TenantID: agent.TenantID, MemberID: agent.ID}
@@ -119,7 +120,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	if !membershipActive {
 		t.Fatal("fixture must suspend the global account while leaving the tenant membership active")
 	}
-	_, err = repo.ResolveMemberSession(ctx, session.Token)
+	_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, session.Token)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
 
 	// Reuse the resolved principal without going through HTTP credential middleware.

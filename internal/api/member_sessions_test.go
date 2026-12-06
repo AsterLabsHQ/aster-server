@@ -12,6 +12,9 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	identityapi "ones.local/backend/internal/api/identity"
+	"ones.local/backend/internal/authz"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/memberoidc"
 	"ones.local/backend/internal/store"
 )
@@ -45,45 +48,46 @@ func (*testMemberOIDC) VerifyLogout(_ context.Context, token string) (memberoidc
 
 type memberSessionTestStore struct {
 	Store
+	identityapi.Service
 	consumed        bool
 	revoked         bool
 	providerLogouts int
 	created         store.Principal
-	info            store.MemberSession
+	info            domainidentity.MemberSession
 }
 
 func (*memberSessionTestStore) ActiveTenantMember(context.Context, store.Principal) (bool, error) {
 	return false, nil
 }
 
-func (*memberSessionTestStore) ResolveMemberAccessToken(context.Context, string) (store.Principal, error) {
-	return store.Principal{}, &store.Error{Code: "invalid_member_access_token", Status: http.StatusUnauthorized}
+func (*memberSessionTestStore) ResolveMemberAccessToken(context.Context, string) (authz.Subject, error) {
+	return authz.Subject{}, &store.Error{Code: "invalid_member_access_token", Status: http.StatusUnauthorized}
 }
 
-func (s *memberSessionTestStore) StartMemberLogin(_ context.Context, tenant, issuer string) (store.MemberLoginAttempt, error) {
+func (s *memberSessionTestStore) StartMemberLogin(_ context.Context, tenant, issuer string) (domainidentity.MemberLoginAttempt, error) {
 	if tenant != s.info.TenantID || issuer != "https://login.example.test" {
-		return store.MemberLoginAttempt{}, errors.New("unexpected tenant or issuer")
+		return domainidentity.MemberLoginAttempt{}, errors.New("unexpected tenant or issuer")
 	}
-	return store.MemberLoginAttempt{State: "saved-state", BrowserToken: "browser-binding", ExpiresAt: s.info.ExpiresAt}, nil
+	return domainidentity.MemberLoginAttempt{State: "saved-state", BrowserToken: "browser-binding", ExpiresAt: s.info.ExpiresAt}, nil
 }
 
-func (s *memberSessionTestStore) ConsumeMemberLogin(_ context.Context, state, browser string) (store.MemberLoginChallenge, error) {
+func (s *memberSessionTestStore) ConsumeMemberLogin(_ context.Context, state, browser string) (domainidentity.MemberLoginChallenge, error) {
 	if state != "saved-state" || browser != "browser-binding" || s.consumed {
-		return store.MemberLoginChallenge{}, &store.Error{Code: "invalid_member_login", Status: 401}
+		return domainidentity.MemberLoginChallenge{}, &store.Error{Code: "invalid_member_login", Status: 401}
 	}
 	s.consumed = true
-	return store.MemberLoginChallenge{TenantID: s.info.TenantID, Issuer: "https://login.example.test", Nonce: "saved-nonce", PKCEVerifier: "saved-verifier"}, nil
+	return domainidentity.MemberLoginChallenge{TenantID: s.info.TenantID, Issuer: "https://login.example.test", Nonce: "saved-nonce", PKCEVerifier: "saved-verifier"}, nil
 }
 
-func (s *memberSessionTestStore) CreateMemberSession(_ context.Context, tenant, issuer, subject string, provider store.MemberSessionProvider) (store.MemberSessionCredential, error) {
+func (s *memberSessionTestStore) CreateMemberSession(_ context.Context, tenant, issuer, subject string, provider domainidentity.MemberSessionProvider) (domainidentity.MemberSessionCredential, error) {
 	if tenant != s.info.TenantID || issuer != "https://login.example.test" || subject != "oidc-subject" ||
 		provider.ClientID != "client-fixture" || provider.SessionID != "session-fixture" {
-		return store.MemberSessionCredential{}, errors.New("unexpected verified identity")
+		return domainidentity.MemberSessionCredential{}, errors.New("unexpected verified identity")
 	}
-	return store.MemberSessionCredential{Token: testMemberToken, MemberSession: s.info}, nil
+	return domainidentity.MemberSessionCredential{Token: testMemberToken, MemberSession: s.info}, nil
 }
 
-func (s *memberSessionTestStore) RevokeMemberProviderSession(_ context.Context, issuer string, provider store.MemberSessionProvider, subject string) error {
+func (s *memberSessionTestStore) RevokeMemberProviderSession(_ context.Context, issuer string, provider domainidentity.MemberSessionProvider, subject string) error {
 	if issuer != "https://login.example.test" || provider.ClientID != "client-fixture" || provider.SessionID != "session-fixture" || subject != "oidc-subject" {
 		return errors.New("unexpected logout claims")
 	}
@@ -94,7 +98,7 @@ func (s *memberSessionTestStore) RevokeMemberProviderSession(_ context.Context, 
 func TestMemberBackchannelLogoutAcquiresOnlyVerifiedProviderClaims(t *testing.T) {
 	data := &memberSessionTestStore{}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{MemberOIDC: &testMemberOIDC{}}); err != nil {
+	if err := Register(server, data, Config{Identity: data, MemberOIDC: &testMemberOIDC{}}); err != nil {
 		t.Fatal(err)
 	}
 	const endpoint = "/open/v1/auth/oidc/backchannel-logout"
@@ -110,7 +114,7 @@ func TestMemberBackchannelLogoutAcquiresOnlyVerifiedProviderClaims(t *testing.T)
 		{endpoint, contentType, validForm + "&logout_token=duplicate", 400, 0},
 		{endpoint, contentType, "logout_token=%", 400, 0},
 		{endpoint, contentType, "logout_token=invalid", 400, 0},
-		{endpoint, contentType, "logout_token=" + strings.Repeat("x", maxMemberLogoutForm), 400, 0},
+		{endpoint, contentType, "logout_token=" + strings.Repeat("x", 16<<10), 400, 0},
 		{endpoint, contentType, validForm, 200, 1},
 		{endpoint, contentType, validForm, 200, 2},
 	} {
@@ -124,9 +128,9 @@ func TestMemberBackchannelLogoutAcquiresOnlyVerifiedProviderClaims(t *testing.T)
 	}
 }
 
-func (s *memberSessionTestStore) ResolveMemberSession(_ context.Context, token string) (store.MemberSession, error) {
+func (s *memberSessionTestStore) ResolveMemberSession(_ context.Context, token string) (domainidentity.MemberSession, error) {
 	if token != testMemberToken || s.revoked {
-		return store.MemberSession{}, &store.Error{Code: "invalid_member_session", Status: 401}
+		return domainidentity.MemberSession{}, &store.Error{Code: "invalid_member_session", Status: 401}
 	}
 	return s.info, nil
 }
@@ -145,10 +149,10 @@ func (s *memberSessionTestStore) CreateSpace(_ context.Context, actor store.Prin
 }
 
 func TestMemberLoginBindsBrowserTenantAndMutation(t *testing.T) {
-	data := &memberSessionTestStore{info: store.MemberSession{TenantID: "real-tenant", MemberID: "real-member", Name: "Fixture", ExpiresAt: time.Now().Add(time.Hour)}}
+	data := &memberSessionTestStore{info: domainidentity.MemberSession{TenantID: "real-tenant", MemberID: "real-member", Name: "Fixture", ExpiresAt: time.Now().Add(time.Hour)}}
 	provider := &testMemberOIDC{}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{MemberOIDC: provider}); err != nil {
+	if err := Register(server, data, Config{Identity: data, MemberOIDC: provider}); err != nil {
 		t.Fatal(err)
 	}
 	start := httptest.NewRecorder()
@@ -186,7 +190,7 @@ func TestMemberLoginBindsBrowserTenantAndMutation(t *testing.T) {
 	request.AddCookie(sessionCookie)
 	server.ServeHTTP(state, request)
 	var info struct {
-		store.MemberSession
+		domainidentity.MemberSession
 		CSRFToken string `json:"csrfToken"`
 	}
 	if state.Code != http.StatusOK || json.Unmarshal(state.Body.Bytes(), &info) != nil || info.TenantID != data.info.TenantID ||
@@ -230,7 +234,7 @@ func TestMemberLoginBindsBrowserTenantAndMutation(t *testing.T) {
 func TestWritesRequireMemberCredentials(t *testing.T) {
 	data := &memberSessionTestStore{}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{PlainHTTP: true}); err != nil {
+	if err := Register(server, data, Config{Identity: data, PlainHTTP: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, authorization := range []string{"", "Bearer " + testToken} {
@@ -251,11 +255,11 @@ func TestWritesRequireMemberCredentials(t *testing.T) {
 }
 
 func TestHTMLMemberLoginReturnsOnlyToWorkbench(t *testing.T) {
-	data := &memberSessionTestStore{info: store.MemberSession{
+	data := &memberSessionTestStore{info: domainidentity.MemberSession{
 		TenantID: "real-tenant", MemberID: "real-member", Name: "Fixture", ExpiresAt: time.Now().Add(time.Hour),
 	}}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{MemberOIDC: &testMemberOIDC{}}); err != nil {
+	if err := Register(server, data, Config{Identity: data, MemberOIDC: &testMemberOIDC{}}); err != nil {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/open/v1/auth/oidc/start?tenantId=real-tenant", nil)

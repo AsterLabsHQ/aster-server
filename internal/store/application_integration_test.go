@@ -37,8 +37,8 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	sharedInput := openplatformfixture.CreateApplicationInput{Name: "跨租户部署应用", Visibility: "shared", Scopes: full}
 	_, err = openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(projectMember), projectMember.RequestID, sharedInput)
 	requireStatus(t, err, http.StatusForbidden)
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	must(t, repo.GrantTenantAdmin(ctx, otherOwner.TenantID, otherOwner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, otherOwner.TenantID, otherOwner.MemberID))
 	sharedApp, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, sharedInput)
 	must(t, err)
 	privateApp, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "租户内部应用", Scopes: full})
@@ -74,7 +74,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	must(t, err)
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(otherOwner), otherOwner.RequestID, second.Installation.ID, otherProject.ID, "editor")
 	must(t, err)
-	must(t, repo.GrantTenantAdmin(ctx, projectMember.TenantID, projectMember.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, projectMember.TenantID, projectMember.MemberID))
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(projectMember), projectMember.RequestID, first.Installation.ID, deniedProject.ID, "editor")
 	requireStatus(t, err, http.StatusNotFound)
 	grants, err := openPlatformTestService(repo).ApplicationProjectGrants(ctx, openPlatformSubject(owner), first.Installation.ID)
@@ -174,13 +174,13 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	mixed.MemberID = owner.MemberID
 	_, err = openPlatformTestService(repo).Applications(ctx, openPlatformSubject(mixed))
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
-	_, err = repo.TenantMembers(ctx, mixed)
+	_, err = identityServiceForTest(repo).TenantMembers(ctx, identitySubjectForTest(mixed))
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
 	_, err = openPlatformTestService(repo).RotateApplicationSecret(ctx, openPlatformSubject(mixed), mixed.RequestID, first.Installation.ID)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
 	err = openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(mixed), mixed.RequestID, first.Installation.ID, project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
-	_, err = repo.MemberAccessTokens(ctx, mixed, owner.MemberID)
+	_, err = identityServiceForTest(repo).MemberAccessTokens(ctx, identitySubjectForTest(mixed), owner.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	creation := store.CreateRecordInput{TypeID: "delivery", Title: "应用创建的工作项", WorkflowID: "delivery-flow",

@@ -17,7 +17,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	foreign := permissionGroupFixture(t, db, repo, owner)
 	makeGroup := func(actor store.Principal, name string) store.TenantPermissionGroup {
 		t.Helper()
-		group, err := repo.CreateTenantPermissionGroup(ctx, actor, store.CreateTenantPermissionGroupInput{Name: name})
+		group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(actor), actor.RequestID, store.CreateTenantPermissionGroupInput{Name: name})
 		must(t, err)
 		return group
 	}
@@ -43,7 +43,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	input := store.CreateProjectInput{Name: "按权限组映射建项", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, owner, source.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, source.ID, store.UpdateTenantPermissionGroupInput{
 		Name: source.Name, Revision: source.Revision, Active: false,
 	})
 	must(t, err)
@@ -101,7 +101,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	}
 	input.PreviewHash = preview.PreviewHash
 	input.IdempotencyKey = "mapping-confirmed-project"
-	_, err = repo.UpdateTenantPermissionGroup(ctx, owner, target.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, target.ID, store.UpdateTenantPermissionGroupInput{
 		Name: target.Name, Revision: target.Revision, Active: true, MemberIDs: []string{member.MemberID},
 	})
 	must(t, err)

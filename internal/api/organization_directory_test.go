@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	identityapi "ones.local/backend/internal/api/identity"
+	"ones.local/backend/internal/authz"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 )
 
@@ -21,8 +24,9 @@ const (
 
 type organizationDirectoryHTTPStore struct {
 	applicationHTTPTestStore
-	input        store.OrganizationDirectoryInput
-	reporting    []store.OrganizationReportingLine
+	identityapi.Service
+	input        domainidentity.OrganizationDirectoryInput
+	reporting    []domainidentity.OrganizationReportingLine
 	searchSpace  string
 	searchName   string
 	readCalls    int
@@ -30,30 +34,30 @@ type organizationDirectoryHTTPStore struct {
 	searchCalls  int
 }
 
-func (s *organizationDirectoryHTTPStore) OrganizationDirectory(_ context.Context, actor store.Principal) (store.OrganizationDirectory, error) {
-	s.actor = actor
+func (s *organizationDirectoryHTTPStore) OrganizationDirectory(_ context.Context, actor authz.Subject) (domainidentity.OrganizationDirectory, error) {
+	s.actor = store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID()}
 	s.readCalls++
-	return store.OrganizationDirectory{Departments: []store.OrganizationDepartment{}, ReportingLines: s.reportingLines()}, nil
+	return domainidentity.OrganizationDirectory{Departments: []domainidentity.OrganizationDepartment{}, ReportingLines: s.reportingLines()}, nil
 }
 
-func (s *organizationDirectoryHTTPStore) ReplaceOrganizationDirectory(_ context.Context, actor store.Principal, input store.OrganizationDirectoryInput) (store.OrganizationDirectory, error) {
-	s.actor, s.input = actor, input
+func (s *organizationDirectoryHTTPStore) ReplaceOrganizationDirectory(_ context.Context, actor authz.Subject, requestID string, input domainidentity.OrganizationDirectoryInput) (domainidentity.OrganizationDirectory, error) {
+	s.actor, s.input = store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: requestID}, input
 	s.replaceCalls++
 	if input.ReportingLines != nil {
 		s.reporting = *input.ReportingLines
 	}
-	return store.OrganizationDirectory{
+	return domainidentity.OrganizationDirectory{
 		Revision: input.Revision + 1,
-		Departments: []store.OrganizationDepartment{
+		Departments: []domainidentity.OrganizationDepartment{
 			{ID: testOrganizationDepartmentID, Key: "review", Name: "审核", ParentKey: "production", MemberIDs: []string{}},
 		},
 		ReportingLines: s.reportingLines(),
 	}, nil
 }
 
-func (s *organizationDirectoryHTTPStore) reportingLines() []store.OrganizationReportingLine {
+func (s *organizationDirectoryHTTPStore) reportingLines() []domainidentity.OrganizationReportingLine {
 	if s.reporting == nil {
-		return []store.OrganizationReportingLine{}
+		return []domainidentity.OrganizationReportingLine{}
 	}
 	return s.reporting
 }
@@ -131,9 +135,9 @@ func TestOrganizationDirectoryReportingLinesTransport(t *testing.T) {
 	data := &organizationDirectoryHTTPStore{}
 	server := testServer(t, data)
 	const pair = `[{"memberId":"member-a","managerId":"manager-a"}]`
-	empty := []store.OrganizationReportingLine{}
-	clearBody, err := json.Marshal(store.OrganizationDirectoryInput{
-		Revision: 2, Departments: []store.OrganizationDepartmentInput{}, ReportingLines: &empty,
+	empty := []domainidentity.OrganizationReportingLine{}
+	clearBody, err := json.Marshal(domainidentity.OrganizationDirectoryInput{
+		Revision: 2, Departments: []domainidentity.OrganizationDepartmentInput{}, ReportingLines: &empty,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -201,6 +205,7 @@ func TestOrganizationDirectoryRejectsInvalidShape(t *testing.T) {
 
 type organizationGroupHTTPStore struct {
 	applicationHTTPTestStore
+	identityapi.Service
 	spaceID string
 	depts   *[]string
 	calls   int
@@ -216,11 +221,11 @@ func (s *organizationGroupHTTPStore) permissionGroup(spaceID string, ids *[]stri
 	return result
 }
 
-func (s *organizationGroupHTTPStore) CreateTenantPermissionGroup(_ context.Context, _ store.Principal, input store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
+func (s *organizationGroupHTTPStore) CreateTenantPermissionGroup(_ context.Context, _ authz.Subject, _ string, input store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
 	return s.permissionGroup("", input.DepartmentIDs), nil
 }
 
-func (s *organizationGroupHTTPStore) UpdateTenantPermissionGroup(_ context.Context, _ store.Principal, _ string, input store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
+func (s *organizationGroupHTTPStore) UpdateTenantPermissionGroup(_ context.Context, _ authz.Subject, _, _ string, input store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
 	return s.permissionGroup("", input.DepartmentIDs), nil
 }
 

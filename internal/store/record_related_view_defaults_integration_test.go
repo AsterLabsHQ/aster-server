@@ -16,7 +16,7 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	repo := store.New(openProjectModelTestDBWithTracer(t, ctx, trace))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const mixedView, hiddenView, secretToken = "default-ready", "default-secret", "internal-default-operand"
 	view := store.ProjectDetailRelatedView{ID: mixedView, Name: "交付",
 		Sources: []store.ProjectDetailRelatedViewSource{{ID: "deliveries", Name: "交付", TypeID: "delivery"}},

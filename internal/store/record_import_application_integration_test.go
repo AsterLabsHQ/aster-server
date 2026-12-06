@@ -12,7 +12,7 @@ func TestRecordImportApplicationGrantEpochAndSecretRotationOnPostgres(t *testing
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	project := createLinkTestProject(t, repo, admin, "应用导入授权代际")
 	scopes := []string{store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeWorkItemsRead}
 	credential := installLinkTestApplication(t, repo, admin, project, "应用导入授权代际", "editor", scopes)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
@@ -43,18 +44,18 @@ func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 				revokeWait := "DELETE FROM project_members"
 				markWait := "FOR UPDATE OF p, m"
 				if department {
-					directory, err := repo.OrganizationDirectory(ctx, admin)
+					directory, err := identityServiceForTest(repo).OrganizationDirectory(ctx, identitySubjectForTest(admin))
 					must(t, err)
-					definitions := []store.OrganizationDepartmentInput{{
+					definitions := []identityfixture.OrganizationDepartmentInput{{
 						Key: "recent-search-authorization", Name: "最近访问权限部门", Active: true,
 						MemberIDs: []string{member.MemberID},
 					}}
-					directory, err = repo.ReplaceOrganizationDirectory(ctx, admin, store.OrganizationDirectoryInput{
+					directory, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(admin), admin.RequestID, identityfixture.OrganizationDirectoryInput{
 						Revision: directory.Revision, Departments: definitions,
 					})
 					must(t, err)
 					departments := []string{directory.Departments[0].ID}
-					group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+					group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 						Name: "最近访问部门授权 " + order, DepartmentIDs: &departments,
 					})
 					must(t, err)
@@ -68,7 +69,7 @@ func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 					ref = store.RecentSearchItemRef{Kind: "view", ProjectID: project.ID, ID: view.ID}
 					definitions[0].MemberIDs = []string{}
 					revoke = func() error {
-						_, err := repo.ReplaceOrganizationDirectory(ctx, admin, store.OrganizationDirectoryInput{
+						_, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(admin), admin.RequestID, identityfixture.OrganizationDirectoryInput{
 							Revision: directory.Revision, Departments: definitions,
 						})
 						return err
@@ -141,7 +142,7 @@ func TestRecentSearchMarkSharesSessionIssuanceLockOrderOnPostgres(t *testing.T) 
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	const issuer, subject = "https://issuer.example.test", "recent-search-member"
-	must(t, repo.BindMemberOIDC(ctx, member.TenantID, member.MemberID, issuer, subject))
+	must(t, identityServiceForTest(repo).BindMemberOIDC(ctx, member.TenantID, member.MemberID, issuer, subject))
 	project := newSearchAcceptanceProject(t, repo, admin, "最近访问与登录锁顺序", sampleProjectDefinition())
 	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 	must(t, err)
@@ -159,7 +160,7 @@ func TestRecentSearchMarkSharesSessionIssuanceLockOrderOnPostgres(t *testing.T) 
 		WHERE (member.tenant_id,member.id)=($1,$2) FOR NO KEY UPDATE OF account`, member.TenantID, member.MemberID).Scan(&blocker))
 	login := make(chan error, 1)
 	go func() {
-		_, err := repo.CreateMemberSession(ctx, member.TenantID, issuer, subject, store.MemberSessionProvider{})
+		_, err := identityServiceForTest(repo).CreateMemberSession(ctx, member.TenantID, issuer, subject, identityfixture.MemberSessionProvider{})
 		login <- err
 	}()
 	session := waitForBlockedDraftOperation(t, ctx, db, blocker, "WITH member AS MATERIALIZED", login)

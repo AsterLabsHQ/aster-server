@@ -450,7 +450,7 @@ func saveOrganizationDepartments(ctx context.Context, tx *sql.Tx, tenantID, snap
 	if err := saveOrganizationMembership(ctx, tx, tenantID, snapshot); err != nil {
 		return err
 	}
-	if err := refreshOrganizationDepartmentAncestors(ctx, tx, tenantID); err != nil {
+	if err := rebuildOrganizationDepartmentAncestors(ctx, tx, tenantID); err != nil {
 		return err
 	}
 	if len(spaces) != 0 {
@@ -484,7 +484,7 @@ func saveOrganizationMembership(ctx context.Context, tx *sql.Tx, tenantID, snaps
 	return err
 }
 
-func refreshOrganizationDepartmentAncestors(ctx context.Context, tx *sql.Tx, tenantID string) error {
+func rebuildOrganizationDepartmentAncestors(ctx context.Context, tx *sql.Tx, tenantID string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM tenant_department_ancestors WHERE tenant_id=$1`, tenantID); err != nil {
 		return err
 	}

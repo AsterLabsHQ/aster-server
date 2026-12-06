@@ -18,9 +18,9 @@ func TestTemplatePublicationSpaceGroupLocationsOnPostgres(t *testing.T) {
 		Name: "权限组模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	replaced, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{Name: "将替换引用的配置组"})
+	replaced, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "将替换引用的配置组"})
 	must(t, err)
-	retained, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{Name: "仍可使用的配置组"})
+	retained, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "仍可使用的配置组"})
 	must(t, err)
 	definition := store.ProjectDefinition{
 		Types: []store.ProjectWorkItemType{{ID: "asset", Key: "asset", Name: "资产", ReadGroupIDs: []string{retained.ID},

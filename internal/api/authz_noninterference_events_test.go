@@ -13,6 +13,7 @@ import (
 
 	"ones.local/backend/internal/api"
 	notificationapi "ones.local/backend/internal/api/notification"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	domain "ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -30,15 +31,15 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	channelConfig, err := notificationfixture.NewChannelConfig(nil, "")
 	requireAuthzEventSuccess(t, err)
 	notifications := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, nil)
-	repo := store.New(db, store.WithNotificationWriter(notificationfixture.Writer()))
+	repo, identity := newIdentityTestRepository(db, store.WithNotificationWriter(notificationfixture.Writer()))
 	admin, project := newAuthzEventProject(t, repo, "Inbox noninterference", "project")
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
 	requireAuthzEventSuccess(t, err)
-	credential, err := repo.IssueMemberAccessToken(ctx, viewer, viewer.MemberID,
-		store.IssueMemberAccessTokenInput{Name: "Inbox noninterference reader"})
+	credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, viewer), viewer.MemberID,
+		domainidentity.IssueMemberAccessTokenInput{Name: "Inbox noninterference reader"})
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, repo, newOpenPlatformTestService(db), notifications, credential.Token)
+	probe := newAuthzEventHTTPProbe(t, repo, identity, newOpenPlatformTestService(db), notifications, credential.Token)
 
 	notifyFollower := func(typeID, title string) store.Record {
 		t.Helper()
@@ -156,9 +157,9 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := nativeHTTPTestDB(t, ctx)
-	repo := store.New(db)
+	repo, identity := newIdentityTestRepository(db)
 	admin, project := newAuthzEventProject(t, repo, "Event feed noninterference", "participants")
-	requireAuthzEventSuccess(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	requireAuthzEventSuccess(t, identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	platform := newOpenPlatformTestService(db)
 	subject := openPlatformTestSubject(t, admin)
 	scopes := []string{domain.ApplicationScopeEventsRead, domain.ApplicationScopeEventsManage}
@@ -172,7 +173,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	token, err := platform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, repo, platform, nil, token.AccessToken)
+	probe := newAuthzEventHTTPProbe(t, repo, identity, platform, nil, token.AccessToken)
 
 	// Remove definition bootstrap events before subscribing so that enrollment starts at the zero anchor.
 	_, err = db.ExecContext(ctx, `DELETE FROM event_outbox WHERE tenant_id=$1 AND project_id=$2`, admin.TenantID, project.ID)
@@ -303,10 +304,10 @@ func createAuthzEventRecord(t *testing.T, repo *store.Store, actor store.Princip
 	return item
 }
 
-func newAuthzEventHTTPProbe(t *testing.T, repo *store.Store, platform *domain.Service, notifications notificationapi.Service, token string) func(string, string) testworld.Fetch {
+func newAuthzEventHTTPProbe(t *testing.T, repo *store.Store, identity *domainidentity.Service, platform *domain.Service, notifications notificationapi.Service, token string) func(string, string) testworld.Fetch {
 	t.Helper()
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	requireAuthzEventSuccess(t, api.Register(handler, repo, api.Config{OpenPlatform: platform, Notifications: notifications}))
+	requireAuthzEventSuccess(t, api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: platform, Notifications: notifications}))
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	h := configurationHTTP{t: t, ctx: t.Context(), server: server}

@@ -16,8 +16,8 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	repo := store.New(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: "可以读取排序分数"})
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: "可以读取排序分数"})
 	must(t, err)
 	makeProject := func(name string, fields []store.ProjectField, types ...store.ProjectWorkItemType) store.Project {
 		t.Helper()
@@ -162,7 +162,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	_, err = repo.QueryRecordsAcrossProjects(ctx, member, desc)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 
-	memberGroup, err := repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	memberGroup, err := identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{member.MemberID},
 	})
 	must(t, err)
@@ -171,7 +171,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	if len(authorized.Items) != 1 || authorized.Items[0].ID != protected.ID || authorized.NextCursor == "" {
 		t.Fatalf("group ACL failed to expose the selected sort value: %+v", authorized)
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: memberGroup.Name, Revision: memberGroup.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
@@ -145,9 +146,10 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 		assertRuntimeMutationDenied(t, runtime, `DELETE FROM user_account_audit_events WHERE false`)
 		assertRuntimeMutationDenied(t, runtime, `UPDATE member_oidc_session_revocations SET revoked_at=revoked_at WHERE false`)
 		assertRuntimeMutationDenied(t, runtime, `DELETE FROM member_oidc_session_revocations WHERE false`)
-		provider := store.MemberSessionProvider{ClientID: "ones-runtime", SessionID: "unseen-provider-session"}
+		provider := identityfixture.MemberSessionProvider{ClientID: "ones-runtime", SessionID: "unseen-provider-session"}
+		identity := identityfixture.New(runtime)
 		for range 2 {
-			must(t, store.New(runtime).RevokeMemberProviderSession(ctx, "https://runtime.example.test/identity", provider, ""))
+			must(t, identity.RevokeMemberProviderSession(ctx, "https://runtime.example.test/identity", provider, ""))
 		}
 		assertRuntimeMutationDenied(t, runtime, `SELECT name FROM schema_migrations`)
 		assertRuntimeRolePublishes(t, runtime)

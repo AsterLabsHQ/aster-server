@@ -10,31 +10,32 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "system-department-grants"}
 	admin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou", RequestID: "inherited-admin"}
 	member := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	foreign := permissionGroupFixture(t, db, repo, owner)
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	must(t, repo.GrantTenantAdmin(ctx, foreign.TenantID, foreign.MemberID))
-	definitions := []store.OrganizationDepartmentInput{
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, foreign.TenantID, foreign.MemberID))
+	definitions := []identityfixture.OrganizationDepartmentInput{
 		{Key: "leadership", Name: "制作管理", Active: true, MemberIDs: []string{}},
 		{Key: "leadership-west", Name: "西区制作管理", ParentKey: "leadership", Active: true, MemberIDs: []string{admin.MemberID}},
 		{Key: "reviews", Name: "审核团队", Active: true, MemberIDs: []string{member.MemberID}},
 		{Key: "support", Name: "其他团队", Active: true, MemberIDs: []string{}},
 	}
-	directory, err := repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Departments: definitions})
+	directory, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Departments: definitions})
 	must(t, err)
 	departments := make(map[string]string)
 	for _, department := range directory.Departments {
 		departments[department.Key] = department.ID
 	}
-	foreignDirectory, err := repo.ReplaceOrganizationDirectory(ctx, foreign, store.OrganizationDirectoryInput{Departments: definitions[:1]})
+	foreignDirectory, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(foreign), foreign.RequestID, identityfixture.OrganizationDirectoryInput{Departments: definitions[:1]})
 	must(t, err)
 
 	space, err := repo.CreateSpace(ctx, owner, "部门系统用户组空间")
@@ -63,7 +64,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 		t.Fatalf("department declarations were not saved: %+v", grants)
 	}
 	withoutGrantedDepartment := append(slices.Clone(definitions[:2]), definitions[3])
-	_, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: withoutGrantedDepartment})
+	_, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: withoutGrantedDepartment})
 	requireDomainError(t, err, http.StatusConflict, "organization_department_in_use")
 	_, err = repo.ReplaceSpaceDepartmentGrants(ctx, owner, space.ID, input)
 	requireStatus(t, err, http.StatusConflict)
@@ -134,7 +135,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	moved := slices.Clone(definitions)
 	moved[1].MemberIDs, moved[2].MemberIDs = []string{}, []string{}
 	moved[3].MemberIDs = []string{admin.MemberID, member.MemberID}
-	directory, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: moved})
+	directory, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: moved})
 	must(t, err)
 	if roleOf(admin) != "member" || roleOf(member) != "" {
 		t.Fatal("directory move failed to revoke inherited roles while preserving the direct member")
@@ -156,7 +157,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 		t.Fatalf("space department membership made private customer events visible: %d", visible)
 	}
 
-	directory, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: definitions})
+	directory, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: definitions})
 	must(t, err)
 	must(t, repo.RemoveSpaceMember(ctx, owner, space.ID, owner.MemberID))
 	if roleOf(owner) != "" || roleOf(admin) != "admin" {
@@ -165,13 +166,13 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	clear := store.SpaceDepartmentGrantsInput{Revision: grants.Revision, AdminDepartmentIDs: []string{}, MemberDepartmentIDs: []string{}}
 	_, err = repo.ReplaceSpaceDepartmentGrants(ctx, admin, space.ID, clear)
 	requireDomainError(t, err, http.StatusConflict, "last_space_admin")
-	_, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: moved})
+	_, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: moved})
 	requireDomainError(t, err, http.StatusConflict, "last_space_admin")
-	_, err = repo.SetTenantMemberActive(ctx, owner, admin.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, admin.MemberID, false)
 	requireDomainError(t, err, http.StatusConflict, "last_space_admin")
 	current, err := repo.SpaceDepartmentGrants(ctx, admin, space.ID)
 	must(t, err)
-	currentDirectory, err := repo.OrganizationDirectory(ctx, owner)
+	currentDirectory, err := identityServiceForTest(repo).OrganizationDirectory(ctx, identitySubjectForTest(owner))
 	must(t, err)
 	if current.Revision != grants.Revision || currentDirectory.Revision != directory.Revision {
 		t.Fatal("failed attempt to remove the last administrator advanced a revision")
@@ -191,7 +192,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, member.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetTenantMemberActive(ctx, owner, member.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, member.MemberID, false)
 	must(t, err)
 	people, err := repo.SpaceMembers(ctx, owner, space.ID)
 	must(t, err)
@@ -225,14 +226,14 @@ func (spaceDepartmentWriteLockTracer) TraceQueryEnd(context.Context, *pgx.Conn, 
 func TestSpaceDepartmentAdminWriteRechecksRoleAfterLockOnPostgres(t *testing.T) {
 	tracer := spaceDepartmentWriteLockTracer{locking: make(chan uint32, 1)}
 	db := openProjectModelTestDBWithTracer(t, t.Context(), tracer)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	admin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	directory, err := repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{
-		Departments: []store.OrganizationDepartmentInput{{Key: "leadership", Name: "管理团队", Active: true, MemberIDs: []string{admin.MemberID}}},
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	directory, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{
+		Departments: []identityfixture.OrganizationDepartmentInput{{Key: "leadership", Name: "管理团队", Active: true, MemberIDs: []string{admin.MemberID}}},
 	})
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, owner, "同一空间锁上的撤权")
