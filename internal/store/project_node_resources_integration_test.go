@@ -10,12 +10,12 @@ import (
 
 func TestProjectNodeResourcesOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	source, err := repo.CreateSpace(ctx, owner, "审核资源库")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "审核资源库")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, source.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), source.ID, editor.MemberID, "member")
 	must(t, err)
 
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{

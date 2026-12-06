@@ -11,7 +11,7 @@ import (
 func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	foreign := permissionGroupFixture(t, db, repo, owner)
@@ -25,9 +25,9 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	moduleGroup := makeGroup(owner, "模板导航组")
 	target := makeGroup(owner, "本项目复核组")
 	otherTenant := makeGroup(foreign, "不应出现在预检里的组名")
-	space, err := repo.CreateSpace(ctx, owner, "建项映射预检")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "建项映射预检")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, member.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, member.MemberID, "member")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "带权限组定义的模板", SpaceID: space.ID, DraftOnly: true,

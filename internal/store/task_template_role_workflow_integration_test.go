@@ -11,7 +11,7 @@ import (
 func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "角色指派与子任务流程")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "角色指派与子任务流程")
 	must(t, err)
 	initialDraft, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, taskTemplateRoleWorkflowConfiguration())
 	must(t, err)

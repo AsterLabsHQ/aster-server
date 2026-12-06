@@ -14,7 +14,7 @@ import (
 func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	const firstAssignee, secondAssignee = "chen", "zhou"
@@ -29,7 +29,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 			Formula: &store.FormulaDefinition{ResultKind: "boolean", Expression: store.FormulaExpression{Op: "field", FieldID: "extended"}}})
 	makeProject := func(name string) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)

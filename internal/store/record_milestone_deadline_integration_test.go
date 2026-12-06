@@ -13,10 +13,10 @@ import (
 func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "里程碑截止日验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "里程碑截止日验收")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,

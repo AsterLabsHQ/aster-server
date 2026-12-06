@@ -14,7 +14,7 @@ import (
 func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, owner, editor, cloner, projectOnly, foreign store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, owner, "发布模板测试空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "发布模板测试空间")
 	must(t, err)
 	publish := func(input store.ProjectDefinition) definitionVersion {
 		t.Helper()
@@ -33,9 +33,9 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	first := publish(input)
 	source, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "模板来源", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, cloner.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, cloner.MemberID, "admin")
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, source.ID, editor.MemberID, "admin")
 	must(t, err)
@@ -93,11 +93,11 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 		t.Fatalf("template lost pinned space metadata: %+v", template)
 	}
 
-	destination, err := repo.CreateSpace(ctx, owner, "另一空间")
+	destination, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "另一空间")
 	must(t, err)
-	projectOnlySpace, err := repo.CreateSpace(ctx, projectOnly, "项目成员自己的空间")
+	projectOnlySpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(projectOnly), "项目成员自己的空间")
 	must(t, err)
-	foreignSpace, err := repo.CreateSpace(ctx, foreign, "其他租户空间")
+	foreignSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(foreign), "其他租户空间")
 	must(t, err)
 	// Templates belong to their space: its members see them.
 	for _, tc := range []struct {
@@ -122,7 +122,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	if memberProject.SpaceID != space.ID || memberProject.TemplateID != template.ID {
 		t.Fatalf("space member project lost its space or template: %+v", memberProject)
 	}
-	must(t, repo.RemoveSpaceMember(ctx, owner, space.ID, editor.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID))
 	afterRevocation, err := repo.Templates(ctx, editor)
 	must(t, err)
 	if slices.Contains(afterRevocation, template) {

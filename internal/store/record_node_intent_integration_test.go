@@ -15,10 +15,10 @@ import (
 func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "节点提交测试")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "节点提交测试")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "wbs-task", Key: "wbs-task", Name: "任务", IsTask: true})

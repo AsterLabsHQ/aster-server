@@ -12,12 +12,12 @@ import (
 func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, owner, "工序资源验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "工序资源验收")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "member")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "交付工序资源", SpaceID: space.ID, DraftOnly: true,
@@ -130,9 +130,9 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 func TestPublishedProjectTaskResourcesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "空间工序资源验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "空间工序资源验收")
 	must(t, err)
 	minutes := 15
 	definition := taskTemplateRoleWorkflowConfiguration()

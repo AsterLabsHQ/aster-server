@@ -11,10 +11,10 @@ import (
 func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	scheduler := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "undo-plan-test"}
-	space, err := repo.CreateSpace(ctx, admin, "排期撤回")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "排期撤回")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true})

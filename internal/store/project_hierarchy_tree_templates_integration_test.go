@@ -10,9 +10,9 @@ import (
 
 func TestProjectHierarchyTreeSelectiveTemplateImportOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "层级树选择导入")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "层级树选择导入")
 	must(t, err)
 	createDraft := func(name string, definition store.ProjectDefinition) store.ProjectTemplateDraft {
 		t.Helper()
@@ -109,7 +109,7 @@ func TestProjectHierarchyTreeSelectiveTemplateImportOnPostgres(t *testing.T) {
 
 func TestProjectHierarchyTreesRequireAllRuntimeDependenciesVisibleOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -117,7 +117,7 @@ func TestProjectHierarchyTreesRequireAllRuntimeDependenciesVisibleOnPostgres(t *
 		Name: "受保护的层级树类型", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "层级树定义可见性")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "层级树定义可见性")
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "不同受众的层级树", SpaceID: space.ID})
 	must(t, err)

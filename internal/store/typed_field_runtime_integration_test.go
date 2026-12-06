@@ -14,7 +14,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	ctx := t.Context()
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	const removedMember = "lin"
-	space, err := repo.CreateSpace(ctx, admin, "类型字段与人员引用")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "类型字段与人员引用")
 	must(t, err)
 	draft := nodeFlowConfiguration()
 	labels := []store.Option{{ID: "alpha", Label: "First Label"}, {ID: "beta", Label: "Second Label"}}
@@ -216,7 +216,7 @@ func exerciseLegacyTypedFieldReferences(t *testing.T, repo *store.Store, admin s
 func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "固定表单类型边界")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "固定表单类型边界")
 	must(t, err)
 	draft := nodeFlowConfiguration()
 	draft.Fields = append(draft.Fields,

@@ -12,11 +12,11 @@ import (
 func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	projectAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, owner, "生命周期拓扑访问")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "生命周期拓扑访问")
 	must(t, err)
 	definition := sampleProjectDefinition()
 	definition.Revision = 1

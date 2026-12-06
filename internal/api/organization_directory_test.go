@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	definitionapi "ones.local/backend/internal/api/definition"
 	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/authz"
+	domain "ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 )
@@ -22,9 +24,12 @@ const (
 	testOrganizationDepartmentID     = "01936358-1096-7b9a-a547-e7c5e983991a"
 )
 
+type organizationDefinitionTestService = definitionapi.Service
+
 type organizationDirectoryHTTPStore struct {
 	applicationHTTPTestStore
 	identityapi.Service
+	organizationDefinitionTestService
 	input        domainidentity.OrganizationDirectoryInput
 	reporting    []domainidentity.OrganizationReportingLine
 	searchSpace  string
@@ -62,11 +67,12 @@ func (s *organizationDirectoryHTTPStore) reportingLines() []domainidentity.Organ
 	return s.reporting
 }
 
-func (s *organizationDirectoryHTTPStore) SearchSpacePermissionGroupDepartments(_ context.Context, actor store.Principal, spaceID, name string) ([]store.OrganizationDepartmentOption, error) {
-	s.actor, s.searchSpace, s.searchName = actor, spaceID, name
+func (s *organizationDirectoryHTTPStore) SearchSpacePermissionGroupDepartments(_ context.Context, actor domain.Actor, spaceID, name string) ([]domain.OrganizationDepartmentOption, error) {
+	s.actor = store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: actor.RequestID}
+	s.searchSpace, s.searchName = spaceID, name
 	s.searchCalls++
 	if name == "审核" {
-		return []store.OrganizationDepartmentOption{{ID: testOrganizationDepartmentID, Key: "review", Name: "审核", ParentKey: "production"}}, nil
+		return []domain.OrganizationDepartmentOption{{ID: testOrganizationDepartmentID, Key: "review", Name: "审核", ParentKey: "production"}}, nil
 	}
 	return nil, nil
 }
@@ -206,6 +212,7 @@ func TestOrganizationDirectoryRejectsInvalidShape(t *testing.T) {
 type organizationGroupHTTPStore struct {
 	applicationHTTPTestStore
 	identityapi.Service
+	organizationDefinitionTestService
 	spaceID string
 	depts   *[]string
 	calls   int
@@ -229,11 +236,11 @@ func (s *organizationGroupHTTPStore) UpdateTenantPermissionGroup(_ context.Conte
 	return s.permissionGroup("", input.DepartmentIDs), nil
 }
 
-func (s *organizationGroupHTTPStore) CreateSpaceUserGroup(_ context.Context, _ store.Principal, spaceID string, input store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
+func (s *organizationGroupHTTPStore) CreateSpaceUserGroup(_ context.Context, _ domain.Actor, spaceID string, input store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
 	return s.permissionGroup(spaceID, input.DepartmentIDs), nil
 }
 
-func (s *organizationGroupHTTPStore) UpdateSpaceUserGroup(_ context.Context, _ store.Principal, spaceID, _ string, input store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
+func (s *organizationGroupHTTPStore) UpdateSpaceUserGroup(_ context.Context, _ domain.Actor, spaceID, _ string, input store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
 	return s.permissionGroup(spaceID, input.DepartmentIDs), nil
 }
 

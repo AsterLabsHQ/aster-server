@@ -9,9 +9,9 @@ import (
 func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "类型复用重试限制")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "类型复用重试限制")
 	must(t, err)
 	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "源项目", SpaceID: space.ID})
 	must(t, err)
@@ -154,9 +154,9 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 func TestWorkItemTypeReuseSourceTemplatePublicationResumesStoppedSyncOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "模板源复用恢复")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "模板源复用恢复")
 	must(t, err)
 	definition := sampleProjectDefinition()
 	template := publishDefinitionFixture(t, repo, actor, space.ID, definition)

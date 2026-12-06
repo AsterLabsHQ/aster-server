@@ -19,7 +19,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	const viewID, slotID = "delivery-view", "deliverables"
 	publish := func(name string) (store.Space, definitionVersion) {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		definition := sampleProjectDefinition()
 		definition.Revision = 1

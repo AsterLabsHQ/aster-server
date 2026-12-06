@@ -28,7 +28,7 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 	}
 	makeProject := func(name string, definition store.ProjectDefinition) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		definition.Revision = 1
 		release := publishDefinitionFixture(t, repo, admin, space.ID, definition)

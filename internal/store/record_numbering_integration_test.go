@@ -13,7 +13,7 @@ import (
 func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "项目编号", TemplateID: "software"})
 	must(t, err)

@@ -11,11 +11,11 @@ import (
 func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := admin
 	reader.RequestID = "discover-plan-scope"
-	space, err := repo.CreateSpace(ctx, admin, "查询相连计划范围")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "查询相连计划范围")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "scope-task", Key: "scope-task", Name: "排期任务", IsTask: true})

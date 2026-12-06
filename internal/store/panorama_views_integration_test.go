@@ -13,18 +13,18 @@ import (
 func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	home, err := repo.CreateSpace(ctx, owner, "全景主页")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "全景主页")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, home.ID, viewer.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), home.ID, viewer.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, home.ID, editor.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), home.ID, editor.MemberID, "admin")
 	must(t, err)
 	first := createLinkTestProject(t, repo, owner, "可读来源")
-	secondSpace, err := repo.CreateSpace(ctx, owner, "受限来源空间")
+	secondSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "受限来源空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
@@ -142,7 +142,7 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
@@ -150,12 +150,12 @@ func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 		Name: "全景来源权限组", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
-	home, err := repo.CreateSpace(ctx, owner, "全景主页")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "全景主页")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, home.ID, editor.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), home.ID, editor.MemberID, "admin")
 	must(t, err)
 	first := createLinkTestProject(t, repo, owner, "保留的来源")
-	secondSpace, err := repo.CreateSpace(ctx, owner, "待移除来源空间")
+	secondSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "待移除来源空间")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

@@ -13,15 +13,15 @@ import (
 func TestProjectViewAccessOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	collaborator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	outside := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "视图访问控制验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "视图访问控制验收")
 	must(t, err)
 	for _, actor := range []store.Principal{collaborator, reader, outside} {
-		_, err := repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{

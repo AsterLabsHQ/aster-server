@@ -17,7 +17,7 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "跨空间字段来源")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨空间字段来源")
 	must(t, err)
 	peer := createLinkTestProject(t, repo, admin, "跨空间字段目标")
 	draft := sampleProjectDefinition()

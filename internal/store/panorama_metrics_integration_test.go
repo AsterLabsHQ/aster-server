@@ -20,19 +20,19 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	outsider := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	home, err := repo.CreateSpace(ctx, owner, "全景度量评审")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "全景度量评审")
 	must(t, err)
 	for _, actor := range []store.Principal{editor, reader, outsider} {
-		_, err := repo.SetSpaceMember(ctx, owner, home.ID, actor.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), home.ID, actor.MemberID, "member")
 		must(t, err)
 	}
-	team, err := repo.CreateSpaceUserGroup(ctx, owner, home.ID, store.CreateTenantPermissionGroupInput{
+	team, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), home.ID, store.CreateTenantPermissionGroupInput{
 		Name: "指标维护组", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
 	newProject := func(prefix string) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, prefix+"配置空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), prefix+"配置空间")
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, owner, space.ID, store.ProjectDefinition{
 			Revision: 1, Types: []store.ProjectWorkItemType{
@@ -283,18 +283,18 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		strings.Contains(payloads, "Release") || strings.Contains(payloads, "phase") {
 		t.Fatalf("metric chart events missing or leaked saved criteria: %d %s", entries, payloads)
 	}
-	audit, err := repo.SpaceAudit(ctx, owner, home.ID, store.SpaceAuditQuery{EventType: "space.metric_chart_updated"})
+	audit, err := definitionServiceForTest(repo).SpaceAudit(ctx, definitionActorForTest(owner), home.ID, store.SpaceAuditQuery{EventType: "space.metric_chart_updated"})
 	must(t, err)
 	if len(audit.Items) != 1 || audit.Items[0].Resource == nil || audit.Items[0].Resource.ID != chart.ID {
 		t.Fatalf("shared chart update was not recorded in the space audit: %+v", audit)
 	}
-	auditDetail, err := repo.SpaceAuditEvent(ctx, owner, home.ID, audit.Items[0].ID)
+	auditDetail, err := definitionServiceForTest(repo).SpaceAuditEvent(ctx, definitionActorForTest(owner), home.ID, audit.Items[0].ID)
 	must(t, err)
 	if len(auditDetail.Details) != 4 || auditDetail.Details["chartId"] != chart.ID || auditDetail.Details["ownerKind"] != "panorama_view" ||
 		auditDetail.Details["ownerId"] != view.ID || auditDetail.Details["revision"] != updated.Revision {
 		t.Fatalf("space audit did not project safe chart metadata: %+v", auditDetail)
 	}
-	_, err = repo.UpdateSpaceUserGroup(ctx, owner, home.ID, team.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(owner), home.ID, team.ID, store.UpdateTenantPermissionGroupInput{
 		Name: team.Name, Active: true, Revision: team.Revision, MemberIDs: []string{},
 	})
 	must(t, err)

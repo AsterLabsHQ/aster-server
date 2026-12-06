@@ -21,10 +21,10 @@ func readRelatedViewAnchorRevision(t *testing.T, repo *store.Store, actor store.
 func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "按详情表单关联工作项")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "按详情表单关联工作项")
 	must(t, err)
 	const viewID, sourceID, relationID = "dependencies", "primary", "followup"
 	const defaultForm, reviewForm = "request-detail", "review-detail"

@@ -24,7 +24,7 @@ func (s service) planningTeams(ctx kratoshttp.Context, actor store.Principal) er
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return spaceItems(ctx, items)
+	return listItems(ctx, items)
 }
 
 func (s service) planningTeam(ctx kratoshttp.Context, actor store.Principal) error {

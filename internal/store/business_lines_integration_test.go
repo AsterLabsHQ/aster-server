@@ -7,18 +7,19 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "business-line-customer-events"}
-	space, err := repo.CreateSpace(ctx, admin, "工作项业务线")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工作项业务线")
 	must(t, err)
-	other, err := repo.CreateSpace(ctx, admin, "其他空间业务线")
+	other, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "其他空间业务线")
 	must(t, err)
 	config, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
@@ -30,12 +31,12 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	must(t, err)
 	view := func() store.BusinessLineDirectory {
 		t.Helper()
-		directory, err := repo.SpaceBusinessLines(ctx, admin, space.ID)
+		directory, err := definitionServiceForTest(repo).SpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID)
 		must(t, err)
 		return directory
 	}
 	replace := func(revision int64, lines []store.BusinessLineDefinition) (store.BusinessLineDirectory, error) {
-		return repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{Revision: revision, Items: lines})
+		return definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: revision, Items: lines})
 	}
 	if empty := view(); empty.Revision != 0 || len(empty.Items) != 0 {
 		t.Fatalf("default space unexpectedly contains business lines: %+v", empty)
@@ -63,11 +64,11 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	}
 	_, err = replace(0, lines)
 	requireStatus(t, err, http.StatusConflict)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, editor, space.ID, store.ReplaceBusinessLineDirectoryInput{Revision: first.Revision, Items: lines})
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(editor), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: first.Revision, Items: lines})
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.SetSpaceMember(ctx, admin, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, editor.MemberID, "member")
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, editor, space.ID, store.ReplaceBusinessLineDirectoryInput{Revision: first.Revision, Items: lines})
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(editor), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: first.Revision, Items: lines})
 	requireStatus(t, err, http.StatusForbidden)
 	invalidTree := append([]store.BusinessLineDefinition(nil), lines...)
 	invalidTree[1].ParentID = "execution"
@@ -77,12 +78,12 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	if err == nil || !reflect.DeepEqual(view(), first) {
 		t.Fatal("directory replacement silently removed an existing identity")
 	}
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, other.ID, store.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), other.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
 		{ID: "external", Name: "其他空间", Active: true},
 		{ID: "delivery", Name: "另一个交付", Active: true},
 	}})
 	must(t, err)
-	foreign, err := repo.SpaceBusinessLines(ctx, store.Principal{TenantID: "foreign-tenant", MemberID: admin.MemberID}, space.ID)
+	foreign, err := definitionServiceForTest(repo).SpaceBusinessLines(ctx, definitionActorForTest(store.Principal{TenantID: "foreign-tenant", MemberID: admin.MemberID}), space.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	if len(foreign.Items) != 0 {
 		t.Fatalf("foreign tenant received directory data: %+v", foreign)
@@ -91,12 +92,12 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 		store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage,
 	})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	projectView, err := repo.ProjectBusinessLines(ctx, app, project.ID)
+	projectView, err := definitionServiceForTest(repo).ProjectBusinessLines(ctx, definitionActorForTest(app), project.ID)
 	must(t, err)
 	if !reflect.DeepEqual(projectView, first) {
 		t.Fatalf("application read returned a different project's directory: %+v", projectView)
 	}
-	_, err = repo.SpaceBusinessLines(ctx, app, space.ID)
+	_, err = definitionServiceForTest(repo).SpaceBusinessLines(ctx, definitionActorForTest(app), space.ID)
 	requireStatus(t, err, http.StatusForbidden)
 	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{"work_item.business_line_changed"},

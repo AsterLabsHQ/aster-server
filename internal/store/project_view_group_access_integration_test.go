@@ -22,13 +22,13 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	collaborator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "共享视图用户组")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "共享视图用户组")
 	must(t, err)
 	for _, actor := range []store.Principal{collaborator, reader, outsider} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
-	team, err := repo.CreateSpaceUserGroup(ctx, admin, space.ID, store.CreateTenantPermissionGroupInput{
+	team, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "评审协作组", MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)
@@ -36,11 +36,11 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		Name: "评审浏览组", MemberIDs: []string{collaborator.MemberID, reader.MemberID, "fang"},
 	})
 	must(t, err)
-	otherSpace, err := repo.CreateSpace(ctx, admin, "独立的空间")
+	otherSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "独立的空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, otherSpace.ID, outsider.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), otherSpace.ID, outsider.MemberID, "member")
 	must(t, err)
-	wrongScopeGroup, err := repo.CreateSpaceUserGroup(ctx, admin, otherSpace.ID, store.CreateTenantPermissionGroupInput{
+	wrongScopeGroup, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), otherSpace.ID, store.CreateTenantPermissionGroupInput{
 		Name: "异空间用户组", MemberIDs: []string{outsider.MemberID},
 	})
 	must(t, err)
@@ -259,12 +259,12 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 			t.Fatalf("view update survived revocation of its collaborator grant: before=%d after=%d view=%+v", beforeRevision, persistedRevision, after)
 		}
 	})
-	team, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, team.ID, store.UpdateTenantPermissionGroupInput{
+	team, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, team.ID, store.UpdateTenantPermissionGroupInput{
 		Name: team.Name, Revision: team.Revision + 1, Active: true, MemberIDs: team.MemberIDs,
 	})
 	must(t, err)
 	assertAccess(collaborator, true)
-	_, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, team.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, team.ID, store.UpdateTenantPermissionGroupInput{
 		Name: team.Name, Revision: team.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)

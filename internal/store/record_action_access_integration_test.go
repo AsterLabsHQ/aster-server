@@ -17,7 +17,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	qa := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	outsider := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	secondAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "fang"}
-	space, err := repo.CreateSpace(ctx, owner, "工作项和字段权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "工作项和字段权限")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types[0].Visibility = "participants"

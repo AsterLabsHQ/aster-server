@@ -28,7 +28,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 		Name: "预览质量组", MemberIDs: []string{"zhou"},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, owner, "权限预览空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "权限预览空间")
 	must(t, err)
 	definitions := sampleProjectDefinition()
 	definitions.Revision = 1

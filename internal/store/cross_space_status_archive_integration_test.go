@@ -16,7 +16,7 @@ func TestCrossSpaceStatusCannotArchiveTargetOnPostgres(t *testing.T) {
 	const direction = store.CrossSpaceSyncSourceToTarget
 	project := func(name string, archive bool) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name)
 		must(t, err)
 		definition := sampleProjectDefinition()
 		definition.Revision = 1

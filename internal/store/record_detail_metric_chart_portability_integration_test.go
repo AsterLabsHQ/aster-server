@@ -10,7 +10,7 @@ import (
 func TestDetailMetricChartIDsStayLocalToTemplateAndTypeReuseTargetsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	source, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "详情图表来源"})
 	must(t, err)

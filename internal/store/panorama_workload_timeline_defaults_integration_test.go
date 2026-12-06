@@ -17,7 +17,7 @@ import (
 func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	const scheduledMember, unplannedMember, unusedMember = "zhou", "chen", "fang"
@@ -25,7 +25,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		Name: "默认排期查看组", MemberIDs: []string{viewer.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "时间轴默认视角验证")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "时间轴默认视角验证")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = store.NodeScheduleModeDynamic
@@ -37,7 +37,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	must(t, err)
 	for _, member := range []string{viewer.MemberID, scheduledMember, unplannedMember, unusedMember} {
 		if member != unusedMember {
-			_, err = repo.SetSpaceMember(ctx, admin, space.ID, member, "member")
+			_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, member, "member")
 			must(t, err)
 		}
 		role := "viewer"

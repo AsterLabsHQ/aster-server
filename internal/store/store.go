@@ -5,20 +5,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
-
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/notificationkit"
+	"slices"
 )
 
 type Store struct {
-	crossSpaceHooks               crossspacekit.Hooks
-	db                            *sql.DB
-	notificationIntent            notificationIntentReader
-	notificationWriter            notificationkit.Writer
-	regionalHolidays              RegionalHolidayReader
-	spacePermissionGroupMutations SpacePermissionGroupMutations
+	crossSpaceHooks    crossspacekit.Hooks
+	db                 *sql.DB
+	notificationIntent notificationIntentReader
+	notificationWriter notificationkit.Writer
+	regionalHolidays   RegionalHolidayReader
+	spaceAuditWriter   definitionkit.SpaceAuditWriter
 }
 
 type StoreOption func(*Store)

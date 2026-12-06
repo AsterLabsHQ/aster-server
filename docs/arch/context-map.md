@@ -5,7 +5,7 @@
 | 上下文 | 独占的业务事实 | 给其他上下文的契约 |
 |---|---|---|
 | `identity` | 全局账户、租户成员、组织目录、权限组、平台/租户管理资格、会话与 OIDC 绑定 | 提供主体与实时目录事实。组织成员关系的读取不授予项目或记录访问。 [主体](../../internal/authz/subject.go) · [目录](../../internal/domain/identity/tenant_directory.go) |
-| `definition` | 空间/项目、发布配置和模板生命周期、类型及不可变流程快照 | 向工作项提供发布版本、类型和固定工作流，向所有查询提供范围和可用配置坐标。 [定义](../../internal/store/project_definition.go) |
+| `definition` | 空间/项目、发布配置和模板生命周期、类型及不可变流程快照 | 向工作项提供发布版本、类型和固定工作流，向所有查询提供范围和可用配置坐标。 [空间治理](../../internal/domain/definition/spaces.go) · [项目定义](../../internal/store/project_definition.go) |
 | `workitem` | 工作项、任务、普通关联、角色与指派、节点执行台账、附件绑定、工作项生命周期 | 给计划/评审提供窄工作项与节点命令，公开按主体投影的节点和工作项数据。 [写路径](../../internal/store/records.go) · [节点](../../internal/store/record_node_runtime.go) |
 | `planning` | 排期、依赖、草稿/发布、基线、区域节假日、计划团队和生成交付物关系 | 提供可用时段、节点计划门禁和图依赖事实。变更工作项或节点运行态经用例协调。 [排期](../../internal/store/record_plan_schedule.go) · [交付物](../../internal/store/record_plan_deliverable_generation.go) |
 | `review` | 评审要素与问题关系、轮次结论、问题闭合门禁 | 提供可阻断节点完成的计划与评审事实。新问题的工作项和评审绑定在同一用例事务。 [问题写入](../../internal/store/record_review_issues.go) · [问题门禁](../../internal/store/record_review_issue_gates.go) |

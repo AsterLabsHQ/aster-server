@@ -56,14 +56,14 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		return "Bearer " + token.Token
 	}
 	adminAuth, editorAuth := auth(owner.MemberID), auth(member.ID)
-	home, err := repo.CreateSpace(ctx, owner, "发布协调空间")
+	home, err := newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, owner), "发布协调空间")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.SetSpaceMember(ctx, owner, home.ID, member.ID, "admin"); err != nil {
+	if _, err := newDefinitionTestService(db, identity).SetSpaceMember(ctx, definitionActorForAPITest(t, owner), home.ID, member.ID, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err := repo.CreateSpace(ctx, owner, "交付项目空间")
+	delivery, err := newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, owner), "交付项目空间")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		}
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeLimit))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, Panorama: api.NewPanoramaReader(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), Panorama: api.NewPanoramaReader(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

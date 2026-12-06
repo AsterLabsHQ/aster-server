@@ -12,7 +12,7 @@ import (
 func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	const term = "目录摘要授权时间"

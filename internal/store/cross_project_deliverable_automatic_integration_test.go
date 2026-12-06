@@ -8,9 +8,9 @@ import (
 
 func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "跨项目交付验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨项目交付验收")
 	must(t, err)
 	statuses := []store.WorkflowStatus{
 		{ID: "todo", Name: "待办", Category: "todo"}, {ID: "active", Name: "进行中", Category: "in_progress"},

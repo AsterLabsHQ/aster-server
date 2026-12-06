@@ -47,6 +47,13 @@ type itemList[T any] struct {
 	Items []T `json:"items"`
 }
 
+func listItems[T any](ctx kratoshttp.Context, items []T) error {
+	if items == nil {
+		items = []T{}
+	}
+	return ctx.JSON(http.StatusOK, itemList[T]{Items: items})
+}
+
 func (s service) projectMembers(ctx kratoshttp.Context, actor store.Principal) error {
 	items, err := s.storage.ProjectMembers(ctx, actor, ctx.Vars().Get("projectId"))
 	if err != nil {

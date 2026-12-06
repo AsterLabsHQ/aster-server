@@ -8,6 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
@@ -99,7 +102,8 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 		return prototypeProjectConfig{}, err
 	}
 	repo := newBenchStore(db)
-	identities := identity.NewService(platformdb.NewTxManager(db))
+	tx := platformdb.NewTxManager(db)
+	identities := identity.NewService(tx)
 	created, err := identities.CreateTenant(ctx, identity.CreateTenantInput{
 		Slug:       "bench-proto-tmp",
 		Name:       "Bench Prototype",
@@ -110,7 +114,12 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype tenant: %w", err)
 	}
 	admin := store.Principal{TenantID: created.TenantID, MemberID: created.Setup.MemberID}
-	space, err := repo.CreateSpace(ctx, admin, "Prototype Space")
+	subject, err := authz.NewMemberSubject(admin.TenantID, admin.MemberID)
+	if err != nil {
+		return prototypeProjectConfig{}, fmt.Errorf("create prototype space actor: %w", err)
+	}
+	spaces := api.NewDefinitionService(tx, identities)
+	space, err := spaces.CreateSpace(ctx, definition.Actor{Subject: subject}, "Prototype Space")
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype space: %w", err)
 	}

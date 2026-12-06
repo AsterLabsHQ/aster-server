@@ -1,0 +1,85 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"strings"
+)
+
+func validateConfigurationJSON(raw []byte) error {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return errors.New("expected a configuration object")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := readConfigurationValue(decoder, 0); err != nil {
+		return err
+	}
+	return validateDefinitionProperties(raw)
+}
+
+func validateDefinitionProperties(raw []byte) error {
+	if err := validateConfigurationFormulaRollups(raw); err != nil {
+		return err
+	}
+	if err := validateConfigurationFieldHelpLinks(raw); err != nil {
+		return err
+	}
+	if err := validateDefinitionRelatedViewsJSON(raw); err != nil {
+		return err
+	}
+	if err := validateDefinitionReviewElementsJSON(raw); err != nil {
+		return err
+	}
+	return validateDefinitionWorkPolicies(raw)
+}
+
+// Draft definitions have a fixed shape. Reject nested duplicates before the
+// standard decoder can treat case variants as aliases for the same property.
+func readConfigurationValue(decoder *json.Decoder, depth int) error {
+	if depth > 32 {
+		return errors.New("configuration exceeds the supported nesting depth")
+	}
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	switch token {
+	case nil:
+		return errors.New("explicit null configuration property")
+	case json.Delim('{'):
+		names := make(map[string]struct{})
+		for decoder.More() {
+			key, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			name := key.(string)
+			for _, character := range name {
+				if character > 0x7f {
+					return errors.New("configuration property names must be ASCII")
+				}
+			}
+			name = strings.ToLower(name)
+			if _, exists := names[name]; exists {
+				return errors.New("duplicate configuration property")
+			}
+			names[name] = struct{}{}
+			if err := readConfigurationValue(decoder, depth+1); err != nil {
+				return err
+			}
+		}
+	case json.Delim('['):
+		for decoder.More() {
+			if err := readConfigurationValue(decoder, depth+1); err != nil {
+				return err
+			}
+		}
+	default:
+		return nil
+	}
+	_, err = decoder.Token()
+	return err
+}

@@ -20,9 +20,9 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, slot = "deliveries", "peer-deliveries"
-	sourceSpace, err := repo.CreateSpace(ctx, admin, "批量关联来源")
+	sourceSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "批量关联来源")
 	must(t, err)
-	peerSpace, err := repo.CreateSpace(ctx, admin, "批量关联目标")
+	peerSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "批量关联目标")
 	must(t, err)
 	definition := sampleProjectDefinition()
 	definition.Revision = 1

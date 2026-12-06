@@ -15,7 +15,7 @@ import (
 func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	qa := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	developer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
@@ -175,7 +175,7 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.NewTestAutomationStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "自动化归档权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "自动化归档权限")
 	must(t, err)
 	const flowID, open, review, closed, accepted = "review-flow", "open", "review", "closed", "accepted"
 	const allowedType, restrictedType, ordinaryType = "routine", "requires-member", "ordinary"

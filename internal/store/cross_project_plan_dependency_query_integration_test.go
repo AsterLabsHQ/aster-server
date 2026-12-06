@@ -10,14 +10,14 @@ import (
 func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "跨项目计划受限分支", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "跨项目计划读取")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨项目计划读取")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,

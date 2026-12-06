@@ -5,12 +5,13 @@ import (
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/testworld/automationfixture"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func NewTestAutomationStore(db *sql.DB, opts ...StoreOption) *Store {
-	all := make([]StoreOption, 0, len(opts)+1)
-	all = append(all, WithNotificationWriter(notificationfixture.Writer()))
+	all := make([]StoreOption, 0, len(opts)+2)
+	all = append(all, WithNotificationWriter(notificationfixture.Writer()), WithSpaceAuditWriter(definitionfixture.AppendSpaceEventTx))
 	return New(db, append(all, opts...)...)
 }
 

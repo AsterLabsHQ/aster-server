@@ -97,7 +97,7 @@ func TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres(t *testing.T) {
 	if edited.Revision == view.Revision {
 		t.Fatal("owner did not observe the changed column")
 	}
-	hiddenSpace := authzWorldResult(world.repo.CreateSpace(world.ctx, world.admin, "Unshared catalog donor space")).require(t)
+	hiddenSpace := authzWorldResult(newDefinitionTestService(world.db, world.identity).CreateSpace(world.ctx, definitionActorForAPITest(t, world.admin), "Unshared catalog donor space")).require(t)
 	hiddenProject := authzWorldResult(createDefinedProject(world.ctx, world.repo, world.admin,
 		store.CreateProjectInput{Name: "Unshared catalog donor", SpaceID: hiddenSpace.ID},
 		workItemDeliveryDefinition("world", "Unshared work item", "Unshared help"))).require(t)

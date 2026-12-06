@@ -9,11 +9,11 @@ import (
 func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "cmp-admin"}
 	viewer := store.Principal{TenantID: store.DemoTenantID, MemberID: "lin", RequestID: "cmp-viewer"}
 
-	space, err := repo.CreateSpace(ctx, admin, "基线对比空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "基线对比空间")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types[0].Baseline = &store.ProjectWorkItemBaselinePolicy{Enabled: true}

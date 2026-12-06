@@ -83,35 +83,35 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 		t.Fatal("stable department keys were shared across tenants")
 	}
 
-	space, err := repo.CreateSpace(ctx, owner, "部门授权验收空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "部门授权验收空间")
 	must(t, err)
 	for _, subject := range []store.Principal{inherited, explicit} {
-		_, err := repo.SetSpaceMember(ctx, owner, space.ID, subject.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, subject.MemberID, "member")
 		must(t, err)
 	}
-	options, err := repo.SearchSpacePermissionGroupDepartments(ctx, owner, space.ID, "审核部")
+	options, err := definitionServiceForTest(repo).SearchSpacePermissionGroupDepartments(ctx, definitionActorForTest(owner), space.ID, "审核部")
 	must(t, err)
 	if len(options) != 1 || options[0].ID != parentID {
 		t.Fatalf("expected the exact tenant department, got %+v", options)
 	}
-	options, err = repo.SearchSpacePermissionGroupDepartments(ctx, owner, space.ID, "审核")
+	options, err = definitionServiceForTest(repo).SearchSpacePermissionGroupDepartments(ctx, definitionActorForTest(owner), space.ID, "审核")
 	must(t, err)
 	if len(options) != 0 {
 		t.Fatalf("partial organization name returned results: %+v", options)
 	}
-	_, err = repo.SearchSpacePermissionGroupDepartments(ctx, inherited, space.ID, "审核部")
+	_, err = definitionServiceForTest(repo).SearchSpacePermissionGroupDepartments(ctx, definitionActorForTest(inherited), space.ID, "审核部")
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.CreateSpaceUserGroup(ctx, owner, space.ID, store.CreateTenantPermissionGroupInput{Name: "跨租户部门", DepartmentIDs: &foreignIDs})
+	_, err = definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, store.CreateTenantPermissionGroupInput{Name: "跨租户部门", DepartmentIDs: &foreignIDs})
 	requireStatus(t, err, http.StatusBadRequest)
 
 	parentGrant := []string{parentID}
-	group, err := repo.CreateSpaceUserGroup(ctx, owner, space.ID, store.CreateTenantPermissionGroupInput{
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "审核权限", MemberIDs: []string{explicit.MemberID}, DepartmentIDs: &parentGrant,
 	})
 	must(t, err)
 	globalGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "租户审核组", DepartmentIDs: &parentGrant})
 	must(t, err)
-	group, err = repo.UpdateSpaceUserGroup(ctx, owner, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+	group, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: "审核权限（已改名）", Revision: group.Revision, Active: true, MemberIDs: group.MemberIDs,
 	})
 	must(t, err)
@@ -221,7 +221,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 
 	emptyGrants := []string{}
-	group, err = repo.UpdateSpaceUserGroup(ctx, owner, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+	group, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: group.MemberIDs, DepartmentIDs: &emptyGrants,
 	})
 	must(t, err)

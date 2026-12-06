@@ -17,7 +17,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	const automaticID = "auto-check"
 	createProject := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name+"空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name+"空间")
 		must(t, err)
 		config.Revision = 1
 		release := publishDefinitionFixture(t, repo, owner, space.ID, config)

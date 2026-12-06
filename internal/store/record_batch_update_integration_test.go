@@ -14,7 +14,7 @@ import (
 func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	ordinary := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
@@ -22,7 +22,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "可批量编辑", MemberIDs: []string{editor.MemberID}})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, owner, "批量修改验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "批量修改验收")
 	must(t, err)
 	definition := store.ProjectDefinition{Revision: 1,
 		Fields: []store.ProjectField{{ID: "notes", Key: "notes", Name: "备注", Kind: "text"},

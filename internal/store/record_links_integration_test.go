@@ -17,7 +17,7 @@ import (
 func createLinkTestProject(t *testing.T, repo *store.Store, owner store.Principal, name string) store.Project {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, owner, name)
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name)
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

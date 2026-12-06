@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
@@ -19,13 +20,13 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	inspector := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, owner, "历史权限核查")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "历史权限核查")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, inspector.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, inspector.MemberID, "admin")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "member")
 	must(t, err)
-	group, err := repo.CreateSpaceUserGroup(ctx, owner, space.ID, store.CreateTenantPermissionGroupInput{
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "核查组", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
@@ -104,9 +105,9 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 			draft.Workflows[1].Transitions[i].FormID = ""
 		}
 	}, second.Revision)
-	list := func(actor store.Principal, limit int, cursor string) store.PermissionGroupHistoricalUsagePage {
+	list := func(actor store.Principal, limit int, cursor string) definitionfixture.PermissionGroupHistoricalUsagePage {
 		t.Helper()
-		page, err := repo.SpacePermissionGroupHistoricalUsage(ctx, actor, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{
+		page, err := definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(actor), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{
 			ProjectID: project.ID, Limit: limit, Cursor: cursor,
 		})
 		must(t, err)
@@ -115,7 +116,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 		}
 		return page
 	}
-	assertCounts := func(page store.PermissionGroupHistoricalUsagePage, expectedActivePins int64) {
+	assertCounts := func(page definitionfixture.PermissionGroupHistoricalUsagePage, expectedActivePins int64) {
 		t.Helper()
 		if len(page.Items) != 8 {
 			t.Fatalf("unexpected history references: %+v", page.Items)
@@ -165,7 +166,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 		t.Fatal("active group did not grant access to the retained value")
 	}
 
-	var accumulated []store.PermissionGroupHistoricalReference
+	var accumulated []definitionfixture.PermissionGroupHistoricalReference
 	var cursor string
 	for pageIndex := 0; pageIndex < len(verified.Items); pageIndex++ {
 		page := list(inspector, 1, cursor)
@@ -179,37 +180,37 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 		t.Fatalf("reference pagination skipped or repeated a row: %+v", accumulated)
 	}
 	firstPage := list(inspector, 1, "")
-	_, err = repo.SpacePermissionGroupHistoricalUsage(ctx, owner, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID, Cursor: firstPage.NextCursor})
+	_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(owner), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID, Cursor: firstPage.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	ownerCursor := list(owner, 1, "").NextCursor
 	blankProject, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "无历史引用的项目", SpaceID: space.ID})
 	must(t, err)
-	_, err = repo.SpacePermissionGroupHistoricalUsage(ctx, owner, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{ProjectID: blankProject.ID, Cursor: ownerCursor})
+	_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(owner), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: blankProject.ID, Cursor: ownerCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	empty, err := repo.SpacePermissionGroupHistoricalUsage(ctx, owner, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{ProjectID: blankProject.ID})
+	empty, err := definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(owner), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: blankProject.ID})
 	must(t, err)
 	if empty.Items == nil || len(empty.Items) != 0 || empty.NextCursor != "" {
 		t.Fatalf("empty project produced historical references: %+v", empty)
 	}
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, inspector.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SpacePermissionGroupHistoricalUsage(ctx, inspector, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID, Cursor: firstPage.NextCursor})
+	_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(inspector), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID, Cursor: firstPage.NextCursor})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.SpacePermissionGroupHistoricalUsage(ctx, editor, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID})
+	_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(editor), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID})
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 
-	otherSpace, err := repo.CreateSpace(ctx, owner, "独立空间")
+	otherSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "独立空间")
 	must(t, err)
-	otherGroup, err := repo.CreateSpaceUserGroup(ctx, owner, otherSpace.ID, store.CreateTenantPermissionGroupInput{Name: "其他空间组"})
+	otherGroup, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), otherSpace.ID, store.CreateTenantPermissionGroupInput{Name: "其他空间组"})
 	must(t, err)
-	_, err = repo.SpacePermissionGroupHistoricalUsage(ctx, owner, space.ID, otherGroup.ID, store.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID})
+	_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(owner), space.ID, otherGroup.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID})
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
-	_, err = repo.SpacePermissionGroupHistoricalUsage(ctx, owner, otherSpace.ID, otherGroup.ID, store.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID})
+	_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(owner), otherSpace.ID, otherGroup.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	foreign := otherTenantAdmin(t, db)
-	_, err = repo.SpacePermissionGroupHistoricalUsage(ctx, foreign, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID})
+	_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(foreign), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID})
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	_, err = repo.UpdateSpaceUserGroup(ctx, owner, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, MemberIDs: group.MemberIDs, Active: false,
 	})
 	must(t, err)
@@ -232,7 +233,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	}) {
 		t.Fatal("history response exposed work item data")
 	}
-	var inactive store.PermissionGroupHistoricalUsagePage
+	var inactive definitionfixture.PermissionGroupHistoricalUsagePage
 	must(t, json.Unmarshal(response.Body.Bytes(), &inactive))
 	if inactive.Active || !reflect.DeepEqual(verified.Items, inactive.Items) {
 		t.Fatalf("inactivation changed the configuration references: %+v", inactive)
@@ -241,7 +242,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "no_form"})
 	}, current.Revision)
 	if rebound := list(owner, 0, ""); len(rebound.Items) != len(inactive.Items)-1 ||
-		slices.ContainsFunc(rebound.Items, func(ref store.PermissionGroupHistoricalReference) bool { return ref.FieldID == "no_form" }) {
+		slices.ContainsFunc(rebound.Items, func(ref definitionfixture.PermissionGroupHistoricalReference) bool { return ref.FieldID == "no_form" }) {
 		t.Fatalf("rebound public field retained its older policy: %+v", rebound.Items)
 	}
 }

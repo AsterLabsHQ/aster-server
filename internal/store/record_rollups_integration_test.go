@@ -51,7 +51,7 @@ func rollupFixture() store.ProjectDefinition {
 func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "工作汇总")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工作汇总")
 	must(t, err)
 	var draft store.ProjectDefinition
 	for _, invalid := range []struct {

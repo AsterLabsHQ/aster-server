@@ -17,7 +17,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "循环期限自动化")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "循环期限自动化")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Fields = append(definition.Fields,
@@ -302,7 +302,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	repo := store.NewTestAutomationStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "循环节点排期自动化")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "循环节点排期自动化")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	graph := definition.Workflows[0].NodeFlow

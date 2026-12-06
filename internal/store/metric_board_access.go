@@ -112,7 +112,7 @@ func (s *Store) UpdateMetricBoardAccess(ctx context.Context, actor Principal, id
 	if err != nil {
 		return ViewAccessInput{}, err
 	}
-	if err := appendMetricBoardEvent(ctx, tx, actor, board, "access_updated"); err != nil {
+	if err := s.appendMetricBoardEvent(ctx, tx, actor, board, "access_updated"); err != nil {
 		return ViewAccessInput{}, err
 	}
 	return ViewAccessInput{ViewAccessSettings: settings, Revision: board.Revision}, tx.Commit()

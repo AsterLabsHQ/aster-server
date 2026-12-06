@@ -6,13 +6,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestBusinessLineFormDefaultsInProjectPreviewOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "业务线表单空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "业务线表单空间")
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, actor, space.ID)
 	must(t, err)
@@ -45,14 +46,14 @@ func TestBusinessLineFormDefaultsInProjectPreviewOnPostgres(t *testing.T) {
 		{ID: "customer", Name: "客户交付", Active: true, RoutingKey: "default-delivery"},
 		{ID: "content", Name: "内容交付", Active: true, RoutingKey: "default-delivery"},
 	}
-	directory, err := repo.ReplaceSpaceBusinessLines(ctx, actor, space.ID, store.ReplaceBusinessLineDirectoryInput{Items: lines})
+	directory, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(actor), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: lines})
 	must(t, err)
 	before := preview([]string{"content", "customer"}, "project_creation_business_line_default_ambiguous")
 	if before.Dependencies.BusinessLineRouting.DirectoryRevision != directory.Revision || before.PreviewHash == unmapped.PreviewHash {
 		t.Fatal("preview did not advance with the workspace directory")
 	}
 	lines[2].Active = false
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, actor, space.ID, store.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(actor), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
 	must(t, err)
 	resolved := preview([]string{"content"}, "")
 	if resolved.PreviewHash == before.PreviewHash {

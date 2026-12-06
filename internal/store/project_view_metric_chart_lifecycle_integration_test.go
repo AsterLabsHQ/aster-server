@@ -14,9 +14,9 @@ import (
 func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "树视图图表可用性")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "树视图图表可用性")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Types:          []store.ProjectWorkItemType{{ID: "work", Key: "work", Name: "工作项"}},
@@ -96,11 +96,11 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	collaborator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	space, err := repo.CreateSpace(ctx, admin, "图表绑定验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "图表绑定验收")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "work", Key: "work", Name: "工作项"}},

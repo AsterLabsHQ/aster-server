@@ -12,7 +12,7 @@ import (
 func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	first, second, analyst, outsider := member("zhou"), member("chen"), member("lin"), member("fang")
@@ -38,13 +38,13 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "planning-task", Key: "planning-task", Name: "排期任务", IsTask: true, ActionPolicy: policy})
 	createSource := func(name string, admitAnalyst bool) (store.Space, store.Project) {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		for _, actor := range []store.Principal{first, second, analyst, outsider} {
 			if actor.MemberID == analyst.MemberID && !admitAnalyst {
 				continue
 			}
-			_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+			_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 			must(t, err)
 		}
 		release := publishDefinitionFixture(t, repo, admin, space.ID, config)

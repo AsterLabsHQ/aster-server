@@ -12,10 +12,10 @@ import (
 func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, owner, "角色映射空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "角色映射空间")
 	must(t, err)
 	definition := recordFlowTestConfiguration()
 	definition.Types[0].RoleDefaultRules = []store.RoleDefaultRule{
@@ -149,9 +149,9 @@ func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 func TestProjectRoleDefaultRulePublicationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "校验角色默认人员规则")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "校验角色默认人员规则")
 	must(t, err)
 	definition := recordFlowTestConfiguration()
 	kind := &definition.Types[0]

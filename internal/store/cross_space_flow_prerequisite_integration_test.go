@@ -18,7 +18,7 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	const unmet = "cross_space_flow_prerequisite_unmet"
 	project := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name+"空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name+"空间")
 		must(t, err)
 		config.Revision = 1
 		release := publishDefinitionFixture(t, repo, owner, space.ID, config)

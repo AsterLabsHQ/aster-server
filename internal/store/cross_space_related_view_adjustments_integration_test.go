@@ -16,9 +16,9 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	main, err := repo.CreateSpace(ctx, admin, "需求空间")
+	main, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "需求空间")
 	must(t, err)
-	peer, err := repo.CreateSpace(ctx, admin, "交付空间")
+	peer, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "交付空间")
 	must(t, err)
 	const viewID, sourceID, slotID = "linked-deliveries", "deliveries", "peer-deliveries"
 	mainRelease := publishDefinitionFixture(t, repo, admin, main.ID, store.ProjectDefinition{Revision: 1,

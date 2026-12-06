@@ -17,7 +17,7 @@ func TestAutomationNotificationRecipientSelectorsOnPostgres(t *testing.T) {
 	operator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	follower := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	const disabledMember = "lin"
-	space, err := repo.CreateSpace(ctx, admin, "通知收件人")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "通知收件人")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)

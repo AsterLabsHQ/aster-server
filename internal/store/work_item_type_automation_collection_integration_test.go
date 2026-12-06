@@ -12,7 +12,7 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	repo := store.NewTestAutomationStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "停用周期自动化目标")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "停用周期自动化目标")
 	must(t, err)
 	definition := store.ProjectDefinition{Revision: 1,
 		Types: []store.ProjectWorkItemType{

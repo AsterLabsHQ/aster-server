@@ -14,9 +14,9 @@ import (
 func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Store, owner, editor, foreign store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, owner, "流程模拟验收空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "流程模拟验收空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "member")
 	must(t, err)
 	save := func(name string, definitions store.ProjectDefinition) store.ProjectTemplateDraft {
 		t.Helper()

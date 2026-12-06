@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -106,11 +104,11 @@ func loadTenantPermissionGroup(ctx context.Context, tx *sql.Tx, tenantID, groupI
 }
 
 func (s *Service) CreateTenantPermissionGroup(ctx context.Context, subject authz.Subject, requestID string, input CreateTenantPermissionGroupInput) (TenantPermissionGroup, error) {
-	name, members, err := normalizePermissionGroupInput(input.Name, input.MemberIDs)
+	name, members, err := identitycontract.NormalizePermissionGroupInput(input.Name, input.MemberIDs)
 	if err != nil {
 		return TenantPermissionGroup{}, err
 	}
-	departments, err := normalizePermissionGroupDepartments(input.DepartmentIDs)
+	departments, err := identitycontract.NormalizePermissionGroupDepartments(input.DepartmentIDs)
 	if err != nil {
 		return TenantPermissionGroup{}, err
 	}
@@ -136,11 +134,11 @@ func (s *Service) UpdateTenantPermissionGroup(ctx context.Context, subject authz
 	if input.Revision < 1 {
 		return TenantPermissionGroup{}, invalid("invalid_revision", "请提供有效的权限组修订号")
 	}
-	name, members, err := normalizePermissionGroupInput(input.Name, input.MemberIDs)
+	name, members, err := identitycontract.NormalizePermissionGroupInput(input.Name, input.MemberIDs)
 	if err != nil {
 		return TenantPermissionGroup{}, err
 	}
-	departments, err := normalizePermissionGroupDepartments(input.DepartmentIDs)
+	departments, err := identitycontract.NormalizePermissionGroupDepartments(input.DepartmentIDs)
 	if err != nil {
 		return TenantPermissionGroup{}, err
 	}
@@ -246,51 +244,6 @@ func replacePermissionGroup(ctx context.Context, tx *sql.Tx, tenantID string, be
 		return TenantPermissionGroup{}, err
 	}
 	return group, nil
-}
-
-func validPermissionGroupIDs(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
-}
-
-func normalizePermissionGroupInput(name string, members []string) (string, []string, error) {
-	name = strings.TrimSpace(name)
-	if !utf8.ValidString(name) || !configText(name, 120) {
-		return "", nil, invalid("invalid_permission_group_name", "权限组名称须为 1 至 120 字")
-	}
-	if !validPermissionGroupIDs(members, 1000) {
-		return "", nil, invalid("invalid_permission_group_members", "权限组最多包含 1000 个有效且不重复的成员标识")
-	}
-	normalized := sliceOrEmpty(slices.Clone(members))
-	slices.Sort(normalized)
-	return name, normalized, nil
-}
-
-func normalizePermissionGroupDepartments(input *[]string) ([]string, error) {
-	if input == nil {
-		return nil, nil
-	}
-	if !validPermissionGroupIDs(*input, 1000) {
-		return nil, invalid("invalid_permission_group_departments", "权限组最多包含 1000 个有效且不重复的部门标识")
-	}
-	departments := sliceOrEmpty(slices.Clone(*input))
-	for _, id := range departments {
-		parsed, err := uuid.Parse(id)
-		if err != nil || parsed.String() != id {
-			return nil, invalid("invalid_permission_group_departments", "请选择有效的部门标识")
-		}
-	}
-	slices.Sort(departments)
-	return departments, nil
 }
 
 func permissionGroupDifference(all, other []string) []string {

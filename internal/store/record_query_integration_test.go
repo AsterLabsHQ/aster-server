@@ -13,7 +13,7 @@ import (
 func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "分页查询测试")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "分页查询测试")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

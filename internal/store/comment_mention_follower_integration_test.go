@@ -16,7 +16,7 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 	author := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	mentioned := store.Principal{TenantID: author.TenantID, MemberID: "lin"}
 	observer := store.Principal{TenantID: author.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, author, "评论和关注通知")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(author), "评论和关注通知")
 	must(t, err)
 	definition := store.ProjectDefinition{
 		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项"}},

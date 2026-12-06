@@ -19,7 +19,7 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	later := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	follower := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
-	space, err := repo.CreateSpace(ctx, admin, "评论提及历史")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "评论提及历史")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1, Types: []store.ProjectWorkItemType{

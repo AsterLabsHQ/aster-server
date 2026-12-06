@@ -12,14 +12,14 @@ import (
 func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "template-derivation"}
 	member := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, owner, "模板系列")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "模板系列")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, member.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, member.MemberID, "member")
 	must(t, err)
-	otherSpace, err := repo.CreateSpace(ctx, owner, "其他空间")
+	otherSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "其他空间")
 	must(t, err)
 	definitions := sampleProjectDefinition()
 	definitions.Revision = 1

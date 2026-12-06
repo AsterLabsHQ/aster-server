@@ -23,7 +23,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	nodeReviewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	nextLead := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	itemAssignee := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	space, err := repo.CreateSpace(ctx, owner, "节点负责人通知")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "节点负责人通知")
 	must(t, err)
 	configuration := batchWorkflowMigrationConfiguration()
 	graph := configuration.Workflows[0].NodeFlow

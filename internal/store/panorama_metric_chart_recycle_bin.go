@@ -75,7 +75,7 @@ func (s *Store) RestorePanoramaMetricChartFromRecycleBin(ctx context.Context, ac
 		return MetricChartRecycleBinEntry{}, err
 	}
 	chart := MetricChart{ID: entry.ID, Owner: entry.Owner, Revision: entry.Revision}
-	if err := appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, "restored"); err != nil {
+	if err := s.appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, "restored"); err != nil {
 		return MetricChartRecycleBinEntry{}, err
 	}
 	return entry, tx.Commit()

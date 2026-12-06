@@ -10,11 +10,11 @@ import (
 func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "工作项关注权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工作项关注权限")
 	must(t, err)
 	definition := store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{
 		{ID: "delivery", Key: "delivery", Name: "交付"},

@@ -144,7 +144,7 @@ func (s *Store) RestorePanoramaViewFromRecycleBin(ctx context.Context, actor Pri
 	if err != nil {
 		return PanoramaView{}, err
 	}
-	if err := appendPanoramaViewEvent(ctx, tx, actor, restored, "space.panorama_view_restored"); err != nil {
+	if err := s.appendPanoramaViewEvent(ctx, tx, actor, restored, "space.panorama_view_restored"); err != nil {
 		return PanoramaView{}, err
 	}
 	visible, err := projectPanoramaViewDetail(ctx, tx, actor, restored)

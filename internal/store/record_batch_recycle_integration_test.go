@@ -239,13 +239,13 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	repo := newIdentityStoreForTest(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "批量回收授权空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "批量回收授权空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, editor.MemberID, "member")
 	must(t, err)
 	makeGroup := func(name string) store.TenantPermissionGroup {
 		t.Helper()
-		group, err := repo.CreateSpaceUserGroup(ctx, admin, space.ID, store.CreateTenantPermissionGroupInput{Name: name, MemberIDs: []string{editor.MemberID}})
+		group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, store.CreateTenantPermissionGroupInput{Name: name, MemberIDs: []string{editor.MemberID}})
 		must(t, err)
 		return group
 	}
@@ -315,7 +315,7 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 		if active {
 			members = append(members, editor.MemberID)
 		}
-		newGroup, err := repo.UpdateSpaceUserGroup(ctx, admin, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+		newGroup, err := definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 			Name: group.Name, Active: true, Revision: group.Revision, MemberIDs: members,
 		})
 		must(t, err)

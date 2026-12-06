@@ -27,7 +27,5 @@ func resolveIdentityTokenForTest(ctx context.Context, repo *store.Store, raw str
 }
 
 func newIdentityStoreForTest(conn *sql.DB, options ...store.StoreOption) *store.Store {
-	service := identityfixture.NewWithProjectMemberDeactivation(conn, store.ApplyProjectMemberDeactivation)
-	options = append(options, store.WithSpacePermissionGroupMutations(service))
-	return store.New(conn, options...)
+	return newDefinitionTestStore(conn, options...)
 }

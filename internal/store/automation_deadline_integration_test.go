@@ -18,7 +18,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "期限自动化")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "期限自动化")
 	must(t, err)
 	config := sampleProjectDefinition()
 	config.Fields = append(config.Fields,

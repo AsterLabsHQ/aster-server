@@ -38,7 +38,7 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	project := newSearchAcceptanceProject(t, repo, admin, "最近访问权限项目", sampleProjectDefinition())
 	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, project.SpaceID, member.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, member.MemberID, "member")
 	must(t, err)
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "最近访问视图组", MemberIDs: []string{member.MemberID},
@@ -154,7 +154,7 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 		t.Fatalf("application received member history: %+v", suggest)
 	}
 
-	must(t, repo.RemoveSpaceMember(ctx, admin, project.SpaceID, member.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, member.MemberID))
 	assertRecentSearchIDs(t, recent(member), record.ID, board.ID, restricted.ID, private.ID)
 	requireStatus(t, repo.RecordRecentSearchItem(ctx, member, panoramaRef), http.StatusNotFound)
 	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
@@ -186,7 +186,7 @@ func TestRecentSearchItemsConcurrencyKeepsTheLatestHundredOnPostgres(t *testing.
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	db.SetMaxOpenConns(6)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	project := newSearchAcceptanceProject(t, repo, admin, "最近访问容量项目", sampleProjectDefinition())

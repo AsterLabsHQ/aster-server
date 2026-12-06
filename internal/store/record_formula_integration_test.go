@@ -16,11 +16,11 @@ import (
 func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	lead := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	other := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "采购报价公式")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "采购报价公式")
 	must(t, err)
 	ref := func(id string) store.FormulaExpression { return store.FormulaExpression{Op: "field", FieldID: id} }
 	number := func(value string) store.FormulaExpression {
@@ -218,13 +218,13 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	actor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: "公式参与人", MemberIDs: []string{actor.MemberID}})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "公式回执空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "公式回执空间")
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)

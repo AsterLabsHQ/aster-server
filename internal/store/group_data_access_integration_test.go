@@ -24,7 +24,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	}
 	shotTeam := group("镜头组权限验收", "zhou", "lin")
 	finance := group("财务组权限验收", "zhou", "chen")
-	space, err := repo.CreateSpace(ctx, admin, "分组数据权限验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "分组数据权限验收")
 	must(t, err)
 	config := store.ProjectDefinition{
 		Revision: 1,
@@ -250,7 +250,7 @@ func exerciseAuthorizedTemplatePreview(t *testing.T, repo *store.Store, admin, a
 	t.Helper()
 	ctx := t.Context()
 	for _, actor := range []store.Principal{allowed, denied} {
-		_, err := repo.SetSpaceMember(ctx, admin, spaceID, actor.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), spaceID, actor.MemberID, "member")
 		must(t, err)
 	}
 	config.TaskTemplates = []store.TaskTemplate{{

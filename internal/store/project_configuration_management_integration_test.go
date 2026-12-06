@@ -12,12 +12,12 @@ import (
 
 func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	spaceAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	projectAdmin := store.Principal{TenantID: spaceAdmin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, spaceAdmin, "配置权限空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(spaceAdmin), "配置权限空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, spaceAdmin, space.ID, projectAdmin.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(spaceAdmin), space.ID, projectAdmin.MemberID, "member")
 	must(t, err)
 	project, err := repo.CreateProject(ctx, projectAdmin, store.CreateProjectInput{Name: "配置权限项目", SpaceID: space.ID})
 	must(t, err)

@@ -13,6 +13,7 @@ import (
 	contract "ones.local/backend/api"
 	automationapi "ones.local/backend/internal/api/automation"
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
+	definitionapi "ones.local/backend/internal/api/definition"
 	identityapi "ones.local/backend/internal/api/identity"
 	importexportapi "ones.local/backend/internal/api/importexport"
 	notificationapi "ones.local/backend/internal/api/notification"
@@ -103,40 +104,6 @@ type Store interface {
 	MetricChartSnapshotHistory(context.Context, store.Principal, store.MetricChartRef) ([]store.MetricChartSnapshot, error)
 	MetricChartSnapshot(context.Context, store.Principal, string) (store.MetricChartSnapshot, error)
 	ExportMetricChartCSV(context.Context, store.Principal, store.MetricChartRef) (store.RecordExportResult, error)
-	Spaces(context.Context, store.Principal) ([]store.Space, error)
-	SpaceLifecycle(context.Context, store.Principal, string) (store.SpaceRecycleBinEntry, error)
-	SpaceRecycleBin(context.Context, store.Principal, store.RecordPageQuery) (store.SpaceRecycleBinPage, error)
-	DeleteSpace(context.Context, store.Principal, string, store.DeleteSpaceInput) (store.SpaceRecycleBinEntry, error)
-	RestoreSpaceFromRecycleBin(context.Context, store.Principal, string, int64) (store.SpaceRecycleBinEntry, error)
-	CreateSpace(context.Context, store.Principal, string) (store.Space, error)
-	SpaceSettings(context.Context, store.Principal, string) (store.SpaceSettings, error)
-	UpdateSpaceSettings(context.Context, store.Principal, string, store.UpdateSpaceSettingsInput) (store.SpaceSettings, error)
-	SpaceMembers(context.Context, store.Principal, string) ([]store.SpaceMember, error)
-	SpaceMemberCandidates(context.Context, store.Principal, string) ([]store.Member, error)
-	SpacePermissionGroups(context.Context, store.Principal, string) ([]store.TenantPermissionGroupSummary, error)
-	SpacePermissionGroupUsage(context.Context, store.Principal, string, string, store.PermissionGroupUsageQuery) (store.PermissionGroupUsagePage, error)
-	SpacePermissionGroupHistoricalUsage(context.Context, store.Principal, string, string, store.PermissionGroupHistoricalUsageQuery) (store.PermissionGroupHistoricalUsagePage, error)
-	SearchSpacePermissionGroupDepartments(context.Context, store.Principal, string, string) ([]store.OrganizationDepartmentOption, error)
-	SpaceUserGroups(context.Context, store.Principal, string) (store.SpaceUserGroupDirectory, error)
-	SpaceAccessPolicy(context.Context, store.Principal, string) (store.SpaceAccessPolicy, error)
-	ReplaceSpaceAccessPolicy(context.Context, store.Principal, string, store.ReplaceSpaceAccessPolicyInput) (store.SpaceAccessPolicy, error)
-	SpaceAccessRequests(context.Context, store.Principal, string, store.SpaceAccessRequestQuery) (store.SpaceAccessRequestPage, error)
-	SpaceAccessRequestDetail(context.Context, store.Principal, string, string) (store.SpaceAccessRequest, error)
-	SubmitSpaceAccessRequest(context.Context, store.Principal, string, string, store.SubmitSpaceAccessRequestInput) (store.SpaceAccessRequest, error)
-	DecideSpaceAccessRequest(context.Context, store.Principal, string, string, store.DecideSpaceAccessRequestInput) (store.SpaceAccessRequest, error)
-	SpaceDepartmentGrants(context.Context, store.Principal, string) (store.SpaceDepartmentGrants, error)
-	ReplaceSpaceDepartmentGrants(context.Context, store.Principal, string, store.SpaceDepartmentGrantsInput) (store.SpaceDepartmentGrants, error)
-	SpaceUserGroup(context.Context, store.Principal, string, string) (store.TenantPermissionGroup, error)
-	CreateSpaceUserGroup(context.Context, store.Principal, string, store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error)
-	UpdateSpaceUserGroup(context.Context, store.Principal, string, string, store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error)
-	SpaceBusinessLines(context.Context, store.Principal, string) (store.BusinessLineDirectory, error)
-	ReplaceSpaceBusinessLines(context.Context, store.Principal, string, store.ReplaceBusinessLineDirectoryInput) (store.BusinessLineDirectory, error)
-	SpaceBusinessLineNodeGrants(context.Context, store.Principal, string, string) (store.BusinessLineNodeGrants, error)
-	ReplaceSpaceBusinessLineNodeGrants(context.Context, store.Principal, string, string, store.ReplaceBusinessLineNodeGrantsInput) (store.BusinessLineNodeGrants, error)
-	SetSpaceMember(context.Context, store.Principal, string, string, string) (store.SpaceMember, error)
-	RemoveSpaceMember(context.Context, store.Principal, string, string) error
-	SpaceAudit(context.Context, store.Principal, string, store.SpaceAuditQuery) (store.SpaceAuditPage, error)
-	SpaceAuditEvent(context.Context, store.Principal, string, string) (store.SpaceAuditDetail, error)
 	Projects(context.Context, store.Principal) ([]store.Project, error)
 	CreateProject(context.Context, store.Principal, store.CreateProjectInput) (store.Project, error)
 	ProjectLifecycle(context.Context, store.Principal, string) (store.ProjectRecycleBinEntry, error)
@@ -163,7 +130,6 @@ type Store interface {
 	CreateWorkItemTypeReuse(context.Context, store.Principal, string, store.CreateWorkItemTypeReuseInput) (store.WorkItemTypeReuse, error)
 	ApproveWorkItemTypeReuse(context.Context, store.Principal, string, string) (store.WorkItemTypeReuse, error)
 	DetachWorkItemTypeReuse(context.Context, store.Principal, string, string) (store.WorkItemTypeReuse, error)
-	ProjectBusinessLines(context.Context, store.Principal, string) (store.BusinessLineDirectory, error)
 	ProjectRoleDefaultBindings(context.Context, store.Principal, string) (store.ProjectRoleDefaultBindings, error)
 	ReplaceProjectRoleDefaultBindings(context.Context, store.Principal, string, store.ReplaceProjectRoleDefaultBindingsInput) (store.ProjectRoleDefaultBindings, error)
 	ProjectCrossProjectDateRuleBindings(context.Context, store.Principal, string) (store.ProjectCrossProjectDateRuleBindings, error)
@@ -317,6 +283,7 @@ type Config struct {
 	// MemberOIDC is nil when people sign in with local logins only.
 	MemberOIDC   MemberOIDC
 	Identity     identityapi.Service
+	Definition   definitionapi.Service
 	ImportExport importexportapi.Service
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
@@ -380,6 +347,7 @@ type service struct {
 	memberOIDC       MemberOIDC
 	identity         identityapi.Service
 	importExport     importexportapi.Service
+	definition       definitionapi.Service
 	webhookKey       []byte
 	openPlatform     openplatformapi.Service
 	automation       automationapi.Service
@@ -404,6 +372,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		memberOIDC:       cfg.MemberOIDC,
 		identity:         cfg.Identity,
 		importExport:     cfg.ImportExport,
+		definition:       cfg.Definition,
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
 		openPlatform:     cfg.OpenPlatform,
 		automation:       cfg.Automation,
