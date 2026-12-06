@@ -344,7 +344,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	if err != nil {
 		return err
 	}
-	holidays := planning.NewHolidayCalendarService(txManager)
+	planningService := api.NewPlanningService(txManager)
 	openPlatform := openplatform.NewService(txManager)
 	viewsReader := queryviews.NewService(txManager)
 	scheduleReader := queryschedule.NewService(txManager)
@@ -356,7 +356,8 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		WebhookSigningKey: webhookSigningKey,
 		MemberOIDC:        memberLogin,
 		Identity:          identities,
-		HolidayCalendars:  holidays,
+		HolidayCalendars:  planningService,
+		Planning:          planningService,
 		OpenPlatform:      openPlatform,
 		Views:             viewsReader,
 		Schedule:          scheduleReader,

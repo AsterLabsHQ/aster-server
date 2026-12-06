@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 )
 
@@ -22,39 +23,39 @@ type planningTeamHTTPStore struct {
 	actor   store.Principal
 	spaceID string
 	teamID  string
-	created *store.CreatePlanningTeamInput
-	updated *store.UpdatePlanningTeamInput
+	created *domainplanning.CreatePlanningTeamInput
+	updated *domainplanning.UpdatePlanningTeamInput
 }
 
 func (s *planningTeamHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *planningTeamHTTPStore) PlanningTeams(_ context.Context, actor store.Principal, spaceID string) ([]store.PlanningTeamSummary, error) {
-	s.actor, s.spaceID = actor, spaceID
+func (s *planningTeamHTTPStore) PlanningTeams(_ context.Context, subject authz.Subject, spaceID string) ([]domainplanning.PlanningTeamSummary, error) {
+	s.actor, s.spaceID = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}, spaceID
 	if spaceID == "empty" {
 		return nil, nil
 	}
-	return []store.PlanningTeamSummary{samplePlanningTeam().PlanningTeamSummary}, nil
+	return []domainplanning.PlanningTeamSummary{samplePlanningTeam().PlanningTeamSummary}, nil
 }
 
-func (s *planningTeamHTTPStore) PlanningTeam(_ context.Context, actor store.Principal, id string) (store.PlanningTeam, error) {
-	s.actor, s.teamID = actor, id
+func (s *planningTeamHTTPStore) PlanningTeam(_ context.Context, subject authz.Subject, id string) (domainplanning.PlanningTeam, error) {
+	s.actor, s.teamID = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}, id
 	if id != testPlanningTeamID {
-		return store.PlanningTeam{}, &store.Error{Code: "planning_team_not_found", Status: http.StatusNotFound}
+		return domainplanning.PlanningTeam{}, &store.Error{Code: "planning_team_not_found", Status: http.StatusNotFound}
 	}
 	return samplePlanningTeam(), nil
 }
 
-func (s *planningTeamHTTPStore) CreatePlanningTeam(_ context.Context, actor store.Principal, input store.CreatePlanningTeamInput) (store.PlanningTeam, error) {
-	s.actor, s.created = actor, &input
+func (s *planningTeamHTTPStore) CreatePlanningTeam(_ context.Context, subject authz.Subject, requestID string, input domainplanning.CreatePlanningTeamInput) (domainplanning.PlanningTeam, error) {
+	s.actor, s.created = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}, &input
 	return samplePlanningTeam(), nil
 }
 
-func (s *planningTeamHTTPStore) UpdatePlanningTeam(_ context.Context, actor store.Principal, id string, input store.UpdatePlanningTeamInput) (store.PlanningTeam, error) {
-	s.actor, s.teamID, s.updated = actor, id, &input
+func (s *planningTeamHTTPStore) UpdatePlanningTeam(_ context.Context, subject authz.Subject, requestID, id string, input domainplanning.UpdatePlanningTeamInput) (domainplanning.PlanningTeam, error) {
+	s.actor, s.teamID, s.updated = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}, id, &input
 	if input.Revision != 1 {
-		return store.PlanningTeam{}, &store.Error{Code: "stale_planning_team_revision", Status: http.StatusConflict}
+		return domainplanning.PlanningTeam{}, &store.Error{Code: "stale_planning_team_revision", Status: http.StatusConflict}
 	}
 	team := samplePlanningTeam()
 	team.Active, team.Revision = input.Active, 2
@@ -62,10 +63,10 @@ func (s *planningTeamHTTPStore) UpdatePlanningTeam(_ context.Context, actor stor
 	return team, nil
 }
 
-func samplePlanningTeam() store.PlanningTeam {
+func samplePlanningTeam() domainplanning.PlanningTeam {
 	now := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
-	return store.PlanningTeam{
-		PlanningTeamSummary: store.PlanningTeamSummary{ID: testPlanningTeamID, Name: "Delivery", Visibility: "members", Active: true, Revision: 1, CreatedAt: now, UpdatedAt: now},
+	return domainplanning.PlanningTeam{
+		PlanningTeamSummary: domainplanning.PlanningTeamSummary{ID: testPlanningTeamID, Name: "Delivery", Visibility: "members", Active: true, Revision: 1, CreatedAt: now, UpdatedAt: now},
 		SpaceIDs:            []string{"home"}, MemberIDs: []string{"roster-member"}, DepartmentIDs: []string{},
 	}
 }
@@ -95,7 +96,7 @@ func TestPlanningTeamDirectoryTransport(t *testing.T) {
 	}
 	for _, path := range []string{testPlanningTeamPath, testPlanningTeamPath + `?spaceId=home`} {
 		list := sendPanoramaMetricRequest(t, server, http.MethodGet, path, "", testToken, http.StatusOK)
-		var result itemList[store.PlanningTeamSummary]
+		var result itemList[domainplanning.PlanningTeamSummary]
 		if json.Unmarshal(list.Body.Bytes(), &result) != nil || len(result.Items) != 1 || result.Items[0].ID != testPlanningTeamID {
 			t.Fatalf("invalid planning team summary: %s", list.Body)
 		}

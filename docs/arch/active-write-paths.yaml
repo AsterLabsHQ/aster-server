@@ -31,6 +31,32 @@ migrations:
     from_source: internal/store/platform_holiday_calendar.go
     to_function: SeedBuiltinHolidayCalendars
     to_source: internal/domain/planning/holiday_calendar.go
+  - kind: dynamic-go
+    entry: commitPlanningTeam
+    owner: planning
+    operation: delete
+    tables:
+      - tenant_planning_team_departments
+      - tenant_planning_team_members
+      - tenant_planning_team_spaces
+    from_function: commitPlanningTeam
+    from_source: internal/store/planning_teams.go
+    to_function: writePlanningTeamAssociationsAndEventTx
+    to_source: internal/domain/planning/planning_teams.go
+    retired: true
+  - kind: dynamic-go
+    entry: commitPlanningTeam
+    owner: planning
+    operation: insert
+    tables:
+      - tenant_planning_team_departments
+      - tenant_planning_team_members
+      - tenant_planning_team_spaces
+    from_function: commitPlanningTeam
+    from_source: internal/store/planning_teams.go
+    to_function: writePlanningTeamAssociationsAndEventTx
+    to_source: internal/domain/planning/planning_teams.go
+    retired: true
   - kind: maintenance
     entry: organization-directory-write
     owner: identity

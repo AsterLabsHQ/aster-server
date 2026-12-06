@@ -9,19 +9,22 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 )
 
 type myWorkTimeHTTPStore struct {
 	workTimeEntryHTTPStore
-	input    store.WorkTimeEntryListInput
-	overview store.MyWorkTimeOverview
+	input    domainplanning.WorkTimeEntryListInput
+	overview domainplanning.MyWorkTimeOverview
 	err      error
 	calls    int
 }
 
-func (s *myWorkTimeHTTPStore) MyWorkTime(_ context.Context, actor store.Principal, input store.WorkTimeEntryListInput) (store.MyWorkTimeOverview, error) {
-	s.actor, s.input = actor, input
+func (s *myWorkTimeHTTPStore) MyWorkTime(_ context.Context, subject authz.Subject, input domainplanning.WorkTimeEntryListInput) (domainplanning.MyWorkTimeOverview, error) {
+	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
+	s.input = input
 	s.calls++
 	return s.overview, s.err
 }
@@ -72,27 +75,27 @@ func TestMyWorkTimeTransport(t *testing.T) {
 
 	percent, emptyWorkingDay := "18.75", "0"
 	now := time.Date(2026, time.January, 4, 12, 0, 0, 0, time.UTC)
-	data.overview = store.MyWorkTimeOverview{
+	data.overview = domainplanning.MyWorkTimeOverview{
 		StartDate: "2026-01-04", EndDate: "2026-01-05", StandardDailyMinutes: 480,
 		TotalActualMinutes: 90, TotalStandardMinutes: 480, EntryCount: 2, SaturationPercent: &percent, NextCursor: "opaque-page",
-		Days: []store.MyWorkTimeDay{
+		Days: []domainplanning.MyWorkTimeDay{
 			{WorkDate: "2026-01-04", ActualMinutes: 90, EntryCount: 2},
 			{WorkDate: "2026-01-05", Working: true, StandardMinutes: 480, SaturationPercent: &emptyWorkingDay},
 		},
-		Items: []store.MyWorkTimeEntry{{
-			WorkTimeEntry: store.WorkTimeEntry{ID: testWorkTimeEntryID, ProjectID: "project-a", RecordID: "record-a", MemberID: "member",
+		Items: []domainplanning.MyWorkTimeEntry{{
+			WorkTimeEntry: domainplanning.WorkTimeEntry{ID: testWorkTimeEntryID, ProjectID: "project-a", RecordID: "record-a", MemberID: "member",
 				NodeID: "review", NodeAttempt: 2, WorkflowID: "work", WorkflowConfigRevision: 7, WorkDate: "2026-01-04",
 				Minutes: 45, Description: "My own note", Revision: 1, CreatedAt: now, UpdatedAt: now},
 			ProjectName: "Artwork", RecordTitle: "Archived artwork",
 		}},
 	}
 	first := send(dateRange, testToken, http.StatusOK, "")
-	var overview store.MyWorkTimeOverview
+	var overview domainplanning.MyWorkTimeOverview
 	if err := json.Unmarshal(first.Body.Bytes(), &overview); err != nil {
 		t.Fatal(err)
 	}
 	if data.input.Limit != 50 || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" ||
-		data.actor.RequestID != first.Header().Get("X-Request-ID") || overview.NextCursor != "opaque-page" ||
+		first.Header().Get("X-Request-ID") == "" || overview.NextCursor != "opaque-page" ||
 		overview.TotalActualMinutes != 90 || overview.TotalStandardMinutes != 480 || overview.EntryCount != 2 ||
 		overview.SaturationPercent == nil || *overview.SaturationPercent != "18.75" || len(overview.Days) != 2 ||
 		overview.Days[0].Working || overview.Days[0].ActualMinutes != 90 || overview.Days[0].SaturationPercent != nil ||

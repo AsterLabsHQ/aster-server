@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
@@ -54,8 +55,8 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 		Set: []store.PlanActivityDependency{{PredecessorID: nodeID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
-	_, err = repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
-		Rules: []store.WorkCalendarRule{{Date: "2026-12-14", Working: false}}})
+	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
+		Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-14", Working: false}}})
 	must(t, err)
 	read := func(id string) store.RecordPlanRow {
 		t.Helper()

@@ -1,5 +1,6 @@
 // Package planning implements the narrow HTTP adapter for the planning
-// bounded context's regional holiday calendar endpoints.
+// bounded context (regional holiday calendars, tenant work calendars, planning
+// teams, and work-time entries).
 package planning
 
 import (
@@ -10,6 +11,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +23,14 @@ import (
 	"ones.local/backend/internal/platform/errs"
 )
 
-const maxHolidayCalendarJSONBody = 1 << 16
+const (
+	maxPlanningJSONBody        = 1 << 16
+	maxHolidayCalendarJSONBody = 1 << 16
+	maxPlanningTeamJSONBody    = 1 << 19
+	maxPlanningTeamRosterIDs   = 1000
+)
+
+var planningIdentifierPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
 
 // HolidayCalendarStore is the narrow domain interface required by the planning
 // holiday calendar HTTP handlers.
@@ -32,14 +41,95 @@ type HolidayCalendarStore interface {
 	DeleteHolidayCalendar(ctx context.Context, subject authz.Subject, region string, year int) error
 }
 
+// WorkCalendarStore is the narrow domain interface for tenant work calendar routes.
+type WorkCalendarStore interface {
+	TenantWorkCalendar(ctx context.Context, subject authz.Subject) (domainplanning.TenantWorkCalendar, error)
+	UpdateTenantWorkCalendar(ctx context.Context, subject authz.Subject, requestID string, input domainplanning.TenantWorkCalendar) (domainplanning.TenantWorkCalendar, error)
+	PreviewTenantWorkCalendar(ctx context.Context, subject authz.Subject, input domainplanning.WorkCalendarPreviewInput) (domainplanning.WorkCalendarPreview, error)
+}
+
+// PlanningTeamStore is the narrow domain interface for tenant planning team routes.
+type PlanningTeamStore interface {
+	PlanningTeams(ctx context.Context, subject authz.Subject, spaceID string) ([]domainplanning.PlanningTeamSummary, error)
+	PlanningTeam(ctx context.Context, subject authz.Subject, teamID string) (domainplanning.PlanningTeam, error)
+	CreatePlanningTeam(ctx context.Context, subject authz.Subject, requestID string, input domainplanning.CreatePlanningTeamInput) (domainplanning.PlanningTeam, error)
+	UpdatePlanningTeam(ctx context.Context, subject authz.Subject, requestID, teamID string, input domainplanning.UpdatePlanningTeamInput) (domainplanning.PlanningTeam, error)
+}
+
+// WorkTimeStore is the narrow domain interface for personal and work-item work-time routes.
+type WorkTimeStore interface {
+	MyWorkTime(ctx context.Context, subject authz.Subject, input domainplanning.WorkTimeEntryListInput) (domainplanning.MyWorkTimeOverview, error)
+	ListWorkTimeEntries(ctx context.Context, subject authz.Subject, projectID, recordID string, input domainplanning.WorkTimeEntryListInput) (domainplanning.WorkTimeEntryPage, error)
+	WorkTimeSummary(ctx context.Context, subject authz.Subject, projectID, recordID string, input domainplanning.WorkTimeSummaryInput) (domainplanning.WorkTimeSummary, error)
+	CreateWorkTimeEntry(ctx context.Context, subject authz.Subject, requestID, projectID, recordID string, input domainplanning.CreateWorkTimeEntryInput, idempotencyKey string) (domainplanning.WorkTimeEntry, error)
+	UpdateWorkTimeEntry(ctx context.Context, subject authz.Subject, requestID, projectID, recordID, entryID string, input domainplanning.UpdateWorkTimeEntryInput) (domainplanning.WorkTimeEntry, error)
+	VoidWorkTimeEntry(ctx context.Context, subject authz.Subject, requestID, projectID, recordID, entryID string, revision int64) (domainplanning.WorkTimeEntry, error)
+}
+
+// Service combines all planning bounded-context HTTP handler dependencies.
+type Service interface {
+	HolidayCalendarStore
+	WorkCalendarStore
+	PlanningTeamStore
+	WorkTimeStore
+}
+
 // Route pairs one authorization boundary entry with its authenticated handler.
 type Route struct {
 	Entry   authz.HTTPEntry
 	Handler func(ctx kratoshttp.Context, subject authz.Subject, requestID string) error
 }
 
-// Option configures optional observability hooks on Handler.
+// Option configures dependencies and optional observability hooks on Handler.
 type Option func(*Handler)
+
+// WithWorkCalendars configures the tenant work calendar store on Handler.
+func WithWorkCalendars(store WorkCalendarStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.workCalendars = store
+		}
+	}
+}
+
+// WithPlanningTeams configures the planning team store on Handler.
+func WithPlanningTeams(store PlanningTeamStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.planningTeams = store
+		}
+	}
+}
+
+// WithWorkTime configures the work-time store on Handler.
+func WithWorkTime(store WorkTimeStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.workTime = store
+		}
+	}
+}
+
+// WithService configures all planning sub-stores backed by svc unless already set.
+func WithService(svc Service) Option {
+	return func(h *Handler) {
+		if svc == nil {
+			return
+		}
+		if h.calendars == nil {
+			h.calendars = svc
+		}
+		if h.workCalendars == nil {
+			h.workCalendars = svc
+		}
+		if h.planningTeams == nil {
+			h.planningTeams = svc
+		}
+		if h.workTime == nil {
+			h.workTime = svc
+		}
+	}
+}
 
 // WithErrorCodeObserver records the error code on the active access log entry.
 func WithErrorCodeObserver(observe func(context.Context, string)) Option {
@@ -51,14 +141,17 @@ func WithFailureLogger(logFn func(context.Context, string, string, error)) Optio
 	return func(h *Handler) { h.logFailure = logFn }
 }
 
-// Handler serves the regional holiday calendar HTTP routes.
+// Handler serves the planning bounded-context HTTP routes.
 type Handler struct {
 	calendars        HolidayCalendarStore
+	workCalendars    WorkCalendarStore
+	planningTeams    PlanningTeamStore
+	workTime         WorkTimeStore
 	observeErrorCode func(context.Context, string)
 	logFailure       func(context.Context, string, string, error)
 }
 
-// NewHandler creates a planning holiday calendar HTTP handler.
+// NewHandler creates a planning HTTP handler.
 func NewHandler(calendars HolidayCalendarStore, opts ...Option) *Handler {
 	h := &Handler{calendars: calendars}
 	for _, opt := range opts {
@@ -166,43 +259,49 @@ func (h *Handler) parseHolidayYearParam(ctx kratoshttp.Context) (int, bool) {
 }
 
 func (h *Handler) readReplaceHolidayCalendarJSON(ctx kratoshttp.Context) (domainplanning.ReplaceHolidayCalendarInput, bool) {
-	var zero domainplanning.ReplaceHolidayCalendarInput
+	var input domainplanning.ReplaceHolidayCalendarInput
+	if !h.readJSONWithValidator(ctx, maxHolidayCalendarJSONBody, validateReplaceHolidayCalendarJSON, &input) {
+		return domainplanning.ReplaceHolidayCalendarInput{}, false
+	}
+	return input, true
+}
+
+func (h *Handler) readJSONWithValidator(ctx kratoshttp.Context, sizeLimit int64, validate func([]byte) error, target any) bool {
 	contentType, _, err := mime.ParseMediaType(ctx.Request().Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		_ = h.writeError(ctx, http.StatusUnsupportedMediaType, errs.CodeUnsupportedMediaType, "send an application/json body", nil)
-		return zero, false
+		return false
 	}
 	response := ctx.Response()
 	if unwrapper, ok := response.(interface{ Unwrap() http.ResponseWriter }); ok {
 		response = unwrapper.Unwrap()
 	}
-	reader := http.MaxBytesReader(response, ctx.Request().Body, maxHolidayCalendarJSONBody)
+	reader := http.MaxBytesReader(response, ctx.Request().Body, sizeLimit)
 	defer reader.Close()
 
 	decoder := json.NewDecoder(reader)
 	var raw json.RawMessage
 	if err := decoder.Decode(&raw); err != nil {
 		h.writeJSONError(ctx, err)
-		return zero, false
+		return false
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		h.writeJSONError(ctx, err)
-		return zero, false
+		return false
 	}
-	if err := validateReplaceHolidayCalendarJSON(raw); err != nil {
+	if err := validate(raw); err != nil {
 		h.writeJSONError(ctx, err)
-		return zero, false
+		return false
 	}
 	typed := json.NewDecoder(bytes.NewReader(raw))
 	typed.DisallowUnknownFields()
 	typed.UseNumber()
-	var input domainplanning.ReplaceHolidayCalendarInput
-	if err := typed.Decode(&input); err != nil {
+	if err := typed.Decode(target); err != nil {
 		h.writeJSONError(ctx, err)
-		return zero, false
+		return false
 	}
-	return input, true
+	return true
 }
 
 func (h *Handler) writeJSONError(ctx kratoshttp.Context, err error) {
@@ -279,7 +378,7 @@ func validateHolidayCalendarDayJSON(raw []byte) error {
 	return nil
 }
 
-func validateObjectProperties(raw []byte, properties ...string) error {
+func validateObjectMembers(raw []byte, foldNames bool, visit func(string, json.RawMessage) error, nullableFields ...string) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	start, err := decoder.Token()
 	if err != nil || start != json.Delim('{') {
@@ -295,19 +394,40 @@ func validateObjectProperties(raw []byte, properties ...string) error {
 		if !ok {
 			return errors.New("expected an object field")
 		}
-		folded := strings.ToLower(field)
-		if _, dup := seen[folded]; dup {
+		name := field
+		if foldNames {
+			name = strings.ToLower(field)
+		}
+		if _, dup := seen[name]; dup {
 			return errors.New("duplicate object field")
 		}
-		seen[folded] = struct{}{}
+		seen[name] = struct{}{}
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
 			return err
 		}
-		if bytes.Equal(value, []byte("null")) {
+		if bytes.Equal(value, []byte("null")) && !slices.Contains(nullableFields, name) {
 			return errors.New("explicit null field")
 		}
-		if !slices.Contains(properties, field) {
+		if visit != nil {
+			if err := visit(name, value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateObjectProperties(raw []byte, properties ...string) error {
+	if err := validateObjectMembers(raw, true, nil); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for key := range fields {
+		if !slices.Contains(properties, key) {
 			return errors.New("unknown object property")
 		}
 	}

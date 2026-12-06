@@ -1,6 +1,8 @@
 package archmap
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -46,7 +48,7 @@ func TestFrozenSQLInventory(t *testing.T) {
 		inventory.Ledger.Name != "schema_migrations" {
 		t.Fatalf("unexpected PostgreSQL inventory: %+v", counts)
 	}
-	var foundDynamicProjection, foundRelayEffects, foundPlanningMappings bool
+	var foundDynamicProjection, foundRelayEffects, foundDynamicGoWrite bool
 	var foundHolidayCalSeed, foundHolidayDaysSeed bool
 	for _, function := range inventory.Functions {
 		if function.Name == "sync_automation_record_node_dates" &&
@@ -62,9 +64,8 @@ func TestFrozenSQLInventory(t *testing.T) {
 		}
 	}
 	for _, path := range inventory.WritePaths {
-		if path.Function == "commitPlanningTeam" &&
-			slices.Equal(path.Tables, []string{"tenant_planning_team_departments", "tenant_planning_team_members", "tenant_planning_team_spaces"}) {
-			foundPlanningMappings = true
+		if path.Kind == "dynamic-go" {
+			foundDynamicGoWrite = true
 		}
 		if path.Function == "SeedBuiltinHolidayCalendars" && path.Entry == "migrate" && path.Operation == "insert" {
 			if slices.Equal(path.Tables, []string{"platform_holiday_calendars"}) {
@@ -75,8 +76,45 @@ func TestFrozenSQLInventory(t *testing.T) {
 			}
 		}
 	}
-	if !foundDynamicProjection || !foundRelayEffects || !foundPlanningMappings || !foundHolidayCalSeed || !foundHolidayDaysSeed {
-		t.Fatalf("missing effects: dynamic projection=%t relay=%t planning mappings=%t holiday seed=(%t,%t)",
-			foundDynamicProjection, foundRelayEffects, foundPlanningMappings, foundHolidayCalSeed, foundHolidayDaysSeed)
+	if !foundDynamicProjection || !foundRelayEffects || foundDynamicGoWrite || !foundHolidayCalSeed || !foundHolidayDaysSeed {
+		t.Fatalf("unexpected SQL inventory effects: dynamic projection=%t relay=%t dynamicGo=%t holiday seed=(%t,%t)",
+			foundDynamicProjection, foundRelayEffects, foundDynamicGoWrite, foundHolidayCalSeed, foundHolidayDaysSeed)
+	}
+}
+
+func TestInspectSQLGoFileResolvesLegacyDynamicPlanningTeamMappings(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "internal", "store")
+	if err := os.MkdirAll(path, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const src = `package store
+import (
+	"context"
+	"database/sql"
+)
+func commitPlanningTeam(ctx context.Context, tx *sql.Tx) error {
+	for _, mapping := range []struct{ table, column string }{
+		{"tenant_planning_team_members", "member_id"},
+		{"tenant_planning_team_departments", "department_id"},
+		{"tenant_planning_team_spaces", "space_id"},
+	} {
+		_, _ = tx.ExecContext(ctx, "DELETE FROM "+mapping.table+" WHERE true")
+		_, _ = tx.ExecContext(ctx, "INSERT INTO "+mapping.table+" VALUES (1)")
+	}
+	return nil
+}
+`
+	if err := os.WriteFile(filepath.Join(path, "planning_teams.go"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := inspectSQLGoFile(root, "internal/store/planning_teams.go", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTables := []string{"tenant_planning_team_departments", "tenant_planning_team_members", "tenant_planning_team_spaces"}
+	if len(items) != 2 || items[0].Kind != "dynamic-go" || items[0].Operation != "delete" ||
+		items[1].Operation != "insert" || !slices.Equal(items[0].Tables, wantTables) || !slices.Equal(items[1].Tables, wantTables) {
+		t.Fatalf("unexpected dynamic-go write paths: %+v", items)
 	}
 }

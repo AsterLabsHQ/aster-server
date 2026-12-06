@@ -13,7 +13,6 @@ import (
 	contract "ones.local/backend/api"
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/store"
 )
 
 type holidayCalendarPlanningStub struct {
@@ -46,7 +45,7 @@ func (s *holidayCalendarPlanningStub) DeleteHolidayCalendar(context.Context, aut
 
 func TestHolidayCalendarTransportAndValidation(t *testing.T) {
 	repo := &workCalendarHTTPStore{
-		current: store.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []store.WorkCalendarRule{}},
+		current: domainplanning.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []domainplanning.WorkCalendarRule{}},
 	}
 	holidays := &holidayCalendarPlanningStub{
 		list: []domainplanning.HolidayCalendarSummary{{Region: "CN", Year: 2026, Revision: 1, DayCount: 1, UpdatedAt: time.Unix(1700000000, 0).UTC()}},
@@ -63,7 +62,7 @@ func TestHolidayCalendarTransportAndValidation(t *testing.T) {
 			next.ServeHTTP(response, request)
 		})
 	}))
-	if err := Register(server, repo, Config{Identity: testIdentity(repo), HolidayCalendars: holidays}); err != nil {
+	if err := Register(server, repo, Config{Identity: testIdentity(repo), HolidayCalendars: holidays, WorkCalendars: repo}); err != nil {
 		t.Fatal(err)
 	}
 

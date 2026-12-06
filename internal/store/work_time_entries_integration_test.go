@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestWorkTimeEntriesOnPostgres(t *testing.T) {
@@ -40,22 +41,22 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	must(t, err)
 	child, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "regular-task", Title: "资料核对", OwnerID: item.ID}, "")
 	must(t, err)
-	input := store.CreateWorkTimeEntryInput{NodeID: "intake", WorkDate: "2026-12-03", Minutes: 75, Description: "  核对交付材料  "}
-	_, err = repo.CreateWorkTimeEntry(ctx, peer, project.ID, item.ID, input, "unassigned")
+	input := planningfixture.CreateWorkTimeEntryInput{NodeID: "intake", WorkDate: "2026-12-03", Minutes: 75, Description: "  核对交付材料  "}
+	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, peer, project.ID, item.ID, input, "unassigned")
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.CreateWorkTimeEntry(ctx, viewer, project.ID, item.ID, input, "viewer")
+	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, viewer, project.ID, item.ID, input, "viewer")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "")
+	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_idempotency_key")
 
 	type submission struct {
-		value store.WorkTimeEntry
+		value planningfixture.WorkTimeEntry
 		err   error
 	}
 	results := make(chan submission, 2)
 	for range 2 {
 		go func() {
-			value, err := repo.CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "retry-first")
+			value, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "retry-first")
 			results <- submission{value: value, err: err}
 		}()
 	}
@@ -72,33 +73,33 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	}
 	request := input
 	request.Minutes = 76
-	_, err = repo.CreateWorkTimeEntry(ctx, author, project.ID, item.ID, request, "retry-first")
+	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, item.ID, request, "retry-first")
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 	request.NodeID = ""
-	taskEntry, err := repo.CreateWorkTimeEntry(ctx, author, project.ID, child.ID, request, "child-entry")
+	taskEntry, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, child.ID, request, "child-entry")
 	must(t, err)
 	if taskEntry.RecordID != child.ID || taskEntry.NodeID != "" || taskEntry.WorkflowConfigRevision != 0 {
 		t.Fatalf("child entry was incorrectly pinned to a workflow node: %+v", taskEntry)
 	}
-	_, err = repo.CreateWorkTimeEntry(ctx, author, project.ID, child.ID, request, "retry-first")
+	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, child.ID, request, "retry-first")
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
-	plain, err := repo.CreateWorkTimeEntry(ctx, author, project.ID, item.ID, request, "second-on-same-day")
+	plain, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, item.ID, request, "second-on-same-day")
 	must(t, err)
 	if plain.ID == entry.ID || plain.NodeID != "" {
 		t.Fatalf("a second actual-time entry was merged into the first: %+v", plain)
 	}
 
-	list := func(actor store.Principal, recordID string, input store.WorkTimeEntryListInput) store.WorkTimeEntryPage {
+	list := func(actor store.Principal, recordID string, input planningfixture.WorkTimeEntryListInput) planningfixture.WorkTimeEntryPage {
 		t.Helper()
-		page, err := repo.ListWorkTimeEntries(ctx, actor, project.ID, recordID, input)
+		page, err := store.PlanningForTest(repo).ListWorkTimeEntries(ctx, actor, project.ID, recordID, input)
 		must(t, err)
 		return page
 	}
 	for _, member := range []store.Principal{peer, admin, viewer} {
-		if entries := list(member, item.ID, store.WorkTimeEntryListInput{}).Items; entries == nil || len(entries) != 0 {
+		if entries := list(member, item.ID, planningfixture.WorkTimeEntryListInput{}).Items; entries == nil || len(entries) != 0 {
 			t.Fatalf("private entries leaked to %s: %+v", member.MemberID, entries)
 		}
-		_, err = repo.UpdateWorkTimeEntry(ctx, member, project.ID, item.ID, entry.ID, store.UpdateWorkTimeEntryInput{
+		_, err = store.PlanningForTest(repo).UpdateWorkTimeEntry(ctx, member, project.ID, item.ID, entry.ID, planningfixture.UpdateWorkTimeEntryInput{
 			Revision: 1, WorkDate: input.WorkDate, Minutes: 90,
 		})
 		if member.MemberID == viewer.MemberID {
@@ -107,7 +108,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 			requireDomainError(t, err, http.StatusNotFound, "work_time_entry_not_found")
 		}
 	}
-	query := store.WorkTimeEntryListInput{StartDate: input.WorkDate, EndDate: input.WorkDate, Limit: 1}
+	query := planningfixture.WorkTimeEntryListInput{StartDate: input.WorkDate, EndDate: input.WorkDate, Limit: 1}
 	page := list(author, item.ID, query)
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("expected one row and a cursor: %+v", page)
@@ -117,23 +118,23 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	if len(next.Items) != 1 || next.Items[0].ID == page.Items[0].ID || next.NextCursor != "" {
 		t.Fatalf("same-date keyset repeated or omitted an entry: %+v / %+v", page, next)
 	}
-	_, err = repo.ListWorkTimeEntries(ctx, author, project.ID, child.ID, query)
+	_, err = store.PlanningForTest(repo).ListWorkTimeEntries(ctx, author, project.ID, child.ID, query)
 	requireStatus(t, err, http.StatusBadRequest)
-	_, err = repo.ListWorkTimeEntries(ctx, peer, project.ID, item.ID, query)
+	_, err = store.PlanningForTest(repo).ListWorkTimeEntries(ctx, peer, project.ID, item.ID, query)
 	requireStatus(t, err, http.StatusBadRequest)
 	query.StartDate = "2026-12-01"
-	_, err = repo.ListWorkTimeEntries(ctx, author, project.ID, item.ID, query)
+	_, err = store.PlanningForTest(repo).ListWorkTimeEntries(ctx, author, project.ID, item.ID, query)
 	requireStatus(t, err, http.StatusBadRequest)
 
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"lead": {peer.MemberID}, "developer": {author.MemberID}, "qa": {peer.MemberID}}})
 	must(t, err)
-	prior, err := repo.CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "retry-first")
+	prior, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "retry-first")
 	must(t, err)
 	if prior.ID != entry.ID {
 		t.Fatalf("reassignment changed original replay: %+v", prior)
 	}
-	_, err = repo.CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "new-after-removal")
+	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "new-after-removal")
 	requireStatus(t, err, http.StatusNotFound)
 	projectConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -143,35 +144,35 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, preview.PreviewHash)
 	must(t, err)
-	currentEntry, err := repo.CreateWorkTimeEntry(ctx, peer, project.ID, item.ID, input, "new-workflow")
+	currentEntry, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, peer, project.ID, item.ID, input, "new-workflow")
 	must(t, err)
 	if currentEntry.WorkflowID != alternate.ID || currentEntry.WorkflowEpoch <= entry.WorkflowEpoch {
 		t.Fatalf("flow migration did not create a fresh node pin: %+v", currentEntry)
 	}
-	change := store.UpdateWorkTimeEntryInput{Revision: entry.Revision, WorkDate: "2026-12-04", Minutes: 80, Description: "按记录更正"}
-	corrected, err := repo.UpdateWorkTimeEntry(ctx, author, project.ID, item.ID, entry.ID, change)
+	change := planningfixture.UpdateWorkTimeEntryInput{Revision: entry.Revision, WorkDate: "2026-12-04", Minutes: 80, Description: "按记录更正"}
+	corrected, err := store.PlanningForTest(repo).UpdateWorkTimeEntry(ctx, author, project.ID, item.ID, entry.ID, change)
 	must(t, err)
 	if corrected.WorkflowID != entry.WorkflowID || corrected.WorkflowEpoch != entry.WorkflowEpoch || corrected.NodeID != entry.NodeID ||
 		corrected.Minutes != change.Minutes || corrected.WorkDate != change.WorkDate || corrected.Revision != 2 || !corrected.CreatedAt.Equal(entry.CreatedAt) {
 		t.Fatalf("correction did not retain the original node pin: %+v", corrected)
 	}
-	_, err = repo.UpdateWorkTimeEntry(ctx, author, project.ID, item.ID, entry.ID, change)
+	_, err = store.PlanningForTest(repo).UpdateWorkTimeEntry(ctx, author, project.ID, item.ID, entry.ID, change)
 	requireDomainError(t, err, http.StatusConflict, "stale_work_time_entry_revision")
 	change.Revision = corrected.Revision
-	unchanged, err := repo.UpdateWorkTimeEntry(ctx, author, project.ID, item.ID, entry.ID, change)
+	unchanged, err := store.PlanningForTest(repo).UpdateWorkTimeEntry(ctx, author, project.ID, item.ID, entry.ID, change)
 	must(t, err)
 	if unchanged.Revision != corrected.Revision || !unchanged.UpdatedAt.Equal(corrected.UpdatedAt) {
 		t.Fatalf("an unchanged edit advanced the revision: %+v", unchanged)
 	}
-	voided, err := repo.VoidWorkTimeEntry(ctx, author, project.ID, item.ID, entry.ID, corrected.Revision)
+	voided, err := store.PlanningForTest(repo).VoidWorkTimeEntry(ctx, author, project.ID, item.ID, entry.ID, corrected.Revision)
 	must(t, err)
 	if voided.Revision != 3 || voided.VoidedAt == nil || !voided.UpdatedAt.Equal(*voided.VoidedAt) {
 		t.Fatalf("voiding did not preserve an auditable tombstone: %+v", voided)
 	}
-	if got := list(author, item.ID, store.WorkTimeEntryListInput{}).Items; len(got) != 1 || got[0].ID != plain.ID {
+	if got := list(author, item.ID, planningfixture.WorkTimeEntryListInput{}).Items; len(got) != 1 || got[0].ID != plain.ID {
 		t.Fatalf("void or peer entries entered the list: %+v", got)
 	}
-	prior, err = repo.CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "retry-first")
+	prior, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "retry-first")
 	must(t, err)
 	if prior.Revision != 1 || prior.VoidedAt != nil || prior.ID != entry.ID {
 		t.Fatalf("same create key did not return the immutable original receipt: %+v", prior)
@@ -196,14 +197,14 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	must(t, err)
 	failing := author
 	failing.RequestID = "reject-time-entry-audit"
-	if _, err := repo.CreateWorkTimeEntry(ctx, failing, project.ID, child.ID, request, "retry-after-rollback"); err == nil ||
+	if _, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, failing, project.ID, child.ID, request, "retry-after-rollback"); err == nil ||
 		!strings.Contains(err.Error(), "time_entry_audit_failure_test") {
 		t.Fatalf("expected forced audit failure, got %v", err)
 	}
-	if got := list(author, child.ID, store.WorkTimeEntryListInput{}).Items; len(got) != 1 || got[0].ID != taskEntry.ID {
+	if got := list(author, child.ID, planningfixture.WorkTimeEntryListInput{}).Items; len(got) != 1 || got[0].ID != taskEntry.ID {
 		t.Fatalf("failed audit left an unreported time entry: %+v", got)
 	}
-	_, err = repo.CreateWorkTimeEntry(ctx, author, project.ID, child.ID, request, "retry-after-rollback")
+	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, child.ID, request, "retry-after-rollback")
 	must(t, err)
 	nextDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
@@ -215,9 +216,9 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, nextDraft)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
 	must(t, err)
-	_, err = repo.CreateWorkTimeEntry(ctx, author, project.ID, child.ID, request, "child-entry")
+	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, child.ID, request, "child-entry")
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.VoidWorkTimeEntry(ctx, author, project.ID, child.ID, taskEntry.ID, taskEntry.Revision)
+	_, err = store.PlanningForTest(repo).VoidWorkTimeEntry(ctx, author, project.ID, child.ID, taskEntry.ID, taskEntry.Revision)
 	requireStatus(t, err, http.StatusForbidden)
 	for _, about := range []store.Record{child, item} {
 		_, err = repo.Record(ctx, admin, project.ID, about.ID)
@@ -225,9 +226,9 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 		_, err = repo.SetRecordArchived(ctx, admin, project.ID, about.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, about.ID), true)
 		must(t, err)
 	}
-	if got := list(author, item.ID, store.WorkTimeEntryListInput{}).Items; len(got) != 1 || got[0].ID != plain.ID {
+	if got := list(author, item.ID, planningfixture.WorkTimeEntryListInput{}).Items; len(got) != 1 || got[0].ID != plain.ID {
 		t.Fatalf("archive destroyed access to personal history: %+v", got)
 	}
-	_, err = repo.VoidWorkTimeEntry(ctx, author, project.ID, item.ID, plain.ID, plain.Revision)
+	_, err = store.PlanningForTest(repo).VoidWorkTimeEntry(ctx, author, project.ID, item.ID, plain.ID, plain.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 }

@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/panoramafixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
@@ -61,7 +62,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	team, err := repo.CreatePlanningTeam(ctx, admin, store.CreatePlanningTeamInput{
+	team, err := store.PlanningForTest(repo).CreatePlanningTeam(ctx, admin, planningfixture.CreatePlanningTeamInput{
 		Name: "第一排期组", Visibility: "spaces", MemberIDs: []string{first.MemberID}, DepartmentIDs: []string{}, SpaceIDs: []string{space.ID},
 	})
 	must(t, err)
@@ -203,10 +204,10 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	if beforeCalendar.NextCursor == "" {
 		t.Fatal("test needs a cursor issued before the calendar change")
 	}
-	calendar, err := repo.TenantWorkCalendar(ctx, admin)
+	calendar, err := store.PlanningForTest(repo).TenantWorkCalendar(ctx, admin)
 	must(t, err)
-	calendar.Rules = append(calendar.Rules, store.WorkCalendarRule{Date: wednesday, Working: false})
-	calendar, err = repo.UpdateTenantWorkCalendar(ctx, admin, calendar)
+	calendar.Rules = append(calendar.Rules, planningfixture.WorkCalendarRule{Date: wednesday, Working: false})
+	calendar, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, calendar)
 	must(t, err)
 	updated, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, input)
 	must(t, err)

@@ -1,0 +1,212 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+
+	"ones.local/backend/internal/authz"
+)
+
+const createWorkTimeEntryOperation = "create_work_time_entry"
+
+func workTimePrincipal(subject authz.Subject, requestID string) Principal {
+	return Principal{
+		TenantID:  subject.TenantID(),
+		MemberID:  subject.MemberID(),
+		RequestID: requestID,
+	}
+}
+
+// AuthorizeWorkTimeRecordReadTx checks that subject is a member who can currently
+// read the target work item (including archived items) inside tx.
+func AuthorizeWorkTimeRecordReadTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, recordID string) error {
+	if subject.Kind() != authz.Member {
+		return applicationOperationForbidden()
+	}
+	access, err := loadRecordAccess(ctx, tx, workTimePrincipal(subject, ""), projectID)
+	if err != nil {
+		return err
+	}
+	return access.requireRecordVisibility(ctx, recordID, false)
+}
+
+// AuthorizeWorkTimeSummaryReadTx verifies work-item visibility, explicit team
+// work-time read policy, and optional manual node access inside tx, returning
+// the work item's entity type ID.
+func AuthorizeWorkTimeSummaryReadTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, recordID, nodeID string) (string, error) {
+	if subject.Kind() != authz.Member {
+		return "", applicationOperationForbidden()
+	}
+	actor := workTimePrincipal(subject, "")
+	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	if err != nil {
+		return "", err
+	}
+	if err := access.requireVisible(ctx, recordID); err != nil {
+		return "", err
+	}
+	record, err := findRecordIncludingArchived(ctx, tx, actor.TenantID, projectID, recordID)
+	if err != nil {
+		return "", err
+	}
+	if err := access.requireTeamWorkTime(ctx, record); err != nil {
+		return "", err
+	}
+	if nodeID != "" {
+		if _, err := loadRecordManualNodeAccess(ctx, access, recordID, nodeID, true); err != nil {
+			return "", workTimeEntryNodeError(err)
+		}
+	}
+	return record.TypeID, nil
+}
+
+// AuthorizeWorkTimeWriteTx acquires the shared tenant directory and project
+// revision locks, verifies work_time.write_own and work-item update policy, and
+// returns a post-idempotency callback that validates entity-type and node tracking.
+func AuthorizeWorkTimeWriteTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, recordID string) (func(context.Context, string) error, error) {
+	if subject.Kind() != authz.Member {
+		return nil, applicationOperationForbidden()
+	}
+	actor := workTimePrincipal(subject, "")
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
+		return nil, err
+	}
+	revision, err := projectRevisionForScope(ctx, tx, actor, projectID, "", true)
+	if err != nil {
+		return nil, err
+	}
+	if revision == 0 {
+		return nil, conflict("project_unpublished", "项目配置尚未发布")
+	}
+	access, err := authorizeWorkTimeEntryWrite(ctx, tx, actor, projectID, recordID)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, nodeID string) error {
+		if err := access.requireWorkTimeTracking(ctx, recordID, nodeID); err != nil {
+			return err
+		}
+		if nodeID != "" {
+			scope, err := loadRecordManualNodeAccess(ctx, access, recordID, nodeID, false)
+			if err != nil {
+				return workTimeEntryNodeError(err)
+			}
+			if !scope.eligible[actor.MemberID] {
+				return &Error{Code: "work_time_entry_node_forbidden", Message: "只有当前节点负责人可以登记实际工时", Status: 403}
+			}
+			if scope.node.TimeTrackingDisabled {
+				return workTimeTrackingForbidden()
+			}
+		}
+		return nil
+	}, nil
+}
+
+// LookupWorkTimeIdempotencyTx reads an accepted create_work_time_entry receipt
+// inside tx and verifies its request hash.
+func LookupWorkTimeIdempotencyTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, key string, digest [sha256.Size]byte) ([]byte, bool, error) {
+	scope := newIdempotencyReceiptScope(workTimePrincipal(subject, ""), projectID, createWorkTimeEntryOperation, key)
+	receipt, err := lookupIdempotencyReceipt(ctx, tx, scope)
+	if err != nil || receipt == nil {
+		return nil, false, err
+	}
+	if err := receipt.requireHash(digest, "该幂等键已用于不同的登记请求"); err != nil {
+		return nil, false, err
+	}
+	return receipt.response, true, nil
+}
+
+// SaveWorkTimeIdempotencyTx persists a create_work_time_entry receipt inside tx.
+func SaveWorkTimeIdempotencyTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, key string, digest [sha256.Size]byte, response any) error {
+	scope := newIdempotencyReceiptScope(workTimePrincipal(subject, ""), projectID, createWorkTimeEntryOperation, key)
+	return saveIdempotencyReceipt(ctx, tx, scope, digest, response)
+}
+
+// AppendWorkTimeEntryOutboxTx records a work_time_entry.* event in the project outbox/audit log.
+func AppendWorkTimeEntryOutboxTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID, projectID, recordID, entryID string, revision int64, eventType string) error {
+	return appendEvent(ctx, tx, workTimePrincipal(subject, requestID), projectID, eventType,
+		eventResource{Type: "work_time_entry", ID: entryID, Revision: revision},
+		map[string]string{"workItemId": recordID})
+}
+
+func authorizeWorkTimeEntryWrite(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string) (recordAccess, error) {
+	scope, err := recordAuthorizationContext(tx, actor, projectID, "work_time.write_own")
+	if err != nil {
+		return recordAccess{}, err
+	}
+	access, err := loadRecordWriteAccess(ctx, scope.Transaction(), actor, scope.ProjectID())
+	if err != nil {
+		return recordAccess{}, err
+	}
+	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
+		return recordAccess{}, err
+	}
+	record, err := findRecord(ctx, scope.Transaction(), scope.TenantID(), scope.ProjectID(), recordID)
+	if err != nil {
+		return recordAccess{}, err
+	}
+	action, err := access.loadRecordActionAccess(ctx, recordID)
+	if err != nil {
+		return recordAccess{}, err
+	}
+	if err := action.require(ctx, access, record, action.policy.Update, true); err != nil {
+		return recordAccess{}, err
+	}
+	return access, nil
+}
+
+func (access recordAccess) requireWorkTimeTracking(ctx context.Context, recordID, nodeID string) error {
+	var mode string
+	err := access.tx.QueryRowContext(ctx, `SELECT kind.work_time_tracking FROM records r
+		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, access.actor.TenantID, access.projectID, recordID).Scan(&mode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return workTimeTrackingForbidden()
+	}
+	if err != nil {
+		return err
+	}
+	mode = effectiveWorkTimeTracking(mode)
+	if mode == WorkTimeTrackingAll || mode == WorkTimeTrackingWorkItem && nodeID == "" || mode == WorkTimeTrackingNode && nodeID != "" {
+		return nil
+	}
+	return workTimeTrackingForbidden()
+}
+
+func workTimeTrackingForbidden() error {
+	return &Error{Code: "work_time_tracking_disabled", Message: "当前工作项类型或流程节点不允许此类工时登记", Status: 403}
+}
+
+func workTimeEntryNodeError(err error) error {
+	var problem *Error
+	if errors.As(err, &problem) && (problem.Code == "node_personal_plan_not_found" || problem.Code == "record_node_flow_not_found") {
+		return missing("work_time_entry_node_not_found", "流程节点不存在或无法访问")
+	}
+	return err
+}
+
+// The caller must have applied the current work-item visibility check. A type
+// must opt into this read, including when the caller is a project administrator.
+func (access recordAccess) requireTeamWorkTime(ctx context.Context, record Record) error {
+	action, err := access.loadCurrentRecordActionAccess(ctx, record.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return workTimeSummaryForbidden()
+	}
+	if err != nil {
+		return err
+	}
+	allowed, err := action.allowsExplicitMemberRead(ctx, access, record, action.policy.TeamWorkTime)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return workTimeSummaryForbidden()
+	}
+	return nil
+}
+
+func workTimeSummaryForbidden() error {
+	return &Error{Code: "work_time_summary_forbidden", Message: "当前成员没有查看团队工时的权限", Status: 403}
+}

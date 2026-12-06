@@ -117,6 +117,9 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/panoramafixture", "internal/query/panorama"}:          "integration fixtures exercise the panorama query service",
 	{"internal/testworld/panoramafixture", "internal/platform/db"}:             "integration fixtures use the panorama transaction manager",
 	{"internal/testworld/panoramafixture", "internal/authz"}:                   "integration fixtures construct panorama query subjects",
+	{"internal/testworld/planningfixture", "internal/domain/planning"}:         "integration fixtures exercise the planning service",
+	{"internal/testworld/planningfixture", "internal/platform/db"}:             "integration fixtures use the domain transaction manager",
+	{"internal/testworld/planningfixture", "internal/authz"}:                   "integration fixtures construct planning subjects",
 	{"cmd/permission-docs", "internal/api"}:                                    "permission docs enumerate current routes",
 	{"cmd/archmap", "internal/archmap"}:                                        "architecture inventory entry point",
 	{"internal/archguard", "internal/archmap"}:                                 "architecture gate reuses the SQL parser",
@@ -214,7 +217,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case legacyStorePath:
 		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
-	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture":
+	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/planningfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true

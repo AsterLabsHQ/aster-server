@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestRecordPlanScheduleOnPostgres(t *testing.T) {
@@ -95,8 +96,8 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	changedInput.AnchorDate = "2026-12-08"
 	_, err = apply(scheduler, changedInput, before.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
-	calendar, err := repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []store.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
+	calendar, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{
+		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
 	})
 	must(t, err)
 	_, err = apply(scheduler, input, before.PreviewHash)

@@ -35,15 +35,7 @@ import (
 
 type Store interface {
 	Ping(context.Context) error
-	TenantWorkCalendar(context.Context, store.Principal) (store.TenantWorkCalendar, error)
-	UpdateTenantWorkCalendar(context.Context, store.Principal, store.TenantWorkCalendar) (store.TenantWorkCalendar, error)
-	PreviewTenantWorkCalendar(context.Context, store.Principal, store.WorkCalendarPreviewInput) (store.WorkCalendarPreview, error)
-	PlanningTeams(context.Context, store.Principal, string) ([]store.PlanningTeamSummary, error)
-	PlanningTeam(context.Context, store.Principal, string) (store.PlanningTeam, error)
-	CreatePlanningTeam(context.Context, store.Principal, store.CreatePlanningTeamInput) (store.PlanningTeam, error)
-	UpdatePlanningTeam(context.Context, store.Principal, string, store.UpdatePlanningTeamInput) (store.PlanningTeam, error)
 	MyWork(context.Context, store.Principal, store.MyWorkQuery) (store.MyWorkPage, error)
-	MyWorkTime(context.Context, store.Principal, store.WorkTimeEntryListInput) (store.MyWorkTimeOverview, error)
 	PanoramaViews(context.Context, store.Principal) ([]store.PanoramaView, error)
 	PanoramaView(context.Context, store.Principal, string) (store.PanoramaView, error)
 	PanoramaViewAccess(context.Context, store.Principal, string) (store.PanoramaViewAccessInput, error)
@@ -296,11 +288,6 @@ type Store interface {
 	CreateRecordComment(context.Context, store.Principal, string, string, store.CreateRecordCommentInput, string) (store.RecordComment, error)
 	UpdateRecordComment(context.Context, store.Principal, string, string, string, store.UpdateRecordCommentInput) (store.RecordComment, error)
 	DeleteRecordComment(context.Context, store.Principal, string, string, string, int64) error
-	ListWorkTimeEntries(context.Context, store.Principal, string, string, store.WorkTimeEntryListInput) (store.WorkTimeEntryPage, error)
-	WorkTimeSummary(context.Context, store.Principal, string, string, store.WorkTimeSummaryInput) (store.WorkTimeSummary, error)
-	CreateWorkTimeEntry(context.Context, store.Principal, string, string, store.CreateWorkTimeEntryInput, string) (store.WorkTimeEntry, error)
-	UpdateWorkTimeEntry(context.Context, store.Principal, string, string, string, store.UpdateWorkTimeEntryInput) (store.WorkTimeEntry, error)
-	VoidWorkTimeEntry(context.Context, store.Principal, string, string, string, int64) (store.WorkTimeEntry, error)
 	ListRecordLinks(context.Context, store.Principal, string, string, store.RecordLinkQueryInput) (store.RecordLinkPage, error)
 	ReadRecordRelatedView(context.Context, store.Principal, string, string, string, store.RecordPageQuery) (store.RecordRelatedViewPage, error)
 	QueryRecordRelatedView(context.Context, store.Principal, string, string, string, store.RecordRelatedViewQuery) (store.RecordRelatedViewPage, error)
@@ -328,10 +315,16 @@ type Config struct {
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
-	OpenPlatform     openplatformapi.Service
-	Automation       automationapi.Service
-	CrossSpace       crossspaceapi.Service
-	Notifications    notificationapi.Service
+	// WorkCalendars, PlanningTeams, WorkTime, and Planning serve the tenant
+	// work calendar, planning team, and work-time routes owned by planning.
+	WorkCalendars planningapi.WorkCalendarStore
+	PlanningTeams planningapi.PlanningTeamStore
+	WorkTime      planningapi.WorkTimeStore
+	Planning      planningapi.Service
+	OpenPlatform  openplatformapi.Service
+	Automation    automationapi.Service
+	CrossSpace    crossspaceapi.Service
+	Notifications notificationapi.Service
 	// Views serves the read-only project views listing, detail, and tree query
 	// routes owned by internal/query/views.
 	Views viewsapi.Reader
@@ -370,6 +363,10 @@ func NewPanoramaReader(db *sql.DB) panoramaapi.Reader {
 type service struct {
 	storage          Store
 	holidayCalendars planningapi.HolidayCalendarStore
+	workCalendars    planningapi.WorkCalendarStore
+	planningTeams    planningapi.PlanningTeamStore
+	workTime         planningapi.WorkTimeStore
+	planning         planningapi.Service
 	views            viewsapi.Reader
 	schedule         scheduleapi.Reader
 	search           searchapi.Reader
@@ -392,6 +389,10 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	svc := service{
 		storage:          storage,
 		holidayCalendars: cfg.HolidayCalendars,
+		workCalendars:    cfg.WorkCalendars,
+		planningTeams:    cfg.PlanningTeams,
+		workTime:         cfg.WorkTime,
+		planning:         cfg.Planning,
 		views:            cfg.Views,
 		schedule:         cfg.Schedule,
 		search:           cfg.Search,

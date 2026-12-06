@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
@@ -69,9 +70,9 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	off := makeRecord("off", "")
 	adminOnly := makeRecord("admin-only", "")
 	const privateNote = "personal-entry-detail-not-for-statistics"
-	register := func(who store.Principal, target store.Record, nodeID, date string, minutes int, key string) store.WorkTimeEntry {
+	register := func(who store.Principal, target store.Record, nodeID, date string, minutes int, key string) planningfixture.WorkTimeEntry {
 		t.Helper()
-		entry, err := repo.CreateWorkTimeEntry(ctx, who, project.ID, target.ID, store.CreateWorkTimeEntryInput{
+		entry, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, who, project.ID, target.ID, planningfixture.CreateWorkTimeEntryInput{
 			NodeID: nodeID, WorkDate: date, Minutes: minutes, Description: privateNote,
 		}, key)
 		must(t, err)
@@ -83,7 +84,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	register(peer, item, "", lastDate, 15, "third-direct")
 	register(peer, item, "", "2026-12-05", 200, "outside-range")
 	void := register(peer, item, "", lastDate, 75, "void-entry")
-	_, err = repo.VoidWorkTimeEntry(ctx, peer, project.ID, item.ID, void.ID, void.Revision)
+	_, err = store.PlanningForTest(repo).VoidWorkTimeEntry(ctx, peer, project.ID, item.ID, void.ID, void.Revision)
 	must(t, err)
 	restricted := register(author, item, "intake", firstDate, 99, "restricted-first")
 	register(peer, item, "intake", lastDate, 60, "restricted-second")
@@ -93,18 +94,18 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	register(admin, off, "", firstDate, 34, "team-disabled")
 	register(admin, adminOnly, "", firstDate, 22, "team-admin-only")
 
-	summary := func(who store.Principal, target store.Record, input store.WorkTimeSummaryInput) store.WorkTimeSummary {
+	summary := func(who store.Principal, target store.Record, input planningfixture.WorkTimeSummaryInput) planningfixture.WorkTimeSummary {
 		t.Helper()
-		value, err := repo.WorkTimeSummary(ctx, who, project.ID, target.ID, input)
+		value, err := store.PlanningForTest(repo).WorkTimeSummary(ctx, who, project.ID, target.ID, input)
 		must(t, err)
 		if value.ProjectID != project.ID || value.RecordID != target.ID || value.Groups == nil || value.NodeID != input.NodeID {
 			t.Fatalf("invalid statistic identity: %+v", value)
 		}
 		return value
 	}
-	window := store.WorkTimeSummaryInput{StartDate: firstDate, EndDate: lastDate, GroupBy: "member_date"}
+	window := planningfixture.WorkTimeSummaryInput{StartDate: firstDate, EndDate: lastDate, GroupBy: "member_date"}
 	grouped := summary(analyst, item, window)
-	expected := []store.WorkTimeSummaryGroup{
+	expected := []planningfixture.WorkTimeSummaryGroup{
 		{MemberID: author.MemberID, WorkDate: firstDate, TotalMinutes: 40, EntryCount: 1},
 		{MemberID: peer.MemberID, WorkDate: lastDate, TotalMinutes: 15, EntryCount: 1},
 		{MemberID: author.MemberID, WorkDate: lastDate, TotalMinutes: 20, EntryCount: 1},
@@ -119,34 +120,34 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	}
 	byMember := window
 	byMember.GroupBy = "member"
-	if value := summary(analyst, item, byMember); !slices.Equal(value.Groups, []store.WorkTimeSummaryGroup{
+	if value := summary(analyst, item, byMember); !slices.Equal(value.Groups, []planningfixture.WorkTimeSummaryGroup{
 		{MemberID: peer.MemberID, TotalMinutes: 15, EntryCount: 1}, {MemberID: author.MemberID, TotalMinutes: 60, EntryCount: 2},
 	}) {
 		t.Fatalf("incorrect member aggregates: %+v", value)
 	}
 	byDate := window
 	byDate.GroupBy = "work_date"
-	if value := summary(analyst, item, byDate); !slices.Equal(value.Groups, []store.WorkTimeSummaryGroup{
+	if value := summary(analyst, item, byDate); !slices.Equal(value.Groups, []planningfixture.WorkTimeSummaryGroup{
 		{WorkDate: firstDate, TotalMinutes: 40, EntryCount: 1}, {WorkDate: lastDate, TotalMinutes: 35, EntryCount: 2},
 	}) {
 		t.Fatalf("incorrect date aggregates: %+v", value)
 	}
-	if value := summary(analyst, task, store.WorkTimeSummaryInput{}); value.TotalMinutes != 50 || value.EntryCount != 1 || len(value.Groups) != 0 {
+	if value := summary(analyst, task, planningfixture.WorkTimeSummaryInput{}); value.TotalMinutes != 50 || value.EntryCount != 1 || len(value.Groups) != 0 {
 		t.Fatalf("unexpected direct child total: %+v", value)
 	}
-	if value := summary(analyst, item, store.WorkTimeSummaryInput{NodeID: "build"}); value.TotalMinutes != 11 ||
+	if value := summary(analyst, item, planningfixture.WorkTimeSummaryInput{NodeID: "build"}); value.TotalMinutes != 11 ||
 		value.WorkflowID != openNode.WorkflowID || value.WorkflowConfigRevision != openNode.WorkflowConfigRevision {
 		t.Fatalf("open node summary lost its workflow pin: %+v", value)
 	}
-	_, err = repo.WorkTimeSummary(ctx, analyst, project.ID, item.ID, store.WorkTimeSummaryInput{NodeID: "intake"})
+	_, err = store.PlanningForTest(repo).WorkTimeSummary(ctx, analyst, project.ID, item.ID, planningfixture.WorkTimeSummaryInput{NodeID: "intake"})
 	requireDomainError(t, err, http.StatusNotFound, "work_time_entry_node_not_found")
-	_, err = repo.WorkTimeSummary(ctx, outsider, project.ID, item.ID, window)
+	_, err = store.PlanningForTest(repo).WorkTimeSummary(ctx, outsider, project.ID, item.ID, window)
 	requireDomainError(t, err, http.StatusForbidden, "work_time_summary_forbidden")
-	_, err = repo.WorkTimeSummary(ctx, analyst, project.ID, hidden.ID, window)
+	_, err = store.PlanningForTest(repo).WorkTimeSummary(ctx, analyst, project.ID, hidden.ID, window)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.WorkTimeSummary(ctx, admin, project.ID, off.ID, window)
+	_, err = store.PlanningForTest(repo).WorkTimeSummary(ctx, admin, project.ID, off.ID, window)
 	requireDomainError(t, err, http.StatusForbidden, "work_time_summary_forbidden")
-	_, err = repo.WorkTimeSummary(ctx, analyst, project.ID, adminOnly.ID, window)
+	_, err = store.PlanningForTest(repo).WorkTimeSummary(ctx, analyst, project.ID, adminOnly.ID, window)
 	requireDomainError(t, err, http.StatusForbidden, "work_time_summary_forbidden")
 	if value := summary(admin, adminOnly, window); value.TotalMinutes != 22 {
 		t.Fatalf("explicit empty rule did not opt in administrator reporting: %+v", value)
@@ -171,7 +172,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("permission group usage omitted the published team summary grant: %+v", usage)
 	}
-	personal, err := repo.ListWorkTimeEntries(ctx, analyst, project.ID, item.ID, store.WorkTimeEntryListInput{})
+	personal, err := store.PlanningForTest(repo).ListWorkTimeEntries(ctx, analyst, project.ID, item.ID, planningfixture.WorkTimeEntryListInput{})
 	must(t, err)
 	if len(personal.Items) != 0 {
 		t.Fatalf("aggregate access granted private entry access: %+v", personal)
@@ -180,7 +181,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{author.MemberID},
 	})
 	must(t, err)
-	_, err = repo.WorkTimeSummary(ctx, analyst, project.ID, item.ID, window)
+	_, err = store.PlanningForTest(repo).WorkTimeSummary(ctx, analyst, project.ID, item.ID, window)
 	requireDomainError(t, err, http.StatusForbidden, "work_time_summary_forbidden")
 	if decision := previewAccess(analyst); decision.Allowed || decision.Reason != "work_time_summary_forbidden" {
 		t.Fatalf("preview has not applied group revocation: %+v", decision)
@@ -195,7 +196,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	if value := summary(admin, item, restrictedWindow); value.TotalMinutes != 159 || value.EntryCount != 2 {
 		t.Fatalf("reassignment discarded historical contributor minutes: %+v", value)
 	}
-	_, err = repo.WorkTimeSummary(ctx, author, project.ID, item.ID, restrictedWindow)
+	_, err = store.PlanningForTest(repo).WorkTimeSummary(ctx, author, project.ID, item.ID, restrictedWindow)
 	requireDomainError(t, err, http.StatusNotFound, "work_time_entry_node_not_found")
 	current, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -229,9 +230,9 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 		FROM records CROSS JOIN generate_series(0,500) days(day) WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
 		admin.TenantID, project.ID, overflow.ID, admin.MemberID)
 	must(t, err)
-	if value := summary(admin, overflow, store.WorkTimeSummaryInput{}); value.TotalMinutes != 501 || value.EntryCount != 501 {
+	if value := summary(admin, overflow, planningfixture.WorkTimeSummaryInput{}); value.TotalMinutes != 501 || value.EntryCount != 501 {
 		t.Fatalf("ungrouped summary was truncated by the group guard: %+v", value)
 	}
-	_, err = repo.WorkTimeSummary(ctx, admin, project.ID, overflow.ID, store.WorkTimeSummaryInput{GroupBy: "work_date"})
+	_, err = store.PlanningForTest(repo).WorkTimeSummary(ctx, admin, project.ID, overflow.ID, planningfixture.WorkTimeSummaryInput{GroupBy: "work_date"})
 	requireDomainError(t, err, http.StatusBadRequest, "work_time_summary_group_limit")
 }

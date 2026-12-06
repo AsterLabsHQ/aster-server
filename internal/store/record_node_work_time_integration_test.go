@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
@@ -48,17 +49,17 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 		must(t, err)
 		return flow
 	}
-	logTime := func(who store.Principal, nodeID, key string) store.WorkTimeEntry {
+	logTime := func(who store.Principal, nodeID, key string) planningfixture.WorkTimeEntry {
 		t.Helper()
-		entry, err := repo.CreateWorkTimeEntry(ctx, who, project.ID, item.ID, store.CreateWorkTimeEntryInput{
+		entry, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, who, project.ID, item.ID, planningfixture.CreateWorkTimeEntryInput{
 			NodeID: nodeID, WorkDate: "2026-12-01", Minutes: 30,
 		}, key)
 		must(t, err)
 		return entry
 	}
-	void := func(who store.Principal, entry store.WorkTimeEntry) {
+	void := func(who store.Principal, entry planningfixture.WorkTimeEntry) {
 		t.Helper()
-		_, err := repo.VoidWorkTimeEntry(ctx, who, project.ID, item.ID, entry.ID, entry.Revision)
+		_, err := store.PlanningForTest(repo).VoidWorkTimeEntry(ctx, who, project.ID, item.ID, entry.ID, entry.Revision)
 		must(t, err)
 	}
 	intakeAction := func(flow store.RecordNodeFlow) store.RecordNodeActionInput {

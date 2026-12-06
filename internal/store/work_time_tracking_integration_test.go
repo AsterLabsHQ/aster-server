@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
@@ -52,9 +53,9 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	notes, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "notes", Title: "资料"}, "")
 	must(t, err)
-	logTime := func(projectID, recordID, node, key string) (store.WorkTimeEntry, error) {
+	logTime := func(projectID, recordID, node, key string) (planningfixture.WorkTimeEntry, error) {
 		t.Helper()
-		return repo.CreateWorkTimeEntry(ctx, admin, projectID, recordID, store.CreateWorkTimeEntryInput{
+		return store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, admin, projectID, recordID, planningfixture.CreateWorkTimeEntryInput{
 			WorkDate: "2026-12-01", Minutes: 30, NodeID: node,
 		}, key)
 	}
@@ -140,13 +141,13 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	if replay.ID != entry.ID || replay.Revision != entry.Revision {
 		t.Fatalf("disabled policy changed the original receipt: %+v", replay)
 	}
-	result, err := repo.UpdateWorkTimeEntry(ctx, admin, project.ID, item.ID, entry.ID, store.UpdateWorkTimeEntryInput{
+	result, err := store.PlanningForTest(repo).UpdateWorkTimeEntry(ctx, admin, project.ID, item.ID, entry.ID, planningfixture.UpdateWorkTimeEntryInput{
 		WorkDate: entry.WorkDate, Minutes: 45, Revision: entry.Revision,
 	})
 	must(t, err)
 	if result.Revision != 2 || result.Minutes != 45 {
 		t.Fatalf("cannot correct historic entry under disabled type policy: %+v", result)
 	}
-	_, err = repo.VoidWorkTimeEntry(ctx, admin, project.ID, item.ID, entry.ID, result.Revision)
+	_, err = store.PlanningForTest(repo).VoidWorkTimeEntry(ctx, admin, project.ID, item.ID, entry.ID, result.Revision)
 	must(t, err)
 }

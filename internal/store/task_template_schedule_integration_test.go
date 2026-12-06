@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
@@ -105,11 +106,11 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "workday-schedule"}
-	inputCalendar := store.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []store.WorkCalendarRule{
+	inputCalendar := planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{
 		{Date: "2026-11-28", Working: true},
 		{Date: "2026-11-30", Working: false},
 	}}
-	calendar, err := repo.UpdateTenantWorkCalendar(ctx, admin, inputCalendar)
+	calendar, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, inputCalendar)
 	must(t, err)
 
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "工作日排期", TemplateID: "software"})
@@ -188,8 +189,8 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		t.Fatalf("application audit has revision %d, want %d", auditedRevision, calendar.Revision)
 	}
 
-	calendar.Rules = append(calendar.Rules, store.WorkCalendarRule{Date: "2026-11-27", Working: false})
-	updated, err := repo.UpdateTenantWorkCalendar(ctx, admin, calendar)
+	calendar.Rules = append(calendar.Rules, planningfixture.WorkCalendarRule{Date: "2026-11-27", Working: false})
+	updated, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, calendar)
 	must(t, err)
 	replayed, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, templateID, applyInput)
 	must(t, err)

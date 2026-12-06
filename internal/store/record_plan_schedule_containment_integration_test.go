@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
@@ -69,8 +70,8 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 		}, Milestones: []store.RecordPlanMilestone{{ID: "delivery", Title: "评审里程碑", Date: "2026-12-15"}}},
 	})
 	must(t, err)
-	_, err = repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []store.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
+	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{
+		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
 	})
 	must(t, err)
 	readPlan := func() store.RecordPlan {

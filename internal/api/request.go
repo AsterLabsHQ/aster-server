@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"github.com/google/uuid"
 
 	platformid "ones.local/backend/internal/platform/id"
 	"ones.local/backend/internal/store"
@@ -241,4 +242,29 @@ func writeJSONError(ctx kratoshttp.Context, err error) {
 		return
 	}
 	_ = writeError(ctx, http.StatusBadRequest, "invalid_json", "expected one JSON object matching the operation schema")
+}
+
+func nonnegativeJSONRevision(raw json.RawMessage) bool {
+	var revision *int64
+	return json.Unmarshal(raw, &revision) == nil && revision != nil && *revision >= 0
+}
+
+func canonicalPlanningUUID(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed != uuid.Nil && parsed.String() == id
+}
+
+func validatePlanningIdentifierList(raw json.RawMessage, minItems, maxItems int, validID func(string) bool) error {
+	var ids []string
+	if json.Unmarshal(raw, &ids) != nil || ids == nil || len(ids) < minItems || len(ids) > maxItems {
+		return errors.New("expected an identifier array within the allowed size")
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !validID(id) || seen[id] {
+			return errors.New("identifier array entries must be valid and distinct")
+		}
+		seen[id] = true
+	}
+	return nil
 }

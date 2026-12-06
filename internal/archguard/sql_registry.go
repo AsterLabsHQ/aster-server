@@ -36,6 +36,7 @@ type writePathMigration struct {
 	FromSource   string   `yaml:"from_source"`
 	ToFunction   string   `yaml:"to_function"`
 	ToSource     string   `yaml:"to_source"`
+	Retired      bool     `yaml:"retired,omitempty"`
 }
 
 type writeRegistry struct {
@@ -56,7 +57,7 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 	if err != nil {
 		return writeRegistry{}, err
 	}
-	expected, err := applyActiveWritePathMigrations(frozen, activeRegister)
+	expected, err := applyActiveWritePathMigrations(root, frozen, activeRegister)
 	if err != nil {
 		return writeRegistry{}, err
 	}
@@ -131,7 +132,7 @@ func readActiveWritePathsRegister(root string) (activeWritePathsRegister, error)
 	return register, nil
 }
 
-func applyActiveWritePathMigrations(frozen archmap.SQLInventory, register activeWritePathsRegister) (archmap.SQLInventory, error) {
+func applyActiveWritePathMigrations(root string, frozen archmap.SQLInventory, register activeWritePathsRegister) (archmap.SQLInventory, error) {
 	if register.Baseline != frozen.Baseline {
 		return archmap.SQLInventory{}, fmt.Errorf("%s baseline %q differs from %s baseline %q",
 			activeWritePathsPath, register.Baseline, tableRegistryPath, frozen.Baseline)
@@ -139,13 +140,23 @@ func applyActiveWritePathMigrations(frozen archmap.SQLInventory, register active
 	owners := indexSQLRegistry(frozen).owners
 	expected := omitSQLPositions(frozen)
 	migrated := make([]bool, len(expected.WritePaths))
+	retired := make([]bool, len(expected.WritePaths))
 	for i, rule := range register.Migrations {
 		if rule.Kind == "" || rule.Entry == "" || rule.Owner == "" || rule.Operation == "" || len(rule.Tables) == 0 ||
 			rule.FromFunction == "" || rule.FromSource == "" || rule.ToFunction == "" || rule.ToSource == "" {
 			return archmap.SQLInventory{}, fmt.Errorf("%s: migration[%d] is missing required fields", activeWritePathsPath, i)
 		}
+		if rule.Retired && rule.Kind != "dynamic-go" {
+			return archmap.SQLInventory{}, fmt.Errorf("%s: migration[%d]: only dynamic-go write paths may be retired into static SQL", activeWritePathsPath, i)
+		}
 		if err := validateActiveWritePathTarget(rule.Owner, rule.ToSource); err != nil {
 			return archmap.SQLInventory{}, fmt.Errorf("%s: migration[%d]: %w", activeWritePathsPath, i, err)
+		}
+		if rule.Retired {
+			info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rule.ToSource)))
+			if err != nil || info.IsDir() {
+				return archmap.SQLInventory{}, fmt.Errorf("%s: migration[%d]: retired target source %q does not exist", activeWritePathsPath, i, rule.ToSource)
+			}
 		}
 		for _, table := range rule.Tables {
 			tableOwner, ok := owners[table]
@@ -173,9 +184,20 @@ func applyActiveWritePathMigrations(frozen archmap.SQLInventory, register active
 				activeWritePathsPath, i, rule.Kind, rule.Entry, rule.FromFunction, rule.FromSource, rule.Tables)
 		}
 		migrated[matchedIndex] = true
+		if rule.Retired {
+			retired[matchedIndex] = true
+			continue
+		}
 		expected.WritePaths[matchedIndex].Function = rule.ToFunction
 		expected.WritePaths[matchedIndex].Source = rule.ToSource
 	}
+	filtered := make([]archmap.SQLWritePath, 0, len(expected.WritePaths))
+	for idx, path := range expected.WritePaths {
+		if !retired[idx] {
+			filtered = append(filtered, path)
+		}
+	}
+	expected.WritePaths = filtered
 	return expected, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
@@ -184,8 +185,8 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 		t.Fatalf("reapplying the existing schedule should be a no-op: %+v", settled)
 	}
 	beforeCalendarChange := preview(admin, input)
-	calendar, err := repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []store.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
+	calendar, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{
+		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
 	})
 	must(t, err)
 	_, err = apply(admin, input, beforeCalendarChange.PreviewHash)

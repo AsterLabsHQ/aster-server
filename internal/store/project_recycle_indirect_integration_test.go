@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
@@ -45,7 +46,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	}
 	notificationID := inbox.Items[0].ID
 	date := "2026-12-07"
-	_, err = repo.CreateWorkTimeEntry(ctx, admin, target.ID, peer.ID, store.CreateWorkTimeEntryInput{
+	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, admin, target.ID, peer.ID, planningfixture.CreateWorkTimeEntryInput{
 		WorkDate: date, Minutes: 25,
 	}, "project-recycle-indirect-work-time")
 	must(t, err)
@@ -77,7 +78,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 		}); found != visible {
 			t.Fatalf("unexpected peer visibility in assigned work: %v, want %v", found, visible)
 		}
-		ledger, err := repo.MyWorkTime(ctx, admin, store.WorkTimeEntryListInput{StartDate: date, EndDate: date})
+		ledger, err := store.PlanningForTest(repo).MyWorkTime(ctx, admin, planningfixture.WorkTimeEntryListInput{StartDate: date, EndDate: date})
 		must(t, err)
 		var minutes int64
 		if visible {

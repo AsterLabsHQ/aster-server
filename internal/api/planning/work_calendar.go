@@ -1,4 +1,4 @@
-package api
+package planning
 
 import (
 	"encoding/json"
@@ -6,37 +6,67 @@ import (
 	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/store"
+
+	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
 )
 
-func (s service) tenantWorkCalendar(ctx kratoshttp.Context, actor store.Principal) error {
-	calendar, err := s.storage.TenantWorkCalendar(ctx, actor)
+// WorkCalendarRoutes returns the tenant work calendar HTTP route declarations
+// and handlers in router registration order.
+func (h *Handler) WorkCalendarRoutes() []Route {
+	return []Route{
+		{
+			Entry:   authz.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/tenant/work-calendar", Credentials: authz.MemberCredentials},
+			Handler: h.tenantWorkCalendar,
+		},
+		{
+			Entry:   authz.HTTPEntry{Method: http.MethodPut, Path: "/open/v1/tenant/work-calendar", Credentials: authz.MemberCredentials},
+			Handler: h.updateTenantWorkCalendar,
+		},
+		{
+			Entry:   authz.HTTPEntry{Method: http.MethodPost, Path: "/open/v1/tenant/work-calendar:preview", Credentials: authz.MemberCredentials},
+			Handler: h.previewTenantWorkCalendar,
+		},
+	}
+}
+
+func (h *Handler) tenantWorkCalendar(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	if h.workCalendars == nil {
+		return h.handleError(ctx, requestID, errors.New("work calendar service not configured"))
+	}
+	calendar, err := h.workCalendars.TenantWorkCalendar(ctx, subject)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.handleError(ctx, requestID, err)
 	}
 	return ctx.JSON(http.StatusOK, calendar)
 }
 
-func (s service) updateTenantWorkCalendar(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.TenantWorkCalendar](ctx, maxJSONBody, validateWorkCalendarJSON)
-	if !ok {
+func (h *Handler) updateTenantWorkCalendar(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	var input domainplanning.TenantWorkCalendar
+	if !h.readJSONWithValidator(ctx, maxPlanningJSONBody, validateWorkCalendarJSON, &input) {
 		return nil
 	}
-	calendar, err := s.storage.UpdateTenantWorkCalendar(ctx, actor, input)
+	if h.workCalendars == nil {
+		return h.handleError(ctx, requestID, errors.New("work calendar service not configured"))
+	}
+	calendar, err := h.workCalendars.UpdateTenantWorkCalendar(ctx, subject, requestID, input)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.handleError(ctx, requestID, err)
 	}
 	return ctx.JSON(http.StatusOK, calendar)
 }
 
-func (s service) previewTenantWorkCalendar(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.WorkCalendarPreviewInput](ctx, maxJSONBody, validateWorkCalendarPreviewJSON)
-	if !ok {
+func (h *Handler) previewTenantWorkCalendar(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	var input domainplanning.WorkCalendarPreviewInput
+	if !h.readJSONWithValidator(ctx, maxPlanningJSONBody, validateWorkCalendarPreviewJSON, &input) {
 		return nil
 	}
-	preview, err := s.storage.PreviewTenantWorkCalendar(ctx, actor, input)
+	if h.workCalendars == nil {
+		return h.handleError(ctx, requestID, errors.New("work calendar service not configured"))
+	}
+	preview, err := h.workCalendars.PreviewTenantWorkCalendar(ctx, subject, input)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.handleError(ctx, requestID, err)
 	}
 	return ctx.JSON(http.StatusOK, preview)
 }
