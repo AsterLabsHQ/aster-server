@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -12,46 +11,19 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/eventkit"
 )
 
-type SpaceAuditQuery struct {
-	Limit         int
-	Cursor        string
-	EventType     string
-	ActorMemberID string
-	From          *time.Time
-	To            *time.Time
-}
-
-type SpaceAuditActor struct {
-	Kind     string `json:"kind"`
-	MemberID string `json:"memberId,omitempty"`
-	Name     string `json:"name,omitempty"`
-}
-
-type SpaceAuditResource struct {
-	Type     string `json:"type"`
-	ID       string `json:"id"`
-	Revision int64  `json:"revision,omitempty"`
-}
-
-type SpaceAuditEntry struct {
-	ID         string              `json:"id"`
-	Type       string              `json:"type"`
-	OccurredAt time.Time           `json:"occurredAt"`
-	Actor      SpaceAuditActor     `json:"actor"`
-	Resource   *SpaceAuditResource `json:"resource,omitempty"`
-}
-
-type SpaceAuditPage struct {
-	Items      []SpaceAuditEntry `json:"items"`
-	NextCursor string            `json:"nextCursor,omitempty"`
-}
-
-type SpaceAuditDetail struct {
-	SpaceAuditEntry
-	Details map[string]any `json:"details"`
-}
+type (
+	SpaceAuditQuery    = definitionkit.SpaceAuditQuery
+	SpaceAuditActor    = definitionkit.SpaceAuditActor
+	SpaceAuditResource = definitionkit.SpaceAuditResource
+	SpaceAuditEntry    = definitionkit.SpaceAuditEntry
+	SpaceAuditPage     = definitionkit.SpaceAuditPage
+	SpaceAuditDetail   = definitionkit.SpaceAuditDetail
+)
 
 func (s *Store) SpaceAudit(ctx context.Context, actor Principal, spaceID string,
 	query SpaceAuditQuery,
@@ -59,11 +31,11 @@ func (s *Store) SpaceAudit(ctx context.Context, actor Principal, spaceID string,
 	if actor.IsApplication() {
 		return SpaceAuditPage{}, applicationOperationForbidden()
 	}
-	query, err := normalizeSpaceAuditQuery(query)
+	query, err := definitionkit.NormalizeSpaceAuditQuery(query)
 	if err != nil {
 		return SpaceAuditPage{}, err
 	}
-	scope := spaceAuditCursorScope(actor, spaceID, query)
+	scope := definitionkit.SpaceAuditCursorScope(actor.TenantID, spaceID, actor.MemberID, query)
 	position, err := decodeRecordHistoryPosition(query.Cursor, scope)
 	if err != nil {
 		return SpaceAuditPage{}, invalid("invalid_cursor", "空间操作日志的分页标识无效")
@@ -123,7 +95,7 @@ func (s *Store) SpaceAuditEvent(ctx context.Context, actor Principal, spaceID, e
 		}
 		return SpaceAuditDetail{}, err
 	}
-	detail.Details, err = projectSpaceAuditDetails(detail.Type, raw)
+	detail.Details, err = definitionkit.ProjectSpaceAuditDetails(detail.Type, raw)
 	if err != nil {
 		return SpaceAuditDetail{}, err
 	}
@@ -132,49 +104,6 @@ func (s *Store) SpaceAuditEvent(ctx context.Context, actor Principal, spaceID, e
 
 func spaceAuditEventMissing() error {
 	return missing("space_audit_event_not_found", "空间操作日志不存在或无法访问")
-}
-
-func normalizeSpaceAuditQuery(query SpaceAuditQuery) (SpaceAuditQuery, error) {
-	limit, err := recordPageLimit(query.Limit)
-	if err != nil {
-		return SpaceAuditQuery{}, err
-	}
-	if (query.EventType != "" && !configIdentifier.MatchString(query.EventType)) ||
-		(query.ActorMemberID != "" && !configIdentifier.MatchString(query.ActorMemberID)) {
-		return SpaceAuditQuery{}, invalid("invalid_space_audit_filter", "请选择有效的事件类型和操作者标识")
-	}
-	if query.From != nil && query.To != nil && !query.From.Before(*query.To) {
-		return SpaceAuditQuery{}, invalid("invalid_space_audit_time_range", "日志的开始时间须早于结束时间")
-	}
-	query.Limit = limit
-	query.From, query.To = spaceAuditSQLTime(query.From), spaceAuditSQLTime(query.To)
-	return query, nil
-}
-
-func spaceAuditSQLTime(value *time.Time) *time.Time {
-	if value == nil {
-		return nil
-	}
-	// Rows are on PostgreSQL's microsecond grid. Both >= from and < to are
-	// equivalent against the first stored timestamp at or above the input.
-	bound := value.UTC().Truncate(time.Microsecond)
-	if bound.Before(*value) {
-		bound = bound.Add(time.Microsecond)
-	}
-	return &bound
-}
-
-func spaceAuditCursorScope(actor Principal, spaceID string, query SpaceAuditQuery) string {
-	date := func(value *time.Time) string {
-		if value == nil {
-			return ""
-		}
-		return value.Format(time.RFC3339Nano)
-	}
-	parts := []string{"space_audit", actor.TenantID, spaceID, actor.MemberID,
-		query.EventType, query.ActorMemberID, date(query.From), date(query.To)}
-	digest := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return base64.RawURLEncoding.EncodeToString(digest[:])
 }
 
 const spaceAuditActorLocal = `space_audit_actor_is_local(event.details)`
@@ -265,8 +194,8 @@ func appendSpaceEvent(ctx context.Context, tx *sql.Tx, actor Principal, spaceID,
 		resource.Type, resource.ID, resource.Revision); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO space_event_outbox
-		(event_id, tenant_id, space_id, event_type, schema_version, payload, occurred_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, event.EventID, actor.TenantID, spaceID, eventType, event.SchemaVersion, string(payload), event.OccurredAt)
-	return err
+	return eventkit.AppendSpaceEventOutbox(ctx, tx, eventkit.SpaceOutboxEntry{
+		EventID: event.EventID, TenantID: actor.TenantID, SpaceID: spaceID, EventType: eventType,
+		SchemaVersion: event.SchemaVersion, Payload: payload, OccurredAt: event.OccurredAt,
+	})
 }

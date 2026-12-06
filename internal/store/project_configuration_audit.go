@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/definitionkit"
 )
 
 type ProjectConfigurationAuditQuery = SpaceAuditQuery
@@ -120,7 +122,7 @@ func (s *Store) ProjectConfigurationAuditEvent(ctx context.Context, actor Princi
 }
 
 func normalizeProjectConfigurationAuditQuery(query ProjectConfigurationAuditQuery) (ProjectConfigurationAuditQuery, error) {
-	normalized, err := normalizeSpaceAuditQuery(query)
+	normalized, err := definitionkit.NormalizeSpaceAuditQuery(query)
 	var domain *Error
 	if errors.As(err, &domain) {
 		switch domain.Code {
@@ -139,7 +141,7 @@ func projectConfigurationAuditEventMissing() error {
 
 func projectConfigurationAuditCursorScope(actor Principal, projectID string, query ProjectConfigurationAuditQuery) string {
 	// Share normalized filters with space audit while keeping both cursor domains distinct.
-	filterScope := spaceAuditCursorScope(actor, projectID, query)
+	filterScope := definitionkit.SpaceAuditCursorScope(actor.TenantID, projectID, actor.MemberID, query)
 	digest := sha256.Sum256([]byte("project_configuration_audit\x00" + filterScope))
 	return base64.RawURLEncoding.EncodeToString(digest[:])
 }
