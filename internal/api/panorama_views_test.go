@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	panoramaapi "ones.local/backend/internal/api/panorama"
+	"ones.local/backend/internal/authz"
+	querypanorama "ones.local/backend/internal/query/panorama"
 	"ones.local/backend/internal/store"
 )
 
@@ -71,14 +74,15 @@ func TestPanoramaViewHTTPValidation(t *testing.T) {
 
 type panoramaQueryTestStore struct {
 	testStore
-	store.PanoramaViewQueryInput
-	viewInput store.PanoramaViewInput
-	editInput store.PanoramaViewEditInput
+	panoramaapi.Reader
+	queryInput querypanorama.ViewQueryInput
+	viewInput  store.PanoramaViewInput
+	editInput  store.PanoramaViewEditInput
 }
 
-func (s *panoramaQueryTestStore) QueryPanoramaView(_ context.Context, _ store.Principal, _ string, input store.PanoramaViewQueryInput) (store.PanoramaViewPage, error) {
-	s.PanoramaViewQueryInput = input
-	return store.PanoramaViewPage{Items: []store.PanoramaViewItem{}, ViewRevision: testPanoramaSettingsToken}, nil
+func (s *panoramaQueryTestStore) QueryPanoramaView(_ context.Context, _ authz.Subject, _ string, input querypanorama.ViewQueryInput) (querypanorama.ViewPage, error) {
+	s.queryInput = input
+	return querypanorama.ViewPage{Items: []querypanorama.ViewItem{}, ViewRevision: testPanoramaSettingsToken}, nil
 }
 
 func (s *panoramaQueryTestStore) UpdatePanoramaView(_ context.Context, _ store.Principal, id string, input store.PanoramaViewEditInput) (store.PanoramaView, error) {
@@ -102,7 +106,7 @@ func TestPanoramaQueryPassesExactOperandsToStore(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("request returned %d: %s", response.Code, response.Body)
 	}
-	input := data.PanoramaViewQueryInput
+	input := data.queryInput
 	if input.GroupColumnID != "delivery" || input.SortColumnID != "estimate" || input.SortDirection != "desc" || !input.SkipViewDefaults ||
 		input.Filter == nil || len(input.Filter.All) != 1 || string(input.Filter.All[0].Value) != "9007199254740993.01" {
 		t.Fatalf("query options were not passed through: %+v", input)

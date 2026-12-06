@@ -28,6 +28,7 @@ import (
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/telemetry"
+	querypanorama "ones.local/backend/internal/query/panorama"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
@@ -346,6 +347,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg pl
 	viewsReader := queryviews.NewService(txManager)
 	scheduleReader := queryschedule.NewService(txManager)
 	searchReader := querysearch.NewService(txManager)
+	panoramaReader := querypanorama.NewService(txManager)
 	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader)
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
@@ -357,6 +359,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg pl
 		Views:             viewsReader,
 		Schedule:          scheduleReader,
 		Search:            searchReader,
+		Panorama:          panoramaReader,
 		Notifications:     notifications,
 		Automation:        api.AutomationHTTPService(api.NewAutomationService(txManager.DB())),
 	}

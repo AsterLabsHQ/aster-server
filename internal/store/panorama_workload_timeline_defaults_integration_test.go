@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
@@ -106,14 +107,14 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		catalog[0].WorkloadTimelineDefaults != nil {
 		t.Fatalf("view catalog did not limit itself to default presence: %+v", catalog)
 	}
-	query := func(actor store.Principal, input store.PanoramaWorkloadTimelineInput) store.PanoramaWorkloadTimelinePage {
+	query := func(actor store.Principal, input panoramafixture.WorkloadTimelineInput) panoramafixture.PanoramaWorkloadTimeline {
 		t.Helper()
-		page, err := repo.QueryPanoramaWorkloadTimeline(ctx, actor, view.ID, input)
+		page, err := queryPanoramaWorkloadTimeline(repo, ctx, actor, view.ID, input)
 		must(t, err)
 		return page
 	}
-	saved := store.PanoramaWorkloadTimelineInput{UseViewDefaults: true, DateRange: store.PanoramaMetricDateRange{StartDate: day, EndDate: day}}
-	manual := store.PanoramaWorkloadTimelineInput{Scope: "team", DateRange: saved.DateRange, TeamIDs: defaults.TeamIDs, MemberIDs: defaults.MemberIDs,
+	saved := panoramafixture.WorkloadTimelineInput{UseViewDefaults: true, DateRange: panoramafixture.MetricDateRange{StartDate: day, EndDate: day}}
+	manual := panoramafixture.WorkloadTimelineInput{Scope: "team", DateRange: saved.DateRange, TeamIDs: defaults.TeamIDs, MemberIDs: defaults.MemberIDs,
 		IncludeDirectSubtasks: true, IncludeUnscheduled: true, IncludeNodeTasks: true, OnlyScheduledMembers: true}
 	page := query(viewer, saved)
 	if !reflect.DeepEqual(page.WorkloadTimelinePage, query(viewer, manual).WorkloadTimelinePage) || len(page.Items) != 4 || len(page.Members) != 1 {
@@ -138,11 +139,11 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	without.OnlyScheduledMembers = false
 	all := query(viewer, without)
 	if len(all.Items) != 6 || len(all.Members) != 2 ||
-		!slices.ContainsFunc(all.Items, func(item store.PanoramaWorkloadTimelineItem) bool { return item.RecordID == otherBlank.ID }) ||
-		!slices.ContainsFunc(all.Items, func(item store.PanoramaWorkloadTimelineItem) bool { return item.RecordID == otherPartial.ID }) {
+		!slices.ContainsFunc(all.Items, func(item panoramafixture.WorkloadTimelineItem) bool { return item.RecordID == otherBlank.ID }) ||
+		!slices.ContainsFunc(all.Items, func(item panoramafixture.WorkloadTimelineItem) bool { return item.RecordID == otherPartial.ID }) {
 		t.Fatalf("ordinary explicit query did not retain members without scheduled work: %+v", all)
 	}
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, store.Principal{TenantID: admin.TenantID, MemberID: unplannedMember}, view.ID, saved)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, store.Principal{TenantID: admin.TenantID, MemberID: unplannedMember}, view.ID, saved)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	first := saved
 	first.Limit = 1
@@ -156,7 +157,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	}
 	wrongMode := manual
 	wrongMode.Cursor = firstPage.NextCursor
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, wrongMode)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, wrongMode)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	defaults.OnlyScheduledMembers = false
 	edit := store.PanoramaViewEditInput{Revision: view.Revision, WorkloadTimelineDefaults: &defaults}
@@ -169,7 +170,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.UpdatePanoramaView(ctx, admin, view.ID, edit)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, first)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, first)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	assertUnavailable := func(actor store.Principal) {
 		t.Helper()
@@ -184,7 +185,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 			strings.Contains(string(raw), `"workloadTimelineDefaultsUnavailable":`) {
 			t.Fatalf("unavailable selector details leaked: %s", raw)
 		}
-		_, err = repo.QueryPanoramaWorkloadTimeline(ctx, actor, view.ID, saved)
+		_, err = queryPanoramaWorkloadTimeline(repo, ctx, actor, view.ID, saved)
 		requireDomainError(t, err, http.StatusConflict, "panorama_workload_defaults_unavailable")
 	}
 	withoutSelectors := without
@@ -309,7 +310,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	if persistedDefaults {
 		t.Fatal("complete administrator did not clear the stored preset")
 	}
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, saved)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, saved)
 	requireDomainError(t, err, http.StatusConflict, "panorama_workload_defaults_unavailable")
 	if page := query(viewer, withoutSelectors); len(page.Items) != 6 {
 		t.Fatalf("clearing defaults changed a manual timeline: %+v", page)

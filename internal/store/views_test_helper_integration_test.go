@@ -69,6 +69,7 @@ func (r testViewsReader) do(ctx context.Context, actor store.Principal, method, 
 		OpenPlatform: testViewsOpenPlatform{Service: openplatformfixture.New(r.db), actor: actor},
 		Views:        api.NewViewsReader(r.db),
 		Schedule:     api.NewScheduleReader(r.db),
+		Panorama:     api.NewPanoramaReader(r.db),
 	}); err != nil {
 		return nil, err
 	}

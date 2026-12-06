@@ -14,7 +14,7 @@
 | `notification` | 成员收件、未读归并、标读、渠道配置和渠道发件 | 接收域事件作为来源并生成按受众呈现的内容。标读与是否可读都使用当前作用域权限。 [收件事实](../../internal/domain/notification/member_notifications.go) · [归并](../../internal/domain/notification/member_notification_merge.go) |
 | `openplatform` | 应用、安装、项目授权、订阅、Webhook 投递与管理审计 | 项目业务授权仍走域的权限点。订阅和投递按授权代际与当前可披露事实裁剪。 [安装授权](../../internal/domain/openplatform/application_grants.go) · [订阅](../../internal/domain/openplatform/event_subscriptions.go) |
 | `importexport` | 导入配置与会话、行映射/错误、运行态批次与回执 | 调用共享工作项创建用例，支持逐行保存点与成员或安装的范围证明。 [导入执行](../../internal/domain/importexport/worker.go) |
-| `search` / `views` | 搜索文档和最近访问；视图配置、度量/全景等投影定义 | 搜索和分析按只读查询层组织，行/字段权限、受众与排序在查询前收拢。视图/索引的业务维护由本域写路径承担。 [搜索](../../internal/query/search/service.go) · [全景](../../internal/store/panorama_view_query.go) |
+| `search` / `views` | 搜索文档和最近访问；视图配置、度量/全景等投影定义 | 搜索和分析按只读查询层组织，行/字段权限、受众与排序在查询前收拢。视图/索引的业务维护由本域写路径承担。 [搜索](../../internal/query/search/service.go) · [全景](../../internal/query/panorama/service.go) |
 | `eventkit` / `platform` | 事务发件、审计信封、relay 和技术投影；迁移及平台基础能力 | `authz` 与事件协议为共享内核。业务回调的拆出归各业务上下文，事务与公共规则由下层提供。 [发件入口](../../internal/store/events.go#L57) · [中继](../../internal/store/event_relay.go) |
 
 ## 三条交互通道

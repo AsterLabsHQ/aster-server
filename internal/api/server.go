@@ -16,6 +16,7 @@ import (
 	importexportapi "ones.local/backend/internal/api/importexport"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
+	panoramaapi "ones.local/backend/internal/api/panorama"
 	planningapi "ones.local/backend/internal/api/planning"
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
@@ -25,6 +26,7 @@ import (
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	querypanorama "ones.local/backend/internal/query/panorama"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
@@ -52,14 +54,10 @@ type Store interface {
 	PanoramaViewRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.PanoramaViewRecycleBinPage, error)
 	RestorePanoramaViewFromRecycleBin(context.Context, store.Principal, string, string, store.PanoramaRecycleRevision) (store.PanoramaView, error)
 	UpdatePanoramaViewMembership(context.Context, store.Principal, string, store.PanoramaViewMembershipInput) (store.PanoramaView, error)
-	QueryPanoramaView(context.Context, store.Principal, string, store.PanoramaViewQueryInput) (store.PanoramaViewPage, error)
 	QueryPanoramaMetrics(context.Context, store.Principal, string, store.PanoramaMetricQueryInput) (store.PanoramaMetricResult, error)
-	QueryPanoramaWorkloadTimeline(context.Context, store.Principal, string, store.PanoramaWorkloadTimelineInput) (store.PanoramaWorkloadTimelinePage, error)
-	QuerySpaceWorkloadTimeline(context.Context, store.Principal, string, store.PanoramaWorkloadTimelineInput) (store.WorkloadTimelinePage, error)
 	PanoramaWorkloadViewPins(context.Context, store.Principal, string) ([]store.PanoramaWorkloadViewPin, error)
 	PinPanoramaWorkloadView(context.Context, store.Principal, string) (store.PanoramaWorkloadViewPin, error)
 	UnpinPanoramaWorkloadView(context.Context, store.Principal, string) error
-	PanoramaWorkloadNavigation(context.Context, store.Principal, string) (store.PanoramaWorkloadNavigation, error)
 	SetPanoramaWorkloadNavigation(context.Context, store.Principal, string, store.PanoramaWorkloadNavigationPublication) (store.PanoramaWorkloadNavigationPublication, error)
 	DrilldownPanoramaMetrics(context.Context, store.Principal, string, store.PanoramaMetricDrilldownInput) (store.PanoramaMetricDrilldownPage, error)
 	PanoramaMetricCharts(context.Context, store.Principal, string) ([]store.MetricChart, error)
@@ -222,7 +220,6 @@ type Store interface {
 	ApplyTaskTemplate(context.Context, store.Principal, string, string, string, store.ApplyTaskTemplateInput) (store.ApplyTaskTemplateResult, error)
 	CreateWorkItem(context.Context, store.Principal, string, store.CreateRecordInput, string) (store.Record, error)
 	ProjectRecordSchema(context.Context, store.Principal, string) (store.ProjectRecordSchema, error)
-	PanoramaWorkloadSourceOptions(context.Context, store.Principal, string) (store.PanoramaWorkloadSourceOptions, error)
 	CreateRecordForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
 	Record(context.Context, store.Principal, string, string) (store.Record, error)
 	UploadWorkItemAttachment(context.Context, store.Principal, string, string, []byte) (store.WorkItemAttachment, error)
@@ -362,6 +359,10 @@ type Config struct {
 	// Search serves the read-only global search, suggestion, and recent item
 	// routes owned by internal/query/search.
 	Search searchapi.Reader
+	// Panorama serves the read-only panorama view query, workload timeline,
+	// workload navigation, and workload source options routes owned by
+	// internal/query/panorama.
+	Panorama panoramaapi.Reader
 }
 
 // NewViewsReader constructs the read-only views query service backed by db.
@@ -379,12 +380,18 @@ func NewSearchReader(db *sql.DB) searchapi.Reader {
 	return querysearch.NewService(platformdb.NewTxManager(db))
 }
 
+// NewPanoramaReader constructs the read-only panorama query service backed by db.
+func NewPanoramaReader(db *sql.DB) panoramaapi.Reader {
+	return querypanorama.NewService(platformdb.NewTxManager(db))
+}
+
 type service struct {
 	storage          Store
 	holidayCalendars planningapi.HolidayCalendarStore
 	views            viewsapi.Reader
 	schedule         scheduleapi.Reader
 	search           searchapi.Reader
+	panorama         panoramaapi.Reader
 	secureCookies    bool
 	memberOIDC       MemberOIDC
 	identity         identityapi.Service
@@ -406,6 +413,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		views:            cfg.Views,
 		schedule:         cfg.Schedule,
 		search:           cfg.Search,
+		panorama:         cfg.Panorama,
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,
 		identity:         cfg.Identity,

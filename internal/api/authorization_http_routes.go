@@ -12,6 +12,7 @@ import (
 	importexportapi "ones.local/backend/internal/api/importexport"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
+	panoramaapi "ones.local/backend/internal/api/panorama"
 	planningapi "ones.local/backend/internal/api/planning"
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
@@ -143,6 +144,19 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 					caller = queryviews.MemberCaller(subject)
 				}
 				return route.Handler(ctx, caller, authenticated.actor.RequestID)
+			}),
+		}
+	}
+	panoramaHandler := panoramaapi.NewHandler(
+		svc.panorama,
+		panoramaapi.WithErrorCodeObserver(captureAccessLogErrorCode),
+		panoramaapi.WithFailureLogger(logRequestFailure),
+	)
+	mountPanorama := func(route panoramaapi.Route) authorizationHTTPBinding {
+		return authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+				return route.Handler(ctx, subject, authenticated.actor.RequestID)
 			}),
 		}
 	}
@@ -314,9 +328,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPut, "/open/v1/panorama-views/{viewId}/access", svc.updatePanoramaViewAccess),
 		member(http.MethodDelete, "/open/v1/panorama-views/{viewId}", svc.deletePanoramaView),
 		member(http.MethodPatch, "/open/v1/panorama-views/{viewId}/records", svc.updatePanoramaViewMembership),
-		member(http.MethodPost, "/open/v1/panorama-views/{viewId}/records:query", svc.queryPanoramaView),
+		mountPanorama(panoramaHandler.QueryPanoramaViewRoute()),
 		member(http.MethodPost, "/open/v1/panorama-views/{viewId}/metrics:query", svc.queryPanoramaMetrics),
-		member(http.MethodPost, "/open/v1/panorama-views/{viewId}/workload-timeline:query", svc.queryPanoramaWorkloadTimeline),
+		mountPanorama(panoramaHandler.QueryPanoramaWorkloadTimelineRoute()),
 		member(http.MethodPut, "/open/v1/panorama-views/{viewId}/workload-pin", svc.pinPanoramaWorkloadView),
 		member(http.MethodDelete, "/open/v1/panorama-views/{viewId}/workload-pin", svc.unpinPanoramaWorkloadView),
 		member(http.MethodPut, "/open/v1/panorama-views/{viewId}/workload-navigation", svc.setPanoramaWorkloadNavigation),
@@ -338,10 +352,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/spaces/recycle-bin/{spaceId}:restore", svc.restoreSpaceFromRecycleBin),
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/settings", svc.spaceSettings),
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/workload-view-pins", svc.panoramaWorkloadViewPins),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/workload-navigation", svc.panoramaWorkloadNavigation),
+		mountPanorama(panoramaHandler.PanoramaWorkloadNavigationRoute()),
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/panorama-view-recycle-bin", svc.panoramaViewRecycleBin),
 		member(http.MethodPost, "/open/v1/spaces/{spaceId}/panorama-view-recycle-bin/{viewId}:restore", svc.restorePanoramaViewFromRecycleBin),
-		member(http.MethodPost, "/open/v1/spaces/{spaceId}/workload-timeline:query", svc.querySpaceWorkloadTimeline),
+		mountPanorama(panoramaHandler.QuerySpaceWorkloadTimelineRoute()),
 		member(http.MethodPut, "/open/v1/spaces/{spaceId}/settings", svc.updateSpaceSettings),
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/access-policy", svc.spaceAccessPolicy),
 	)
@@ -568,7 +582,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/workflow-migrations:preview", svc.previewRecordWorkflowMigration),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/workflow-migrations:apply", svc.applyRecordWorkflowMigration),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/record-schema", svc.projectRecordSchema, workItemsRead),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/workload-source-options", svc.panoramaWorkloadSourceOptions),
+		mountPanorama(panoramaHandler.PanoramaWorkloadSourceOptionsRoute()),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/record-types/{typeId}/create-form", svc.createRecordForm, workItemsWrite),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/records/archived", svc.archivedRecords),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}", svc.record, workItemsRead),

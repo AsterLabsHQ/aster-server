@@ -9,27 +9,31 @@ import (
 	"strings"
 	"testing"
 
+	panoramaapi "ones.local/backend/internal/api/panorama"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
+	querypanorama "ones.local/backend/internal/query/panorama"
 	"ones.local/backend/internal/store"
 )
 
 type panoramaWorkloadTimelineHTTPStore struct {
 	testStore
-	actor store.Principal
-	view  string
-	input *store.PanoramaWorkloadTimelineInput
-	page  store.PanoramaWorkloadTimelinePage
-	err   error
+	panoramaapi.Reader
+	subject authz.Subject
+	view    string
+	input   *querypanorama.WorkloadTimelineInput
+	page    querypanorama.PanoramaWorkloadTimelinePage
+	err     error
 }
 
 func (s *panoramaWorkloadTimelineHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *panoramaWorkloadTimelineHTTPStore) QueryPanoramaWorkloadTimeline(_ context.Context, actor store.Principal, view string,
-	input store.PanoramaWorkloadTimelineInput,
-) (store.PanoramaWorkloadTimelinePage, error) {
-	s.actor, s.view, s.input = actor, view, &input
+func (s *panoramaWorkloadTimelineHTTPStore) QueryPanoramaWorkloadTimeline(_ context.Context, subject authz.Subject, view string,
+	input querypanorama.WorkloadTimelineInput,
+) (querypanorama.PanoramaWorkloadTimelinePage, error) {
+	s.subject, s.view, s.input = subject, view, &input
 	return s.page, s.err
 }
 
@@ -38,16 +42,16 @@ func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 	const taskRevision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const monday, tuesday, wednesday = "2026-11-30", "2026-12-01", "2026-12-02"
 	estimate, memberEstimate, allocated, taskAllocation := 60, 30, "40", "20"
-	data := &panoramaWorkloadTimelineHTTPStore{page: store.PanoramaWorkloadTimelinePage{
-		ViewRevision: readRevision, WorkloadTimelinePage: store.WorkloadTimelinePage{CalendarRevision: 3, NextCursor: "continue",
-			DateRange: store.PanoramaMetricDateRange{StartDate: monday, EndDate: wednesday},
-			Days:      []store.WorkCalendarDay{{Date: monday, Working: true}, {Date: tuesday, Working: false}, {Date: wednesday, Working: true}},
-			Members:   []store.PanoramaWorkloadTimelineMember{{MemberID: "member-a", Name: "Alex", ScheduledCount: 2, ScheduledWorkItemCount: 1, IncompleteCount: 1, AllocatedMinutes: &allocated}},
-			Items: []store.PanoramaWorkloadTimelineItem{{
+	data := &panoramaWorkloadTimelineHTTPStore{page: querypanorama.PanoramaWorkloadTimelinePage{
+		ViewRevision: readRevision, WorkloadTimelinePage: querypanorama.WorkloadTimelinePage{CalendarRevision: 3, NextCursor: "continue",
+			DateRange: querypanorama.MetricDateRange{StartDate: monday, EndDate: wednesday},
+			Days:      []querypanorama.WorkCalendarDay{{Date: monday, Working: true}, {Date: tuesday, Working: false}, {Date: wednesday, Working: true}},
+			Members:   []querypanorama.WorkloadTimelineMember{{MemberID: "member-a", Name: "Alex", ScheduledCount: 2, ScheduledWorkItemCount: 1, IncompleteCount: 1, AllocatedMinutes: &allocated}},
+			Items: []querypanorama.WorkloadTimelineItem{{
 				MemberID: "member-a", ProjectID: "project", ProjectName: "Release project", RecordID: "child", ParentRecordID: "parent",
 				RecordTitle: "Release task", RecordTypeID: "task", Kind: "subtask", Name: "Release task", Status: "todo", ScheduleStatus: "scheduled",
 				PlannedStartDate: monday, PlannedDueDate: "2026-12-03", EstimatedMinutes: &estimate, AllocatedMinutes: &allocated,
-				Segments: []store.PanoramaWorkloadTimelineSegment{{StartDate: monday, DueDate: "2026-12-03", DisplayStartDate: monday, DisplayDueDate: wednesday, EstimatedMinutes: &estimate}},
+				Segments: []querypanorama.WorkloadTimelineSegment{{StartDate: monday, DueDate: "2026-12-03", DisplayStartDate: monday, DisplayDueDate: wednesday, EstimatedMinutes: &estimate}},
 			}},
 		}}}
 	server := testServer(t, data)
@@ -95,7 +99,7 @@ func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 		{team, "planning_team_unavailable", http.StatusNotFound},
 		{team, "stale_query_cursor", http.StatusConflict},
 	} {
-		data.err = &store.Error{Code: check.code, Status: check.status}
+		data.err = errs.New(check.status, check.code, "")
 		result := sendPanoramaMetricRequest(t, server, http.MethodPost, path, check.body, testToken, check.status)
 		if data.input == nil || !strings.Contains(result.Body.String(), `"code":"`+check.code+`"`) {
 			t.Fatalf("timeline domain error was hidden: %s", result.Body)
@@ -110,15 +114,15 @@ func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 		t.Fatalf("default response lost the zero unscheduled count or included node tasks: %s", personalResult.Body)
 	}
 	data.page.Members[0].UnscheduledCount = 1
-	data.page.Items = append(data.page.Items, store.PanoramaWorkloadTimelineItem{
+	data.page.Items = append(data.page.Items, querypanorama.WorkloadTimelineItem{
 		MemberID: "member-a", ProjectID: "project", ProjectName: "Release project", RecordID: "parent", ParentRecordID: "parent",
 		RecordTitle: "Release", RecordTypeID: "release", Kind: "node", NodeID: "build", Name: "Build", Status: "active", ScheduleStatus: "unscheduled",
-		Segments: []store.PanoramaWorkloadTimelineSegment{},
-	}, store.PanoramaWorkloadTimelineItem{
+		Segments: []querypanorama.WorkloadTimelineSegment{},
+	}, querypanorama.WorkloadTimelineItem{
 		MemberID: "member-a", ProjectID: "project", ProjectName: "Release project", RecordID: "parent", ParentRecordID: "parent",
 		RecordTitle: "Release", RecordTypeID: "release", Kind: "node", NodeID: "verify", Name: "Verify", Status: "active",
-		ScheduleStatus: "scheduled", Segments: []store.PanoramaWorkloadTimelineSegment{{StartDate: monday, DueDate: "2026-12-03"}},
-		NodeTasks: []store.PanoramaWorkloadTimelineNodeTask{{
+		ScheduleStatus: "scheduled", Segments: []querypanorama.WorkloadTimelineSegment{{StartDate: monday, DueDate: "2026-12-03"}},
+		NodeTasks: []querypanorama.WorkloadTimelineNodeTask{{
 			RecordID: "bound", RecordTypeID: "task", Title: "Bound task", Status: "todo", Revision: taskRevision, ScheduleStatus: "scheduled",
 			PlannedStartDate: monday, PlannedDueDate: "2026-12-03", DisplayStartDate: monday, DisplayDueDate: wednesday,
 			TaskEstimatedMinutes: &estimate, MemberEstimatedMinutes: &memberEstimate, AllocatedMinutes: &taskAllocation,
@@ -126,13 +130,13 @@ func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 	})
 	response := sendPanoramaMetricRequest(t, server, http.MethodPost, path, team, testToken, http.StatusOK)
 	input := data.input
-	if data.view != "portfolio" || data.actor.MemberID == "" || input.Scope != "team" || input.Search != "Release" ||
+	if data.view != "portfolio" || data.subject.MemberID() == "" || input.Scope != "team" || input.Search != "Release" ||
 		input.DateRange.StartDate != "2026-11-30" || input.DateRange.EndDate != "2026-12-02" || input.Limit != 200 || input.Cursor != "next" ||
 		!input.IncludeDirectSubtasks || !input.IncludeNodeTasks || !input.IncludeUnscheduled || !slices.Equal(input.TeamIDs, []string{testPlanningTeamID}) ||
 		!slices.Equal(input.MemberIDs, []string{"member-a", "member-b"}) {
 		t.Fatalf("timeline criteria changed at the transport boundary: %+v", input)
 	}
-	var page store.PanoramaWorkloadTimelinePage
+	var page querypanorama.PanoramaWorkloadTimelinePage
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || page.ViewRevision != readRevision || page.CalendarRevision != 3 ||
 		page.NextCursor != "continue" || len(page.Days) != 3 || page.Days[1].Working || len(page.Members) != 1 || len(page.Items) != 3 {
 		t.Fatalf("timeline page lost calendar or revisions: %v %s", err, response.Body)
@@ -204,7 +208,7 @@ func TestPanoramaWorkloadTimelineSavedDefaultsTransport(t *testing.T) {
 	if data.input == nil || data.input.UseViewDefaults || !data.input.OnlyScheduledMembers || data.input.Scope != "personal" {
 		t.Fatalf("manual preferences were lost: %+v", data.input)
 	}
-	data.err = &store.Error{Status: http.StatusConflict, Code: "panorama_workload_defaults_unavailable"}
+	data.err = errs.New(http.StatusConflict, "panorama_workload_defaults_unavailable", "")
 	response := sendPanoramaMetricRequest(t, server, http.MethodPost, path, defaults, testToken, http.StatusConflict)
 	if !strings.Contains(response.Body.String(), `"code":"panorama_workload_defaults_unavailable"`) {
 		t.Fatalf("saved default availability error was not forwarded: %s", response.Body)
@@ -245,7 +249,7 @@ func TestPanoramaWorkloadTimelineNodeFiltersTransport(t *testing.T) {
 		!slices.Equal(input.NodeFilters[0].NodeIDs, []string{"review", "verify"}) || input.NodeFilters[1].TypeID != "other" {
 		t.Fatalf("node filters or member ordering were lost: %+v", input)
 	}
-	data.err = &store.Error{Status: http.StatusBadRequest, Code: "invalid_panorama_workload_node_filters"}
+	data.err = errs.New(http.StatusBadRequest, "invalid_panorama_workload_node_filters", "")
 	response := sendPanoramaMetricRequest(t, server, http.MethodPost, path, active, testToken, http.StatusBadRequest)
 	if !strings.Contains(response.Body.String(), `"code":"invalid_panorama_workload_node_filters"`) {
 		t.Fatalf("unavailable filter source error was hidden: %s", response.Body)
@@ -258,10 +262,12 @@ func TestPanoramaWorkloadRequestAcceptsMaximumNodeFilters(t *testing.T) {
 	for index := range nodes {
 		nodes[index] = longID(index)
 	}
+	queryFilters := make([]querypanorama.WorkloadTimelineNodeFilter, 20)
 	filters := make([]store.PanoramaWorkloadTimelineNodeFilter, 20)
 	sources := make([]store.PanoramaViewSource, len(filters))
 	for index := range filters {
 		id := longID(index)
+		queryFilters[index] = querypanorama.WorkloadTimelineNodeFilter{ProjectID: id, TypeID: id, NodeIDs: nodes}
 		filters[index] = store.PanoramaWorkloadTimelineNodeFilter{ProjectID: id, TypeID: id, NodeIDs: nodes}
 		sources[index] = store.PanoramaViewSource{ProjectID: id, TypeID: id}
 	}
@@ -278,7 +284,7 @@ func TestPanoramaWorkloadRequestAcceptsMaximumNodeFilters(t *testing.T) {
 	}
 	query := &panoramaWorkloadTimelineHTTPStore{}
 	sendPanoramaMetricRequest(t, testServer(t, query), http.MethodPost, testPanoramaMetricView+"/workload-timeline:query",
-		body(store.PanoramaWorkloadTimelineInput{NodeFilters: filters, DateRange: store.PanoramaMetricDateRange{
+		body(querypanorama.WorkloadTimelineInput{NodeFilters: queryFilters, DateRange: querypanorama.MetricDateRange{
 			StartDate: "2026-11-30", EndDate: "2026-12-02",
 		}}), testToken, http.StatusOK)
 	if query.input == nil || len(query.input.NodeFilters) != 20 || len(query.input.NodeFilters[19].NodeIDs) != 100 {

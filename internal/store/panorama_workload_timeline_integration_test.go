@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
@@ -112,9 +113,9 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}, {ProjectID: project.ID, TypeID: "timeline-work"}},
 	})
 	must(t, err)
-	input := store.PanoramaWorkloadTimelineInput{Scope: "team", TeamIDs: []string{team.ID}, IncludeDirectSubtasks: true,
-		DateRange: store.PanoramaMetricDateRange{StartDate: tuesday, EndDate: wednesday}, Limit: 2}
-	page, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, input)
+	input := panoramafixture.WorkloadTimelineInput{Scope: "team", TeamIDs: []string{team.ID}, IncludeDirectSubtasks: true,
+		DateRange: panoramafixture.MetricDateRange{StartDate: tuesday, EndDate: wednesday}, Limit: 2}
+	page, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, input)
 	must(t, err)
 	if len(page.ViewRevision) != 64 || page.DateRange != input.DateRange || len(page.Items) != 2 || page.NextCursor == "" || len(page.Days) != 2 {
 		t.Fatalf("timeline did not preserve range or pagination: %+v", page)
@@ -128,7 +129,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	}
 	next := input
 	next.Cursor = page.NextCursor
-	secondPage, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, next)
+	secondPage, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, next)
 	must(t, err)
 	if len(secondPage.Items) != 1 || secondPage.NextCursor != "" {
 		t.Fatalf("timeline duplicated or lost an item between pages: %+v", secondPage)
@@ -159,7 +160,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	}
 	incomplete := input
 	incomplete.IncludeUnscheduled, incomplete.Limit = true, 10
-	all, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, incomplete)
+	all, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, incomplete)
 	must(t, err)
 	if len(all.Items) != 5 || len(all.Members) != 1 || all.Members[0].IncompleteCount != 2 {
 		t.Fatalf("incomplete plans or gap filtering are wrong: %+v", all)
@@ -172,32 +173,32 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 		}
 	}
 	weekend := input
-	weekend.DateRange = store.PanoramaMetricDateRange{StartDate: friday, EndDate: "2026-12-12"}
-	endOfWeek, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, weekend)
+	weekend.DateRange = panoramafixture.MetricDateRange{StartDate: friday, EndDate: "2026-12-12"}
+	endOfWeek, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, weekend)
 	must(t, err)
-	if len(endOfWeek.Days) != 2 || !endOfWeek.Days[0].Working || endOfWeek.Days[1].Working || !slices.ContainsFunc(endOfWeek.Items, func(item store.PanoramaWorkloadTimelineItem) bool {
+	if len(endOfWeek.Days) != 2 || !endOfWeek.Days[0].Working || endOfWeek.Days[1].Working || !slices.ContainsFunc(endOfWeek.Items, func(item panoramafixture.WorkloadTimelineItem) bool {
 		return item.RecordID == gapped.ID && item.AllocatedMinutes != nil && *item.AllocatedMinutes == "30"
 	}) {
 		t.Fatalf("weekend grid or scheduled portion was not preserved: %+v", endOfWeek)
 	}
 	memberOverride := input
 	memberOverride.MemberIDs = []string{second.MemberID}
-	denied, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, memberOverride)
+	denied, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, memberOverride)
 	must(t, err)
 	if len(denied.Items) != 0 || len(denied.Members) != 0 {
 		t.Fatalf("member selector widened the selected team: %+v", denied)
 	}
 	wrongScope := input
 	wrongScope.Cursor, wrongScope.IncludeUnscheduled = page.NextCursor, true
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, wrongScope)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, wrongScope)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, ordinary.ID, store.UpdateRecordInput{Revision: ordinary.Revision,
 		Schedule: &store.Schedule{StartDate: wednesday, DueDate: thursday, EstimateMinutes: min(44)},
 	})
 	must(t, err)
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, next)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, next)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	beforeCalendar, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, input)
+	beforeCalendar, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, input)
 	must(t, err)
 	if beforeCalendar.NextCursor == "" {
 		t.Fatal("test needs a cursor issued before the calendar change")
@@ -207,20 +208,20 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	calendar.Rules = append(calendar.Rules, store.WorkCalendarRule{Date: wednesday, Working: false})
 	calendar, err = repo.UpdateTenantWorkCalendar(ctx, admin, calendar)
 	must(t, err)
-	updated, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, input)
+	updated, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, input)
 	must(t, err)
 	if updated.CalendarRevision != calendar.Revision || len(updated.Days) != 2 || updated.Days[1].Working || len(updated.Members) != 1 ||
 		updated.Members[0].AllocatedMinutes == nil || *updated.Members[0].AllocatedMinutes != "142.5" {
 		t.Fatalf("new work calendar was not used for bars or minutes: %+v", updated)
 	}
 	next.Cursor = beforeCalendar.NextCursor
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, next)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, next)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	personal := input
 	personal.Scope, personal.TeamIDs, personal.Limit = "", nil, 10
-	mine, err := repo.QueryPanoramaWorkloadTimeline(ctx, first, view.ID, personal)
+	mine, err := queryPanoramaWorkloadTimeline(repo, ctx, first, view.ID, personal)
 	must(t, err)
-	if len(mine.Members) != 1 || mine.Members[0].MemberID != first.MemberID || !slices.ContainsFunc(mine.Items, func(item store.PanoramaWorkloadTimelineItem) bool {
+	if len(mine.Members) != 1 || mine.Members[0].MemberID != first.MemberID || !slices.ContainsFunc(mine.Items, func(item panoramafixture.WorkloadTimelineItem) bool {
 		return item.Kind == "node" && item.NodeID == "build"
 	}) {
 		t.Fatalf("personal mode lost the responsible member's node permissions: %+v", mine)
@@ -244,7 +245,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "timeline-nested"}},
 	})
 	must(t, err)
-	nestedOnly, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, nestedView.ID, input)
+	nestedOnly, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, nestedView.ID, input)
 	must(t, err)
 	if len(nestedOnly.Items) != 1 || nestedOnly.Items[0].RecordID != selectedTask.ID || nestedOnly.Items[0].Kind != "node" ||
 		nestedOnly.Items[0].AllocatedMinutes == nil || *nestedOnly.Items[0].AllocatedMinutes != "50" {
@@ -252,9 +253,9 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	}
 	expandedView := input
 	expandedView.Search, expandedView.Limit = parent.Title, 10
-	expandedOnly, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, expandedView)
+	expandedOnly, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, expandedView)
 	must(t, err)
-	if !slices.ContainsFunc(expandedOnly.Items, func(item store.PanoramaWorkloadTimelineItem) bool {
+	if !slices.ContainsFunc(expandedOnly.Items, func(item panoramafixture.WorkloadTimelineItem) bool {
 		return item.RecordID == selectedTask.ID && item.Kind == "subtask" && item.ParentRecordID == parent.ID &&
 			item.AllocatedMinutes != nil && *item.AllocatedMinutes == "800"
 	}) {
@@ -271,10 +272,10 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	} {
 		filtered := input
 		filtered.Limit = 100
-		filtered.NodeFilters = []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: project.ID, TypeID: "timeline-nested", NodeIDs: []string{scenario.nodeID}}}
-		result, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, combinedView.ID, filtered)
+		filtered.NodeFilters = []panoramafixture.WorkloadTimelineNodeFilter{{ProjectID: project.ID, TypeID: "timeline-nested", NodeIDs: []string{scenario.nodeID}}}
+		result, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, combinedView.ID, filtered)
 		must(t, err)
-		matches := slices.DeleteFunc(slices.Clone(result.Items), func(item store.PanoramaWorkloadTimelineItem) bool {
+		matches := slices.DeleteFunc(slices.Clone(result.Items), func(item panoramafixture.WorkloadTimelineItem) bool {
 			return item.RecordID != selectedTask.ID
 		})
 		if len(matches) != 1 || matches[0].Kind != scenario.kind || matches[0].AllocatedMinutes == nil || *matches[0].AllocatedMinutes != scenario.minutes {
@@ -285,7 +286,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)
-	empty, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, input)
+	empty, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, input)
 	must(t, err)
 	if len(empty.Items) != 0 || len(empty.Members) != 0 {
 		t.Fatalf("timeline retained member details after team workload was revoked: %+v", empty)

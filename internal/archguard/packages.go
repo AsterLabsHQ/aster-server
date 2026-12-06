@@ -86,6 +86,7 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/api", "internal/api/views"}:                 "HTTP composition root mounts the views read adapter",
 	{"internal/api", "internal/api/search"}:                "HTTP composition root mounts the search read adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/schedule"}:       "HTTP composition root mounts the schedule read adapter",
+	{httpAdapterRoot, httpAdapterRoot + "/panorama"}:       "HTTP composition root mounts the panorama read adapter",
 	{"internal/query/schedule", "internal/query/views"}:    "schedule view reuses read-only tree view projection",
 	{"internal/api", "internal/api/automation"}:            "HTTP composition root mounts the automation adapter",
 	{"internal/api", "internal/api/notification"}:          "HTTP composition root mounts the notification adapter",
@@ -112,6 +113,9 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/searchfixture", "internal/query/search"}:              "integration fixtures exercise the search query service",
 	{"internal/testworld/searchfixture", "internal/platform/db"}:               "integration fixtures use the search transaction manager",
 	{"internal/testworld/searchfixture", "internal/authz"}:                     "integration fixtures construct search query subjects",
+	{"internal/testworld/panoramafixture", "internal/query/panorama"}:          "integration fixtures exercise the panorama query service",
+	{"internal/testworld/panoramafixture", "internal/platform/db"}:             "integration fixtures use the panorama transaction manager",
+	{"internal/testworld/panoramafixture", "internal/authz"}:                   "integration fixtures construct panorama query subjects",
 	{"cmd/permission-docs", "internal/api"}:                                    "permission docs enumerate current routes",
 	{"cmd/archmap", "internal/archmap"}:                                        "architecture inventory entry point",
 	{"internal/archguard", "internal/archmap"}:                                 "architecture gate reuses the SQL parser",
@@ -209,7 +213,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case legacyStorePath:
 		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
-	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/importexportfixture":
+	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/importexportfixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true

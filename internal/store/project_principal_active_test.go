@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/identityfixture"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
@@ -100,7 +101,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	if len(work.Items) != 1 || work.Items[0].Record.ID != target.ID {
 		t.Fatalf("active member cannot read assigned work: %+v", work)
 	}
-	panorama, err := repo.QueryPanoramaView(ctx, member, view.ID, store.PanoramaViewQueryInput{})
+	panorama, err := queryPanoramaView(repo, ctx, member, view.ID, panoramafixture.ViewQueryInput{})
 	must(t, err)
 	if len(panorama.Items) != 2 {
 		t.Fatalf("active member cannot read both panorama sources: %+v", panorama)
@@ -148,7 +149,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	if len(work.Items) != 0 {
 		t.Fatalf("suspended account can still enumerate assigned work: %+v", work)
 	}
-	panorama, err = repo.QueryPanoramaView(ctx, member, view.ID, store.PanoramaViewQueryInput{})
+	panorama, err = queryPanoramaView(repo, ctx, member, view.ID, panoramafixture.ViewQueryInput{})
 	if err != nil {
 		requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	} else if len(panorama.Items) != 0 {

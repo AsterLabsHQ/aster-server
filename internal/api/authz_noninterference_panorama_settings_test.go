@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	querypanorama "ones.local/backend/internal/query/panorama"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -22,8 +23,8 @@ type authzPanoramaSettings struct {
 }
 
 type authzPanoramaSettingsPage struct {
-	Items        []store.PanoramaViewItem   `json:"items"`
-	ViewRevision store.PanoramaReadRevision `json:"viewRevision"`
+	Items        []querypanorama.ViewItem   `json:"items"`
+	ViewRevision querypanorama.ReadRevision `json:"viewRevision"`
 	NextCursor   string                     `json:"nextCursor"`
 }
 
@@ -63,7 +64,7 @@ func TestAuthorizationPanoramaSettingsHTTPHiddenDonorWritesOnPostgres(t *testing
 	queryPath := path + "/records:query"
 	recordsQuery := func(auth string) testworld.Query {
 		return world.query(http.MethodPost, auth, "nextCursor", func(cursor string) (string, any) {
-			return queryPath, store.PanoramaViewQueryInput{Limit: 1, Cursor: cursor}
+			return queryPath, querypanorama.ViewQueryInput{Limit: 1, Cursor: cursor}
 		})
 	}
 	checkRows := func(auth, label string, want ...store.Record) ([]testworld.Response, string) {
@@ -173,7 +174,7 @@ func TestAuthorizationPanoramaSettingsHTTPHiddenDonorWritesOnPostgres(t *testing
 	checkRows(world.reader, "collaborator after own source edit", last)
 	checkRows(world.owner, "owner after collaborator source edit", hidden, last)
 	world.http.expectProblem(http.MethodPut, path, world.reader, editorWrite, http.StatusConflict, "stale_panorama_view_revision")
-	world.http.expectProblem(http.MethodPost, queryPath, world.reader, store.PanoramaViewQueryInput{Limit: 1, Cursor: editorBefore.cursor},
+	world.http.expectProblem(http.MethodPost, queryPath, world.reader, querypanorama.ViewQueryInput{Limit: 1, Cursor: editorBefore.cursor},
 		http.StatusConflict, "stale_query_cursor")
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
@@ -54,13 +55,13 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	query := func(input store.PanoramaViewQueryInput) store.PanoramaViewPage {
+	query := func(input panoramafixture.ViewQueryInput) panoramafixture.ViewPage {
 		t.Helper()
-		page, err := repo.QueryPanoramaView(ctx, reader, view.ID, input)
+		page, err := queryPanoramaView(repo, ctx, reader, view.ID, input)
 		must(t, err)
 		return page
 	}
-	assertRows := func(page store.PanoramaViewPage, ids ...string) {
+	assertRows := func(page panoramafixture.ViewPage, ids ...string) {
 		t.Helper()
 		var actual []string
 		for _, row := range page.Items {
@@ -70,7 +71,7 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 			t.Fatalf("got row IDs %v, want %v", actual, ids)
 		}
 	}
-	initial := query(store.PanoramaViewQueryInput{Limit: 1})
+	initial := query(panoramafixture.ViewQueryInput{Limit: 1})
 	assertRows(initial, normal)
 	if initial.NextCursor == "" {
 		t.Fatal("expected initial continuation without saved defaults")
@@ -92,7 +93,7 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	if saved.DefaultOperations == nil || saved.DefaultOperations.SortDirection != "asc" || saved.Revision == view.Revision {
 		t.Fatalf("default save did not normalize or advance revision: %+v", saved)
 	}
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Cursor: initial.NextCursor})
+	_, err = queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{Cursor: initial.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	unchanged, err := repo.UpdatePanoramaView(ctx, admin, view.ID, store.PanoramaViewEditInput{Revision: saved.Revision})
 	must(t, err)
@@ -110,21 +111,21 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	if len(catalog) != 1 || catalog[0].DefaultOperations != nil {
 		t.Fatalf("catalog exposed defaults or availability: %+v", catalog)
 	}
-	inherited := query(store.PanoramaViewQueryInput{Limit: 1})
+	inherited := query(panoramafixture.ViewQueryInput{Limit: 1})
 	assertRows(inherited, urgent)
 	if inherited.NextCursor == "" || inherited.Items[0].GroupValue == nil || *inherited.Items[0].GroupValue != "紧急" {
 		t.Fatalf("inherited filter and group should take effect before pagination: %+v", inherited)
 	}
-	assertRows(query(store.PanoramaViewQueryInput{Cursor: inherited.NextCursor}), remote)
-	assertRows(query(store.PanoramaViewQueryInput{Search: "C "}), remote)
-	assertRows(query(store.PanoramaViewQueryInput{SkipViewDefaults: true}), normal, urgent, remote)
-	assertRows(query(store.PanoramaViewQueryInput{Filter: &store.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"普通"`)}}), normal)
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Cursor: inherited.NextCursor, SkipViewDefaults: true})
+	assertRows(query(panoramafixture.ViewQueryInput{Cursor: inherited.NextCursor}), remote)
+	assertRows(query(panoramafixture.ViewQueryInput{Search: "C "}), remote)
+	assertRows(query(panoramafixture.ViewQueryInput{SkipViewDefaults: true}), normal, urgent, remote)
+	assertRows(query(panoramafixture.ViewQueryInput{Filter: &panoramafixture.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"普通"`)}}), normal)
+	_, err = queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{Cursor: inherited.NextCursor, SkipViewDefaults: true})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
 	must(t, repo.RemoveProjectMember(ctx, admin, second.ID, reader.MemberID))
-	assertRows(query(store.PanoramaViewQueryInput{}), urgent)
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Cursor: inherited.NextCursor})
+	assertRows(query(panoramafixture.ViewQueryInput{}), urgent)
+	_, err = queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{Cursor: inherited.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	input = store.PanoramaViewEditInput{Revision: saved.Revision, DefaultOperations: &store.PanoramaViewOperations{Filter: &store.RecordQueryFilter{
 		FieldID: "remote-evidence", Operator: "contains", Value: json.RawMessage(`"回归"`),
@@ -136,9 +137,9 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	if detail.DefaultOperations != nil || len(detail.Columns) != 1 {
 		t.Fatalf("unavailable default or its column appeared in the response: %+v", detail)
 	}
-	assertRows(query(store.PanoramaViewQueryInput{}), normal, urgent)
-	assertRows(query(store.PanoramaViewQueryInput{SkipViewDefaults: true}), normal, urgent)
-	ownerQuery, err := repo.QueryPanoramaView(ctx, admin, view.ID, store.PanoramaViewQueryInput{})
+	assertRows(query(panoramafixture.ViewQueryInput{}), normal, urgent)
+	assertRows(query(panoramafixture.ViewQueryInput{SkipViewDefaults: true}), normal, urgent)
+	ownerQuery, err := queryPanoramaView(repo, ctx, admin, view.ID, panoramafixture.ViewQueryInput{})
 	must(t, err)
 	assertRows(ownerQuery, remote)
 
@@ -152,7 +153,7 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	if cleared.DefaultOperations != nil {
 		t.Fatalf("empty object did not clear defaults: %+v", cleared)
 	}
-	assertRows(query(store.PanoramaViewQueryInput{}), normal, urgent)
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Cursor: inherited.NextCursor})
+	assertRows(query(panoramafixture.ViewQueryInput{}), normal, urgent)
+	_, err = queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{Cursor: inherited.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 }

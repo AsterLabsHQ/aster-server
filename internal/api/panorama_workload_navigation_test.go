@@ -8,16 +8,20 @@ import (
 	"testing"
 	"time"
 
+	panoramaapi "ones.local/backend/internal/api/panorama"
 	"ones.local/backend/internal/authz"
+	querypanorama "ones.local/backend/internal/query/panorama"
 	"ones.local/backend/internal/store"
 )
 
 type panoramaWorkloadNavigationHTTPStore struct {
 	testStore
+	panoramaapi.Reader
+	subject     authz.Subject
 	actor       store.Principal
 	spaceID     string
 	viewID      string
-	navigation  store.PanoramaWorkloadNavigation
+	navigation  querypanorama.WorkloadNavigation
 	detail      store.PanoramaView
 	input       *store.PanoramaWorkloadNavigationPublication
 	publication store.PanoramaWorkloadNavigationPublication
@@ -28,8 +32,8 @@ func (s *panoramaWorkloadNavigationHTTPStore) ResolveApplicationToken(ctx contex
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *panoramaWorkloadNavigationHTTPStore) PanoramaWorkloadNavigation(_ context.Context, actor store.Principal, spaceID string) (store.PanoramaWorkloadNavigation, error) {
-	s.actor, s.spaceID = actor, spaceID
+func (s *panoramaWorkloadNavigationHTTPStore) PanoramaWorkloadNavigation(_ context.Context, subject authz.Subject, spaceID string) (querypanorama.WorkloadNavigation, error) {
+	s.subject, s.spaceID = subject, spaceID
 	return s.navigation, s.err
 }
 
@@ -65,17 +69,17 @@ func TestPanoramaWorkloadNavigationTransport(t *testing.T) {
 
 	response := sendPanoramaMetricRequest(t, server, http.MethodGet, navigationPath, "", testToken, http.StatusOK)
 	if !strings.Contains(response.Body.String(), `"system":[]`) || !strings.Contains(response.Body.String(), `"personal":[]`) ||
-		data.actor.MemberID != "member" || data.spaceID != "production" {
+		data.subject.MemberID() != "member" || data.spaceID != "production" {
 		t.Fatalf("navigation lost empty arrays or caller scope: %s", response.Body)
 	}
-	system := store.PanoramaWorkloadNavigationView{ViewID: "portfolio", SpaceID: "production", Name: "Shared workload"}
-	personal := store.PanoramaWorkloadViewPin{ViewID: "mine", SpaceID: "production", Name: "My workload",
+	system := querypanorama.WorkloadNavigationView{ViewID: "portfolio", SpaceID: "production", Name: "Shared workload"}
+	personal := querypanorama.WorkloadViewPin{ViewID: "mine", SpaceID: "production", Name: "My workload",
 		PinnedAt: time.Date(2026, time.November, 28, 9, 0, 0, 0, time.UTC)}
-	data.navigation = store.PanoramaWorkloadNavigation{
-		System: []store.PanoramaWorkloadNavigationView{system}, Personal: []store.PanoramaWorkloadViewPin{personal},
+	data.navigation = querypanorama.WorkloadNavigation{
+		System: []querypanorama.WorkloadNavigationView{system}, Personal: []querypanorama.WorkloadViewPin{personal},
 	}
 	response = sendPanoramaMetricRequest(t, server, http.MethodGet, navigationPath, "", testToken, http.StatusOK)
-	var navigation store.PanoramaWorkloadNavigation
+	var navigation querypanorama.WorkloadNavigation
 	if err := json.Unmarshal(response.Body.Bytes(), &navigation); err != nil || len(navigation.System) != 1 || navigation.System[0] != system ||
 		len(navigation.Personal) != 1 || navigation.Personal[0] != personal || strings.Contains(response.Body.String(), `"revision"`) {
 		t.Fatalf("navigation lost separate system and personal entries: %v %s", err, response.Body)
