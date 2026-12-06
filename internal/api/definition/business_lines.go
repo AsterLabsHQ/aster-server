@@ -1,4 +1,4 @@
-package api
+package definition
 
 import (
 	"encoding/json"
@@ -6,51 +6,52 @@ import (
 	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/store"
+
+	domain "ones.local/backend/internal/domain/definition"
 )
 
 const maxBusinessLineDirectoryJSONBody = 2 << 20
 
-func (s service) spaceBusinessLines(ctx kratoshttp.Context, actor store.Principal) error {
+func (h *Handler) SpaceBusinessLines(ctx kratoshttp.Context, actor domain.Actor) error {
 	id := ctx.Vars().Get("spaceId")
-	result, err := s.storage.SpaceBusinessLines(ctx, actor, id)
+	result, err := h.service.SpaceBusinessLines(ctx, actor, id)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (s service) replaceSpaceBusinessLines(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.ReplaceBusinessLineDirectoryInput](ctx, maxBusinessLineDirectoryJSONBody, validateBusinessLineDirectoryJSON)
-	if !ok {
+func (h *Handler) ReplaceSpaceBusinessLines(ctx kratoshttp.Context, actor domain.Actor) error {
+	var input domain.ReplaceBusinessLineDirectoryInput
+	if !h.hooks.ReadJSON(ctx, maxBusinessLineDirectoryJSONBody, h.validateBusinessLineDirectoryJSON, &input) {
 		return nil
 	}
 	id := ctx.Vars().Get("spaceId")
-	result, err := s.storage.ReplaceSpaceBusinessLines(ctx, actor, id, input)
+	result, err := h.service.ReplaceSpaceBusinessLines(ctx, actor, id, input)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (s service) projectBusinessLines(ctx kratoshttp.Context, actor store.Principal) error {
+func (h *Handler) ProjectBusinessLines(ctx kratoshttp.Context, actor domain.Actor) error {
 	id := ctx.Vars().Get("projectId")
-	result, err := s.storage.ProjectBusinessLines(ctx, actor, id)
+	result, err := h.service.ProjectBusinessLines(ctx, actor, id)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func validateBusinessLineDirectoryJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "revision", "items"); err != nil {
+func (h *Handler) validateBusinessLineDirectoryJSON(raw []byte) error {
+	if err := h.hooks.ValidateObjectProperties(raw, "revision", "items"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	if !nonnegativeJSONRevision(fields["revision"]) {
+	if !h.hooks.NonnegativeJSONRevision(fields["revision"]) {
 		return errors.New("supply a nonnegative directory revision")
 	}
 	var items []json.RawMessage
@@ -58,15 +59,15 @@ func validateBusinessLineDirectoryJSON(raw []byte) error {
 		return errors.New("supply an array of up to 2000 business lines")
 	}
 	for _, item := range items {
-		if err := validateBusinessLineJSON(item); err != nil {
+		if err := h.validateBusinessLineJSON(item); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateBusinessLineJSON(raw json.RawMessage) error {
-	if err := validateObjectProperties(raw, "id", "name", "parentId", "routingKey", "position", "active"); err != nil {
+func (h *Handler) validateBusinessLineJSON(raw json.RawMessage) error {
+	if err := h.hooks.ValidateObjectProperties(raw, "id", "name", "parentId", "routingKey", "position", "active"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -78,13 +79,13 @@ func validateBusinessLineJSON(raw json.RawMessage) error {
 	}
 	if rawParent := fields["parentId"]; rawParent != nil {
 		var parentID string
-		if json.Unmarshal(rawParent, &parentID) != nil || !validIdentifier(parentID) {
+		if json.Unmarshal(rawParent, &parentID) != nil || !h.hooks.ValidIdentifier(parentID) {
 			return errors.New("invalid parent business line identifier")
 		}
 	}
 	if rawRoutingKey := fields["routingKey"]; rawRoutingKey != nil {
 		var routingKey string
-		if json.Unmarshal(rawRoutingKey, &routingKey) != nil || !validIdentifier(routingKey) {
+		if json.Unmarshal(rawRoutingKey, &routingKey) != nil || !h.hooks.ValidIdentifier(routingKey) {
 			return errors.New("invalid business line routing key")
 		}
 	}

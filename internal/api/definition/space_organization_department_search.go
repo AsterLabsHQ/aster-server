@@ -1,0 +1,29 @@
+package definition
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	domain "ones.local/backend/internal/domain/definition"
+)
+
+func (h *Handler) SearchSpacePermissionGroupDepartments(ctx kratoshttp.Context, actor domain.Actor) error {
+	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	names := query["name"]
+	if err != nil || len(query) != 1 || len(names) != 1 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_organization_department_name", "supply exactly one department name")
+	}
+	name := strings.TrimSpace(names[0])
+	if name == "" || strings.ContainsRune(name, 0) || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 120 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_organization_department_name", "department names must contain 1 to 120 characters")
+	}
+	items, err := h.service.SearchSpacePermissionGroupDepartments(ctx, actor, ctx.Vars().Get("spaceId"), name)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return listItems(ctx, items)
+}

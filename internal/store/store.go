@@ -5,12 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
-
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/notificationkit"
+	"slices"
 )
 
 type Store struct {
@@ -20,7 +19,6 @@ type Store struct {
 	notificationWriter notificationkit.Writer
 	regionalHolidays   RegionalHolidayReader
 	spaceAuditWriter   definitionkit.SpaceAuditWriter
-	spaceCommands      *SpaceCommands
 }
 
 type StoreOption func(*Store)

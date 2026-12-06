@@ -95,7 +95,7 @@ func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
 	audit, err := definitionServiceForTest(repo).SpaceAudit(ctx, definitionActorForTest(owner), space.ID, store.SpaceAuditQuery{})
 	must(t, err)
 	for _, eventType := range []string{"space.deleted", "space.restored"} {
-		if !slices.ContainsFunc(audit.Items, func(item store.SpaceAuditEntry) bool {
+		if !slices.ContainsFunc(audit.Items, func(item definitionfixture.SpaceAuditEntry) bool {
 			return item.Type == eventType && item.Actor.MemberID == owner.MemberID && item.Resource != nil &&
 				item.Resource.Type == "space_lifecycle" && item.Resource.ID == space.ID
 		}) {

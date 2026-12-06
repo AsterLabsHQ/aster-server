@@ -13,6 +13,7 @@ import (
 
 	"ones.local/backend/internal/api"
 	notificationapi "ones.local/backend/internal/api/notification"
+	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	domain "ones.local/backend/internal/domain/openplatform"
@@ -32,7 +33,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	notifications := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, nil)
 	repo, identity := newIdentityTestRepository(db, store.WithNotificationWriter(notificationfixture.Writer()))
-	admin, project := newAuthzEventProject(t, repo, "Inbox noninterference", "project")
+	admin, project := newAuthzEventProject(t, repo, newDefinitionTestService(db, identity), "Inbox noninterference", "project")
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
 	requireAuthzEventSuccess(t, err)
@@ -158,7 +159,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := nativeHTTPTestDB(t, ctx)
 	repo, identity := newIdentityTestRepository(db)
-	admin, project := newAuthzEventProject(t, repo, "Event feed noninterference", "participants")
+	admin, project := newAuthzEventProject(t, repo, newDefinitionTestService(db, identity), "Event feed noninterference", "participants")
 	requireAuthzEventSuccess(t, identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	platform := newOpenPlatformTestService(db)
 	subject := openPlatformTestSubject(t, admin)
@@ -282,10 +283,10 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, testworld.Equal(withHidden, observe()))
 }
 
-func newAuthzEventProject(t *testing.T, repo *store.Store, name, restrictedVisibility string) (store.Principal, store.Project) {
+func newAuthzEventProject(t *testing.T, repo *store.Store, spaces *definition.Service, name, restrictedVisibility string) (store.Principal, store.Project) {
 	t.Helper()
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(t.Context(), admin, name)
+	space, err := spaces.CreateSpace(t.Context(), definitionActorForAPITest(t, admin), name)
 	requireAuthzEventSuccess(t, err)
 	project, err := createDefinedProject(t.Context(), repo, admin, store.CreateProjectInput{
 		Name: name, SpaceID: space.ID,

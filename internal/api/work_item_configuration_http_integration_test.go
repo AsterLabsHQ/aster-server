@@ -54,7 +54,12 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	}
 	adminAuth := authFor(admin.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), CrossSpace: api.CrossSpaceHTTPService(crossSpace), WorkItemQuery: api.NewWorkItemQueryReader(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{
+		Identity: identity, Definition: newDefinitionTestService(db, identity),
+		OpenPlatform:  newOpenPlatformTestService(db),
+		CrossSpace:    api.CrossSpaceHTTPService(crossSpace),
+		WorkItemQuery: api.NewWorkItemQueryReader(db),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

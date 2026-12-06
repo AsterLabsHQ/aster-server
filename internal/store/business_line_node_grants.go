@@ -9,73 +9,7 @@ import (
 const (
 	businessLineNodeAdmin      = "admin"
 	businessLineNodeSuperAdmin = "super_admin"
-	maxBusinessLineNodeGrants  = 200
 )
-
-type BusinessLineNodeGrant struct {
-	MemberID           string `json:"memberId"`
-	Role               string `json:"role"`
-	IncludeDescendants bool   `json:"includeDescendants"`
-}
-
-type BusinessLineNodeGrants struct {
-	Revision   int64                   `json:"revision"`
-	Grants     []BusinessLineNodeGrant `json:"grants"`
-	Candidates []Member                `json:"candidates,omitempty"`
-}
-
-type ReplaceBusinessLineNodeGrantsInput struct {
-	Revision int64                   `json:"revision"`
-	Grants   []BusinessLineNodeGrant `json:"grants"`
-}
-
-func (s *Store) SpaceBusinessLineNodeGrants(ctx context.Context, actor Principal, spaceID, lineID string) (BusinessLineNodeGrants, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return BusinessLineNodeGrants{}, err
-	}
-	defer tx.Rollback()
-	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, false); err != nil {
-		return BusinessLineNodeGrants{}, err
-	}
-	result, err := readBusinessLineNodeGrants(ctx, tx, actor.TenantID, spaceID, lineID)
-	if err != nil {
-		return BusinessLineNodeGrants{}, err
-	}
-	result.Candidates, err = queryRows(ctx, tx, scanMember, `SELECT m.id, COALESCE(m.name, u.nickname, u.name) FROM tenant_members m
-		LEFT JOIN users u ON u.id = m.user_id
-		WHERE m.tenant_id = $1 AND m.disabled_at IS NULL
-		ORDER BY COALESCE(m.name, u.nickname, u.name), m.id`, actor.TenantID)
-	if err != nil {
-		return BusinessLineNodeGrants{}, err
-	}
-	return result, tx.Commit()
-}
-
-func missingBusinessLine() error {
-	return missing("business_line_not_found", "业务线不存在或无法访问")
-}
-
-func readBusinessLineNodeGrants(ctx context.Context, tx *sql.Tx, tenantID, spaceID, lineID string) (BusinessLineNodeGrants, error) {
-	var result BusinessLineNodeGrants
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(grants.revision, 0) FROM space_business_lines line
-		LEFT JOIN space_business_line_node_grant_revisions grants
-			ON (grants.tenant_id, grants.space_id, grants.business_line_id) = (line.tenant_id, line.space_id, line.id)
-		WHERE (line.tenant_id, line.space_id, line.id) = ($1, $2, $3)`, tenantID, spaceID, lineID).Scan(&result.Revision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return BusinessLineNodeGrants{}, missingBusinessLine()
-	}
-	if err != nil {
-		return BusinessLineNodeGrants{}, err
-	}
-	result.Grants, err = queryRows(ctx, tx, func(row scanner) (BusinessLineNodeGrant, error) {
-		var grant BusinessLineNodeGrant
-		err := row.Scan(&grant.MemberID, &grant.Role, &grant.IncludeDescendants)
-		return grant, err
-	}, `SELECT member_id, role, include_descendants FROM space_business_line_node_grants
-		WHERE (tenant_id, space_id, business_line_id) = ($1, $2, $3) ORDER BY member_id COLLATE "C"`, tenantID, spaceID, lineID)
-	return result, err
-}
 
 func resolveBusinessLineNodeGrant(ctx context.Context, access recordAccess, record Record) (string, error) {
 	if record.BusinessLineID == "" || record.ArchivedAt != nil || (!access.admin && !access.projectEditor) || access.actor.IsApplication() {

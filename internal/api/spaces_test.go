@@ -7,31 +7,33 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type spaceTestStore struct {
 	Store
-	actor  store.Principal
+	definitionTestService
+	actor  definition.Actor
 	space  string
 	member string
 	role   string
 	name   string
 }
 
-func (s *spaceTestStore) Spaces(_ context.Context, actor store.Principal) ([]store.Space, error) {
+func (s *spaceTestStore) Spaces(_ context.Context, actor definition.Actor) ([]definition.Space, error) {
 	s.actor = actor
 	return nil, nil
 }
 
-func (s *spaceTestStore) CreateSpace(_ context.Context, actor store.Principal, name string) (store.Space, error) {
+func (s *spaceTestStore) CreateSpace(_ context.Context, actor definition.Actor, name string) (definition.Space, error) {
 	s.actor, s.name = actor, name
-	return store.Space{ID: "new-space", Name: name, Role: "admin"}, nil
+	return definition.Space{ID: "new-space", Name: name, Role: "admin"}, nil
 }
 
-func (s *spaceTestStore) SetSpaceMember(_ context.Context, actor store.Principal, space, member, role string) (store.SpaceMember, error) {
+func (s *spaceTestStore) SetSpaceMember(_ context.Context, actor definition.Actor, space, member, role string) (definition.SpaceMember, error) {
 	s.actor, s.space, s.member, s.role = actor, space, member, role
-	return store.SpaceMember{}, nil
+	return definition.SpaceMember{}, nil
 }
 
 func TestAggregateFieldDraftTransport(t *testing.T) {
@@ -96,7 +98,7 @@ func TestSpaceRoutesUseCredentialAndScope(t *testing.T) {
 	const route = "/open/v1/spaces"
 	res := httptest.NewRecorder()
 	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, route, nil))
-	if res.Code != http.StatusUnauthorized || data.actor.TenantID != "" {
+	if res.Code != http.StatusUnauthorized || data.actor.TenantID() != "" {
 		t.Fatalf("unauthenticated spaces got %d: %s", res.Code, res.Body)
 	}
 	req := httptest.NewRequest(http.MethodGet, route+"?tenantId=outside", nil)
@@ -105,7 +107,7 @@ func TestSpaceRoutesUseCredentialAndScope(t *testing.T) {
 	res = httptest.NewRecorder()
 	server.ServeHTTP(res, req)
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` ||
-		data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.actor.RequestID != res.Header().Get("X-Request-ID") {
+		data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.actor.RequestID != res.Header().Get("X-Request-ID") {
 		t.Fatalf("space list got %d: %s, principal: %+v", res.Code, res.Body, data.actor)
 	}
 	req = httptest.NewRequest(http.MethodPost, route, strings.NewReader(`{"name":"业务配置"}`))

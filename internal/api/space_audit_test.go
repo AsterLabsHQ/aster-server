@@ -10,30 +10,32 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type spaceAuditHTTPStore struct {
 	applicationHTTPTestStore
-	actor   store.Principal
+	definitionTestService
+	actor   definition.Actor
 	spaceID string
 	eventID string
-	query   store.SpaceAuditQuery
-	page    store.SpaceAuditPage
-	event   store.SpaceAuditDetail
+	query   definition.SpaceAuditQuery
+	page    definition.SpaceAuditPage
+	event   definition.SpaceAuditDetail
 	err     error
 	calls   int
 }
 
-func (s *spaceAuditHTTPStore) SpaceAudit(_ context.Context, actor store.Principal, spaceID string,
-	query store.SpaceAuditQuery) (store.SpaceAuditPage, error) {
+func (s *spaceAuditHTTPStore) SpaceAudit(_ context.Context, actor definition.Actor, spaceID string,
+	query definition.SpaceAuditQuery) (definition.SpaceAuditPage, error) {
 	s.actor, s.spaceID, s.query = actor, spaceID, query
 	s.calls++
 	return s.page, s.err
 }
 
-func (s *spaceAuditHTTPStore) SpaceAuditEvent(_ context.Context, actor store.Principal, spaceID, eventID string,
-) (store.SpaceAuditDetail, error) {
+func (s *spaceAuditHTTPStore) SpaceAuditEvent(_ context.Context, actor definition.Actor, spaceID, eventID string,
+) (definition.SpaceAuditDetail, error) {
 	s.actor, s.spaceID, s.eventID = actor, spaceID, eventID
 	s.calls++
 	return s.event, s.err
@@ -101,7 +103,7 @@ func TestSpaceAuditTransport(t *testing.T) {
 	}
 	res := request(path, testToken)
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` || data.query.Limit != 50 || data.query.From != nil ||
-		data.query.To != nil || data.spaceID != "space-a" || data.actor.MemberID != "member" || data.actor.RequestID == "" {
+		data.query.To != nil || data.spaceID != "space-a" || data.actor.MemberID() != "member" || data.actor.RequestID == "" {
 		t.Fatalf("default list was not normalized or scoped: query=%+v actor=%+v status=%d %s", data.query, data.actor, res.Code, res.Body)
 	}
 	data.err = &store.Error{Status: http.StatusForbidden, Code: "space_admin_required", Message: "需要空间管理员权限"}
@@ -118,12 +120,12 @@ func TestSpaceAuditTransport(t *testing.T) {
 		"limit": {"100"}, "cursor": {"cursor-b"}, "eventType": {"space.settings_updated"}, "actorMemberId": {"local"},
 		"from": {"2026-11-27T13:55:14.123456789+08:00"}, "to": {"2026-11-27T05:56:14Z"},
 	}
-	summary := store.SpaceAuditEntry{
+	summary := definition.SpaceAuditEntry{
 		ID: "event-a", Type: "space.settings_updated", OccurredAt: wantFrom,
-		Actor:    store.SpaceAuditActor{Kind: "member", MemberID: "local", Name: "管理员"},
-		Resource: &store.SpaceAuditResource{Type: "space", ID: "space-a", Revision: 3},
+		Actor:    definition.SpaceAuditActor{Kind: "member", MemberID: "local", Name: "管理员"},
+		Resource: &definition.SpaceAuditResource{Type: "space", ID: "space-a", Revision: 3},
 	}
-	data.page = store.SpaceAuditPage{Items: []store.SpaceAuditEntry{summary}, NextCursor: "next-b"}
+	data.page = definition.SpaceAuditPage{Items: []definition.SpaceAuditEntry{summary}, NextCursor: "next-b"}
 	res = request(path+"?"+filters.Encode(), testToken)
 	if res.Code != http.StatusOK || data.query.Limit != 100 || data.query.Cursor != "cursor-b" || data.query.EventType != "space.settings_updated" ||
 		data.query.ActorMemberID != "local" || data.query.From == nil || *data.query.From != wantFrom || data.query.To == nil || *data.query.To != wantTo ||
@@ -131,10 +133,10 @@ func TestSpaceAuditTransport(t *testing.T) {
 		t.Fatalf("list changed filters, UTC bounds, or summary contract: %+v status=%d %s", data.query, res.Code, res.Body)
 	}
 	mirrored := summary
-	mirrored.Actor = store.SpaceAuditActor{Kind: "cross_space"}
-	data.event = store.SpaceAuditDetail{SpaceAuditEntry: mirrored, Details: map[string]any{"revision": 3}}
+	mirrored.Actor = definition.SpaceAuditActor{Kind: "cross_space"}
+	data.event = definition.SpaceAuditDetail{SpaceAuditEntry: mirrored, Details: map[string]any{"revision": 3}}
 	res = request(eventPath, testToken)
-	var detail store.SpaceAuditDetail
+	var detail definition.SpaceAuditDetail
 	if err := json.Unmarshal(res.Body.Bytes(), &detail); err != nil {
 		t.Fatal(err)
 	}

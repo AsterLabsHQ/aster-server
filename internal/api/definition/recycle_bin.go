@@ -1,0 +1,57 @@
+package definition
+
+import (
+	"net/http"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	domain "ones.local/backend/internal/domain/definition"
+)
+
+func (h *Handler) SpaceLifecycle(ctx kratoshttp.Context, actor domain.Actor) error {
+	entry, err := h.service.SpaceLifecycle(ctx, actor, ctx.Vars().Get("spaceId"))
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, entry)
+}
+
+func (h *Handler) SpaceRecycleBin(ctx kratoshttp.Context, actor domain.Actor) error {
+	query, ok := h.hooks.ReadRecycleBinPage(ctx)
+	if !ok {
+		return nil
+	}
+	page, err := h.service.SpaceRecycleBin(ctx, actor, query)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	if page.Items == nil {
+		page.Items = []domain.SpaceRecycleBinEntry{}
+	}
+	return ctx.JSON(http.StatusOK, page)
+}
+
+func (h *Handler) RecycleSpace(ctx kratoshttp.Context, actor domain.Actor) error {
+	input, ok := readJSONWithValidator[domain.DeleteSpaceInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, "revision", "confirmName")
+	})
+	if !ok {
+		return nil
+	}
+	entry, err := h.service.DeleteSpace(ctx, actor, ctx.Vars().Get("spaceId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, entry)
+}
+
+func (h *Handler) RestoreSpaceFromRecycleBin(ctx kratoshttp.Context, actor domain.Actor) error {
+	revision, ok := h.hooks.ReadRecycleBinRestoreRevision(ctx, "space lifecycle")
+	if !ok {
+		return nil
+	}
+	entry, err := h.service.RestoreSpaceFromRecycleBin(ctx, actor, ctx.Vars().Get("spaceId"), revision)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, entry)
+}

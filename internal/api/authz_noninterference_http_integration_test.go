@@ -44,7 +44,7 @@ type authzWorkItemWorld struct {
 	http     configurationHTTP
 }
 
-func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
+func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) authzWorkItemWorld {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
@@ -64,7 +64,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 		return store.Principal{TenantID: admin.TenantID, MemberID: member.ID}
 	}
 	editor, viewer := addMember("world-editor"), addMember("world-viewer")
-	space := authzWorldResult(repo.CreateSpace(ctx, admin, "授权观察空间")).require(t)
+	space := authzWorldResult(newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, admin), "授权观察空间")).require(t)
 	definition := workItemDeliveryDefinition("world", "交付条目", "公开填写说明")
 	definition.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
 		Export: &store.WorkItemActionRule{ProjectEditors: true}, Recover: &store.WorkItemActionRule{ProjectEditors: true},
@@ -78,7 +78,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 		actor store.Principal
 		role  string
 	}{{editor, "editor"}, {viewer, "viewer"}} {
-		authzWorldResult(repo.SetSpaceMember(ctx, admin, space.ID, grant.actor.MemberID, "member")).require(t)
+		authzWorldResult(newDefinitionTestService(db, identity).SetSpaceMember(ctx, definitionActorForAPITest(t, admin), space.ID, grant.actor.MemberID, "member")).require(t)
 		authzWorldResult(repo.SetProjectMember(ctx, admin, project.ID, grant.actor.MemberID, grant.role)).require(t)
 	}
 	auth := func(actor store.Principal) string {
@@ -88,9 +88,11 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 		})).require(t)
 		return "Bearer " + token.Token
 	}
-	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
+	serverOptions := append([]kratoshttp.ServerOption{kratoshttp.Timeout(10 * time.Second)}, options...)
+	handler := kratoshttp.NewServer(serverOptions...)
 	if err := api.Register(handler, repo, api.Config{
-		Identity: identity, OpenPlatform: platform, Views: api.NewViewsReader(db),
+		Identity: identity, Definition: newDefinitionTestService(db, identity),
+		OpenPlatform: platform, Views: api.NewViewsReader(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db),
 		Panorama: api.NewPanoramaReader(db), WorkItemQuery: api.NewWorkItemQueryReader(db), ImportExport: importer,
 	}); err != nil {

@@ -14,7 +14,6 @@ type (
 	Actor                               = definition.Actor
 	Service                             = definition.Service
 	ProjectBusinessLineAccess           = definition.ProjectBusinessLineAccess
-	Space                               = definition.Space
 	SpaceMember                         = definition.SpaceMember
 	Member                              = definition.Member
 	SpaceSettings                       = definition.SpaceSettings
@@ -23,7 +22,6 @@ type (
 	SpaceRecycleBinEntry                = definition.SpaceRecycleBinEntry
 	SpaceRecycleBinPage                 = definition.SpaceRecycleBinPage
 	DeleteSpaceInput                    = definition.DeleteSpaceInput
-	SpaceAccessPolicy                   = definition.SpaceAccessPolicy
 	ReplaceSpaceAccessPolicyInput       = definition.ReplaceSpaceAccessPolicyInput
 	SpaceAccessRequest                  = definition.SpaceAccessRequest
 	SpaceAccessRequestQuery             = definition.SpaceAccessRequestQuery
@@ -31,13 +29,8 @@ type (
 	SubmitSpaceAccessRequestInput       = definition.SubmitSpaceAccessRequestInput
 	DecideSpaceAccessRequestInput       = definition.DecideSpaceAccessRequestInput
 	SpaceAuditQuery                     = definition.SpaceAuditQuery
-	SpaceAuditPage                      = definition.SpaceAuditPage
-	SpaceAuditDetail                    = definition.SpaceAuditDetail
 	SpaceAuditEntry                     = definition.SpaceAuditEntry
-	SpaceDepartmentGrants               = definition.SpaceDepartmentGrants
 	SpaceDepartmentGrantsInput          = definition.SpaceDepartmentGrantsInput
-	SpaceUserGroupDirectory             = definition.SpaceUserGroupDirectory
-	SpaceSystemUserGroup                = definition.SpaceSystemUserGroup
 	PermissionGroupUsageQuery           = definition.PermissionGroupUsageQuery
 	PermissionGroupUsagePage            = definition.PermissionGroupUsagePage
 	PermissionGroupUsageSource          = definition.PermissionGroupUsageSource
@@ -45,10 +38,6 @@ type (
 	PermissionGroupHistoricalUsageQuery = definition.PermissionGroupHistoricalUsageQuery
 	PermissionGroupHistoricalUsagePage  = definition.PermissionGroupHistoricalUsagePage
 	PermissionGroupHistoricalReference  = definition.PermissionGroupHistoricalReference
-	OrganizationDepartmentOption        = definition.OrganizationDepartmentOption
-	BusinessLineDefinition              = definition.BusinessLineDefinition
-	BusinessLine                        = definition.BusinessLine
-	BusinessLineDirectory               = definition.BusinessLineDirectory
 	ReplaceBusinessLineDirectoryInput   = definition.ReplaceBusinessLineDirectoryInput
 	BusinessLineNodeGrant               = definition.BusinessLineNodeGrant
 	BusinessLineNodeGrants              = definition.BusinessLineNodeGrants

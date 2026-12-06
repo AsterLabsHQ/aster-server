@@ -8,27 +8,29 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type spaceSettingsHTTPStore struct {
 	applicationHTTPTestStore
-	actor   store.Principal
+	definitionTestService
+	actor   definition.Actor
 	spaceID string
-	input   store.UpdateSpaceSettingsInput
+	input   definition.UpdateSpaceSettingsInput
 }
 
-func (s *spaceSettingsHTTPStore) SpaceSettings(_ context.Context, actor store.Principal, spaceID string) (store.SpaceSettings, error) {
+func (s *spaceSettingsHTTPStore) SpaceSettings(_ context.Context, actor definition.Actor, spaceID string) (definition.SpaceSettings, error) {
 	s.actor, s.spaceID = actor, spaceID
-	return store.SpaceSettings{SpaceID: spaceID, Name: "研发空间", BaseTimeZone: "UTC", Revision: 1}, nil
+	return definition.SpaceSettings{SpaceID: spaceID, Name: "研发空间", BaseTimeZone: "UTC", Revision: 1}, nil
 }
 
-func (s *spaceSettingsHTTPStore) UpdateSpaceSettings(_ context.Context, actor store.Principal, spaceID string, input store.UpdateSpaceSettingsInput) (store.SpaceSettings, error) {
+func (s *spaceSettingsHTTPStore) UpdateSpaceSettings(_ context.Context, actor definition.Actor, spaceID string, input definition.UpdateSpaceSettingsInput) (definition.SpaceSettings, error) {
 	s.actor, s.spaceID, s.input = actor, spaceID, input
 	if input.ExpectedRevision != 1 {
-		return store.SpaceSettings{}, &store.Error{Status: http.StatusConflict, Code: "stale_space_settings_revision"}
+		return definition.SpaceSettings{}, &store.Error{Status: http.StatusConflict, Code: "stale_space_settings_revision"}
 	}
-	return store.SpaceSettings{
+	return definition.SpaceSettings{
 		SpaceID: spaceID, Name: input.Name, IconKey: input.IconKey, BaseTimeZone: input.BaseTimeZone,
 		ShowLateNodes: input.ShowLateNodes, Revision: 2,
 	}, nil
@@ -82,28 +84,28 @@ func TestSpaceSettingsRouteContract(t *testing.T) {
 		t.Fatalf("nonpositive revision reached storage or returned wrong error: %d %s", res.Code, res.Body)
 	}
 
-	assertSettings := func(res *httptest.ResponseRecorder, want store.SpaceSettings) {
+	assertSettings := func(res *httptest.ResponseRecorder, want definition.SpaceSettings) {
 		t.Helper()
-		var got store.SpaceSettings
+		var got definition.SpaceSettings
 		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &got) != nil || got != want {
 			t.Fatalf("wanted %+v, response %d: %s", want, res.Code, res.Body)
 		}
-		if data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.spaceID != "space-a" ||
+		if data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.spaceID != "space-a" ||
 			data.actor.RequestID == "" || data.actor.RequestID != res.Header().Get("X-Request-ID") {
 			t.Fatalf("unexpected caller or resource: %+v / %q", data.actor, data.spaceID)
 		}
 	}
-	assertSettings(request(http.MethodGet, testToken, ""), store.SpaceSettings{
+	assertSettings(request(http.MethodGet, testToken, ""), definition.SpaceSettings{
 		SpaceID: "space-a", Name: "研发空间", BaseTimeZone: "UTC", Revision: 1,
 	})
-	assertSettings(request(http.MethodPut, testToken, valid), store.SpaceSettings{
+	assertSettings(request(http.MethodPut, testToken, valid), definition.SpaceSettings{
 		SpaceID: "space-a", Name: "制作空间", IconKey: "film", BaseTimeZone: "Asia/Shanghai", ShowLateNodes: true, Revision: 2,
 	})
 	if data.input.ExpectedRevision != 1 {
 		t.Fatalf("expected revision did not reach the store: %+v", data.input)
 	}
 	reset := strings.ReplaceAll(strings.Replace(valid, `"film"`, `""`, 1), `"showLateNodes":true`, `"showLateNodes":false`)
-	assertSettings(request(http.MethodPut, testToken, reset), store.SpaceSettings{
+	assertSettings(request(http.MethodPut, testToken, reset), definition.SpaceSettings{
 		SpaceID: "space-a", Name: "制作空间", BaseTimeZone: "Asia/Shanghai", Revision: 2,
 	})
 	res = request(http.MethodPut, testToken, `{`+fields+`,"expectedRevision":2}`)

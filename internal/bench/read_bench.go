@@ -267,6 +267,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			PlainHTTP:        true,
 			HolidayCalendars: holidays,
 			Identity:         identityService,
+			Definition:       api.NewDefinitionService(tx, identityService),
 			OpenPlatform:     platform,
 			Views:            viewsSvc,
 			Schedule:         scheduleSvc,

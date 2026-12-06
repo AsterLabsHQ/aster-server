@@ -75,6 +75,7 @@ type packagePair struct{ source, target string }
 var sameLayerEdges = map[packagePair]string{
 	{"internal/crossspacekit", "internal/automationkit"}:   "cross-space work-item commands carry transaction-bound automation causation",
 	{"internal/crossspacekit", "internal/authz"}:           "cross-space context keeps the authorized subject",
+	{"internal/api", "internal/api/definition"}:            "HTTP composition root mounts the Definition adapter",
 	{"internal/automationkit", "internal/authz"}:           "automation context keeps the authorized subject",
 	{"internal/automationkit", "internal/eventkit"}:        "automation triggers consume the shared event vocabulary",
 	{"internal/automationkit", "internal/notificationkit"}: "automation actions share notification templates and chart references",

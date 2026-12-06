@@ -10,12 +10,6 @@ import (
 
 type Space = definitionkit.Space
 
-type SpaceMember struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Role string `json:"role"`
-}
-
 func scanSpace(row scanner) (Space, error) {
 	var space Space
 	err := row.Scan(&space.ID, &space.Name, &space.Role, &space.IconKey, &space.LifecycleRevision)
@@ -113,62 +107,4 @@ func lockSpacePair(ctx context.Context, tx *sql.Tx, tenantID, sourceID, targetID
 		return missing("space_not_found", "空间不存在或无法访问")
 	}
 	return nil
-}
-
-func (s *Store) Spaces(ctx context.Context, actor Principal) ([]Space, error) {
-	if actor.IsApplication() {
-		return nil, applicationOperationForbidden()
-	}
-	return queryRows(ctx, s.db, scanSpace, `SELECT s.id, s.name, m.role, s.icon_key, s.lifecycle_revision FROM active_spaces s JOIN space_effective_members m
-		ON (m.tenant_id, m.space_id) = (s.tenant_id, s.id)
-		WHERE s.tenant_id = $1 AND m.member_id = $2 ORDER BY s.name, s.id`, actor.TenantID, actor.MemberID)
-}
-
-func (s *Store) SpaceMembers(ctx context.Context, actor Principal, spaceID string) ([]SpaceMember, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	if _, err := spaceAccess(ctx, tx, actor, spaceID, false); err != nil {
-		return nil, err
-	}
-	members, err := queryRows(ctx, tx, func(row scanner) (SpaceMember, error) {
-		var member SpaceMember
-		err := row.Scan(&member.ID, &member.Name, &member.Role)
-		return member, err
-	}, `SELECT roster.member_id, COALESCE(tm.name, u.nickname, u.name), roster.role FROM (
-			SELECT member_id, role FROM space_effective_members WHERE (tenant_id,space_id)=($1,$2)
-			UNION ALL
-			SELECT direct.member_id, direct.role FROM space_members direct
-			JOIN tenant_members member ON (member.tenant_id,member.id)=(direct.tenant_id,direct.member_id)
-			LEFT JOIN users account ON account.id=member.user_id
-			WHERE (direct.tenant_id,direct.space_id)=($1,$2)
-			AND (member.disabled_at IS NOT NULL OR account.status <> 'active')
-		) roster JOIN tenant_members tm ON (tm.tenant_id,tm.id)=($1,roster.member_id)
-		LEFT JOIN users u ON u.id=tm.user_id ORDER BY COALESCE(tm.name, u.nickname, u.name), roster.member_id`, actor.TenantID, spaceID)
-	if err != nil {
-		return nil, err
-	}
-	return members, tx.Commit()
-}
-
-func (s *Store) SpaceMemberCandidates(ctx context.Context, actor Principal, spaceID string) ([]Member, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, false); err != nil {
-		return nil, err
-	}
-	members, err := queryRows(ctx, tx, scanMember, `SELECT tm.id, COALESCE(tm.name, u.nickname, u.name) FROM tenant_members tm
-		LEFT JOIN users u ON u.id = tm.user_id
-		WHERE tm.tenant_id = $1 AND tm.disabled_at IS NULL AND NOT EXISTS (
-			SELECT 1 FROM space_members m WHERE (m.tenant_id, m.space_id, m.member_id) = (tm.tenant_id, $2, tm.id)
-		) ORDER BY COALESCE(tm.name, u.nickname, u.name), tm.id`, actor.TenantID, spaceID)
-	if err != nil {
-		return nil, err
-	}
-	return members, tx.Commit()
 }

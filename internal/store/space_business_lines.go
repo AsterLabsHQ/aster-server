@@ -5,9 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
-
 	"ones.local/backend/internal/definitionkit"
+	"slices"
 )
 
 const maxBusinessLineDepth = definitionkit.MaxBusinessLineDepth
@@ -15,47 +14,6 @@ const maxBusinessLineDepth = definitionkit.MaxBusinessLineDepth
 type BusinessLineDefinition = definitionkit.BusinessLineDefinition
 type BusinessLine = definitionkit.BusinessLine
 type BusinessLineDirectory = definitionkit.BusinessLineDirectory
-
-type ReplaceBusinessLineDirectoryInput struct {
-	Revision int64                    `json:"revision"`
-	Items    []BusinessLineDefinition `json:"items"`
-}
-
-func (s *Store) SpaceBusinessLines(ctx context.Context, actor Principal, spaceID string) (BusinessLineDirectory, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return BusinessLineDirectory{}, err
-	}
-	defer tx.Rollback()
-	if _, err := spaceAccess(ctx, tx, actor, spaceID, false); err != nil {
-		return BusinessLineDirectory{}, err
-	}
-	result, err := readBusinessLineDirectory(ctx, tx, actor.TenantID, spaceID, false)
-	if err != nil {
-		return BusinessLineDirectory{}, err
-	}
-	return result, tx.Commit()
-}
-
-func (s *Store) ProjectBusinessLines(ctx context.Context, actor Principal, projectID string) (BusinessLineDirectory, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return BusinessLineDirectory{}, err
-	}
-	defer tx.Rollback()
-	if _, err := projectRevisionForScope(ctx, tx, actor, projectID, ApplicationScopeWorkItemsRead, false); err != nil {
-		return BusinessLineDirectory{}, err
-	}
-	var spaceID string
-	if err := tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`, actor.TenantID, projectID).Scan(&spaceID); err != nil {
-		return BusinessLineDirectory{}, err
-	}
-	result, err := readBusinessLineDirectory(ctx, tx, actor.TenantID, spaceID, false)
-	if err != nil {
-		return BusinessLineDirectory{}, err
-	}
-	return result, tx.Commit()
-}
 
 const businessLineDirectoryRevisionSQL = `SELECT revision FROM space_business_line_directories WHERE (tenant_id, space_id) = ($1, $2)`
 
