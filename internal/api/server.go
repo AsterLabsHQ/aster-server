@@ -13,12 +13,14 @@ import (
 	contract "ones.local/backend/api"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
+	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
@@ -261,7 +263,6 @@ type Store interface {
 	UploadWorkItemAttachment(context.Context, store.Principal, string, string, []byte) (store.WorkItemAttachment, error)
 	DownloadWorkItemAttachment(context.Context, store.Principal, string, string, string) (store.WorkItemAttachment, []byte, error)
 	QueryRecords(context.Context, store.Principal, string, store.RecordQueryInput) (store.RecordQueryPage, error)
-	QueryProjectViewSchedule(context.Context, store.Principal, string, string, store.RecordScheduleQuery) (store.RecordSchedulePage, error)
 	QueryRecordsAcrossProjects(context.Context, store.Principal, store.CrossProjectRecordQueryInput) (store.CrossProjectRecordQueryPage, error)
 	RecordRecentSearchItem(context.Context, store.Principal, store.RecentSearchItemRef) error
 	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
@@ -407,6 +408,9 @@ type Config struct {
 	// Views serves the read-only project views listing, detail, and tree query
 	// routes owned by internal/query/views.
 	Views viewsapi.Reader
+	// Schedule serves the read-only project view schedule (Gantt) query route
+	// owned by internal/query/schedule.
+	Schedule scheduleapi.Reader
 	// Search serves the read-only global search, suggestion, and recent item
 	// routes owned by internal/query/search.
 	Search searchapi.Reader
@@ -415,6 +419,11 @@ type Config struct {
 // NewViewsReader constructs the read-only views query service backed by db.
 func NewViewsReader(db *sql.DB) viewsapi.Reader {
 	return queryviews.NewService(platformdb.NewTxManager(db))
+}
+
+// NewScheduleReader constructs the read-only schedule query service backed by db.
+func NewScheduleReader(db *sql.DB) scheduleapi.Reader {
+	return queryschedule.NewService(platformdb.NewTxManager(db))
 }
 
 // NewSearchReader constructs the read-only search query service backed by db.
@@ -426,6 +435,7 @@ type service struct {
 	storage          Store
 	holidayCalendars planningapi.HolidayCalendarStore
 	views            viewsapi.Reader
+	schedule         scheduleapi.Reader
 	search           searchapi.Reader
 	secureCookies    bool
 	memberOIDC       MemberOIDC
@@ -442,6 +452,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		storage:          storage,
 		holidayCalendars: cfg.HolidayCalendars,
 		views:            cfg.Views,
+		schedule:         cfg.Schedule,
 		search:           cfg.Search,
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,

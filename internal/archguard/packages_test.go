@@ -121,6 +121,39 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/api/search (imports) -> internal/store: direct legacy Store import is forbidden",
 		},
 		{
+			name: "schedule query direct Store import",
+			files: map[string]string{
+				"internal/query/schedule/service.go": "package schedule\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":            "package store\n",
+			},
+			reject: "internal/query/schedule (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "schedule query external test Store import",
+			files: map[string]string{
+				"internal/query/schedule/service.go":      "package schedule\n",
+				"internal/query/schedule/service_test.go": "package schedule_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":                 "package store\n",
+			},
+			reject: "internal/query/schedule (external test imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "schedule HTTP adapter direct Store import",
+			files: map[string]string{
+				"internal/api/schedule/schedule.go": "package schedule\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":           "package store\n",
+			},
+			reject: "internal/api/schedule (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "views query reverse edge to schedule query",
+			files: map[string]string{
+				"internal/query/views/service.go":    "package views\nimport _ \"" + fixtureModule + "/internal/query/schedule\"\n",
+				"internal/query/schedule/service.go": "package schedule\n",
+			},
+			reject: "internal/query/views (imports) -> internal/query/schedule: same-layer L4 dependency is not registered",
+		},
+		{
 			name: "transitive Store import via unclassified wrapper",
 			files: map[string]string{
 				"internal/domain/workitem/item.go": "package workitem\nimport _ \"" + fixtureModule + "/internal/bridge\"\n",

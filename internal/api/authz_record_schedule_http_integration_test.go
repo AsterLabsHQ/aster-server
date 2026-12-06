@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	queryschedule "ones.local/backend/internal/query/schedule"
+	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -15,10 +17,10 @@ const ganttOverallField = "schedule-window"
 
 type scheduleHTTPPage struct {
 	treeHTTPPage
-	Bars          []store.RecordScheduleBar          `json:"bars"`
-	PeerBars      []store.RecordScheduleBar          `json:"peerBars"`
-	Dependencies  []store.RecordScheduleDependency   `json:"dependencies"`
-	CriticalPaths []store.RecordScheduleCriticalPath `json:"criticalPaths"`
+	Bars          []queryschedule.Bar          `json:"bars"`
+	PeerBars      []queryschedule.Bar          `json:"peerBars"`
+	Dependencies  []queryschedule.Dependency   `json:"dependencies"`
+	CriticalPaths []queryschedule.CriticalPath `json:"criticalPaths"`
 }
 
 func TestProjectViewScheduleDragCommandsHTTPOnPostgres(t *testing.T) {
@@ -35,7 +37,7 @@ func TestProjectViewScheduleDragCommandsHTTPOnPostgres(t *testing.T) {
 	estimate := 60
 	setGanttNodeSchedule(t, world, world.project.ID, child.ID, store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02", EstimateMinutes: &estimate})
 	task := createGanttTask(t, world, world.project.ID, child.ID, "public-plan-task", "Implementation", "2026-06-03", "2026-06-04")
-	window := store.RecordScheduleQuery{StartDate: "2026-06-01", EndDate: "2026-06-20", RecordTreeQuery: store.RecordTreeQuery{ExpandDepth: 2}}
+	window := queryschedule.Query{StartDate: "2026-06-01", EndDate: "2026-06-20", TreeQuery: queryviews.TreeQuery{ExpandDepth: 2}}
 	read := func(t *testing.T) scheduleHTTPPage {
 		t.Helper()
 		transport := world.http
@@ -51,7 +53,7 @@ func TestProjectViewScheduleDragCommandsHTTPOnPostgres(t *testing.T) {
 	if !overall.WorkItemRevision.Valid() || overall.DateRangeFieldID != ganttOverallField || overall.EndDate != "2026-06-05" {
 		t.Fatalf("overall bar lacks the PATCH field, dates, or opaque revision: %+v", overall)
 	}
-	setScheduleHTTPOverall(t, world, childPath, overall.WorkItemRevision, "2026-06-02", "2026-06-08")
+	setScheduleHTTPOverall(t, world, childPath, store.WorkItemRevision(overall.WorkItemRevision), "2026-06-02", "2026-06-08")
 	if bar := requireGanttBar(t, read(t).Bars, "work_item", child.ID); bar.StartDate != "2026-06-02" || bar.EndDate != "2026-06-08" {
 		t.Fatalf("the existing work item PATCH did not change the overall bar: %+v", bar)
 	}
@@ -124,7 +126,7 @@ func TestAuthorizationGanttHiddenDatesDependenciesAndPeersHTTPOnPostgres(t *test
 	current := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, rootPath, world.owner, nil, http.StatusOK)
 	setScheduleHTTPOverall(t, world, rootPath, current.Revision, "2026-06-01", "2026-06-04")
 	local := createGanttTask(t, world, world.project.ID, root.ID, "public-plan-task", "Local task", "2026-06-01", "2026-06-04")
-	window := store.RecordScheduleQuery{StartDate: "2026-06-01", EndDate: "2026-06-20"}
+	window := queryschedule.Query{StartDate: "2026-06-01", EndDate: "2026-06-20"}
 	query := func(auth string) testworld.Query {
 		return world.query(http.MethodPost, auth, "nextCursor", func(string) (string, any) { return queryPath, window })
 	}
@@ -161,7 +163,7 @@ func TestAuthorizationGanttHiddenDatesDependenciesAndPeersHTTPOnPostgres(t *test
 	ownerPage := func() scheduleHTTPPage {
 		return configurationHTTPDecode[scheduleHTTPPage](world.http, http.MethodPost, queryPath, world.owner, window, http.StatusOK)
 	}
-	setScheduleHTTPOverall(t, world, rootPath, requireGanttBar(t, ownerPage().Bars, "work_item", root.ID).WorkItemRevision, "2026-06-08", "2026-06-09")
+	setScheduleHTTPOverall(t, world, rootPath, store.WorkItemRevision(requireGanttBar(t, ownerPage().Bars, "work_item", root.ID).WorkItemRevision), "2026-06-08", "2026-06-09")
 	assertUnchanged("real hidden date field PATCH", ganttOverallField, "2026-06-08")
 	if bar := requireGanttBar(t, ownerPage().Bars, "work_item", root.ID); bar.StartDate != "2026-06-08" {
 		t.Fatalf("owner did not see the hidden date positive control: %+v", bar)
@@ -172,7 +174,7 @@ func TestAuthorizationGanttHiddenDatesDependenciesAndPeersHTTPOnPostgres(t *test
 	authzWorldResult(world.repo.UpdateRecordPlanTaskDependencies(world.ctx, world.admin, world.project.ID, root.ID, hidden.ID,
 		store.UpdateRecordPlanTaskDependenciesInput{Revision: proof.Revision, Set: []store.TaskDependency{{PredecessorID: local.ID, Kind: "finish_to_start"}}})).require(t)
 	assertUnchanged("hidden task dependency", hidden.ID)
-	if !slices.ContainsFunc(ownerPage().Dependencies, func(edge store.RecordScheduleDependency) bool {
+	if !slices.ContainsFunc(ownerPage().Dependencies, func(edge queryschedule.Dependency) bool {
 		return edge.Predecessor.ActivityID == "record:"+local.ID && edge.Target.ActivityID == "record:"+hidden.ID
 	}) {
 		t.Fatal("owner did not see the hidden dependency positive control")
@@ -180,7 +182,7 @@ func TestAuthorizationGanttHiddenDatesDependenciesAndPeersHTTPOnPostgres(t *test
 	assertExternalGanttPeer(t, world, queryPath, window, root, local, query(world.reader))
 }
 
-func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath string, window store.RecordScheduleQuery, root, local store.Record, localReader testworld.Query) {
+func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath string, window queryschedule.Query, root, local store.Record, localReader testworld.Query) {
 	t.Helper()
 	authzWorldResult(world.repo.SetProjectMember(world.ctx, world.admin, world.project.ID, world.editor.MemberID, "admin")).require(t)
 	definition := workItemDeliveryDefinition("donor", "External delivery", "")
@@ -216,10 +218,10 @@ func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath s
 	checkPeer := func(page scheduleHTTPPage, partial bool) {
 		t.Helper()
 		peer := requireGanttBar(t, page.PeerBars, "task", donorTask.ID)
-		pred := store.RecordScheduleEndpoint{ProjectID: world.project.ID, PlanRootID: root.ID, ActivityID: "record:" + local.ID}
-		target := store.RecordScheduleEndpoint{ProjectID: donor.ID, PlanRootID: donorRoot.ID, ActivityID: peer.ActivityID}
+		pred := queryschedule.Endpoint{ProjectID: world.project.ID, PlanRootID: root.ID, ActivityID: "record:" + local.ID}
+		target := queryschedule.Endpoint{ProjectID: donor.ID, PlanRootID: donorRoot.ID, ActivityID: peer.ActivityID}
 		if len(page.Rows) != 1 || page.Rows[0].Record.ID != root.ID || peer.ProjectID != donor.ID || peer.PlanRootID != donorRoot.ID ||
-			len(page.CriticalPaths) != 1 || page.CriticalPaths[0].Partial != partial || !slices.ContainsFunc(page.Dependencies, func(edge store.RecordScheduleDependency) bool {
+			len(page.CriticalPaths) != 1 || page.CriticalPaths[0].Partial != partial || !slices.ContainsFunc(page.Dependencies, func(edge queryschedule.Dependency) bool {
 			return edge.Predecessor == pred && edge.Target == target && edge.Kind == "finish_to_start" && edge.Source == "dependency"
 		}) {
 			t.Fatalf("authorized peer bar, edge or path visibility missing: %+v", page)
@@ -231,7 +233,7 @@ func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath s
 	assertFilteredGanttPeerNode(t, world, window, root, local, donor, donorRoot, read)
 }
 
-func assertFilteredGanttPeerNode(t *testing.T, world authzWorkItemWorld, window store.RecordScheduleQuery, root, local store.Record,
+func assertFilteredGanttPeerNode(t *testing.T, world authzWorkItemWorld, window queryschedule.Query, root, local store.Record,
 	donor store.Project, donorRoot store.Record, readUnfiltered func(string) scheduleHTTPPage,
 ) {
 	t.Helper()
@@ -250,9 +252,9 @@ func assertFilteredGanttPeerNode(t *testing.T, world authzWorkItemWorld, window 
 		t.Fatalf("external workflow node lacks its actual schedule: %+v", peer)
 	}
 	hasPeerRule := func(page scheduleHTTPPage) bool {
-		return slices.ContainsFunc(page.Dependencies, func(edge store.RecordScheduleDependency) bool {
+		return slices.ContainsFunc(page.Dependencies, func(edge queryschedule.Dependency) bool {
 			return edge.Source == "date_rule" && edge.Kind == "start_to_finish" && edge.Predecessor.ActivityID == predecessor.ActivityID &&
-				edge.Target == (store.RecordScheduleEndpoint{ProjectID: donor.ID, PlanRootID: donorRoot.ID, ActivityID: donorNode}) &&
+				edge.Target == (queryschedule.Endpoint{ProjectID: donor.ID, PlanRootID: donorRoot.ID, ActivityID: donorNode}) &&
 				edge.OffsetWorkdays != nil && *edge.OffsetWorkdays == offset
 		})
 	}
@@ -265,8 +267,8 @@ func assertFilteredGanttPeerNode(t *testing.T, world authzWorkItemWorld, window 
 		Schedule: &store.ProjectViewScheduleSettings{ShowTasks: true, ShowDependencies: true, NodeFilter: &store.ProjectViewScheduleNodeFilter{Name: "Other intake"}},
 	}, http.StatusCreated)
 	after := configurationHTTPDecode[scheduleHTTPPage](world.http, http.MethodPost, projectPath+"/views/"+filtered.ID+"/records:query-schedule", world.reader, window, http.StatusOK)
-	if slices.ContainsFunc(after.PeerBars, func(bar store.RecordScheduleBar) bool { return bar.ActivityID == donorNode }) ||
-		slices.ContainsFunc(after.Dependencies, func(edge store.RecordScheduleDependency) bool {
+	if slices.ContainsFunc(after.PeerBars, func(bar queryschedule.Bar) bool { return bar.ActivityID == donorNode }) ||
+		slices.ContainsFunc(after.Dependencies, func(edge queryschedule.Dependency) bool {
 			return edge.Target.ActivityID == donorNode || edge.Predecessor.ActivityID == donorNode
 		}) ||
 		len(after.PeerBars) != len(before.PeerBars)-1 || len(after.Dependencies) != len(before.Dependencies)-1 ||
@@ -345,7 +347,7 @@ func createGanttTask(t *testing.T, world authzWorkItemWorld, projectID, rootID, 
 	}, "")).require(t)
 }
 
-func requireGanttBar(t *testing.T, bars []store.RecordScheduleBar, kind, recordID string) store.RecordScheduleBar {
+func requireGanttBar(t *testing.T, bars []queryschedule.Bar, kind, recordID string) queryschedule.Bar {
 	t.Helper()
 	for _, bar := range bars {
 		if bar.Kind == kind && bar.RecordID == recordID {
@@ -353,5 +355,5 @@ func requireGanttBar(t *testing.T, bars []store.RecordScheduleBar, kind, recordI
 		}
 	}
 	t.Fatalf("no %s bar for %s: %+v", kind, recordID, bars)
-	return store.RecordScheduleBar{}
+	return queryschedule.Bar{}
 }

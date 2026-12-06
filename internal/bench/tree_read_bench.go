@@ -3,10 +3,10 @@ package bench
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"slices"
 	"time"
 
+	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
@@ -51,9 +51,13 @@ func benchTreeReadScenarios(m Manifest) []readScenarioDef {
 		{
 			name: "project_schedule_window", label: "排期窗口（工作项行和节点条合计）",
 			transport: "store", targetP95Ms: 500, explainHierarchy: true,
-			run: func(ctx context.Context, repo *store.Store, _ *http.Client, _ string, id benchIdentity) ([]time.Duration, int, error) {
+			runSchedule: func(ctx context.Context, schedule *queryschedule.Service, id benchIdentity) ([]time.Duration, int, error) {
+				caller, err := id.viewsCaller()
+				if err != nil {
+					return nil, 0, err
+				}
 				started := time.Now()
-				page, err := repo.QueryProjectViewSchedule(ctx, id.principal, m.LargestProjectID, m.ScheduleViewID, shape.scheduleQuery())
+				page, err := schedule.QueryProjectViewSchedule(ctx, caller, m.LargestProjectID, m.ScheduleViewID, shape.scheduleQuery())
 				elapsed := time.Since(started)
 				if err == nil {
 					err = verifyBenchSchedulePage(page, shape)
@@ -64,10 +68,6 @@ func benchTreeReadScenarios(m Manifest) []readScenarioDef {
 	}
 }
 
-func (shape benchTreeShape) treePageQuery() store.RecordTreeQuery {
-	return store.RecordTreeQuery{Limit: shape.rootPage, ExpandDepth: 2}
-}
-
 func (shape benchTreeShape) viewsTreePageQuery() queryviews.TreeQuery {
 	return queryviews.TreeQuery{Limit: shape.rootPage, ExpandDepth: 2}
 }
@@ -76,11 +76,11 @@ func (shape benchTreeShape) viewsTreeChildQuery(parentID string) queryviews.Tree
 	return queryviews.TreeQuery{Limit: shape.childPage, ParentID: parentID, ParentLevel: 1, ExpandDepth: 1}
 }
 
-func (shape benchTreeShape) scheduleQuery() store.RecordScheduleQuery {
-	return store.RecordScheduleQuery{RecordTreeQuery: shape.treePageQuery(), StartDate: benchScheduleStartDate, EndDate: benchScheduleEndDate}
+func (shape benchTreeShape) scheduleQuery() queryschedule.Query {
+	return queryschedule.Query{TreeQuery: shape.viewsTreePageQuery(), StartDate: benchScheduleStartDate, EndDate: benchScheduleEndDate}
 }
 
-func verifyBenchTreeViews(ctx context.Context, repo *store.Store, views *queryviews.Service, m Manifest) error {
+func verifyBenchTreeViews(ctx context.Context, repo *store.Store, views *queryviews.Service, schedule *queryschedule.Service, m Manifest) error {
 	identities := []benchIdentity{
 		{name: "admin", principal: m.Admin, token: BenchAdminToken},
 		{name: "restricted_member", principal: m.RestrictedMember, token: BenchRestrictedMemberToken},
@@ -90,7 +90,7 @@ func verifyBenchTreeViews(ctx context.Context, repo *store.Store, views *queryvi
 	shape := benchTreeShapeFor(m.ScaleName)
 	for _, identity := range identities {
 		for _, scenario := range scenarios {
-			if _, _, err := scenario.execute(ctx, repo, views, nil, "", identity); err != nil {
+			if _, _, err := scenario.execute(ctx, repo, views, schedule, nil, "", identity); err != nil {
 				return fmt.Errorf("verify %s as %s: %w", scenario.name, identity.name, err)
 			}
 		}

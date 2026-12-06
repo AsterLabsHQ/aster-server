@@ -8,6 +8,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
+	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
@@ -117,6 +118,25 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 					caller = querysearch.InstallationCaller(subject, authenticated.installationTokenDigest)
 				} else {
 					caller = querysearch.MemberCaller(subject)
+				}
+				return route.Handler(ctx, caller, authenticated.actor.RequestID)
+			}),
+		}
+	}
+	scheduleHandler := scheduleapi.NewHandler(
+		svc.schedule,
+		scheduleapi.WithErrorCodeObserver(captureAccessLogErrorCode),
+		scheduleapi.WithFailureLogger(logRequestFailure),
+	)
+	mountSchedule := func(route scheduleapi.Route) authorizationHTTPBinding {
+		return authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+				var caller queryviews.Caller
+				if authenticated.credential == authz.CredentialInstallationToken {
+					caller = queryviews.InstallationCaller(subject, authenticated.installationTokenDigest)
+				} else {
+					caller = queryviews.MemberCaller(subject)
 				}
 				return route.Handler(ctx, caller, authenticated.actor.RequestID)
 			}),
@@ -447,7 +467,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records", svc.listRecords, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records:query", svc.queryRecords, workItemsRead),
 		mountViews(viewsHandler.QueryProjectViewTreeRoute()),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule", svc.queryProjectViewSchedule, workItemsRead),
+		mountSchedule(scheduleHandler.QueryProjectViewScheduleRoute()),
 		memberOrInstallation(http.MethodPost, "/open/v1/records:query", svc.queryRecordsAcrossProjects, workItemsRead),
 		mountSearch(searchHandler.GlobalSearchRoute()),
 		mountSearch(searchHandler.SuggestSearchRoute()),

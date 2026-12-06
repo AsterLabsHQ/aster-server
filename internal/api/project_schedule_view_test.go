@@ -7,29 +7,30 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	queryschedule "ones.local/backend/internal/query/schedule"
+	queryviews "ones.local/backend/internal/query/views"
 )
 
 type projectScheduleHTTPTestStore struct {
 	applicationHTTPTestStore
-	view  string
-	query store.RecordScheduleQuery
+	caller queryviews.Caller
+	view   string
+	query  queryschedule.Query
 }
 
-func (s *projectScheduleHTTPTestStore) QueryProjectViewSchedule(_ context.Context, actor store.Principal, project, view string,
-	input store.RecordScheduleQuery,
-) (store.RecordSchedulePage, error) {
-	s.actor, s.project, s.view, s.query = actor, project, view, input
-	count := int64(900)
-	return store.RecordSchedulePage{
-		RecordTreePage: store.RecordTreePage{Rows: []store.RecordTreeRow{{
+func (s *projectScheduleHTTPTestStore) QueryProjectViewSchedule(_ context.Context, caller queryviews.Caller, project, view string,
+	input queryschedule.Query,
+) (queryschedule.Page, error) {
+	s.caller, s.project, s.view, s.query = caller, project, view, input
+	rev := queryviews.WorkItemRevision(testRelatedViewAnchorRevision)
+	return queryschedule.Page{
+		TreePage: queryviews.TreePage{Rows: []queryviews.TreeRow{{
 			ProjectID: project, Level: 2, ParentID: input.ParentID, ChildCount: 1,
-			Record: store.RecordQueryItem{ID: httpTestPeerRecordID, Revision: 791, WorkItemRevision: testRelatedViewAnchorRevision,
-				Parent: &store.RecordHierarchyParent{ID: httpTestMissingRecordID}, ChildCount: &count},
+			Record: queryviews.WorkItemQuerySnapshot{ID: httpTestPeerRecordID, Revision: rev},
 		}}},
-		Bars: []store.RecordScheduleBar{{Kind: "work_item", ProjectID: project, RecordID: httpTestPeerRecordID,
-			Title: "Item", Scheduled: true, StartDate: input.StartDate, WorkItemRevision: testRelatedViewAnchorRevision}},
-		PeerBars: []store.RecordScheduleBar{}, Dependencies: []store.RecordScheduleDependency{}, CriticalPaths: []store.RecordScheduleCriticalPath{},
+		Bars: []queryschedule.Bar{{Kind: "work_item", ProjectID: project, RecordID: httpTestPeerRecordID,
+			Title: "Item", Scheduled: true, StartDate: input.StartDate, WorkItemRevision: rev}},
+		PeerBars: []queryschedule.Bar{}, Dependencies: []queryschedule.Dependency{}, CriticalPaths: []queryschedule.CriticalPath{},
 	}, nil
 }
 
@@ -71,10 +72,10 @@ func TestProjectScheduleViewRoute(t *testing.T) {
 			t.Fatalf("unexpected schedule response %d: %s", response.Code, body)
 		}
 	}
-	expected := store.RecordScheduleQuery{StartDate: "2026-01-01", EndDate: "2027-01-01", RecordTreeQuery: store.RecordTreeQuery{
+	expected := queryschedule.Query{StartDate: "2026-01-01", EndDate: "2027-01-01", TreeQuery: queryviews.TreeQuery{
 		ParentID: httpTestRecordID, ParentLevel: 1, Limit: 2, Cursor: "opaque", ExpandDepth: 3, Search: "范围",
 	}}
-	if data.actor.InstallationID != "installation" || data.project != "project" || data.view != "portfolio" || data.query != expected {
+	if data.caller.Subject.InstallationID() != "installation" || data.project != "project" || data.view != "portfolio" || data.query != expected {
 		t.Fatalf("schedule lost caller, date window, or tree coordinate: %+v", data)
 	}
 }

@@ -120,6 +120,19 @@ type ProjectViewScheduleSettings struct {
 	ShowDependencies bool                           `json:"showDependencies,omitempty"`
 }
 
+// ColumnsForLevel returns the schedule display column override configured for level.
+func (settings ProjectViewScheduleSettings) ColumnsForLevel(level int) *[]string {
+	if level == 1 {
+		return settings.Columns
+	}
+	for _, override := range settings.Levels {
+		if override.Level == level {
+			return override.Columns
+		}
+	}
+	return nil
+}
+
 // ProjectViewScheduleLevel configures displayed schedule columns for one tree level.
 type ProjectViewScheduleLevel struct {
 	Level   int       `json:"level"`

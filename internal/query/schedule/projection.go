@@ -1,26 +1,32 @@
-package store
+package schedule
 
 import (
 	"context"
 	"slices"
 	"strings"
+
+	queryviews "ones.local/backend/internal/query/views"
 )
 
-func populateRecordScheduleView(ctx context.Context, access recordAccess, holidays RegionalHolidayReader, settings ProjectViewScheduleSettings,
-	input RecordScheduleQuery, page *RecordSchedulePage,
+func populateScheduleView(
+	ctx context.Context,
+	access readAccess,
+	settings queryviews.ProjectViewScheduleSettings,
+	input Query,
+	page *Page,
 ) error {
 	if len(page.Rows) == 0 {
 		return nil
 	}
 	ids := make([]string, 0, len(page.Rows))
-	items := make(map[string]RecordQueryItem, len(page.Rows))
+	items := make(map[string]queryviews.WorkItemQuerySnapshot, len(page.Rows))
 	for _, row := range page.Rows {
 		if _, exists := items[row.Record.ID]; !exists {
 			ids = append(ids, row.Record.ID)
 			items[row.Record.ID] = row.Record
 		}
 	}
-	seeds, err := loadRecordScheduleSeeds(ctx, access, ids)
+	seeds, err := loadScheduleSeeds(ctx, access, ids)
 	if err != nil {
 		return err
 	}
@@ -30,7 +36,7 @@ func populateRecordScheduleView(ctx context.Context, access recordAccess, holida
 			taskIDs = append(taskIDs, id)
 		}
 	}
-	taskRoots, err := loadRecordScheduleTaskRoots(ctx, access, taskIDs)
+	taskRoots, err := loadScheduleTaskRoots(ctx, access, taskIDs)
 	if err != nil {
 		return err
 	}
@@ -44,7 +50,7 @@ func populateRecordScheduleView(ctx context.Context, access recordAccess, holida
 		}
 	}
 	if len(additional) != 0 {
-		otherSeeds, err := loadRecordScheduleSeeds(ctx, access, additional)
+		otherSeeds, err := loadScheduleSeeds(ctx, access, additional)
 		if err != nil {
 			return err
 		}
@@ -53,15 +59,15 @@ func populateRecordScheduleView(ctx context.Context, access recordAccess, holida
 		}
 	}
 	relevant := append(slices.Clone(ids), additional...)
-	plans, err := loadRecordSchedulePlans(ctx, access, seeds, relevant)
+	plans, err := loadSchedulePlans(ctx, access, seeds, relevant)
 	if err != nil {
 		return err
 	}
-	local, criticalEdges, err := recordScheduleLocalDependencies(ctx, access, plans, relevant)
+	local, criticalEdges, err := localDependencies(ctx, access, plans, relevant)
 	if err != nil {
 		return err
 	}
-	peers, err := loadRecordSchedulePeers(ctx, access, plans, relevant, settings.ShowDependencies)
+	peers, err := loadSchedulePeers(ctx, access, plans, relevant, settings.ShowDependencies)
 	if err != nil {
 		return err
 	}
@@ -69,40 +75,48 @@ func populateRecordScheduleView(ctx context.Context, access recordAccess, holida
 	for _, id := range ids {
 		if root := taskRoots[id].root; root != "" && root != id {
 			criticalRoots[root] = true
-			if slices.ContainsFunc(plans[id].rows, func(row RecordPlanRow) bool { return row.Kind == "node" }) {
+			if slices.ContainsFunc(plans[id].rows, func(row planRow) bool { return row.Kind == "node" }) {
 				criticalRoots[id] = true
 			}
 		} else {
 			criticalRoots[id] = true
 		}
 	}
-	if err := attachRecordScheduleCriticalPaths(ctx, access, holidays, plans, relevant, criticalRoots, local, criticalEdges, peers, page); err != nil {
+	if err := attachCriticalPaths(ctx, access, plans, relevant, criticalRoots, local, criticalEdges, peers, page); err != nil {
 		return err
 	}
-	activityByRoot := make(map[string]map[string]RecordPlanRow, len(plans))
+	activityByRoot := make(map[string]map[string]planRow, len(plans))
 	for root, plan := range plans {
-		activityByRoot[root] = indexBy(plan.rows, func(row RecordPlanRow) string { return row.ID })
+		activityByRoot[root] = indexBy(plan.rows, func(row planRow) string { return row.ID })
 	}
-	budget := maxRecordTreeRows - len(page.Rows)
+	budget := maxTreeRows - len(page.Rows)
 	seen := make(map[string]bool)
 	for _, id := range ids {
 		seed := seeds[id]
 		if seed.date.StartDate != "" {
-			bar := RecordScheduleBar{Kind: "work_item", ProjectID: access.projectID, RecordID: id,
-				Title: seed.record.Title, Status: seed.record.Status, DateRangeFieldID: seed.dateFieldID,
-				StartDate: seed.date.StartDate, EndDate: seed.date.EndDate, Scheduled: true,
-				WorkItemRevision: items[id].WorkItemRevision}
+			bar := Bar{
+				Kind:             "work_item",
+				ProjectID:        access.projectID,
+				RecordID:         id,
+				Title:            seed.record.Title,
+				Status:           seed.record.Status,
+				DateRangeFieldID: seed.dateFieldID,
+				StartDate:        seed.date.StartDate,
+				EndDate:          seed.date.EndDate,
+				Scheduled:        true,
+				WorkItemRevision: items[id].Revision,
+			}
 			if bar.overlaps(input) {
 				page.Bars = append(page.Bars, bar)
 			}
 		}
 		for _, row := range plans[id].rows {
 			root := id
-			bar := scheduleBarFromActivity(access.projectID, root, row)
+			bar := barFromActivity(access.projectID, root, row)
 			switch row.Kind {
 			case "node":
-				bar.ScheduleRequired = recordScheduleNodeRequired(seed.flow, row.NodeID)
-				if !recordScheduleNodeMatches(bar, row.Schedule != nil, settings.NodeFilter) {
+				bar.ScheduleRequired = nodeRequired(seed.flow, row.NodeID)
+				if !nodeMatches(bar, row.Schedule != nil, settings.NodeFilter) {
 					continue
 				}
 			case "task":
@@ -123,7 +137,7 @@ func populateRecordScheduleView(ctx context.Context, access recordAccess, holida
 			default:
 				continue
 			}
-			if bar.Scheduled && !bar.overlaps(input) || seen[bar.ActivityID] {
+			if (bar.Scheduled && !bar.overlaps(input)) || seen[bar.ActivityID] {
 				continue
 			}
 			if budget == 0 {
@@ -131,18 +145,18 @@ func populateRecordScheduleView(ctx context.Context, access recordAccess, holida
 				continue
 			}
 			seen[bar.ActivityID] = true
-			bar.WorkItemRevision = items[bar.RecordID].WorkItemRevision
+			bar.WorkItemRevision = items[bar.RecordID].Revision
 			page.Bars = append(page.Bars, bar)
 			budget--
 		}
 	}
 	if settings.ShowDependencies {
-		projectRecordScheduleDependencies(input, settings, budget, local, peers, page)
+		projectDependencies(input, settings, budget, local, peers, page)
 	}
 	return nil
 }
 
-func recordScheduleNodeRequired(flow recordFlowSnapshot, nodeID string) bool {
+func nodeRequired(flow flowSnapshot, nodeID string) bool {
 	if flow.NodeFlow == nil {
 		return false
 	}
@@ -154,14 +168,14 @@ func recordScheduleNodeRequired(flow recordFlowSnapshot, nodeID string) bool {
 	return false
 }
 
-func recordScheduleNodeMatches(bar RecordScheduleBar, configured bool, filter *ProjectViewScheduleNodeFilter) bool {
+func nodeMatches(bar Bar, configured bool, filter *queryviews.ProjectViewScheduleNodeFilter) bool {
 	if filter == nil {
 		return configured
 	}
-	if filter.ScheduleRequired != nil && bar.ScheduleRequired != *filter.ScheduleRequired ||
-		filter.Name != "" && !strings.Contains(strings.ToLower(bar.Title), strings.ToLower(filter.Name)) ||
-		len(filter.Statuses) != 0 && !slices.Contains(filter.Statuses, bar.Status) ||
-		len(filter.AssigneeIDs) != 0 && !slices.ContainsFunc(bar.AssigneeIDs, func(id string) bool { return slices.Contains(filter.AssigneeIDs, id) }) {
+	if (filter.ScheduleRequired != nil && bar.ScheduleRequired != *filter.ScheduleRequired) ||
+		(filter.Name != "" && !strings.Contains(strings.ToLower(bar.Title), strings.ToLower(filter.Name))) ||
+		(len(filter.Statuses) != 0 && !slices.Contains(filter.Statuses, bar.Status)) ||
+		(len(filter.AssigneeIDs) != 0 && !slices.ContainsFunc(bar.AssigneeIDs, func(id string) bool { return slices.Contains(filter.AssigneeIDs, id) })) {
 		return false
 	}
 	if filter.Scheduled != nil {
