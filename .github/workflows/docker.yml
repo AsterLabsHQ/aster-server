@@ -97,10 +97,19 @@ jobs:
             -e POSTGRES_DB=ones_smoke \
             postgres:17-alpine
 
-          for i in $(seq 1 40); do
-            if docker exec "$PG" pg_isready -q -U ones -d ones_smoke; then break; fi
+          pg_ready=0
+          for i in $(seq 1 60); do
+            if docker exec -e PGPASSWORD=smoke_pg_pass "$PG" psql -h 127.0.0.1 -p 5432 -U ones -d ones_smoke -tAc "SELECT 1" >/dev/null 2>&1; then
+              pg_ready=1
+              break
+            fi
             sleep 0.5
           done
+          if [ "$pg_ready" -ne 1 ]; then
+            echo "::error::PostgreSQL smoke container did not become TCP-ready in time"
+            docker logs "$PG" || true
+            exit 1
+          fi
 
           ADMIN_DSN="postgres://ones:smoke_pg_pass@${PG}:5432/ones_smoke?sslmode=disable"
           RT_DSN="postgres://ones_rt_ci:smoke_rt_pass@${PG}:5432/ones_smoke?sslmode=disable"
