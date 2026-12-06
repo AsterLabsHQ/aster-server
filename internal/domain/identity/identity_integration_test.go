@@ -19,7 +19,7 @@ import (
 	platformid "ones.local/backend/internal/platform/id"
 )
 
-func openIdentityTestDB(t *testing.T, ctx context.Context) *sql.DB {
+func openIdentityTestDB(t *testing.T, ctx context.Context, tracers ...pgx.QueryTracer) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("ONES_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -43,6 +43,9 @@ func openIdentityTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	})
 
 	scoped := cfg.Copy()
+	if len(tracers) != 0 {
+		scoped.Tracer = tracers[0]
+	}
 	if scoped.RuntimeParams == nil {
 		scoped.RuntimeParams = make(map[string]string)
 	}

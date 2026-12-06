@@ -63,6 +63,17 @@ func requireTenantManagement(ctx context.Context, tx *sql.Tx, subject authz.Subj
 	return err
 }
 
+// Tenant-only mutations have no project lock to serialize against member deactivation.
+func requireTenantManagementWrite(ctx context.Context, tx *sql.Tx, subject authz.Subject) error {
+	if subject.Kind() != authz.Member {
+		return tenantAdminRequired()
+	}
+	if err := lockTenantDirectory(ctx, tx, subject.TenantID(), false); err != nil {
+		return err
+	}
+	return requireTenantManagement(ctx, tx, subject)
+}
+
 // Directory writes conflict with the shared lock taken by credential and ACL operations.
 func lockTenantDirectory(ctx context.Context, tx *sql.Tx, tenantID string, exclusive bool) error {
 	var id string
