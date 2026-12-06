@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
@@ -165,22 +166,6 @@ func collectBenchTreeIDs(rows pgx.Rows, err error, want int, label string) ([]uu
 	return ids, nil
 }
 
-func verifyBenchTreePage(page store.RecordTreePage, shape benchTreeShape) error {
-	roots := 0
-	for _, row := range page.Rows {
-		if row.Level == 1 {
-			roots++
-			if row.ChildCount != int64(shape.normalChildren) {
-				return fmt.Errorf("benchmark tree root has %d children, want %d", row.ChildCount, shape.normalChildren)
-			}
-		}
-	}
-	if roots != shape.rootPage || len(page.Rows) != shape.rootPage*(1+shape.normalChildren) || page.Truncated || page.NextCursor == "" {
-		return fmt.Errorf("benchmark tree page has %d roots, %d rows, truncated=%v, continuation=%v", roots, len(page.Rows), page.Truncated, page.NextCursor != "")
-	}
-	return nil
-}
-
 func verifyBenchQueryTreePage(page queryviews.TreePage, shape benchTreeShape) error {
 	roots := 0
 	for _, row := range page.Rows {
@@ -205,12 +190,12 @@ func verifyBenchQueryTreeChildPage(page queryviews.TreePage, parent string, shap
 	return nil
 }
 
-func verifyBenchSchedulePage(page store.RecordSchedulePage, shape benchTreeShape) error {
-	if err := verifyBenchTreePage(page.RecordTreePage, shape); err != nil {
+func verifyBenchSchedulePage(page queryschedule.Page, shape benchTreeShape) error {
+	if err := verifyBenchQueryTreePage(page.TreePage, shape); err != nil {
 		return err
 	}
 	if len(page.Bars) != shape.rootPage*shape.normalChildren ||
-		slices.ContainsFunc(page.Bars, func(bar store.RecordScheduleBar) bool {
+		slices.ContainsFunc(page.Bars, func(bar queryschedule.Bar) bool {
 			return bar.Kind != "node" || !bar.Scheduled || bar.StartDate == "" || bar.EndDate == ""
 		}) {
 		return fmt.Errorf("benchmark schedule page has %d total bars, expected %d scheduled node bars", len(page.Bars), shape.rootPage*shape.normalChildren)

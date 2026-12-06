@@ -66,20 +66,23 @@ const (
 	productionImport   = "imports"
 	internalTestImport = "internal test imports"
 	externalTestImport = "external test imports"
+	httpAdapterRoot    = "internal/api"
 )
 
 type importEdge struct{ target, kind string }
 type packagePair struct{ source, target string }
 
 var sameLayerEdges = map[packagePair]string{
-	{"internal/kafkaevents", "internal/eventbus"}: "Kafka implements the transport contract",
-	{"cmd/ones", "internal/api"}:                  "process composition registers the HTTP adapter",
-	{"cmd/ones", "internal/bench"}:                "process composition exposes benchmark commands",
-	{"internal/bench", "internal/api"}:            "benchmark composition exercises the HTTP adapter",
-	{"internal/api", "internal/api/planning"}:     "HTTP composition root mounts the planning adapter",
-	{"internal/api", "internal/api/openplatform"}: "HTTP composition root mounts the OpenPlatform adapter",
-	{"internal/api", "internal/api/views"}:        "HTTP composition root mounts the views read adapter",
-	{"internal/api", "internal/api/search"}:       "HTTP composition root mounts the search read adapter",
+	{"internal/kafkaevents", "internal/eventbus"}:       "Kafka implements the transport contract",
+	{"cmd/ones", "internal/api"}:                        "process composition registers the HTTP adapter",
+	{"cmd/ones", "internal/bench"}:                      "process composition exposes benchmark commands",
+	{"internal/bench", "internal/api"}:                  "benchmark composition exercises the HTTP adapter",
+	{"internal/api", "internal/api/planning"}:           "HTTP composition root mounts the planning adapter",
+	{"internal/api", "internal/api/openplatform"}:       "HTTP composition root mounts the OpenPlatform adapter",
+	{"internal/api", "internal/api/views"}:              "HTTP composition root mounts the views read adapter",
+	{"internal/api", "internal/api/search"}:             "HTTP composition root mounts the search read adapter",
+	{httpAdapterRoot, httpAdapterRoot + "/schedule"}:    "HTTP composition root mounts the schedule read adapter",
+	{"internal/query/schedule", "internal/query/views"}: "schedule view reuses read-only tree view projection",
 }
 
 var buildToolEdges = map[packagePair]string{

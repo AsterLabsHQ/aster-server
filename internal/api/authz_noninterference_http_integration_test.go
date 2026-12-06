@@ -81,7 +81,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 		return "Bearer " + token.Token
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{OpenPlatform: platform, Views: api.NewViewsReader(db), Search: api.NewSearchReader(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{OpenPlatform: platform, Views: api.NewViewsReader(db), Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

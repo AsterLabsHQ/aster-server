@@ -23,6 +23,7 @@ import (
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
+	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
@@ -124,11 +125,15 @@ type readScenarioDef struct {
 
 	explainHierarchy bool
 	// run executes one sample (or a slice of per-chart durations for multi-chart scenarios).
-	run      func(ctx context.Context, repo *store.Store, httpClient *http.Client, baseURL string, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
-	runViews func(ctx context.Context, views *queryviews.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
+	run         func(ctx context.Context, repo *store.Store, httpClient *http.Client, baseURL string, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
+	runViews    func(ctx context.Context, views *queryviews.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
+	runSchedule func(ctx context.Context, schedule *queryschedule.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 }
 
-func (sc readScenarioDef) execute(ctx context.Context, repo *store.Store, views *queryviews.Service, httpClient *http.Client, baseURL string, id benchIdentity) ([]time.Duration, int, error) {
+func (sc readScenarioDef) execute(ctx context.Context, repo *store.Store, views *queryviews.Service, schedule *queryschedule.Service, httpClient *http.Client, baseURL string, id benchIdentity) ([]time.Duration, int, error) {
+	if sc.runSchedule != nil {
+		return sc.runSchedule(ctx, schedule, id)
+	}
 	if sc.runViews != nil {
 		return sc.runViews(ctx, views, id)
 	}
@@ -204,7 +209,9 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	}
 
 	repo := newBenchStore(db)
-	viewsSvc := queryviews.NewService(platformdb.NewTxManager(db))
+	txMgr := platformdb.NewTxManager(db)
+	viewsSvc := queryviews.NewService(txMgr)
+	scheduleSvc := queryschedule.NewService(txMgr)
 	identities := []benchIdentity{
 		{name: "admin", principal: manifest.Admin, token: BenchAdminToken},
 		{name: "restricted_member", principal: manifest.RestrictedMember, token: BenchRestrictedMemberToken},
@@ -238,7 +245,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		platform := openplatform.NewService(tx)
 		searchSvc := querysearch.NewService(tx)
 		if err := api.Register(kratosSrv, repo, api.Config{
-			PlainHTTP: true, HolidayCalendars: holidays, OpenPlatform: platform, Views: viewsSvc, Search: searchSvc,
+			PlainHTTP: true, HolidayCalendars: holidays, OpenPlatform: platform, Views: viewsSvc, Schedule: scheduleSvc, Search: searchSvc,
 		}); err != nil {
 			return ReadBenchReport{}, fmt.Errorf("register benchmark HTTP API: %w", err)
 		}
@@ -250,10 +257,11 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 
 	// Optional traced DB for automatic EXPLAIN (ANALYZE, BUFFERS) on slow scenarios.
 	var (
-		tracedDB    *sql.DB
-		tracedRepo  *store.Store
-		tracedViews *queryviews.Service
-		tracer      *sqlCaptureTracer
+		tracedDB       *sql.DB
+		tracedRepo     *store.Store
+		tracedViews    *queryviews.Service
+		tracedSchedule *queryschedule.Service
+		tracer         *sqlCaptureTracer
 	)
 	if opts.ExplainSlow && dsn != "" {
 		var openErr error
@@ -261,7 +269,9 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		if openErr == nil {
 			defer tracedDB.Close()
 			tracedRepo = newBenchStore(tracedDB)
-			tracedViews = queryviews.NewService(platformdb.NewTxManager(tracedDB))
+			tracedTx := platformdb.NewTxManager(tracedDB)
+			tracedViews = queryviews.NewService(tracedTx)
+			tracedSchedule = queryschedule.NewService(tracedTx)
 		}
 	}
 
@@ -279,7 +289,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 				// Confirm member-only endpoint actually rejects app principal as expected.
 				note := "member-only endpoint (N/A for app)"
 				if sc.transport == "store" {
-					if _, _, err := sc.execute(ctx, repo, viewsSvc, httpClient, baseURL, id); err == nil {
+					if _, _, err := sc.execute(ctx, repo, viewsSvc, scheduleSvc, httpClient, baseURL, id); err == nil {
 						note = "UNEXPECTED: app principal was allowed on member-only endpoint"
 					}
 				}
@@ -292,12 +302,12 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 				continue
 			}
 
-			res := executeScenarioIdentity(ctx, sc, repo, viewsSvc, httpClient, baseURL, id, opts)
+			res := executeScenarioIdentity(ctx, sc, repo, viewsSvc, scheduleSvc, httpClient, baseURL, id, opts)
 
 			// Trace out of band so collecting SQL and executing EXPLAIN do not affect the measured latency.
 			if opts.ExplainSlow && sc.transport == "store" && (!res.Passed || sc.explainHierarchy) && res.Errors == 0 && tracedRepo != nil && tracer != nil {
 				tracer.reset(true)
-				_, _, traceErr := sc.execute(ctx, tracedRepo, tracedViews, nil, "", id)
+				_, _, traceErr := sc.execute(ctx, tracedRepo, tracedViews, tracedSchedule, nil, "", id)
 				captured := tracer.snapshot()
 				tracer.reset(false)
 				if traceErr == nil {
@@ -326,10 +336,10 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	}, nil
 }
 
-func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *store.Store, viewsSvc *queryviews.Service, httpClient *http.Client, baseURL string, id benchIdentity, opts ReadBenchOptions) IdentityResult {
+func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *store.Store, viewsSvc *queryviews.Service, scheduleSvc *queryschedule.Service, httpClient *http.Client, baseURL string, id benchIdentity, opts ReadBenchOptions) IdentityResult {
 	// 1 warm-up call to prime caches / prepared statements (bounded to 60s).
 	warmCtx, warmCancel := context.WithTimeout(ctx, 60*time.Second)
-	_, _, warmErr := sc.execute(warmCtx, repo, viewsSvc, httpClient, baseURL, id)
+	_, _, warmErr := sc.execute(warmCtx, repo, viewsSvc, scheduleSvc, httpClient, baseURL, id)
 	warmCancel()
 	if warmErr != nil {
 		return IdentityResult{
@@ -353,7 +363,7 @@ func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *stor
 			break
 		}
 		iterCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		samples, rows, err := sc.execute(iterCtx, repo, viewsSvc, httpClient, baseURL, id)
+		samples, rows, err := sc.execute(iterCtx, repo, viewsSvc, scheduleSvc, httpClient, baseURL, id)
 		cancel()
 		iters++
 		if err != nil {

@@ -3,57 +3,9 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 	"unicode/utf8"
-
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/store"
 )
-
-func (s service) queryProjectViewSchedule(ctx kratoshttp.Context, actor store.Principal) error {
-	if ctx.Request().URL.RawQuery != "" {
-		return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply schedule query options in the request body")
-	}
-	vars := ctx.Vars()
-	projectID, viewID := vars.Get("projectId"), vars.Get("viewId")
-	if !validIdentifier(projectID) || !validIdentifier(viewID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "supply valid projectId and viewId")
-	}
-	input, ok := readJSONWithValidator[store.RecordScheduleQuery](ctx, maxJSONBody, validateRecordScheduleQueryJSON)
-	if !ok {
-		return nil
-	}
-	if err := store.ValidateRecordScheduleWindow(input.StartDate, input.EndDate); err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	page, err := s.storage.QueryProjectViewSchedule(ctx, actor, projectID, viewID, input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, recordSchedulePageResponse{
-		RecordSchedulePage: page,
-		Rows:               recordTreeResponse(page.RecordTreePage).Rows,
-	})
-}
-
-type recordSchedulePageResponse struct {
-	store.RecordSchedulePage
-	Rows []recordTreeRowResponse `json:"rows"`
-}
-
-func validateRecordScheduleQueryJSON(raw []byte) error {
-	return validateRecordTreeQueryOptions(raw, func(name string, value json.RawMessage) (bool, error) {
-		if name != "startDate" && name != "endDate" {
-			return false, nil
-		}
-		var date string
-		if json.Unmarshal(value, &date) != nil {
-			return true, errors.New("schedule dates must be strings")
-		}
-		return true, nil
-	})
-}
 
 func validateProjectViewScheduleSettingsJSON(raw json.RawMessage, template bool) error {
 	return validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {

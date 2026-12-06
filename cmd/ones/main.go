@@ -26,6 +26,7 @@ import (
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/telemetry"
+	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
@@ -337,6 +338,7 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 	holidays := planning.NewHolidayCalendarService(txManager)
 	openPlatform := openplatform.NewService(txManager)
 	viewsReader := queryviews.NewService(txManager)
+	scheduleReader := queryschedule.NewService(txManager)
 	searchReader := querysearch.NewService(txManager)
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
@@ -345,6 +347,7 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 		HolidayCalendars:  holidays,
 		OpenPlatform:      openPlatform,
 		Views:             viewsReader,
+		Schedule:          scheduleReader,
 		Search:            searchReader,
 	}
 

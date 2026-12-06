@@ -252,10 +252,17 @@ func normalizeTreeQuery(input *TreeQuery, depth int) error {
 func queryRecordTree(ctx context.Context, access readAccess, tree hierarchyTree, view SavedView,
 	configRevision int64, viewRevision ProjectViewReadRevision, input TreeQuery,
 ) (TreePage, error) {
+	return queryRecordTreeWithScope(ctx, access, tree, view, configRevision, viewRevision, view.ID, input)
+}
+
+func queryRecordTreeWithScope(ctx context.Context, access readAccess, tree hierarchyTree, view SavedView,
+	configRevision int64, viewRevision ProjectViewReadRevision, cursorViewID string, input TreeQuery,
+) (TreePage, error) {
 	if view.Tree == nil {
 		return TreePage{}, errs.Invalid("invalid_tree_view", "请选择树形视图")
 	}
 	plan := newTreePlan(access, tree, view, configRevision, viewRevision)
+	plan.viewID = cursorViewID
 	if err := normalizeTreeQuery(&input, len(plan.layers)); err != nil {
 		return TreePage{}, err
 	}

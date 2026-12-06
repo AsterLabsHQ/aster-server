@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -40,26 +38,6 @@ type RecordTreeRow struct {
 	HasChildren bool            `json:"hasChildren"`
 	Context     bool            `json:"context"`
 	ChildCursor string          `json:"childCursor,omitempty"`
-}
-
-func findProjectTreeView(ctx context.Context, access recordAccess, id string) (SavedView, error) {
-	actor := access.actor
-	var view SavedView
-	var err error
-	if actor.IsApplication() {
-		view, err = scanAccessibleView(access.tx.QueryRowContext(ctx, `SELECT id,revision,settings,access_mode,''::text,false,active_generation FROM project_views
-			WHERE (project_views.tenant_id,project_views.project_id,project_views.id)=($1,$2,$3) AND `+applicationProjectViewVisibilitySQL,
-			actor.TenantID, access.projectID, id))
-	} else {
-		view, err = findView(ctx, access.tx, actor, access.projectID, id, access.admin)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return SavedView{}, missing("view_not_found", "视图不存在或无法访问")
-	}
-	if err != nil {
-		return SavedView{}, err
-	}
-	return view, requireProjectViewQueryAudience(view, access.admin)
 }
 
 type recordTreeLayer struct {

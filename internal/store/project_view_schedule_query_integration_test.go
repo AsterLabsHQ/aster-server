@@ -12,7 +12,9 @@ import (
 
 func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	viewsReader := newTestViewsReader(t, db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "保存视图甘特排期")
@@ -86,9 +88,9 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		must(t, err)
 		return view
 	}
-	query := func(view store.SavedView) store.RecordSchedulePage {
+	query := func(view store.SavedView) testSchedulePage {
 		t.Helper()
-		page, err := repo.QueryProjectViewSchedule(ctx, admin, project.ID, view.ID, store.RecordScheduleQuery{
+		page, err := viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, view.ID, testScheduleQuery{
 			StartDate: first, EndDate: last,
 		})
 		must(t, err)
@@ -138,15 +140,15 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		Schedule: &store.ProjectViewScheduleSettings{Columns: &scheduleColumns},
 	})
 	must(t, err)
-	viewerPage, err := repo.QueryProjectViewSchedule(ctx, viewer, project.ID, shared.ID, store.RecordScheduleQuery{StartDate: first, EndDate: last})
+	viewerPage, err := viewsReader.QueryProjectViewSchedule(ctx, viewer, project.ID, shared.ID, testScheduleQuery{StartDate: first, EndDate: last})
 	must(t, err)
-	viewerOverall := slices.IndexFunc(viewerPage.Bars, func(bar store.RecordScheduleBar) bool { return bar.Kind == "work_item" })
+	viewerOverall := slices.IndexFunc(viewerPage.Bars, func(bar testScheduleBar) bool { return bar.Kind == "work_item" })
 	if viewerOverall < 0 || viewerPage.Bars[viewerOverall].DateRangeFieldID != "dates" || viewerPage.Bars[viewerOverall].EstimateMinutes != nil {
 		t.Fatalf("the overall bar should use the readable dates regardless of estimate access: %#v", viewerPage.Bars)
 	}
 
 	wide := query(createView("只返回窗口内日期或已存的估算", "delivery", nil, false))
-	if i := slices.IndexFunc(wide.Bars, func(bar store.RecordScheduleBar) bool { return bar.NodeID == "verify" }); i >= 0 {
+	if i := slices.IndexFunc(wide.Bars, func(bar testScheduleBar) bool { return bar.NodeID == "verify" }); i >= 0 {
 		t.Fatalf("out-of-window bar was returned: %#v", wide.Bars[i])
 	}
 
@@ -156,7 +158,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 	if len(unscheduled.Bars) != 2 {
 		t.Fatalf("want overall bar and estimate-only node, with tasks hidden: %#v", unscheduled.Bars)
 	}
-	i := slices.IndexFunc(unscheduled.Bars, func(bar store.RecordScheduleBar) bool { return bar.Kind == "node" })
+	i := slices.IndexFunc(unscheduled.Bars, func(bar testScheduleBar) bool { return bar.Kind == "node" })
 	if i < 0 {
 		t.Fatal("estimate-only node was omitted")
 	}
@@ -177,12 +179,12 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 	}
 
 	for _, dates := range [][2]string{{"", first}, {"2026-2-01", first}, {last, first}, {first, "2027-12-08"}} {
-		_, err := repo.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, store.RecordScheduleQuery{
+		_, err := viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, testScheduleQuery{
 			StartDate: dates[0], EndDate: dates[1],
 		})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_schedule_window")
 	}
-	_, err = repo.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, store.RecordScheduleQuery{
+	_, err = viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, testScheduleQuery{
 		StartDate: first, EndDate: "2027-12-07",
 	})
 	must(t, err)
@@ -190,20 +192,20 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		Title: "A 排期窗口续页", TypeID: "delivery", RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 	}, "")
 	must(t, err)
-	input := store.RecordScheduleQuery{RecordTreeQuery: store.RecordTreeQuery{Limit: 1}, StartDate: first, EndDate: last}
-	firstPage, err := repo.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, input)
+	input := testScheduleQuery{RecordTreeQuery: store.RecordTreeQuery{Limit: 1}, StartDate: first, EndDate: last}
+	firstPage, err := viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, input)
 	must(t, err)
 	if len(firstPage.Rows) != 1 || firstPage.Rows[0].Record.ID != second.ID || firstPage.NextCursor == "" {
 		t.Fatalf("expected the first sorted row and a next cursor: %#v", firstPage)
 	}
 	input.Cursor = firstPage.NextCursor
-	nextPage, err := repo.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, input)
+	nextPage, err := viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, input)
 	must(t, err)
 	if len(nextPage.Rows) != 1 || nextPage.Rows[0].Record.ID != root.ID || nextPage.NextCursor != "" {
 		t.Fatalf("expected the next row under the same time window: %#v", nextPage)
 	}
 	input.EndDate = "2026-12-12"
-	_, err = repo.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, input)
+	_, err = viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 }
 
@@ -244,9 +246,10 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 		Schedule: &store.ProjectViewScheduleSettings{ShowTasks: true, ShowDependencies: true},
 	})
 	must(t, err)
+	viewsReader := newTestViewsReader(t, db, repo)
 	read := func(planRootID, parentID string) []testworld.Response {
 		t.Helper()
-		page, err := repo.QueryProjectViewSchedule(ctx, viewer, project.ID, view.ID, store.RecordScheduleQuery{
+		page, err := viewsReader.QueryProjectViewSchedule(ctx, viewer, project.ID, view.ID, testScheduleQuery{
 			StartDate: "2026-12-07", EndDate: "2026-12-11",
 		})
 		must(t, err)
