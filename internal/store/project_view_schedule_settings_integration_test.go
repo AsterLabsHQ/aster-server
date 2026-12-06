@@ -10,7 +10,9 @@ import (
 
 func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	viewsReader := newTestViewsReader(t, db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "Timeline permissions"})
@@ -38,7 +40,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: editor.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)
-	visible, err := repo.View(ctx, editor, project.ID, view.ID)
+	visible, err := viewsReader.View(ctx, editor, project.ID, view.ID)
 	must(t, err)
 	if !visible.CanEdit || !visible.CanQuery || !slices.Equal(*visible.Columns, ordinary) ||
 		!slices.Equal(*visible.Schedule.Columns, []string{"__status"}) ||
@@ -56,7 +58,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 		!slices.Equal(*updated.Schedule.Levels[0].Columns, editCols) || !slices.Equal(updated.Schedule.NodeFilter.Statuses, []string{"active"}) {
 		t.Fatalf("editing known schedule columns modified independent settings: %+v", updated)
 	}
-	adminView, err := repo.View(ctx, admin, project.ID, view.ID)
+	adminView, err := viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)
 	if !slices.Equal(*adminView.Schedule.Columns, []string{"__schedule", "private-a"}) ||
 		!slices.Equal(*adminView.Schedule.Levels[0].Columns, []string{"private-a", "__schedule"}) {
@@ -68,7 +70,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 		Levels: []store.ProjectViewScheduleLevel{{Level: 2, Columns: &childColumns}}, NodeFilter: adminView.Schedule.NodeFilter, ShowTasks: true}
 	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
-	newVisible, err := repo.View(ctx, editor, project.ID, view.ID)
+	newVisible, err := viewsReader.View(ctx, editor, project.ID, view.ID)
 	must(t, err)
 	if updated.SettingsRevision != newVisible.SettingsRevision {
 		t.Fatal("replacing only unreadable schedule columns changed the collaborator's settings revision")
@@ -78,7 +80,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	_, err = repo.UpdateView(ctx, editor, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: edit, Revision: newVisible.SettingsRevision})
 	requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
 
-	adminView, err = repo.View(ctx, admin, project.ID, view.ID)
+	adminView, err = viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)
 	adminEdit = adminView.ViewInput
 	adminEdit.CriteriaAudience = "project_administrators"
@@ -86,7 +88,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	adminView, err = repo.UpdateView(ctx, admin, project.ID, view.ID,
 		store.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
-	adminsOnly, err := repo.View(ctx, editor, project.ID, view.ID)
+	adminsOnly, err := viewsReader.View(ctx, editor, project.ID, view.ID)
 	must(t, err)
 	if adminsOnly.CanQuery || adminsOnly.Schedule.NodeFilter != nil {
 		t.Fatalf("admin-only schedule criteria were projected to a collaborator: %+v", adminsOnly)
@@ -96,7 +98,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID,
 		store.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
-	newVisible, err = repo.View(ctx, editor, project.ID, view.ID)
+	newVisible, err = viewsReader.View(ctx, editor, project.ID, view.ID)
 	must(t, err)
 	if newVisible.SettingsRevision != adminsOnly.SettingsRevision || newVisible.CanQuery || newVisible.Schedule.NodeFilter != nil {
 		t.Fatal("changing an administrator-only schedule assignee affected the collaborator's metadata or settings revision")
@@ -105,7 +107,9 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 
 func TestProjectScheduleViewTemplateRoundTripOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	viewsReader := newTestViewsReader(t, db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "Scheduled template source"})
 	must(t, err)
@@ -129,7 +133,7 @@ func TestProjectScheduleViewTemplateRoundTripOnPostgres(t *testing.T) {
 	must(t, err)
 	derived, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "Scheduled project", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
-	views, err := repo.Views(ctx, admin, derived.ID)
+	views, err := viewsReader.Views(ctx, admin, derived.ID)
 	must(t, err)
 	if len(views) != 1 || views[0].Schedule == nil || !views[0].Schedule.ShowDependencies ||
 		!slices.Equal(*views[0].Schedule.Columns, schedule) || !slices.Equal(*views[0].Columns, ordinary) {

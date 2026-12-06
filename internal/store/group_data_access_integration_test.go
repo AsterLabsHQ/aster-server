@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -10,7 +11,7 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Principal) {
+func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -73,7 +74,7 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 	must(t, err)
 	shotViewVisible := func(member store.Principal, expected bool) {
 		t.Helper()
-		views, err := repo.Views(ctx, member, project.ID)
+		views, err := newTestViewsReader(t, db, repo).Views(ctx, member, project.ID)
 		must(t, err)
 		found := slices.ContainsFunc(views, func(view store.SavedView) bool { return view.ID == shotView.ID })
 		if found != expected {

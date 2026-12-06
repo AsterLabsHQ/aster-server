@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
+	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
 
@@ -29,11 +32,18 @@ type viewsAndTemplatesTestStore struct {
 	membership       *store.FixedViewMembershipInput
 }
 
-func (s *viewsAndTemplatesTestStore) Views(context.Context, store.Principal, string) ([]store.SavedView, error) {
+func (s *viewsAndTemplatesTestStore) queryViewSettings() queryviews.ProjectViewSettings {
+	raw, _ := json.Marshal(s.viewResponse().Settings())
+	var out queryviews.ProjectViewSettings
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+func (s *viewsAndTemplatesTestStore) Views(context.Context, authz.Subject, string) ([]queryviews.ProjectViewSettings, error) {
 	if s.viewID == "" {
 		return nil, nil
 	}
-	return []store.SavedView{s.viewResponse()}, nil
+	return []queryviews.ProjectViewSettings{s.queryViewSettings()}, nil
 }
 
 func (s *viewsAndTemplatesTestStore) viewResponse() store.SavedView {
@@ -51,12 +61,17 @@ func (s *viewsAndTemplatesTestStore) viewResponse() store.SavedView {
 	return result
 }
 
-func (s *viewsAndTemplatesTestStore) View(_ context.Context, actor store.Principal, project, view string) (store.SavedView, error) {
-	s.actor, s.project = actor, project
+func (s *viewsAndTemplatesTestStore) View(_ context.Context, subject authz.Subject, project, view string) (queryviews.ProjectViewSettings, error) {
+	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
+	s.project = project
 	if s.viewID != view {
-		return store.SavedView{}, &store.Error{Code: "view_not_found", Status: http.StatusNotFound}
+		return queryviews.ProjectViewSettings{}, errs.Concealed("view_not_found", "视图不存在或无法访问")
 	}
-	return s.viewResponse(), nil
+	return s.queryViewSettings(), nil
+}
+
+func (s *viewsAndTemplatesTestStore) QueryProjectViewTree(context.Context, queryviews.Caller, string, string, queryviews.TreeQuery) (queryviews.TreePage, error) {
+	return queryviews.TreePage{}, nil
 }
 
 func (s *viewsAndTemplatesTestStore) CreateView(_ context.Context, actor store.Principal, project string, input store.ViewInput) (store.SavedView, error) {

@@ -11,27 +11,6 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-func (s service) views(ctx kratoshttp.Context, actor store.Principal) error {
-	items, err := s.storage.Views(ctx, actor, ctx.Vars().Get("projectId"))
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	settings := make([]store.ProjectViewSettings, 0, len(items))
-	for _, item := range items {
-		settings = append(settings, item.Settings())
-	}
-	return ctx.JSON(http.StatusOK, itemList[store.ProjectViewSettings]{Items: settings})
-}
-
-func (s service) view(ctx kratoshttp.Context, actor store.Principal) error {
-	vars := ctx.Vars()
-	result, err := s.storage.View(ctx, actor, vars.Get("projectId"), vars.Get("viewId"))
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result.Settings())
-}
-
 func (s service) createView(ctx kratoshttp.Context, actor store.Principal) error {
 	input, ok := readJSONWithValidator[store.ViewInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
 		return validateSavedViewJSON(raw, savedViewCreate)

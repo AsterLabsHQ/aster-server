@@ -2,29 +2,44 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/authz"
+	queryviews "ones.local/backend/internal/query/views"
 )
 
 type projectTreeHTTPTestStore struct {
 	applicationHTTPTestStore
-	view  string
-	query store.RecordTreeQuery
+	caller queryviews.Caller
+	view   string
+	query  queryviews.TreeQuery
 }
 
-func (s *projectTreeHTTPTestStore) QueryProjectViewTree(_ context.Context, actor store.Principal, project, view string,
-	input store.RecordTreeQuery,
-) (store.RecordTreePage, error) {
-	s.actor, s.project, s.view, s.query = actor, project, view, input
-	count := int64(900)
-	return store.RecordTreePage{Rows: []store.RecordTreeRow{{
+func (s *projectTreeHTTPTestStore) Views(context.Context, authz.Subject, string) ([]queryviews.ProjectViewSettings, error) {
+	return nil, nil
+}
+
+func (s *projectTreeHTTPTestStore) View(context.Context, authz.Subject, string, string) (queryviews.ProjectViewSettings, error) {
+	return queryviews.ProjectViewSettings{}, nil
+}
+
+func (s *projectTreeHTTPTestStore) QueryProjectViewTree(_ context.Context, caller queryviews.Caller, project, view string,
+	input queryviews.TreeQuery,
+) (queryviews.TreePage, error) {
+	s.caller, s.project, s.view, s.query = caller, project, view, input
+	return queryviews.TreePage{Rows: []queryviews.TreeRow{{
 		ProjectID: project, Level: 2, ParentID: input.ParentID, ChildCount: 1,
-		Record: store.RecordQueryItem{ID: httpTestPeerRecordID, Revision: 791, WorkItemRevision: testRelatedViewAnchorRevision,
-			Parent: &store.RecordHierarchyParent{ID: httpTestMissingRecordID}, ChildCount: &count},
+		Record: queryviews.WorkItemQuerySnapshot{
+			ID:          httpTestPeerRecordID,
+			Values:      map[string]json.RawMessage{},
+			AssigneeIDs: []string{},
+			Revision:    queryviews.WorkItemRevision(testRelatedViewAnchorRevision),
+		},
 	}}}, nil
 }
 
@@ -67,8 +82,10 @@ func TestProjectTreeViewRoute(t *testing.T) {
 			t.Fatalf("tree response exposed unprojected work item data: %s", response.Body)
 		}
 	}
-	if data.actor.InstallationID != "installation" || data.project != "project" || data.view != "portfolio" ||
-		data.query != (store.RecordTreeQuery{ParentID: httpTestRecordID, ParentLevel: 1, Cursor: "opaque", Limit: 2, ExpandDepth: 3, Search: "需求"}) {
+	wantDigest := sha256.Sum256([]byte(oauthTestAccessToken))
+	if data.caller.Subject.InstallationID() != "installation" || data.caller.InstallationTokenDigest != wantDigest ||
+		data.project != "project" || data.view != "portfolio" ||
+		data.query != (queryviews.TreeQuery{ParentID: httpTestRecordID, ParentLevel: 1, Cursor: "opaque", Limit: 2, ExpandDepth: 3, Search: "需求"}) {
 		t.Fatalf("tree request lost authority or paging coordinates: %+v", data)
 	}
 }

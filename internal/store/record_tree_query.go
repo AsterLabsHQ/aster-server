@@ -42,45 +42,6 @@ type RecordTreeRow struct {
 	ChildCursor string          `json:"childCursor,omitempty"`
 }
 
-func (s *Store) QueryProjectViewTree(ctx context.Context, actor Principal, projectID, viewID string, input RecordTreeQuery) (RecordTreePage, error) {
-	if !configIdentifier.MatchString(viewID) {
-		return RecordTreePage{}, invalid("invalid_view_id", "请选择有效的视图")
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return RecordTreePage{}, err
-	}
-	defer tx.Rollback()
-	access, configRevision, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "project_view.query_tree")
-	if err != nil {
-		return RecordTreePage{}, err
-	}
-	view, err := findProjectTreeView(ctx, access, viewID)
-	if err != nil {
-		return RecordTreePage{}, err
-	}
-	if view.Tree == nil || view.Mode != "tree" {
-		return RecordTreePage{}, invalid("invalid_tree_view", "请选择树形视图")
-	}
-	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, configRevision)
-	if err != nil {
-		return RecordTreePage{}, err
-	}
-	tree, err := resolveProjectTreeView(&definition, view)
-	if err != nil {
-		return RecordTreePage{}, err
-	}
-	viewRevision, err := projectViewReadRevision(ctx, access, view)
-	if err != nil {
-		return RecordTreePage{}, err
-	}
-	page, err := queryRecordTree(ctx, access, tree, view, configRevision, viewRevision, "", input)
-	if err != nil {
-		return RecordTreePage{}, err
-	}
-	return page, tx.Commit()
-}
-
 func findProjectTreeView(ctx context.Context, access recordAccess, id string) (SavedView, error) {
 	actor := access.actor
 	var view SavedView

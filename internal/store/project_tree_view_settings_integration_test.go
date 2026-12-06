@@ -53,7 +53,8 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 	must(t, err)
 	derived, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "Derived tree", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
-	derivedViews, err := repo.Views(ctx, admin, derived.ID)
+	viewsReader := newTestViewsReader(t, db, repo)
+	derivedViews, err := viewsReader.Views(ctx, admin, derived.ID)
 	must(t, err)
 	if len(derivedViews) != 1 || derivedViews[0].Tree.TreeID != "delivery" || derivedViews[0].Stale || !derivedViews[0].CanQuery {
 		t.Fatalf("template instantiation did not bind the tree in its destination: %+v", derivedViews)
@@ -63,7 +64,7 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 	definition.HierarchyTrees[0].Levels = definition.HierarchyTrees[0].Levels[:1]
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
-	current, err := repo.View(ctx, admin, project.ID, view.ID)
+	current, err := viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)
 	if current.Stale || current.SettingsRevision != view.SettingsRevision || !bytes.Equal(originalSettings, readSettings()) {
 		t.Fatal("renaming or removing levels outside the selected prefix changed the saved view or its revision")
@@ -72,7 +73,7 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 	definition.HierarchyTrees[0].Levels[0].RelationID = "replacement"
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
-	stale, err := repo.View(ctx, admin, project.ID, view.ID)
+	stale, err := viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)
 	config, err = repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -95,7 +96,9 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 
 func TestScopedProjectTreeViewEditsPreserveProtectedLayerSettingsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	viewsReader := newTestViewsReader(t, db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "Tree settings permissions"})
@@ -125,7 +128,7 @@ func TestScopedProjectTreeViewEditsPreserveProtectedLayerSettingsOnPostgres(t *t
 	input.CriteriaAudience = "project_administrators"
 	view, err := repo.CreateView(ctx, admin, project.ID, input)
 	must(t, err)
-	visible, err := repo.View(ctx, editor, project.ID, view.ID)
+	visible, err := viewsReader.View(ctx, editor, project.ID, view.ID)
 	must(t, err)
 	level := visible.Tree.Levels[0]
 	if !visible.CanEdit || visible.CanQuery || level.Filter != nil || level.Columns == nil || !slices.Equal(*level.Columns, []string{"public-note"}) {
@@ -143,7 +146,7 @@ func TestScopedProjectTreeViewEditsPreserveProtectedLayerSettingsOnPostgres(t *t
 	_, err = repo.UpdateView(ctx, editor, project.ID, view.ID,
 		store.ProjectViewEditInput{ViewInput: edit, Revision: updated.SettingsRevision})
 	must(t, err)
-	full, err := repo.View(ctx, admin, project.ID, view.ID)
+	full, err := viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)
 	level = full.Tree.Levels[0]
 	if full.Name != "Renamed by collaborator" || level.Filter == nil || level.Filter.FieldID != "private-note" ||

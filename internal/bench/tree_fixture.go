@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
 
@@ -180,9 +181,25 @@ func verifyBenchTreePage(page store.RecordTreePage, shape benchTreeShape) error 
 	return nil
 }
 
-func verifyBenchTreeChildPage(page store.RecordTreePage, parent string, shape benchTreeShape) error {
+func verifyBenchQueryTreePage(page queryviews.TreePage, shape benchTreeShape) error {
+	roots := 0
+	for _, row := range page.Rows {
+		if row.Level == 1 {
+			roots++
+			if row.ChildCount != int64(shape.normalChildren) {
+				return fmt.Errorf("benchmark tree root has %d children, want %d", row.ChildCount, shape.normalChildren)
+			}
+		}
+	}
+	if roots != shape.rootPage || len(page.Rows) != shape.rootPage*(1+shape.normalChildren) || page.Truncated || page.NextCursor == "" {
+		return fmt.Errorf("benchmark tree page has %d roots, %d rows, truncated=%v, continuation=%v", roots, len(page.Rows), page.Truncated, page.NextCursor != "")
+	}
+	return nil
+}
+
+func verifyBenchQueryTreeChildPage(page queryviews.TreePage, parent string, shape benchTreeShape) error {
 	if len(page.Rows) != shape.childPage || page.Truncated || page.NextCursor == "" ||
-		slices.ContainsFunc(page.Rows, func(row store.RecordTreeRow) bool { return row.Level != 2 || row.ParentID != parent }) {
+		slices.ContainsFunc(page.Rows, func(row queryviews.TreeRow) bool { return row.Level != 2 || row.ParentID != parent }) {
 		return fmt.Errorf("benchmark child page has %d rows, truncated=%v, continuation=%v", len(page.Rows), page.Truncated, page.NextCursor != "")
 	}
 	return nil

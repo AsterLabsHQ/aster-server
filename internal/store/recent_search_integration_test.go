@@ -79,7 +79,7 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 
 	_, err = repo.Record(ctx, member, project.ID, record.ID)
 	must(t, err)
-	_, err = repo.View(ctx, member, project.ID, private.ID)
+	_, err = newTestViewsReader(t, db, repo).View(ctx, member, project.ID, private.ID)
 	must(t, err)
 	assertRecentSearchIDs(t, recent(member))
 	var persisted int

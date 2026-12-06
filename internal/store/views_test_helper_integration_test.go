@@ -1,0 +1,183 @@
+package store_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/store"
+)
+
+const (
+	testViewsMemberToken = store.MemberAccessTokenPrefix + "views_test_reader_token"
+	testViewsAppToken    = store.ApplicationTokenPrefix + "views_test_reader_token"
+)
+
+type testViewsAuthStore struct {
+	*store.Store
+	actor store.Principal
+}
+
+func (s testViewsAuthStore) ResolveMemberAccessToken(_ context.Context, token string) (store.Principal, error) {
+	if token == testViewsMemberToken && !s.actor.IsApplication() {
+		return s.actor, nil
+	}
+	return store.Principal{}, &store.Error{Code: "unauthenticated", Status: http.StatusUnauthorized}
+}
+
+func (s testViewsAuthStore) ResolveApplicationToken(_ context.Context, token string) (store.Principal, error) {
+	if token == testViewsAppToken && s.actor.IsApplication() {
+		return s.actor, nil
+	}
+	return store.Principal{}, &store.Error{Code: "unauthenticated", Status: http.StatusUnauthorized}
+}
+
+type testViewsReader struct {
+	t    *testing.T
+	db   *sql.DB
+	repo *store.Store
+}
+
+func newTestViewsReader(t *testing.T, db *sql.DB, repo *store.Store) testViewsReader {
+	t.Helper()
+	return testViewsReader{t: t, db: db, repo: repo}
+}
+
+func (r testViewsReader) do(ctx context.Context, actor store.Principal, method, path string, body any) (*httptest.ResponseRecorder, error) {
+	srv := kratoshttp.NewServer()
+	if err := api.Register(srv, testViewsAuthStore{Store: r.repo, actor: actor}, api.Config{
+		PlainHTTP: true,
+		Views:     api.NewViewsReader(r.db),
+	}); err != nil {
+		return nil, err
+	}
+	var payload []byte
+	if body != nil {
+		var err error
+		payload, err = json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+	}
+	req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(payload))
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if actor.IsApplication() {
+		req.Header.Set("Authorization", "Bearer "+testViewsAppToken)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+testViewsMemberToken)
+	}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		var problem struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &problem)
+		return rec, &store.Error{Status: rec.Code, Code: problem.Code, Message: problem.Message}
+	}
+	return rec, nil
+}
+
+func savedViewFromSettings(ps store.ProjectViewSettings) store.SavedView {
+	v := ps.SavedView
+	v.SettingsRevision = ps.Revision
+	v.MembershipRevision = ps.MembershipRevision
+	v.LifecycleRevision = ps.LifecycleRevision
+	v.CanAddFixedMembers = ps.CanAddFixedMembers
+	return v
+}
+
+func (r testViewsReader) Views(ctx context.Context, actor store.Principal, projectID string) ([]store.SavedView, error) {
+	path := "/open/v1/projects/" + url.PathEscape(projectID) + "/views"
+	rec, err := r.do(ctx, actor, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Items []store.ProjectViewSettings `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		return nil, err
+	}
+	result := make([]store.SavedView, 0, len(payload.Items))
+	for _, item := range payload.Items {
+		result = append(result, savedViewFromSettings(item))
+	}
+	return result, nil
+}
+
+func (r testViewsReader) View(ctx context.Context, actor store.Principal, projectID, viewID string) (store.SavedView, error) {
+	path := "/open/v1/projects/" + url.PathEscape(projectID) + "/views/" + url.PathEscape(viewID)
+	rec, err := r.do(ctx, actor, http.MethodGet, path, nil)
+	if err != nil {
+		return store.SavedView{}, err
+	}
+	var payload store.ProjectViewSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		return store.SavedView{}, err
+	}
+	return savedViewFromSettings(payload), nil
+}
+
+func (r testViewsReader) QueryProjectViewTree(ctx context.Context, actor store.Principal, projectID, viewID string, input store.RecordTreeQuery) (store.RecordTreePage, error) {
+	path := "/open/v1/projects/" + url.PathEscape(projectID) + "/views/" + url.PathEscape(viewID) + "/records:query-tree"
+	rec, err := r.do(ctx, actor, http.MethodPost, path, input)
+	if err != nil {
+		return store.RecordTreePage{}, err
+	}
+	var payload struct {
+		Rows []struct {
+			Record struct {
+				store.RecordQueryItem
+				Revision store.WorkItemRevision `json:"revision"`
+			} `json:"record"`
+			ProjectID   string `json:"projectId"`
+			Level       int    `json:"level"`
+			ParentID    string `json:"parentId,omitempty"`
+			ChildCount  int64  `json:"childCount"`
+			HasChildren bool   `json:"hasChildren"`
+			Context     bool   `json:"context"`
+			ChildCursor string `json:"childCursor,omitempty"`
+		} `json:"rows"`
+		NextCursor     string                        `json:"nextCursor,omitempty"`
+		Truncated      bool                          `json:"truncated"`
+		ConfigRevision int64                         `json:"configRevision"`
+		ViewRevision   store.ProjectViewReadRevision `json:"viewRevision,omitempty"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		return store.RecordTreePage{}, err
+	}
+	rows := make([]store.RecordTreeRow, 0, len(payload.Rows))
+	for _, row := range payload.Rows {
+		item := row.Record.RecordQueryItem
+		item.WorkItemRevision = row.Record.Revision
+		rows = append(rows, store.RecordTreeRow{
+			Record:      item,
+			ProjectID:   row.ProjectID,
+			Level:       row.Level,
+			ParentID:    row.ParentID,
+			ChildCount:  row.ChildCount,
+			HasChildren: row.HasChildren,
+			Context:     row.Context,
+			ChildCursor: row.ChildCursor,
+		})
+	}
+	return store.RecordTreePage{
+		Rows:           rows,
+		NextCursor:     payload.NextCursor,
+		Truncated:      payload.Truncated,
+		ConfigRevision: payload.ConfigRevision,
+		ViewRevision:   payload.ViewRevision,
+	}, nil
+}

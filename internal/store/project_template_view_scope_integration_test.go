@@ -10,7 +10,8 @@ import (
 
 func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, actor, "固定视图模板隔离空间")
 	must(t, err)
@@ -60,7 +61,7 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 		Name: "从可复用视图创建", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: published.Revision,
 	})
 	must(t, err)
-	views, err := repo.Views(ctx, actor, target.ID)
+	views, err := newTestViewsReader(t, db, repo).Views(ctx, actor, target.ID)
 	must(t, err)
 	if len(views) != 1 || views[0].Name != conditional.Name || views[0].Scope != "" || views[0].RecordIDs != nil {
 		t.Fatalf("created project widened or copied a fixed source view: %+v", views)

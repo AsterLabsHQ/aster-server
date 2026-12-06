@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
 
@@ -16,12 +17,16 @@ func benchTreeReadScenarios(m Manifest) []readScenarioDef {
 		{
 			name: "project_tree_page1", label: fmt.Sprintf("树形首屏（%d 个根，显示 2 层）", shape.rootPage),
 			transport: "store", targetP95Ms: 300, explainHierarchy: true,
-			run: func(ctx context.Context, repo *store.Store, _ *http.Client, _ string, id benchIdentity) ([]time.Duration, int, error) {
+			runViews: func(ctx context.Context, views *queryviews.Service, id benchIdentity) ([]time.Duration, int, error) {
+				caller, err := id.viewsCaller()
+				if err != nil {
+					return nil, 0, err
+				}
 				started := time.Now()
-				page, err := repo.QueryProjectViewTree(ctx, id.principal, m.LargestProjectID, m.TreeViewID, shape.treePageQuery())
+				page, err := views.QueryProjectViewTree(ctx, caller, m.LargestProjectID, m.TreeViewID, shape.viewsTreePageQuery())
 				elapsed := time.Since(started)
 				if err == nil {
-					err = verifyBenchTreePage(page, shape)
+					err = verifyBenchQueryTreePage(page, shape)
 				}
 				return []time.Duration{elapsed}, len(page.Rows), err
 			},
@@ -29,12 +34,16 @@ func benchTreeReadScenarios(m Manifest) []readScenarioDef {
 		{
 			name: "project_tree_expand_parent", label: fmt.Sprintf("展开父项（%d 个子项的第一页）", shape.wideChildren),
 			transport: "store", targetP95Ms: 150, explainHierarchy: true,
-			run: func(ctx context.Context, repo *store.Store, _ *http.Client, _ string, id benchIdentity) ([]time.Duration, int, error) {
+			runViews: func(ctx context.Context, views *queryviews.Service, id benchIdentity) ([]time.Duration, int, error) {
+				caller, err := id.viewsCaller()
+				if err != nil {
+					return nil, 0, err
+				}
 				started := time.Now()
-				page, err := repo.QueryProjectViewTree(ctx, id.principal, m.LargestProjectID, m.TreeViewID, shape.treeChildQuery(m.TreeWideParentID))
+				page, err := views.QueryProjectViewTree(ctx, caller, m.LargestProjectID, m.TreeViewID, shape.viewsTreeChildQuery(m.TreeWideParentID))
 				elapsed := time.Since(started)
 				if err == nil {
-					err = verifyBenchTreeChildPage(page, m.TreeWideParentID, shape)
+					err = verifyBenchQueryTreeChildPage(page, m.TreeWideParentID, shape)
 				}
 				return []time.Duration{elapsed}, len(page.Rows), err
 			},
@@ -59,37 +68,49 @@ func (shape benchTreeShape) treePageQuery() store.RecordTreeQuery {
 	return store.RecordTreeQuery{Limit: shape.rootPage, ExpandDepth: 2}
 }
 
-func (shape benchTreeShape) treeChildQuery(parentID string) store.RecordTreeQuery {
-	return store.RecordTreeQuery{Limit: shape.childPage, ParentID: parentID, ParentLevel: 1, ExpandDepth: 1}
+func (shape benchTreeShape) viewsTreePageQuery() queryviews.TreeQuery {
+	return queryviews.TreeQuery{Limit: shape.rootPage, ExpandDepth: 2}
+}
+
+func (shape benchTreeShape) viewsTreeChildQuery(parentID string) queryviews.TreeQuery {
+	return queryviews.TreeQuery{Limit: shape.childPage, ParentID: parentID, ParentLevel: 1, ExpandDepth: 1}
 }
 
 func (shape benchTreeShape) scheduleQuery() store.RecordScheduleQuery {
 	return store.RecordScheduleQuery{RecordTreeQuery: shape.treePageQuery(), StartDate: benchScheduleStartDate, EndDate: benchScheduleEndDate}
 }
 
-func verifyBenchTreeViews(ctx context.Context, repo *store.Store, m Manifest) error {
-	identities := []benchIdentity{{name: "admin", principal: m.Admin}, {name: "restricted_member", principal: m.RestrictedMember}, {name: "app", principal: m.App}}
+func verifyBenchTreeViews(ctx context.Context, repo *store.Store, views *queryviews.Service, m Manifest) error {
+	identities := []benchIdentity{
+		{name: "admin", principal: m.Admin, token: BenchAdminToken},
+		{name: "restricted_member", principal: m.RestrictedMember, token: BenchRestrictedMemberToken},
+		{name: "app", principal: m.App, token: BenchAppAccessToken, isApp: true},
+	}
 	scenarios := benchTreeReadScenarios(m)
 	shape := benchTreeShapeFor(m.ScaleName)
 	for _, identity := range identities {
 		for _, scenario := range scenarios {
-			if _, _, err := scenario.run(ctx, repo, nil, "", identity); err != nil {
+			if _, _, err := scenario.execute(ctx, repo, views, nil, "", identity); err != nil {
 				return fmt.Errorf("verify %s as %s: %w", scenario.name, identity.name, err)
 			}
 		}
-		query := shape.treeChildQuery(m.TreeWideParentID)
-		first, err := repo.QueryProjectViewTree(ctx, identity.principal, m.LargestProjectID, m.TreeViewID, query)
+		caller, err := identity.viewsCaller()
+		if err != nil {
+			return err
+		}
+		query := shape.viewsTreeChildQuery(m.TreeWideParentID)
+		first, err := views.QueryProjectViewTree(ctx, caller, m.LargestProjectID, m.TreeViewID, query)
 		if err != nil {
 			return err
 		}
 		query.Cursor = first.NextCursor
-		next, err := repo.QueryProjectViewTree(ctx, identity.principal, m.LargestProjectID, m.TreeViewID, query)
+		next, err := views.QueryProjectViewTree(ctx, caller, m.LargestProjectID, m.TreeViewID, query)
 		if err != nil {
 			return fmt.Errorf("verify wide-parent continuation as %s: %w", identity.name, err)
 		}
 		if len(next.Rows) != shape.wideChildren-shape.childPage || next.NextCursor != "" || next.Truncated ||
-			slices.ContainsFunc(next.Rows, func(row store.RecordTreeRow) bool {
-				return row.Level != 2 || row.ParentID != m.TreeWideParentID || slices.ContainsFunc(first.Rows, func(previous store.RecordTreeRow) bool {
+			slices.ContainsFunc(next.Rows, func(row queryviews.TreeRow) bool {
+				return row.Level != 2 || row.ParentID != m.TreeWideParentID || slices.ContainsFunc(first.Rows, func(previous queryviews.TreeRow) bool {
 					return row.Record.ID == previous.Record.ID
 				})
 			}) {

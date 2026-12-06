@@ -71,6 +71,31 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/domain/planning (external test imports) -> internal/store: direct legacy Store import is forbidden",
 		},
 		{
+			name: "views query direct Store import",
+			files: map[string]string{
+				"internal/query/views/service.go": "package views\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":         "package store\n",
+			},
+			reject: "internal/query/views (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "views query external test Store import",
+			files: map[string]string{
+				"internal/query/views/service.go":      "package views\n",
+				"internal/query/views/service_test.go": "package views_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":              "package store\n",
+			},
+			reject: "internal/query/views (external test imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "views HTTP adapter direct Store import",
+			files: map[string]string{
+				"internal/api/views/views.go": "package views\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":     "package store\n",
+			},
+			reject: "internal/api/views (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
 			name: "transitive Store import via unclassified wrapper",
 			files: map[string]string{
 				"internal/domain/workitem/item.go": "package workitem\nimport _ \"" + fixtureModule + "/internal/bridge\"\n",

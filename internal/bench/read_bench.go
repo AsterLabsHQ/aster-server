@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
+	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
 
@@ -100,6 +102,17 @@ type benchIdentity struct {
 	isApp     bool
 }
 
+func (id benchIdentity) viewsCaller() (queryviews.Caller, error) {
+	subject, err := id.principal.AuthorizationSubject()
+	if err != nil {
+		return queryviews.Caller{}, err
+	}
+	if id.isApp {
+		return queryviews.InstallationCaller(subject, sha256.Sum256([]byte(id.token))), nil
+	}
+	return queryviews.MemberCaller(subject), nil
+}
+
 type readScenarioDef struct {
 	name        string
 	label       string
@@ -109,7 +122,15 @@ type readScenarioDef struct {
 
 	explainHierarchy bool
 	// run executes one sample (or a slice of per-chart durations for multi-chart scenarios).
-	run func(ctx context.Context, repo *store.Store, httpClient *http.Client, baseURL string, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
+	run      func(ctx context.Context, repo *store.Store, httpClient *http.Client, baseURL string, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
+	runViews func(ctx context.Context, views *queryviews.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
+}
+
+func (sc readScenarioDef) execute(ctx context.Context, repo *store.Store, views *queryviews.Service, httpClient *http.Client, baseURL string, id benchIdentity) ([]time.Duration, int, error) {
+	if sc.runViews != nil {
+		return sc.runViews(ctx, views, id)
+	}
+	return sc.run(ctx, repo, httpClient, baseURL, id)
 }
 
 // DefaultFastScenarios is a curated subset of key scenarios designed to finish in well under 5 minutes on S-scale.
@@ -181,6 +202,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	}
 
 	repo := newBenchStore(db)
+	viewsSvc := queryviews.NewService(platformdb.NewTxManager(db))
 	identities := []benchIdentity{
 		{name: "admin", principal: manifest.Admin, token: BenchAdminToken},
 		{name: "restricted_member", principal: manifest.RestrictedMember, token: BenchRestrictedMemberToken},
@@ -210,7 +232,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	if needsHTTP {
 		kratosSrv := kratoshttp.NewServer(kratoshttp.Timeout(60 * time.Second))
 		holidays := planning.NewHolidayCalendarService(platformdb.NewTxManager(db))
-		if err := api.Register(kratosSrv, repo, api.Config{PlainHTTP: true, HolidayCalendars: holidays}); err != nil {
+		if err := api.Register(kratosSrv, repo, api.Config{PlainHTTP: true, HolidayCalendars: holidays, Views: viewsSvc}); err != nil {
 			return ReadBenchReport{}, fmt.Errorf("register benchmark HTTP API: %w", err)
 		}
 		httpServer = httptest.NewServer(kratosSrv)
@@ -221,9 +243,10 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 
 	// Optional traced DB for automatic EXPLAIN (ANALYZE, BUFFERS) on slow scenarios.
 	var (
-		tracedDB   *sql.DB
-		tracedRepo *store.Store
-		tracer     *sqlCaptureTracer
+		tracedDB    *sql.DB
+		tracedRepo  *store.Store
+		tracedViews *queryviews.Service
+		tracer      *sqlCaptureTracer
 	)
 	if opts.ExplainSlow && dsn != "" {
 		var openErr error
@@ -231,6 +254,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		if openErr == nil {
 			defer tracedDB.Close()
 			tracedRepo = newBenchStore(tracedDB)
+			tracedViews = queryviews.NewService(platformdb.NewTxManager(tracedDB))
 		}
 	}
 
@@ -248,7 +272,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 				// Confirm member-only endpoint actually rejects app principal as expected.
 				note := "member-only endpoint (N/A for app)"
 				if sc.transport == "store" {
-					if _, _, err := sc.run(ctx, repo, httpClient, baseURL, id); err == nil {
+					if _, _, err := sc.execute(ctx, repo, viewsSvc, httpClient, baseURL, id); err == nil {
 						note = "UNEXPECTED: app principal was allowed on member-only endpoint"
 					}
 				}
@@ -261,12 +285,12 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 				continue
 			}
 
-			res := executeScenarioIdentity(ctx, sc, repo, httpClient, baseURL, id, opts)
+			res := executeScenarioIdentity(ctx, sc, repo, viewsSvc, httpClient, baseURL, id, opts)
 
 			// Trace out of band so collecting SQL and executing EXPLAIN do not affect the measured latency.
 			if opts.ExplainSlow && sc.transport == "store" && (!res.Passed || sc.explainHierarchy) && res.Errors == 0 && tracedRepo != nil && tracer != nil {
 				tracer.reset(true)
-				_, _, traceErr := sc.run(ctx, tracedRepo, nil, "", id)
+				_, _, traceErr := sc.execute(ctx, tracedRepo, tracedViews, nil, "", id)
 				captured := tracer.snapshot()
 				tracer.reset(false)
 				if traceErr == nil {
@@ -295,10 +319,10 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	}, nil
 }
 
-func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *store.Store, httpClient *http.Client, baseURL string, id benchIdentity, opts ReadBenchOptions) IdentityResult {
+func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *store.Store, viewsSvc *queryviews.Service, httpClient *http.Client, baseURL string, id benchIdentity, opts ReadBenchOptions) IdentityResult {
 	// 1 warm-up call to prime caches / prepared statements (bounded to 60s).
 	warmCtx, warmCancel := context.WithTimeout(ctx, 60*time.Second)
-	_, _, warmErr := sc.run(warmCtx, repo, httpClient, baseURL, id)
+	_, _, warmErr := sc.execute(warmCtx, repo, viewsSvc, httpClient, baseURL, id)
 	warmCancel()
 	if warmErr != nil {
 		return IdentityResult{
@@ -322,7 +346,7 @@ func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *stor
 			break
 		}
 		iterCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		samples, rows, err := sc.run(iterCtx, repo, httpClient, baseURL, id)
+		samples, rows, err := sc.execute(iterCtx, repo, viewsSvc, httpClient, baseURL, id)
 		cancel()
 		iters++
 		if err != nil {

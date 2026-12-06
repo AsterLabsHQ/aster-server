@@ -59,7 +59,8 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	invalidInput.Access = &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: "fang", Role: "viewer"}}}
 	_, err = repo.CreateView(ctx, admin, project.ID, invalidInput)
 	requireStatus(t, err, http.StatusBadRequest)
-	views, err := repo.Views(ctx, admin, project.ID)
+	viewsReader := newTestViewsReader(t, db, repo)
+	views, err := viewsReader.Views(ctx, admin, project.ID)
 	must(t, err)
 	if len(views) != 0 {
 		t.Fatal("failed restricted create left a shared view")
@@ -89,19 +90,19 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	assertModule(collaborator, true)
 	readView := func(actor store.Principal) store.SavedView {
 		t.Helper()
-		response, err := repo.View(ctx, actor, project.ID, view.ID)
+		response, err := viewsReader.View(ctx, actor, project.ID, view.ID)
 		must(t, err)
 		return response
 	}
 	assertHidden := func(actor store.Principal) {
 		t.Helper()
 		assertModule(actor, false)
-		views, err := repo.Views(ctx, actor, project.ID)
+		views, err := viewsReader.Views(ctx, actor, project.ID)
 		must(t, err)
 		if slices.ContainsFunc(views, func(v store.SavedView) bool { return v.ID == view.ID }) {
 			t.Fatalf("view metadata exposed to %s", actor.MemberID)
 		}
-		_, err = repo.View(ctx, actor, project.ID, view.ID)
+		_, err = viewsReader.View(ctx, actor, project.ID, view.ID)
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 		_, err = repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{ViewID: view.ID})
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
@@ -143,10 +144,10 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "fixed_view_add_authority_required")
 	adminView := readView(admin)
 	operation.Revision = adminView.MembershipRevision
-	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, operation)
+	addedByAdmin, err := repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, operation)
 	must(t, err)
 	added := readView(collaborator)
-	if added.Revision != 3 || !added.CanEdit || added.CanManageAccess || added.CanAddFixedMembers {
+	if addedByAdmin.Revision != 3 || added.MembershipRevision == updated.MembershipRevision || !added.CanEdit || added.CanManageAccess || added.CanAddFixedMembers {
 		t.Fatalf("incorrect fixed membership response: %+v", added)
 	}
 	list := store.RecordQueryInput{ViewID: view.ID, Sort: "created_asc"}
@@ -221,6 +222,6 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)
-	_, err = repo.View(ctx, collaborator, project.ID, typeGate.ID)
+	_, err = viewsReader.View(ctx, collaborator, project.ID, typeGate.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 }

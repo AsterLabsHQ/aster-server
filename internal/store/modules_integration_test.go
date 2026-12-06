@@ -244,7 +244,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	must(t, err)
 	cloned, err := repo.Workspace(ctx, actor, clone.ID)
 	must(t, err)
-	views, err := repo.Views(ctx, actor, clone.ID)
+	views, err := newTestViewsReader(t, db, repo).Views(ctx, actor, clone.ID)
 	must(t, err)
 	if len(cloned.Modules) != 3 || len(views) != 2 {
 		t.Fatalf("wrong clone modules or views: %+v / %+v", cloned.Modules, views)

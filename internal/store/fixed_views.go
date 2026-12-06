@@ -69,34 +69,6 @@ func invalidFixedViewMembership() error {
 	return invalid("invalid_fixed_view_membership", "请提交有效、可访问且属于视图类型的工作项，单次最多 500 项且增删不能重复")
 }
 
-func (s *Store) View(ctx context.Context, actor Principal, projectID, viewID string) (SavedView, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return SavedView{}, err
-	}
-	defer tx.Rollback()
-	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.read", false)
-	if err != nil {
-		return SavedView{}, err
-	}
-	view, err := findView(ctx, tx, actor, projectID, viewID, role == "admin")
-	if errors.Is(err, sql.ErrNoRows) {
-		return SavedView{}, missing("view_not_found", "视图不存在或无法访问")
-	}
-	if err != nil {
-		return SavedView{}, err
-	}
-	access := newRecordAccess(tx, actor, projectID)
-	access.admin = role == "admin"
-	if err := projectViewMetadata(ctx, access, role, &view); err != nil {
-		return SavedView{}, err
-	}
-	if err := projectViewMembershipMetadata(ctx, access, &view); err != nil {
-		return SavedView{}, err
-	}
-	return view, tx.Commit()
-}
-
 func projectViewMetadata(ctx context.Context, access recordAccess, role string, view *SavedView) error {
 	catalog, err := readViewCatalog(ctx, access.tx, access.actor.TenantID, access.projectID, []SavedView{*view})
 	if err != nil {

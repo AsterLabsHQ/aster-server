@@ -72,11 +72,12 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.LifecycleRevision))
 	must(t, repo.DeleteView(ctx, admin, project.ID, second.ID, second.LifecycleRevision))
 	must(t, repo.DeleteView(ctx, reader, project.ID, personal.ID, personal.LifecycleRevision))
-	_, err = repo.View(ctx, reader, project.ID, shared.ID)
+	viewsReader := newTestViewsReader(t, db, repo)
+	_, err = viewsReader.View(ctx, reader, project.ID, shared.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	_, err = repo.QueryRecords(ctx, admin, project.ID, store.RecordQueryInput{ViewID: shared.ID})
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	active, err := repo.Views(ctx, admin, project.ID)
+	active, err := viewsReader.Views(ctx, admin, project.ID)
 	must(t, err)
 	if len(active) != 0 {
 		t.Fatalf("deleted views still appear in active list: %+v", active)
@@ -108,7 +109,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	restored, err := repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, next.Items[0].Revision)
 	must(t, err)
 	assertEntry(restored, shared.ID, shared.Name, "shared", admin.MemberID)
-	restoredView, err := repo.View(ctx, admin, project.ID, shared.ID)
+	restoredView, err := viewsReader.View(ctx, admin, project.ID, shared.ID)
 	must(t, err)
 	if restored.Revision != restoredView.LifecycleRevision || restored.Revision == shared.LifecycleRevision ||
 		restored.Revision == next.Items[0].Revision {
@@ -119,7 +120,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	if len(fixed.Items) != 1 || fixed.Items[0].ID != record.ID {
 		t.Fatalf("restoring project view lost grants or fixed membership: %+v", fixed)
 	}
-	_, err = repo.View(ctx, other, project.ID, shared.ID)
+	_, err = viewsReader.View(ctx, other, project.ID, shared.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	_, err = repo.RestoreViewFromRecycleBin(ctx, reader, project.ID, personal.ID, mine.Items[0].Revision)
 	must(t, err)

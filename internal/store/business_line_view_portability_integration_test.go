@@ -75,7 +75,7 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		Name: "目标审批项目", SpaceID: target.ID, TemplateID: destination.ID, TemplateRevision: compiled.Revision,
 	})
 	must(t, err)
-	views, err := repo.Views(ctx, admin, newProject.ID)
+	views, err := newTestViewsReader(t, db, repo).Views(ctx, admin, newProject.ID)
 	must(t, err)
 	if len(views) != 1 || views[0].ID == shared.ID || !reflect.DeepEqual(views[0].BusinessLineFilter, portable) || views[0].Stale {
 		t.Fatalf("destination did not adopt the view as its own configurable shared view: %+v", views)
