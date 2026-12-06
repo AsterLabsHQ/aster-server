@@ -19,7 +19,6 @@ type Store struct {
 	notificationWriter            notificationkit.Writer
 	regionalHolidays              RegionalHolidayReader
 	spacePermissionGroupMutations SpacePermissionGroupMutations
-	crossSpaceConfiguration       crossSpaceConfiguration
 }
 
 type StoreOption func(*Store)

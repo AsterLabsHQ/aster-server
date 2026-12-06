@@ -12,6 +12,7 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	newProject := func(name string) store.Project {
@@ -40,17 +41,17 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 		Items: []store.BusinessLineDefinition{{ID: "other", Name: "对端业务线", Active: true}},
 	})
 	must(t, err)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "交付版本", ReverseName: "交付需求",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	bind := func(project store.Project, policy *store.CrossSpaceCandidateScope) store.ProjectCrossSpaceFieldBindings {
 		t.Helper()
-		bindings, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		bindings, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID, CandidateScope: policy}},
 		})
 		must(t, err)
@@ -101,7 +102,7 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	}
 	formCandidates := func(actor store.Principal, line, title string, limit int) store.CrossSpaceCandidatePage {
 		t.Helper()
-		page, err := repo.CrossSpaceFieldCandidates(ctx, actor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
+		page, err := crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(actor), source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
 			BusinessLineID: line, SourceTitle: title, Limit: limit,
 		})
 		must(t, err)
@@ -110,7 +111,7 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	link := func(actor store.Principal, from store.Project, anchor store.Record, to store.Project, peer store.Record,
 		field *store.CrossSpaceFieldLinkGuard) (store.CrossSpaceRecordLink, error) {
 		t.Helper()
-		return repo.CreateCrossSpaceRecordLink(ctx, actor, from.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
+		return crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(actor), from.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: to.ID, TargetRecordID: peer.ID, Field: field,
 		})
 	}
@@ -123,16 +124,16 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 		assertCandidates(formCandidates(actor, "ios", "Ready to ship", 1), ios.ID)
 		assertCandidates(formCandidates(actor, "", "Ready to ship", 0), ios.ID, android.ID)
 		assertCandidates(formCandidates(actor, "ios", "Draft", 0))
-		_, err = repo.CrossSpaceFieldCandidates(ctx, actor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
+		_, err = crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(actor), source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
 			BusinessLineID: "other", SourceTitle: "Ready to ship",
 		})
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-		fromSource, err := repo.ListCrossSpaceLinkCandidates(ctx, actor, source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{
+		fromSource, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(actor), source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{
 			RelationID: relation.ID, Limit: 1,
 		})
 		must(t, err)
 		assertCandidates(fromSource, ios.ID)
-		fromTarget, err := repo.ListCrossSpaceLinkCandidates(ctx, actor, target.ID, android.ID, store.CrossSpaceCandidateQueryInput{RelationID: relation.ID})
+		fromTarget, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(actor), target.ID, android.ID, store.CrossSpaceCandidateQueryInput{RelationID: relation.ID})
 		must(t, err)
 		assertCandidates(fromTarget)
 		for _, rejected := range []store.Record{closed, wrongTitle, android} {
@@ -167,7 +168,7 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 		CrossSpaceFieldValues: map[string][]store.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
 	}, "")
 	must(t, err)
-	createdLinks, err := repo.ListCrossSpaceRecordLinks(ctx, editor, source.ID, submitted.ID, store.CrossSpaceLinkQueryInput{})
+	createdLinks, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(editor), source.ID, submitted.ID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(createdLinks.Items) != 1 || createdLinks.Items[0].Record.ID != ios.ID {
 		t.Fatalf("valid creation did not commit the edge: %+v", createdLinks)
@@ -177,11 +178,11 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	if len(draftPage.Items) != 1 || draftPage.NextCursor == "" {
 		t.Fatalf("expected a draft candidate cursor: %+v", draftPage)
 	}
-	_, err = repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
+	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
 		BusinessLineID: "ios", SourceTitle: "Ready to ship", Cursor: draftPage.NextCursor,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
+	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
 		SourceTitle: "Ready changed", Cursor: draftPage.NextCursor,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
@@ -190,7 +191,7 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	must(t, err)
 	ios = closeRecord(target, ios)
 	assertCandidates(formCandidates(editor, "ios", "Ready to ship", 0))
-	history, err := repo.ListCrossSpaceRecordLinks(ctx, editor, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
+	history, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].ID != initial.ID {
 		t.Fatalf("existing edge not visible after counterpart left scope: %+v", history)
@@ -200,7 +201,7 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	if replay.ID != initial.ID {
 		t.Fatalf("expected original edge on replay, got %+v", replay)
 	}
-	must(t, repo.DeleteCrossSpaceFieldRecordLink(ctx, editor, source.ID, anchor.ID, initial.ID, guard))
+	must(t, crossSpace.DeleteCrossSpaceFieldRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, initial.ID, guard))
 	_, err = link(editor, source, anchor, target, ios, nil)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 }

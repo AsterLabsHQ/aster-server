@@ -260,6 +260,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "回收站依赖", TemplateID: "software"})
 	must(t, err)
@@ -364,21 +365,21 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		must(t, err)
 		target, err := repo.CreateRecord(ctx, admin, targetProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "跨空间下游", WorkflowID: "regular"}, "")
 		must(t, err)
-		relation, err := repo.CreateCrossSpaceRelation(ctx, admin, sourceProject.SpaceID, store.CreateCrossSpaceRelationInput{
+		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), sourceProject.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: "下游关系", ReverseName: "上游关系",
 			Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceProject.SpaceID, ProjectID: sourceProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 			Target: store.CrossSpaceRelationEndpoint{SpaceID: targetProject.SpaceID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		})
 		must(t, err)
-		relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, targetProject.SpaceID, relation.ID, relation.Revision)
+		relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), targetProject.SpaceID, relation.ID, relation.Revision)
 		must(t, err)
-		link, err := repo.CreateCrossSpaceRecordLink(ctx, admin, sourceProject.ID, source.ID, store.CreateCrossSpaceRecordLinkInput{
+		link, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), sourceProject.ID, source.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: targetProject.ID, TargetRecordID: target.ID,
 		})
 		must(t, err)
 		requireDomainError(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, lifecycleFixtureRevision(t, repo, admin, sourceProject.ID, source.ID)), http.StatusConflict, "record_delete_blocked")
 		requireDomainError(t, repo.DeleteRecord(ctx, admin, targetProject.ID, target.ID, lifecycleFixtureRevision(t, repo, admin, targetProject.ID, target.ID)), http.StatusConflict, "record_delete_blocked")
-		must(t, repo.DeleteCrossSpaceRecordLink(ctx, admin, sourceProject.ID, source.ID, link.ID))
+		must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), sourceProject.ID, source.ID, link.ID))
 		must(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, lifecycleFixtureRevision(t, repo, admin, sourceProject.ID, source.ID)))
 	})
 }

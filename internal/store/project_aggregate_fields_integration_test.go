@@ -12,6 +12,7 @@ import (
 func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	repo := store.CrossSpaceStoreForTest(openProjectModelTestDB(t, ctx))
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -92,18 +93,18 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	remote := create(target, "peer-delivery", "跨空间交付", map[string]json.RawMessage{"peer-priority": json.RawMessage(`"peer-priority-urgent"`)})
 	linkPeer := func(project store.Project, templateID, anchorID string) {
 		t.Helper()
-		invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, space.ID, store.CreateCrossSpaceRelationInput{
+		invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), space.ID, store.CreateCrossSpaceRelationInput{
 			Name: "交付", ReverseName: "来源", Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "request"},
 			Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.ID, ProjectID: target.ID, TypeID: "peer-delivery"},
 		})
 		must(t, err)
-		approved, err := repo.AcceptCrossSpaceRelation(ctx, admin, peer.ID, invitation.ID, invitation.Revision)
+		approved, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), peer.ID, invitation.ID, invitation.Revision)
 		must(t, err)
-		_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: crossSlot, RelationID: approved.ID}},
 		})
 		must(t, err)
-		_, err = repo.CreateCrossSpaceRecordLink(ctx, admin, project.ID, anchorID, store.CreateCrossSpaceRecordLinkInput{
+		_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), project.ID, anchorID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: approved.ID, TargetProjectID: target.ID, TargetRecordID: remote.ID,
 		})
 		must(t, err)

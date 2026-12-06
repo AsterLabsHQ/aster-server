@@ -11,6 +11,7 @@ import (
 func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	repo := store.CrossSpaceStoreForTest(openProjectModelTestDB(t, ctx))
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -82,18 +83,18 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 		return project
 	}
 	source, target := makeProject("需求", false), makeProject("交付", true)
-	pending, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	pending, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "需求",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
 	})
 	must(t, err)
-	relation, err := repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, pending.ID, pending.Revision)
+	relation, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), target.SpaceID, pending.ID, pending.Revision)
 	must(t, err)
 	bindingRevisions := map[string]int64{}
 	bind := func(project store.Project, scope *store.CrossSpaceCandidateScope) {
 		t.Helper()
-		result, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		result, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: bindingRevisions[project.ID],
 			Bindings:         []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID, CandidateScope: scope}},
 		})
@@ -121,7 +122,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 	query := store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: sourceID, Search: "scan", Limit: 1}
 	list := func(actor store.Principal, input store.CrossSpaceCandidateQueryInput) store.CrossSpaceCandidatePage {
 		t.Helper()
-		page, err := repo.ListCrossSpaceLinkCandidates(ctx, actor, source.ID, anchor.ID, input)
+		page, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(actor), source.ID, anchor.ID, input)
 		must(t, err)
 		return page
 	}
@@ -136,7 +137,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 		t.Fatalf("expected an empty checked window with a continuation past uneditable rows: %+v", empty)
 	}
 	query.Cursor = empty.NextCursor
-	_, err = repo.ListCrossSpaceLinkCandidates(ctx, editor, source.ID, anchor.ID, query)
+	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	adjusted.Cursor = empty.NextCursor
 	first := list(editor, adjusted)
@@ -150,18 +151,18 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 	}
 	adjusted.Cursor = ""
 	adjusted.Search = "  "
-	_, err = repo.ListCrossSpaceLinkCandidates(ctx, editor, source.ID, anchor.ID, adjusted)
+	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, adjusted)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_search")
-	_, err = repo.ListCrossSpaceLinkCandidates(ctx, editor, source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{RelationID: relation.ID, Search: "scan", Adjustable: true})
+	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{RelationID: relation.ID, Search: "scan", Adjustable: true})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_link_query")
 	adjusted.Search = "may change"
 	adjusted.SourceID = "alternatives"
-	_, err = repo.ListCrossSpaceLinkCandidates(ctx, editor, source.ID, anchor.ID, adjusted)
+	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, adjusted)
 	requireDomainError(t, err, http.StatusConflict, "related_view_adjustment_unsupported")
 	adjusted.SourceID = sourceID
 	candidate := list(editor, adjusted)
 	item := store.RelatedViewAttachTarget{ProjectID: target.ID, RecordID: adjustable.ID}
-	preview, err := repo.PreviewCrossSpaceRelatedViewAttach(ctx, editor, source.ID, anchor.ID, *candidate.ViewGuard, []store.RelatedViewAttachTarget{item})
+	preview, err := crossSpace.PreviewCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, *candidate.ViewGuard, []store.RelatedViewAttachTarget{item})
 	must(t, err)
 	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 1 || string(preview.Items[0].Changes[0].After) != `"urgent"` {
 		t.Fatalf("adjustable result did not produce the planned field update: %+v", preview)
@@ -181,7 +182,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 		t.Fatalf("application without field write authority discovered an adjustable row: %+v", page)
 	}
 	readOnlyApp := issueEventTestPrincipal(t, repo, installation, []string{store.ApplicationScopeWorkItemsRead})
-	_, err = repo.ListCrossSpaceLinkCandidates(ctx, readOnlyApp, source.ID, anchor.ID, adjusted)
+	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(readOnlyApp), source.ID, anchor.ID, adjusted)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 
 	var firstRejected store.Record
@@ -223,7 +224,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 	settings, err = repo.PutRecordRelatedViewSettings(ctx, admin, source.ID, anchor.ID, viewID, input)
 	must(t, err)
 	windowQuery.Cursor = savedCursor
-	_, err = repo.ListCrossSpaceLinkCandidates(ctx, editor, source.ID, anchor.ID, windowQuery)
+	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, windowQuery)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	windowQuery.Cursor = ""
 	changed := list(editor, windowQuery)
@@ -252,7 +253,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 	}
 	attach := func(recordID string) error {
 		t.Helper()
-		_, err := repo.CreateCrossSpaceRecordLink(ctx, editor, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 			TargetProjectID: target.ID, TargetRecordID: recordID, View: siblingPage.ViewGuard,
 		})
 		return err

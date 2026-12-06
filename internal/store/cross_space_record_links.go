@@ -190,24 +190,3 @@ func requireCrossSpaceLinkRecordUpdate(ctx context.Context, access recordAccess,
 	}
 	return policy.require(ctx, access, record, policy.policy.Update, access.writing)
 }
-
-func (s *Store) CreateCrossSpaceRecordLink(ctx context.Context, actor Principal, projectID, recordID string, input CreateCrossSpaceRecordLinkInput) (CrossSpaceRecordLink, error) {
-	if s.crossSpaceConfiguration == nil {
-		return CrossSpaceRecordLink{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(actor), projectID, recordID, input)
-}
-
-func (s *Store) DeleteCrossSpaceRecordLink(ctx context.Context, actor Principal, projectID, recordID, linkID string) error {
-	if s.crossSpaceConfiguration == nil {
-		return errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.DeleteCrossSpaceRecordLink(ctx, crossSpaceActor(actor), projectID, recordID, linkID)
-}
-
-func (s *Store) DeleteCrossSpaceFieldRecordLink(ctx context.Context, actor Principal, projectID, recordID, linkID string, field CrossSpaceFieldLinkGuard) error {
-	if s.crossSpaceConfiguration == nil {
-		return errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.DeleteCrossSpaceFieldRecordLink(ctx, crossSpaceActor(actor), projectID, recordID, linkID, field)
-}

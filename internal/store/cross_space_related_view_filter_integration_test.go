@@ -16,6 +16,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -88,14 +89,14 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	north := createProject("北区", peerSpace.ID, firstRelease.Revision)
 	anchor, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
-	asked, err := repo.CreateCrossSpaceRelation(ctx, admin, sourceSpace.ID, store.CreateCrossSpaceRelationInput{
+	asked, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), sourceSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "来源", Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.ID, TypeID: "request"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: north.ID, TypeID: "delivery"},
 	})
 	must(t, err)
-	relation, err := repo.AcceptCrossSpaceRelation(ctx, admin, peerSpace.ID, asked.ID, asked.Revision)
+	relation, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), peerSpace.ID, asked.ID, asked.Revision)
 	must(t, err)
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: slot, RelationID: relation.ID}},
 	})
 	must(t, err)
@@ -132,7 +133,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		project store.Project
 		record  store.Record
 	}{{north, newestHidden}, {north, a}, {north, b}, {north, c}, {north, privileged}} {
-		edge, err := repo.CreateCrossSpaceRecordLink(ctx, admin, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
+		edge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: item.project.ID, TargetRecordID: item.record.ID,
 		})
 		must(t, err)
@@ -167,7 +168,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	}
 	scoped := func(sourceID, cursor string, limit int) store.CrossSpaceLinkPage {
 		t.Helper()
-		result, err := repo.ListCrossSpaceRecordLinks(ctx, member, source.ID, anchor.ID,
+		result, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(member), source.ID, anchor.ID,
 			store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: sourceID, Cursor: cursor, Limit: limit})
 		must(t, err)
 		return result
@@ -182,7 +183,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	if page := scoped("hidden", "", 10); len(page.Items) != 0 {
 		t.Fatalf("a hidden, missing or incompatible field matched a scoped query: %+v", page)
 	}
-	raw, err := repo.ListCrossSpaceRecordLinks(ctx, member, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{Limit: 10})
+	raw, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(member), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{Limit: 10})
 	must(t, err)
 	if len(raw.Items) != 5 {
 		t.Fatalf("direct relation list incorrectly inherited view filters: %+v", raw)
@@ -196,12 +197,12 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	}
 	unlinked := makePeer(north, "north", "允许添加", "rush", "固定", nil, "03")
 	blocked := makePeer(north, "north", "只在直接关系中出现", "hold", "", nil, "02")
-	pick, err := repo.ListCrossSpaceLinkCandidates(ctx, member, source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "urgent", Limit: 1})
+	pick, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(member), source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "urgent", Limit: 1})
 	must(t, err)
 	if len(pick.Items) != 1 || pick.Items[0].ID != unlinked.ID || pick.NextCursor != "" {
 		t.Fatalf("view picker applied a different portable condition: %+v", pick)
 	}
-	direct, err := repo.ListCrossSpaceLinkCandidates(ctx, member, source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{RelationID: relation.ID, Limit: 10})
+	direct, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(member), source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{RelationID: relation.ID, Limit: 10})
 	must(t, err)
 	if !slices.ContainsFunc(direct.Items, func(record store.CrossSpaceRecordEndpoint) bool { return record.ID == blocked.ID }) {
 		t.Fatalf("direct candidate mode incorrectly applied view conditions: %+v", direct)
@@ -245,7 +246,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	publishToProject(t, repo, admin, north, peerDraft)
 	_, err = repo.ReadRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: beforeLabelChange.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	_, err = repo.ListCrossSpaceRecordLinks(ctx, member, source.ID, anchor.ID,
+	_, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(member), source.ID, anchor.ID,
 		store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: "urgent", Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	if refreshed := read(member, "", 10); len(refreshed.Items) != 2 || refreshed.Items[0].RecordID != a.ID || refreshed.Items[1].RecordID != c.ID {

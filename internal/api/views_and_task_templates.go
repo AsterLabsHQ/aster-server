@@ -315,9 +315,9 @@ func validateCreateRecordJSON(raw []byte) error {
 		case "tasktemplate":
 			return validateTaskTemplateRequestJSON(value)
 		case "crossspacefieldvalues":
-			return validateCrossSpaceFieldValuesJSON(value)
+			return crossSpaceJSONValidation().ValidateCrossSpaceFieldValuesJSON(value)
 		case "crossspacerelatedview":
-			return validateCreateRecordCrossSpaceViewJSON(value)
+			return crossSpaceJSONValidation().ValidateCreateRecordCrossSpaceViewJSON(value)
 		case "initiallinks":
 			var links []json.RawMessage
 			if err := json.Unmarshal(value, &links); err != nil {

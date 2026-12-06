@@ -6,18 +6,20 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
 type crossSpaceNodeSyncHTTPTestStore struct {
 	Store
-	actor store.Principal
+	crossSpaceTestService
+	actor authz.Subject
 	path  [3]string
 	grant store.CrossSpaceNodeSyncGrantInput
 	rules store.CrossSpaceNodeSyncRulesInput
 }
 
-func (s *crossSpaceNodeSyncHTTPTestStore) ListCrossSpaceNodeSync(_ context.Context, actor store.Principal, spaceID, relationID string) ([]store.CrossSpaceNodeSyncDirection, error) {
+func (s *crossSpaceNodeSyncHTTPTestStore) ListCrossSpaceNodeSync(_ context.Context, actor authz.Subject, _ string, spaceID, relationID string) ([]store.CrossSpaceNodeSyncDirection, error) {
 	s.actor, s.path = actor, [3]string{spaceID, relationID}
 	return []store.CrossSpaceNodeSyncDirection{
 		{Direction: store.CrossSpaceSyncSourceToTarget},
@@ -25,12 +27,12 @@ func (s *crossSpaceNodeSyncHTTPTestStore) ListCrossSpaceNodeSync(_ context.Conte
 	}, nil
 }
 
-func (s *crossSpaceNodeSyncHTTPTestStore) SetCrossSpaceNodeSyncGrant(_ context.Context, actor store.Principal, spaceID, relationID, direction string, input store.CrossSpaceNodeSyncGrantInput) (store.CrossSpaceNodeSyncDirection, error) {
+func (s *crossSpaceNodeSyncHTTPTestStore) SetCrossSpaceNodeSyncGrant(_ context.Context, actor authz.Subject, _ string, spaceID, relationID, direction string, input store.CrossSpaceNodeSyncGrantInput) (store.CrossSpaceNodeSyncDirection, error) {
 	s.actor, s.path, s.grant = actor, [3]string{spaceID, relationID, direction}, input
 	return store.CrossSpaceNodeSyncDirection{Direction: direction}, nil
 }
 
-func (s *crossSpaceNodeSyncHTTPTestStore) SetCrossSpaceNodeSyncRules(_ context.Context, actor store.Principal, spaceID, relationID, direction string, input store.CrossSpaceNodeSyncRulesInput) (store.CrossSpaceNodeSyncDirection, error) {
+func (s *crossSpaceNodeSyncHTTPTestStore) SetCrossSpaceNodeSyncRules(_ context.Context, actor authz.Subject, _ string, spaceID, relationID, direction string, input store.CrossSpaceNodeSyncRulesInput) (store.CrossSpaceNodeSyncDirection, error) {
 	s.actor, s.path, s.rules = actor, [3]string{spaceID, relationID, direction}, input
 	return store.CrossSpaceNodeSyncDirection{Direction: direction}, nil
 }
@@ -77,7 +79,7 @@ func TestCrossSpaceNodeSyncTransport(t *testing.T) {
 		rulePrefix+`{"name":"Review","source":{"workflowId":"flow","nodeId":"review"},"target":{"workflowId":"delivery","nodeId":"ship"},"targetRoleId":"lead","mode":"assignees_and_schedule"}]}`)
 	if result.Code != http.StatusOK || len(repo.rules.Rules) != 1 || repo.rules.ExpectedRevision != 1 ||
 		repo.rules.ExpectedGrantRevision != 2 || repo.rules.ExpectedDefinitionRevision != 4 || repo.rules.Rules[0].TargetRoleID != "lead" ||
-		repo.rules.Rules[0].Mode != "assignees_and_schedule" || repo.actor.TenantID != "tenant" || repo.actor.MemberID != "member" {
+		repo.rules.Rules[0].Mode != "assignees_and_schedule" || repo.actor.TenantID() != "tenant" || repo.actor.MemberID() != "member" {
 		t.Fatalf("rules returned %d %s with unexpected input %+v", result.Code, result.Body, repo.rules)
 	}
 }

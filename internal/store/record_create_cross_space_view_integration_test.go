@@ -14,6 +14,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	const viewID = "peer-items"
@@ -58,34 +59,34 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	anchor, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源事项"}, "")
 	must(t, err)
 	one := 1
-	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "推进到目标", ReverseName: "来源", SourceMax: &one,
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, peer.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), peer.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: sourceField, RelationID: relation.ID,
 			CandidateScope: &store.CrossSpaceCandidateScope{TitleContains: "验收"}}},
 	})
 	must(t, err)
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, peer.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), peer.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: requiredField, RelationID: relation.ID}},
 	})
 	must(t, err)
 	request := store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Limit: 1}
-	_, err = repo.ListCrossSpaceRelatedViewCreateOptions(ctx, editor, source.ID, anchor.ID, request)
+	_, err = crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	_, err = repo.SetProjectMember(ctx, admin, source.ID, editor.MemberID, "editor")
 	must(t, err)
-	editorOptions, err := repo.ListCrossSpaceRelatedViewCreateOptions(ctx, editor, source.ID, anchor.ID, request)
+	editorOptions, err := crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, request)
 	must(t, err)
 	if len(editorOptions.Items) != 1 || editorOptions.Items[0].ProjectID != peer.ID || editorOptions.NextCursor != "" {
 		t.Fatalf("discovery exposed a project without an editor grant: %+v", editorOptions)
 	}
-	first, err := repo.ListCrossSpaceRelatedViewCreateOptions(ctx, admin, source.ID, anchor.ID, request)
+	first, err := crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, store.CrossSpaceActorForTest(admin), source.ID, anchor.ID, request)
 	must(t, err)
 	// A relation connects two projects, so the view offers its one peer project.
 	if len(first.Items) != 1 || first.Guard == nil || first.NextCursor != "" || first.Items[0].ProjectID != peer.ID {
@@ -155,7 +156,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	if created.record.ID == "" || replay.record.ID != created.record.ID {
 		t.Fatalf("the same key created different records: %+v %+v", created.record, replay.record)
 	}
-	linked, err := repo.ListCrossSpaceRecordLinks(ctx, admin, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource})
+	linked, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(admin), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource})
 	must(t, err)
 	if len(linked.Items) != 1 || linked.Items[0].Record.ID != created.record.ID || linked.Items[0].Direction != "outbound" {
 		t.Fatalf("unexpected approved link: %+v", linked)
@@ -172,7 +173,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	if r, l, e := counts(); r != beforeRecords+1 || l != beforeLinks+1 || e != beforeEvents+3 {
 		t.Fatalf("capacity error failed to roll back: records=%d links=%d events=%d", r, l, e)
 	}
-	_, err = repo.RevokeCrossSpaceRelation(ctx, admin, peer.SpaceID, relation.ID, relation.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), peer.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, admin, peer.ID, input, "stale-view-relation")
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_relation_revision")

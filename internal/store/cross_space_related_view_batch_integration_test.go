@@ -15,6 +15,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -48,15 +49,15 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	// A relation connects two projects, so every candidate lives in the one peer project.
 	left := makeProject(peerSpace, peerRelease.Revision, "交付组")
 	capacity := 2
-	pending, err := repo.CreateCrossSpaceRelation(ctx, admin, sourceSpace.ID, store.CreateCrossSpaceRelationInput{
+	pending, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), sourceSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "需求", SourceMax: &capacity,
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: main.ID, TypeID: "bug"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: left.ID, TypeID: "bug"},
 	})
 	must(t, err)
-	relation, err := repo.AcceptCrossSpaceRelation(ctx, admin, peerSpace.ID, pending.ID, pending.Revision)
+	relation, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), peerSpace.ID, pending.ID, pending.Revision)
 	must(t, err)
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, main.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), main.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slot, RelationID: relation.ID,
 			CandidateScope: &store.CrossSpaceCandidateScope{TitleContains: "交付"}}},
 	})
@@ -77,7 +78,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	outsideScope := create(left, "审核材料", `"urgent"`)
 	pickerGuard := func(actor store.Principal, anchor store.RelatedViewAttachTarget) store.CrossSpaceRelatedViewGuard {
 		t.Helper()
-		page, err := repo.ListCrossSpaceLinkCandidates(ctx, actor, anchor.ProjectID, anchor.RecordID, store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: source.ID})
+		page, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(actor), anchor.ProjectID, anchor.RecordID, store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: source.ID})
 		must(t, err)
 		if page.ViewGuard == nil {
 			t.Fatal("expected active view guard")
@@ -87,7 +88,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	guard := pickerGuard(member, anchor)
 	attach := func(actor store.Principal, anchor store.RelatedViewAttachTarget, guard store.CrossSpaceRelatedViewGuard,
 		targets ...store.RelatedViewAttachTarget) ([]store.CrossSpaceRecordLink, error) {
-		return repo.BatchCreateCrossSpaceLinksFromView(ctx, actor, anchor.ProjectID, anchor.RecordID, guard, targets)
+		return crossSpace.BatchCreateCrossSpaceLinksFromView(ctx, store.CrossSpaceActorForTest(actor), anchor.ProjectID, anchor.RecordID, guard, targets)
 	}
 	assertPersisted := func(anchor store.RelatedViewAttachTarget, expected int) {
 		t.Helper()
@@ -173,7 +174,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	for _, targets := range [][]store.RelatedViewAttachTarget{{a, b}, {d, c}} {
 		go func() {
 			<-start
-			_, err := repo.BatchCreateCrossSpaceLinksFromView(concurrentContext, member, concurrentAnchor.ProjectID, concurrentAnchor.RecordID, concurrentGuard, targets)
+			_, err := crossSpace.BatchCreateCrossSpaceLinksFromView(concurrentContext, store.CrossSpaceActorForTest(member), concurrentAnchor.ProjectID, concurrentAnchor.RecordID, concurrentGuard, targets)
 			results <- err
 		}()
 	}
@@ -188,7 +189,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 		requireDomainError(t, second, http.StatusConflict, "relation_limit")
 	}
 	assertPersisted(concurrentAnchor, 2)
-	_, err = repo.RevokeCrossSpaceRelation(ctx, admin, sourceSpace.ID, relation.ID, relation.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), sourceSpace.ID, relation.ID, relation.Revision)
 	must(t, err)
 	_, err = attach(member, anchor, guard, a, b)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_relation_revision")

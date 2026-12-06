@@ -10,6 +10,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	const flowID, gateID = "target-flow", "automatic-gate"
@@ -52,18 +53,18 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	}
 	connect := func(source store.Project, name string) gateRelation {
 		t.Helper()
-		relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: name + "来源",
 			Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 			Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{flowID}},
 		})
 		must(t, err)
-		relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+		relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 		must(t, err)
-		grant, err := repo.SetCrossSpaceFlowGrant(ctx, owner, source.SpaceID, relation.ID, direction,
+		grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, direction,
 			store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
 		must(t, err)
-		_, err = repo.SetCrossSpaceFlowRules(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+		_, err = crossSpace.SetCrossSpaceFlowRules(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
 			Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
 			Rules: []store.CrossSpaceFlowRule{{Name: "全部来源完成", Mode: store.CrossSpaceFlowPrerequisite,
 				Source: store.CrossSpaceFlowSource{WorkflowID: "regular", Kind: store.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
@@ -86,7 +87,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	}
 	link := func(projectID, sourceID, targetID string) store.CrossSpaceRecordLink {
 		t.Helper()
-		item, err := repo.CreateCrossSpaceRecordLink(ctx, owner, projectID, sourceID, store.CreateCrossSpaceRecordLinkInput{
+		item, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), projectID, sourceID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: gates[projectID].relation.ID, TargetProjectID: target.ID, TargetRecordID: targetID,
 		})
 		must(t, err)
@@ -182,7 +183,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	act(receiver.ID, "prepare", "confirm", "")
 	drain(2)
 	requireNodeState(t, flow(receiver.ID), gateID, "active")
-	must(t, repo.DeleteCrossSpaceRecordLink(ctx, owner, source2.ID, blocker.ID, blockedEdge.ID))
+	must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source2.ID, blocker.ID, blockedEdge.ID))
 	drain(1)
 	requireNodeState(t, flow(receiver.ID), gateID, "completed")
 	if count(receiver.ID, 1, "work_item.cross_space_unlinked", "succeeded", "applied") != 1 {
@@ -243,7 +244,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	receiver = create(target.ID, flowID, "授权已撤销")
 	link(source1.ID, first.ID, receiver.ID)
 	act(receiver.ID, "prepare", "confirm", "")
-	_, err = repo.SetCrossSpaceFlowGrant(ctx, owner, source1.SpaceID, relation.ID, direction,
+	_, err = crossSpace.SetCrossSpaceFlowGrant(ctx, store.CrossSpaceActorForTest(owner), source1.SpaceID, relation.ID, direction,
 		store.CrossSpaceFlowGrantInput{ExpectedRevision: grant.Grant.Revision})
 	must(t, err)
 	drain(1)

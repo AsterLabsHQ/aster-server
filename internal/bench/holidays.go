@@ -22,10 +22,10 @@ func newBenchNotificationService(db *sql.DB) *notification.Service {
 func newBenchStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
 	notifications := newBenchNotificationService(db)
 	crossSpace := api.NewCrossSpaceService(db)
-	all := make([]store.StoreOption, 0, len(opts)+5)
+	all := make([]store.StoreOption, 0, len(opts)+4)
 	all = append(all, store.WithRegionalHolidays(benchRegionalHolidayReader), store.WithNotificationWriter(notification.Writer()),
 		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx),
-		store.WithCrossSpaceConfiguration(crossSpace), store.WithCrossSpaceHooks(crossSpace.Hooks()))
+		store.WithCrossSpaceHooks(crossSpace.Hooks()))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }

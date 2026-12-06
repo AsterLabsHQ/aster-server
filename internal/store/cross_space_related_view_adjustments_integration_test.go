@@ -12,6 +12,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -51,18 +52,18 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	// A relation connects two projects, so every candidate lives in the one peer project.
 	left, _ := makePeer("phase-a", "a", 1)
 	max := 2
-	invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, main.ID, store.CreateCrossSpaceRelationInput{
+	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), main.ID, store.CreateCrossSpaceRelationInput{
 		Name: "关联交付", ReverseName: "需求来源", SourceMax: &max,
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: main.ID, ProjectID: mainProject.ID, TypeID: "bug"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.ID, ProjectID: left.ID, TypeID: "delivery"},
 	})
 	must(t, err)
-	relation, err := repo.AcceptCrossSpaceRelation(ctx, admin, peer.ID, invitation.ID, invitation.Revision)
+	relation, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), peer.ID, invitation.ID, invitation.Revision)
 	must(t, err)
 	var bindingRevision int64
 	bind := func(scope *store.CrossSpaceCandidateScope) {
 		t.Helper()
-		result, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, mainProject.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		result, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), mainProject.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: bindingRevision,
 			Bindings:         []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID, CandidateScope: scope}},
 		})
@@ -83,7 +84,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	targets := []store.RelatedViewAttachTarget{{ProjectID: left.ID, RecordID: a.ID}, {ProjectID: left.ID, RecordID: b.ID}}
 	guardFor := func() store.CrossSpaceRelatedViewGuard {
 		t.Helper()
-		page, err := repo.ListCrossSpaceLinkCandidates(ctx, editor, mainProject.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: sourceID})
+		page, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), mainProject.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: sourceID})
 		must(t, err)
 		if page.ViewGuard == nil {
 			t.Fatal("expected a view guard even when no candidate currently matches the view condition")
@@ -92,10 +93,10 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	}
 	guard := guardFor()
 	preview := func(guard store.CrossSpaceRelatedViewGuard, targets ...store.RelatedViewAttachTarget) (store.RelatedViewAttachPreview, error) {
-		return repo.PreviewCrossSpaceRelatedViewAttach(ctx, editor, mainProject.ID, anchor.ID, guard, targets)
+		return crossSpace.PreviewCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(editor), mainProject.ID, anchor.ID, guard, targets)
 	}
 	confirm := func(hash string, targets ...store.RelatedViewAttachTarget) ([]store.CrossSpaceRecordLink, error) {
-		return repo.ConfirmCrossSpaceRelatedViewAttach(ctx, editor, mainProject.ID, anchor.ID, guard, targets, hash)
+		return crossSpace.ConfirmCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(editor), mainProject.ID, anchor.ID, guard, targets, hash)
 	}
 	assertEffects := func(updated, links int) {
 		t.Helper()

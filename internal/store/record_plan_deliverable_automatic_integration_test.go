@@ -361,6 +361,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	repo := store.CrossSpaceStoreForTest(openProjectModelTestDB(t, ctx))
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	const direction = store.CrossSpaceSyncSourceToTarget
@@ -393,18 +394,18 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 	target := project("跨空间交付接收", targetConfig)
 	_, err := repo.SetProjectMember(ctx, owner, target.ID, editor.MemberID, "editor")
 	must(t, err)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "外部交付前置", ReverseName: "依赖来源",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{flowID}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	grant, err := repo.SetCrossSpaceFlowGrant(ctx, owner, source.SpaceID, relation.ID, direction,
+	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, direction,
 		store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
 	must(t, err)
-	_, err = repo.SetCrossSpaceFlowRules(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
 		Rules: []store.CrossSpaceFlowRule{{Name: "外部交付完成", Mode: store.CrossSpaceFlowPrerequisite,
 			Source: store.CrossSpaceFlowSource{WorkflowID: "regular", Kind: store.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
@@ -426,7 +427,7 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 				Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm",
 			})
 			requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-			_, err = repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, origin.ID, store.CreateCrossSpaceRecordLinkInput{
+			_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, origin.ID, store.CreateCrossSpaceRecordLinkInput{
 				RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: receiver.ID,
 			})
 			must(t, err)

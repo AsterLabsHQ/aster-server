@@ -12,6 +12,7 @@ import (
 func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	repo := store.AttachCrossSpaceForTest(newIdentityStoreForTest(openProjectModelTestDB(t, ctx)))
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "关联范围来源")
@@ -57,17 +58,17 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, peerProject.ID, admin.MemberID, "viewer")
 	must(t, err)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, space.ID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), space.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "反向交付",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.ID, ProjectID: peerProject.ID, TypeID: "bug"},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, peer.ID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), peer.ID, relation.ID, relation.Revision)
 	must(t, err)
 	read := func() store.ProjectCrossSpaceFieldBindings {
 		t.Helper()
-		config, err := repo.ProjectCrossSpaceFieldBindings(ctx, admin, project.ID)
+		config, err := crossSpace.ProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), project.ID)
 		must(t, err)
 		if len(config.Options) != 1 {
 			t.Fatalf("expected one binding option: %+v", config.Options)
@@ -87,7 +88,7 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	set := func(revision int64, scope *store.CrossSpaceCandidateScope) (store.ProjectCrossSpaceFieldBindings, error) {
 		t.Helper()
 		binding.CandidateScope = scope
-		return repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		return crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: revision, Bindings: []store.ProjectCrossSpaceFieldBinding{binding},
 		})
 	}

@@ -11,6 +11,7 @@ import (
 func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	repo := store.AttachCrossSpaceForTest(newIdentityStoreForTest(openProjectModelTestDB(t, ctx)))
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	otherAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	source, err := repo.CreateSpace(ctx, admin, "需求空间")
@@ -46,11 +47,11 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	must(t, err)
 	connect := func(from, to store.CrossSpaceRelationEndpoint, name, reverseName string) store.CrossSpaceRelation {
 		t.Helper()
-		relation, err := repo.CreateCrossSpaceRelation(ctx, admin, from.SpaceID, store.CreateCrossSpaceRelationInput{
+		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), from.SpaceID, store.CreateCrossSpaceRelationInput{
 			Source: from, Target: to, Name: name, ReverseName: reverseName,
 		})
 		must(t, err)
-		relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, to.SpaceID, relation.ID, relation.Revision)
+		relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), to.SpaceID, relation.ID, relation.Revision)
 		must(t, err)
 		return relation
 	}
@@ -64,7 +65,7 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	path := store.CrossSpaceCandidateSharedPath{SourceRelationID: first.ID, TargetRelationID: second.ID}
 	read := func(actor store.Principal) []store.CrossSpaceCandidateSharedPathOption {
 		t.Helper()
-		config, err := repo.ProjectCrossSpaceFieldBindings(ctx, actor, project.ID)
+		config, err := crossSpace.ProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(actor), project.ID)
 		must(t, err)
 		for _, option := range config.Options {
 			if option.RelationID == main.ID {
@@ -76,7 +77,7 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	}
 	set := func(actor store.Principal, revision int64, scope *store.CrossSpaceCandidateScope) (store.ProjectCrossSpaceFieldBindings, error) {
 		t.Helper()
-		return repo.ReplaceProjectCrossSpaceFieldBindings(ctx, actor, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		return crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(actor), project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: revision,
 			Bindings: []store.ProjectCrossSpaceFieldBinding{
 				{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: scope},
@@ -109,7 +110,7 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	if saved.Revision != 1 || !reflect.DeepEqual(saved.Bindings[0].CandidateScope.SharedPath, &path) {
 		t.Fatalf("shared path not saved: %+v", saved.Bindings)
 	}
-	_, err = repo.RevokeCrossSpaceRelation(ctx, admin, via.ID, first.ID, first.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), via.ID, first.ID, first.Revision)
 	must(t, err)
 	if got := read(admin); len(got) != 0 {
 		t.Fatalf("revoked relation remained an available path: %+v", got)

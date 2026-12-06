@@ -20,6 +20,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	trace := &relatedViewCapabilityTracer{}
 	repo := store.CrossSpaceStoreForTest(openProjectModelTestDBWithTracer(t, ctx, trace))
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -126,19 +127,19 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		"stages-peer":["review","complete"],"window-peer":{"startDate":"2025-01-11","endDate":"2025-01-12"}}`)
 	normal := create(target, "delivery", "对端普通", `{"effort-peer":5,"priority-peer":"normal-peer","note-peer":"可见","remote-type-peer":"乙",
 		"stages-peer":["complete"],"window-peer":{"startDate":"2025-01-02","endDate":"2025-01-10"}}`, "reviewer")
-	invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "来源", Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "request"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery"},
 	})
 	must(t, err)
-	cross, err := repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, invitation.ID, invitation.Revision)
+	cross, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), target.SpaceID, invitation.ID, invitation.Revision)
 	must(t, err)
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: slot, RelationID: cross.ID}},
 	})
 	must(t, err)
 	for _, item := range []store.Record{fast, normal} {
-		_, err := repo.CreateCrossSpaceRecordLink(ctx, admin, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: cross.ID, TargetProjectID: target.ID, TargetRecordID: item.ID,
 		})
 		must(t, err)

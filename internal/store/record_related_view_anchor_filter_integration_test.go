@@ -14,6 +14,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -73,14 +74,14 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		Types:  []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "对端交付", FieldBindings: []store.ProjectFieldBinding{{FieldID: peerField}, {FieldID: peerFlag}}}},
 		Fields: []store.ProjectField{{ID: peerField, Key: portableKey, Name: "对端团队", Kind: "text"}, {ID: peerFlag, Key: flagKey, Name: "公开", Kind: "boolean"}},
 	})
-	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, left.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), left.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "跨空间交付", ReverseName: "需求", Source: store.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, ProjectID: left.ID, TypeID: "request"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, ProjectID: right.ID, TypeID: "delivery"},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, right.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), right.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, left.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), left.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: slotID, RelationID: relation.ID}},
 	})
 	must(t, err)
@@ -112,7 +113,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 			must(t, err)
 		}
 		for _, target := range []store.Record{remote.old, remote.other, remote.shared} {
-			_, err := repo.CreateCrossSpaceRecordLink(ctx, admin, left.ID, source.ID, store.CreateCrossSpaceRecordLinkInput{
+			_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), left.ID, source.ID, store.CreateCrossSpaceRecordLinkInput{
 				RelationID: relation.ID, TargetProjectID: right.ID, TargetRecordID: target.ID,
 			})
 			must(t, err)
@@ -154,7 +155,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	crossQuery := store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "remote-all", Limit: 1}
 	localPage, err := repo.ListRecordLinkCandidates(ctx, reviewer, left.ID, anchor.ID, localQuery)
 	must(t, err)
-	crossPage, err := repo.ListCrossSpaceLinkCandidates(ctx, reviewer, left.ID, anchor.ID, crossQuery)
+	crossPage, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(reviewer), left.ID, anchor.ID, crossQuery)
 	must(t, err)
 	mergedPage := read(reviewer, anchor.ID, store.RecordPageQuery{Limit: 1})
 	linkQuery := store.RecordLinkQueryInput{ViewID: viewID, SourceID: "local-any", Limit: 1}
@@ -169,7 +170,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	}
 	deniedLocal, err := repo.ListRecordLinkCandidates(ctx, editor, left.ID, anchor.ID, localQuery)
 	must(t, err)
-	deniedCross, err := repo.ListCrossSpaceLinkCandidates(ctx, editor, left.ID, anchor.ID, crossQuery)
+	deniedCross, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), left.ID, anchor.ID, crossQuery)
 	must(t, err)
 	if len(deniedLocal.Items) != 0 || len(deniedCross.Items) != 0 || deniedCross.ViewGuard == nil {
 		t.Fatalf("a candidate matched without readable anchor data: %+v / %+v", deniedLocal, deniedCross)
@@ -190,7 +191,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, left.ID, anchor.ID, unavailableGuard, []string{local.candidateA.ID})
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_filter_mismatch")
 	crossWrite := func(actor store.Principal, guard *store.CrossSpaceRelatedViewGuard, target string) error {
-		_, err := repo.CreateCrossSpaceRecordLink(ctx, actor, left.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(actor), left.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 			TargetProjectID: right.ID, TargetRecordID: target, View: guard,
 		})
 		return err
@@ -205,7 +206,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	localQuery.Cursor, crossQuery.Cursor, linkQuery.Cursor = localPage.NextCursor, crossPage.NextCursor, linkPage.NextCursor
 	_, err = repo.ListRecordLinkCandidates(ctx, reviewer, left.ID, anchor.ID, localQuery)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.ListCrossSpaceLinkCandidates(ctx, reviewer, left.ID, anchor.ID, crossQuery)
+	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(reviewer), left.ID, anchor.ID, crossQuery)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = repo.ListRecordLinks(ctx, reviewer, left.ID, anchor.ID, linkQuery)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
@@ -215,7 +216,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	localQuery.Cursor, crossQuery.Cursor = "", ""
 	localPage, err = repo.ListRecordLinkCandidates(ctx, reviewer, left.ID, anchor.ID, localQuery)
 	must(t, err)
-	crossPage, err = repo.ListCrossSpaceLinkCandidates(ctx, reviewer, left.ID, anchor.ID, crossQuery)
+	crossPage, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(reviewer), left.ID, anchor.ID, crossQuery)
 	must(t, err)
 	if len(localPage.Items) != 1 || localPage.Items[0].ID != local.next.ID || len(crossPage.Items) != 1 || crossPage.Items[0].ID != remote.next.ID || crossPage.ViewGuard == nil {
 		t.Fatalf("candidate scope did not reflect the changed anchor field: %+v / %+v", localPage, crossPage)
@@ -226,7 +227,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	must(t, crossWrite(reviewer, crossPage.ViewGuard, remote.next.ID))
 	localOptions, err := repo.LocalRelatedViewCreateOptions(ctx, reviewer, left.ID, anchor.ID, viewID, localQuery.SourceID)
 	must(t, err)
-	crossOptions, err := repo.ListCrossSpaceRelatedViewCreateOptions(ctx, reviewer, left.ID, anchor.ID,
+	crossOptions, err := crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, store.CrossSpaceActorForTest(reviewer), left.ID, anchor.ID,
 		store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: crossQuery.SourceID})
 	must(t, err)
 	if crossOptions.Guard == nil || len(crossOptions.Items) != 1 || crossOptions.Items[0].ProjectID != right.ID {

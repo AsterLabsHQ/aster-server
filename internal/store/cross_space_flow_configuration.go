@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"ones.local/backend/internal/crossspacekit"
 )
 
@@ -25,26 +24,3 @@ type (
 	CrossSpaceFlowDirection  = crossspacekit.CrossSpaceFlowDirection
 	CrossSpaceFlowTransition = crossspacekit.CrossSpaceFlowTransition
 )
-
-func (s *Store) ListCrossSpaceFlows(ctx context.Context, actor Principal, spaceID, relationID string) ([]CrossSpaceFlowDirection, error) {
-	if s.crossSpaceConfiguration == nil {
-		return nil, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.ListCrossSpaceFlows(ctx, crossSpaceActor(actor), spaceID, relationID)
-}
-
-func (s *Store) SetCrossSpaceFlowGrant(ctx context.Context, actor Principal, spaceID, relationID, direction string,
-	input CrossSpaceFlowGrantInput) (CrossSpaceFlowDirection, error) {
-	if s.crossSpaceConfiguration == nil {
-		return CrossSpaceFlowDirection{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.SetCrossSpaceFlowGrant(ctx, crossSpaceActor(actor), spaceID, relationID, direction, input)
-}
-
-func (s *Store) SetCrossSpaceFlowRules(ctx context.Context, actor Principal, spaceID, relationID, direction string,
-	input CrossSpaceFlowRulesInput) (CrossSpaceFlowDirection, error) {
-	if s.crossSpaceConfiguration == nil {
-		return CrossSpaceFlowDirection{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.SetCrossSpaceFlowRules(ctx, crossSpaceActor(actor), spaceID, relationID, direction, input)
-}

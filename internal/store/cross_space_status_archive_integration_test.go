@@ -3,6 +3,7 @@ package store_test
 import (
 	"testing"
 
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/store"
 )
 
@@ -10,6 +11,7 @@ func TestCrossSpaceStatusCannotArchiveTargetOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	project := func(name string, archive bool) store.Project {
@@ -25,18 +27,18 @@ func TestCrossSpaceStatusCannotArchiveTargetOnPostgres(t *testing.T) {
 		return result
 	}
 	source, target := project("归档联动发送", false), project("归档联动接收", true)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "完成时联动归档", ReverseName: "归档来源",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	grant, err := repo.SetCrossSpaceFlowGrant(ctx, owner, source.SpaceID, relation.ID, direction,
+	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, direction,
 		store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
 	must(t, err)
-	_, err = repo.SetCrossSpaceFlowRules(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
 		Rules: []store.CrossSpaceFlowRule{{Name: "关闭接收工作项",
 			Source: store.CrossSpaceFlowSource{Kind: store.CrossSpaceFlowStatusTransition, WorkflowID: "regular", FromStatusID: "open", ToStatusID: "closed"},
@@ -48,7 +50,7 @@ func TestCrossSpaceStatusCannotArchiveTargetOnPostgres(t *testing.T) {
 	must(t, err)
 	to, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "待联动归档项"}, "")
 	must(t, err)
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
 	})
 	must(t, err)
@@ -60,7 +62,7 @@ func TestCrossSpaceStatusCannotArchiveTargetOnPostgres(t *testing.T) {
 	if !worked {
 		t.Fatal("expected a pending cross-space transition job")
 	}
-	jobs, err := repo.ListCrossSpaceSyncRuns(ctx, owner, target.SpaceID, relation.ID, direction, store.RecordPageQuery{})
+	jobs, err := crossSpace.ListCrossSpaceSyncRuns(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, direction, crossspacekit.ReceiptPageQuery{})
 	must(t, err)
 	if len(jobs.Items) != 1 || jobs.Items[0].Kind != "status_transition" || jobs.Items[0].Status != "skipped" || jobs.Items[0].Code != "target_action_denied" {
 		t.Fatalf("worker used complete topology without authority: %+v", jobs.Items)

@@ -12,6 +12,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "跨空间字段来源")
@@ -51,15 +52,15 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	must(t, err)
 
 	max := 1
-	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "需求", SourceMax: &max,
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	binding, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	binding, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID}},
 	})
 	must(t, err)
@@ -82,7 +83,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 		InitialLinks:                            []store.CreateRecordInitialLink{{RelationID: "issue_requirement", Direction: "forward", RecordID: local.ID}},
 	}
 	query := store.CrossSpaceFieldCandidateQueryInput{Search: "对端", Limit: 1}
-	_, err = repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "delivery", query)
+	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, "bug", "delivery", query)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	_, err = repo.CreateRecord(ctx, editor, source.ID, input, "cross-space-creation")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
@@ -95,18 +96,18 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 		form.CrossSpaceFields[0].Max == nil || *form.CrossSpaceFields[0].Max != max {
 		t.Fatalf("unexpected writable field projection: %+v", form)
 	}
-	page, err := repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "delivery", query)
+	page, err := crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, "bug", "delivery", query)
 	must(t, err)
 	if len(page.Items) != 1 || page.NextCursor == "" || page.Items[0].ID == wrongFlow.ID {
 		t.Fatalf("expected eligible paginated targets, got %+v", page)
 	}
 	query.Cursor = page.NextCursor
-	next, err := repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "delivery", query)
+	next, err := crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, "bug", "delivery", query)
 	must(t, err)
 	if len(next.Items) != 1 || next.Items[0].ID == page.Items[0].ID || next.Items[0].ID == wrongFlow.ID || next.NextCursor != "" {
 		t.Fatalf("unexpected second candidate page: %+v", next)
 	}
-	_, err = repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{WorkflowID: "hotfix"})
+	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{WorkflowID: "hotfix"})
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	_, err = repo.CreateRecord(ctx, editor, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "已绑定但缺失字段"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "cross_space_field_required")
@@ -151,7 +152,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	if replay.ID != created.ID {
 		t.Fatalf("same-key retry did not return initial record: %+v", replay)
 	}
-	links, err := repo.ListCrossSpaceRecordLinks(ctx, editor, source.ID, created.ID, store.CrossSpaceLinkQueryInput{})
+	links, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(editor), source.ID, created.ID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(links.Items) != 1 || links.Items[0].Record.ID != peer.ID {
 		t.Fatalf("created field did not produce exactly one canonical edge: %+v", links)
@@ -165,45 +166,45 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	guard := store.CrossSpaceFieldLinkGuard{FieldID: "delivery", ExpectedConfigRevision: detail.ConfigRevision,
 		ExpectedCrossSpaceFieldBindingsRevision: *detail.CrossSpaceFieldBindingsRevision}
 	linkID := links.Items[0].ID
-	reused, err := repo.CreateCrossSpaceRecordLink(ctx, editor, source.ID, created.ID, store.CreateCrossSpaceRecordLinkInput{
+	reused, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, created.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: peer.ID, Field: &guard,
 	})
 	must(t, err)
 	if reused.ID != linkID {
 		t.Fatalf("guarded link retry created another edge: %+v", reused)
 	}
-	alternateRelation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	alternateRelation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "替代交付", ReverseName: "替代来源", Source: relation.Source, Target: relation.Target,
 	})
 	must(t, err)
-	alternateRelation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, alternateRelation.ID, alternateRelation.Revision)
+	alternateRelation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), target.SpaceID, alternateRelation.ID, alternateRelation.Revision)
 	must(t, err)
 	remap := func(wanted string) {
 		t.Helper()
-		binding, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		binding, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: binding.Revision,
 			Bindings:         []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: wanted}},
 		})
 		must(t, err)
 	}
 	remap(alternateRelation.ID)
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, editor, source.ID, created.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, created.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: other.ID, Field: &guard,
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_field_bindings_revision")
-	err = repo.DeleteCrossSpaceFieldRecordLink(ctx, editor, source.ID, created.ID, linkID, guard)
+	err = crossSpace.DeleteCrossSpaceFieldRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, created.ID, linkID, guard)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_field_bindings_revision")
 	guard.ExpectedCrossSpaceFieldBindingsRevision = binding.Revision
-	err = repo.DeleteCrossSpaceFieldRecordLink(ctx, editor, source.ID, created.ID, linkID, guard)
+	err = crossSpace.DeleteCrossSpaceFieldRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, created.ID, linkID, guard)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	links, err = repo.ListCrossSpaceRecordLinks(ctx, editor, source.ID, created.ID, store.CrossSpaceLinkQueryInput{})
+	links, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(editor), source.ID, created.ID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(links.Items) != 1 || links.Items[0].ID != linkID {
 		t.Fatalf("remapping a field modified canonical historic edges: %+v", links)
 	}
 	remap(relation.ID)
 	guard.ExpectedCrossSpaceFieldBindingsRevision = binding.Revision
-	must(t, repo.DeleteCrossSpaceFieldRecordLink(ctx, editor, source.ID, created.ID, linkID, guard))
+	must(t, crossSpace.DeleteCrossSpaceFieldRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, created.ID, linkID, guard))
 
 	credential := installLinkTestApplication(t, repo, admin, source, "跨空间字段应用", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
@@ -213,9 +214,9 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
 	must(t, err)
 	writeOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
-	_, err = repo.CrossSpaceFieldCandidates(ctx, writeOnly, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{})
+	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(writeOnly), source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	_, err = repo.CrossSpaceFieldCandidates(ctx, app, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{})
+	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(app), source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{})
 	must(t, err)
 	appCreated, err := repo.CreateRecord(ctx, app, source.ID, input, "cross-space-app")
 	must(t, err)
@@ -225,25 +226,25 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	if appReplay.ID != appCreated.ID {
 		t.Fatalf("peer grant change broke anchor-only replay: %+v", appReplay)
 	}
-	links, err = repo.ListCrossSpaceRecordLinks(ctx, app, source.ID, appCreated.ID, store.CrossSpaceLinkQueryInput{})
+	links, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(app), source.ID, appCreated.ID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(links.Items) != 0 || len(links.Relations) != 0 {
 		t.Fatalf("peer grant revocation did not hide linked data: %+v", links)
 	}
-	_, err = repo.RevokeCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, editor, source.ID, input, "cross-space-after-revocation")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 
-	createOnly, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	createOnly, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "提交流程的必填关联", ReverseName: "待处理来源",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "create-only"},
 		Target: relation.Target,
 	})
 	must(t, err)
-	createOnly, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, createOnly.ID, createOnly.Revision)
+	createOnly, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), target.SpaceID, createOnly.ID, createOnly.Revision)
 	must(t, err)
-	binding, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	binding, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		ExpectedRevision: binding.Revision,
 		Bindings:         []store.ProjectCrossSpaceFieldBinding{{TypeID: "create-only", FieldID: "delivery", RelationID: createOnly.ID}},
 	})
@@ -261,11 +262,11 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	if len(detail.CrossSpaceFields) != 1 || !detail.CrossSpaceFields[0].ReadOnly {
 		t.Fatalf("creation permission unexpectedly grants later detail edits: %+v", detail)
 	}
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, editor, source.ID, fresh.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, fresh.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: createOnly.ID, TargetProjectID: target.ID, TargetRecordID: other.ID,
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, editor, target.ID, peer.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(editor), target.ID, peer.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: createOnly.ID, TargetProjectID: source.ID, TargetRecordID: fresh.ID,
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")

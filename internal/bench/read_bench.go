@@ -268,6 +268,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			Panorama:         panoramaSvc,
 			Notifications:    notifications,
 			Automation:       api.AutomationHTTPService(api.NewAutomationService(db)),
+			CrossSpace:       api.CrossSpaceHTTPService(api.NewCrossSpaceService(db)),
 		}); err != nil {
 			return ReadBenchReport{}, fmt.Errorf("register benchmark HTTP API: %w", err)
 		}

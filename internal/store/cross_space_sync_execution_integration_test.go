@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/store"
 )
 
@@ -33,6 +34,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	newProject := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
@@ -59,20 +61,20 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		Bindings: []store.ProjectRoleDefaultBinding{{Key: "verification-owners", MemberIDs: []string{owner.MemberID}}},
 	})
 	must(t, err)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "验证条件联动", ReverseName: "验证条件联动来源",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	const direction = store.CrossSpaceSyncSourceToTarget
-	grant, err := repo.SetCrossSpaceSyncGrant(ctx, owner, source.SpaceID, relation.ID, direction, store.CrossSpaceSyncGrantInput{
+	grant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, direction, store.CrossSpaceSyncGrantInput{
 		Enabled: true, WorkflowIDs: []string{"delivery-flow"}, FieldIDs: []string{"extended"},
 	})
 	must(t, err)
-	_, err = repo.SetCrossSpaceSyncRule(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceSyncRuleInput{
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, direction, store.CrossSpaceSyncRuleInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
 		Mappings: []store.CrossSpaceSyncFieldMapping{{SourceFieldID: "extended", TargetFieldID: "extended"}},
 	})
@@ -81,7 +83,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	must(t, err)
 	to, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "目标"}, "")
 	must(t, err)
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
 	})
 	must(t, err)
@@ -110,7 +112,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	must(t, err)
 	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
-	runs, err := repo.ListCrossSpaceSyncRuns(ctx, owner, target.SpaceID, relation.ID, direction, store.RecordPageQuery{})
+	runs, err := crossSpace.ListCrossSpaceSyncRuns(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, direction, crossspacekit.ReceiptPageQuery{})
 	must(t, err)
 	if !worked || len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].Code != "applied" {
 		t.Fatalf("target condition did not apply: ran=%v receipts=%+v", worked, runs.Items)
@@ -149,6 +151,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	observer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	const forward = store.CrossSpaceSyncSourceToTarget
@@ -175,28 +178,28 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 		store.ProjectField{ID: "receive-note", Key: "receive-note", Name: "接收备注", Kind: "text"})
 	_, err := repo.SetSpaceMember(ctx, owner, target.SpaceID, observer.MemberID, "admin")
 	must(t, err)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "联动执行关系", ReverseName: "反向联动执行关系",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	grantInput := store.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"evidence", "send-tags"}}
-	grant, err := repo.SetCrossSpaceSyncGrant(ctx, owner, source.SpaceID, relation.ID, forward, grantInput)
+	grant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, forward, grantInput)
 	must(t, err)
 	ruleInput := store.CrossSpaceSyncRuleInput{Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
 		Mappings: []store.CrossSpaceSyncFieldMapping{
 			{SourceFieldID: "evidence", TargetFieldID: "receive-note"},
 			{SourceFieldID: "send-tags", TargetFieldID: "receive-tags", Options: map[string]string{"one": "uno", "two": "dos"}},
 		}}
-	rule, err := repo.SetCrossSpaceSyncRule(ctx, owner, target.SpaceID, relation.ID, forward, ruleInput)
+	rule, err := crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, forward, ruleInput)
 	must(t, err)
-	reverseGrant, err := repo.SetCrossSpaceSyncGrant(ctx, owner, target.SpaceID, relation.ID, reverse,
+	reverseGrant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, reverse,
 		store.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"receive-tags"}})
 	must(t, err)
-	_, err = repo.SetCrossSpaceSyncRule(ctx, owner, source.SpaceID, relation.ID, reverse, store.CrossSpaceSyncRuleInput{
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, reverse, store.CrossSpaceSyncRuleInput{
 		Enabled: true, ExpectedGrantRevision: reverseGrant.Grant.Revision, Mappings: []store.CrossSpaceSyncFieldMapping{
 			{SourceFieldID: "receive-tags", TargetFieldID: "send-tags", Options: map[string]string{"uno": "one", "dos": "two"}},
 		},
@@ -209,7 +212,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	must(t, err)
 	connect := func() store.CrossSpaceRecordLink {
 		t.Helper()
-		link, err := repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
+		link, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
 		})
 		must(t, err)
@@ -218,7 +221,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	edge := connect()
 	runs := func(actor store.Principal, spaceID, direction string) []store.CrossSpaceSyncRun {
 		t.Helper()
-		page, err := repo.ListCrossSpaceSyncRuns(ctx, actor, spaceID, relation.ID, direction, store.RecordPageQuery{})
+		page, err := crossSpace.ListCrossSpaceSyncRuns(ctx, store.CrossSpaceActorForTest(actor), spaceID, relation.ID, direction, crossspacekit.ReceiptPageQuery{})
 		must(t, err)
 		return page.Items
 	}
@@ -284,10 +287,10 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	publishCrossSpaceTestModule(t, repo, owner, source, "bug")
 	targetContentRevision := publishCrossSpaceTestModule(t, repo, owner, target, "bug")
 	assertTarget(map[string]string{"receive-note": `"seed"`})
-	_, err = repo.ListCrossSpaceSyncRuns(ctx, owner, source.SpaceID, relation.ID, forward, store.RecordPageQuery{})
+	_, err = crossSpace.ListCrossSpaceSyncRuns(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, forward, crossspacekit.ReceiptPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_sync_side_forbidden")
 	// Receipts belong to the receiving project, so a space administrator outside it cannot list them.
-	_, err = repo.ListCrossSpaceSyncRuns(ctx, observer, target.SpaceID, relation.ID, forward, store.RecordPageQuery{})
+	_, err = crossSpace.ListCrossSpaceSyncRuns(ctx, store.CrossSpaceActorForTest(observer), target.SpaceID, relation.ID, forward, crossspacekit.ReceiptPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	for _, projectID := range []string{source.ID, target.ID} {
 		setWorkerProjectRecycled(t, ctx, db, owner, projectID, true)
@@ -377,18 +380,18 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before revoke"`)})
 	beforeRevoke := latest()
-	revoked, err := repo.SetCrossSpaceSyncGrant(ctx, owner, source.SpaceID, relation.ID, forward, store.CrossSpaceSyncGrantInput{ExpectedRevision: grant.Grant.Revision})
+	revoked, err := crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, forward, store.CrossSpaceSyncGrantInput{ExpectedRevision: grant.Grant.Revision})
 	must(t, err)
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"edited while revoked"`)})
 	if done := latest(); done.ID != beforeRevoke.ID {
 		t.Fatalf("edit made during revocation queued a job: %+v", done)
 	}
 	grantInput.ExpectedRevision = revoked.Grant.Revision
-	grant, err = repo.SetCrossSpaceSyncGrant(ctx, owner, source.SpaceID, relation.ID, forward, grantInput)
+	grant, err = crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, forward, grantInput)
 	must(t, err)
 	ruleInput.ExpectedRevision = rule.Rule.Revision
 	ruleInput.ExpectedGrantRevision = grant.Grant.Revision
-	_, err = repo.SetCrossSpaceSyncRule(ctx, owner, target.SpaceID, relation.ID, forward, ruleInput)
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, forward, ruleInput)
 	must(t, err)
 	consume(true)
 	if done := latest(); done.Status != "skipped" || done.Code != "authorization_changed" {
@@ -396,7 +399,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before deletion"`)})
 	beforeRecovery := latest()
-	must(t, repo.DeleteCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, edge.ID))
+	must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, edge.ID))
 	from, err = repo.Record(ctx, owner, source.ID, from.ID)
 	must(t, err)
 	must(t, repo.DeleteRecord(ctx, owner, source.ID, from.ID, lifecycleFixtureRevision(t, repo, owner, source.ID, from.ID)))
@@ -411,7 +414,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	consume(false)
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before unlink"`)})
 	oldEdge := latest()
-	must(t, repo.DeleteCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, edge.ID))
+	must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, edge.ID))
 	if replacement := connect(); replacement.ID == edge.ID {
 		t.Fatal("the replacement edge reused a historical identity")
 	}
@@ -484,7 +487,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	must(t, err)
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before relation revocation"`)})
 	oldRelation := latest()
-	_, err = repo.RevokeCrossSpaceRelation(ctx, owner, source.SpaceID, relation.ID, relation.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	consume(true)
 	if done := latest(); done.ID != oldRelation.ID || done.Status != "skipped" || done.Code != "relation_unavailable" {

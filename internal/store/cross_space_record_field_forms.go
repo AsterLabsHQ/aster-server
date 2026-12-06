@@ -23,14 +23,6 @@ type RecordFormCrossSpaceField struct {
 
 type CrossSpaceFieldCandidateQueryInput = crossspacekit.CrossSpaceFieldCandidateQueryInput
 
-func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, projectID, typeID, fieldID string,
-	input CrossSpaceFieldCandidateQueryInput) (CrossSpaceCandidatePage, error) {
-	if s.crossSpaceConfiguration == nil {
-		return CrossSpaceCandidatePage{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.CrossSpaceFieldCandidates(ctx, crossSpaceActor(actor), projectID, typeID, fieldID, input)
-}
-
 func normalizeCrossSpaceCandidateDraftValues(values map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
 	if len(values) > 200 {
 		return nil, false

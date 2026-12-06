@@ -15,20 +15,6 @@ type ProjectCrossSpaceFieldBindingOption = crossspacekit.ProjectCrossSpaceFieldB
 type ProjectCrossSpaceFieldBindings = crossspacekit.ProjectCrossSpaceFieldBindings
 type ReplaceProjectCrossSpaceFieldBindingsInput = crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput
 
-func (s *Store) ProjectCrossSpaceFieldBindings(ctx context.Context, actor Principal, projectID string) (ProjectCrossSpaceFieldBindings, error) {
-	if s.crossSpaceConfiguration == nil {
-		return ProjectCrossSpaceFieldBindings{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.ProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(actor), projectID)
-}
-
-func (s *Store) ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, actor Principal, projectID string, input ReplaceProjectCrossSpaceFieldBindingsInput) (ProjectCrossSpaceFieldBindings, error) {
-	if s.crossSpaceConfiguration == nil {
-		return ProjectCrossSpaceFieldBindings{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(actor), projectID, input)
-}
-
 func projectCrossSpaceFields(definition *ProjectDefinition) []ProjectCrossSpaceField {
 	fields := []ProjectCrossSpaceField{}
 	for _, kind := range definition.Types {

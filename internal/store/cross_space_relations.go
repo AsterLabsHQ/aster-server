@@ -104,31 +104,3 @@ func requireCrossSpaceEndpointProjectAdmin(ctx context.Context, tx *sql.Tx, acto
 	_, err := requireConfigAdmin(ctx, tx, actor, endpoint.ProjectID, false)
 	return err
 }
-
-func (s *Store) CrossSpaceRelations(ctx context.Context, actor Principal, spaceID string) ([]CrossSpaceRelation, error) {
-	if s.crossSpaceConfiguration == nil {
-		return nil, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.CrossSpaceRelations(ctx, crossSpaceActor(actor), spaceID)
-}
-
-func (s *Store) CreateCrossSpaceRelation(ctx context.Context, actor Principal, spaceID string, input CreateCrossSpaceRelationInput) (CrossSpaceRelation, error) {
-	if s.crossSpaceConfiguration == nil {
-		return CrossSpaceRelation{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.CreateCrossSpaceRelation(ctx, crossSpaceActor(actor), spaceID, input)
-}
-
-func (s *Store) AcceptCrossSpaceRelation(ctx context.Context, actor Principal, spaceID, id string, expectedRevision int64) (CrossSpaceRelation, error) {
-	if s.crossSpaceConfiguration == nil {
-		return CrossSpaceRelation{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.AcceptCrossSpaceRelation(ctx, crossSpaceActor(actor), spaceID, id, expectedRevision)
-}
-
-func (s *Store) RevokeCrossSpaceRelation(ctx context.Context, actor Principal, spaceID, id string, expectedRevision int64) (CrossSpaceRelation, error) {
-	if s.crossSpaceConfiguration == nil {
-		return CrossSpaceRelation{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.RevokeCrossSpaceRelation(ctx, crossSpaceActor(actor), spaceID, id, expectedRevision)
-}

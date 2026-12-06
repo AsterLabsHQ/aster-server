@@ -12,6 +12,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, actor, "跨项目启动重试")
 	must(t, err)
@@ -60,25 +61,25 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	must(t, err)
 	receivingRecord, err := repo.CreateRecord(ctx, actor, receivingProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "等待实施节点到达"}, "")
 	must(t, err)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, actor, space.ID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(actor), space.ID, store.CreateCrossSpaceRelationInput{
 		Name: "实施启动联动", ReverseName: "实施来源",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{workflowID}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: receivingSpace.ID, ProjectID: receivingProject.ID, TypeID: "delivery", WorkflowIDs: []string{workflowID}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, actor, receivingSpace.ID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(actor), receivingSpace.ID, relation.ID, relation.Revision)
 	must(t, err)
-	grant, err := repo.SetCrossSpaceFlowGrant(ctx, actor, space.ID, relation.ID, direction,
+	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, store.CrossSpaceActorForTest(actor), space.ID, relation.ID, direction,
 		store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{workflowID}})
 	must(t, err)
-	_, err = repo.SetCrossSpaceFlowRules(ctx, actor, receivingSpace.ID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, store.CrossSpaceActorForTest(actor), receivingSpace.ID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
 		Rules: []store.CrossSpaceFlowRule{{Name: "实施到达后自动接收", Mode: store.CrossSpaceFlowPrerequisite,
 			Source: store.CrossSpaceFlowSource{Kind: store.CrossSpaceFlowNodeActivated, WorkflowID: workflowID, NodeID: "build"},
 			Target: store.CrossSpaceFlowTarget{WorkflowID: workflowID, NodeID: automaticID}}},
 	})
 	must(t, err)
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, actor, target.ID, root.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(actor), target.ID, root.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: receivingProject.ID, TargetRecordID: receivingRecord.ID,
 	})
 	must(t, err)

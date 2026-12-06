@@ -16,6 +16,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	source := createLinkTestProject(t, repo, owner, "跨空间订阅来源")
 	target := createLinkTestProject(t, repo, owner, "跨空间订阅目标")
@@ -60,13 +61,13 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 
 	makeRelation := func(name, sourceType, targetType string) store.CrossSpaceRelation {
 		t.Helper()
-		r, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+		r, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: name + "（反向）",
 			Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: sourceType},
 			Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: targetType},
 		})
 		must(t, err)
-		active, err := repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, r.ID, r.Revision)
+		active, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, r.ID, r.Revision)
 		must(t, err)
 		return active
 	}
@@ -78,7 +79,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	}
 	connect := func(relationID, anchorID, peerID string) store.CrossSpaceRecordLink {
 		t.Helper()
-		link, err := repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, anchorID, store.CreateCrossSpaceRecordLinkInput{
+		link, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, anchorID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relationID, TargetProjectID: target.ID, TargetRecordID: peerID,
 		})
 		must(t, err)
@@ -95,7 +96,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	if retry := connect(relation.ID, anchor.ID, peer.ID); retry.ID != first.ID {
 		t.Fatalf("duplicate link changed its resource identity: %+v", retry)
 	}
-	must(t, repo.DeleteCrossSpaceRecordLink(ctx, owner, target.ID, peer.ID, first.ID))
+	must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), target.ID, peer.ID, first.ID))
 	second := connect(relation.ID, anchor.ID, peer.ID)
 	for _, project := range []store.Project{source, target} {
 		_, err := repo.DeleteProject(ctx, owner, project.ID, 1)
@@ -302,7 +303,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 		t.Fatalf("subsequent authorization did not allow a newly emitted event: %+v", latest)
 	}
 	revokeLease := lease(freshEvent)
-	_, err = repo.RevokeCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	pull(customer, sourceFeed.ID, 0)
 	valid, err = openPlatformTestService(repo).CheckWebhookDelivery(ctx, revokeLease)

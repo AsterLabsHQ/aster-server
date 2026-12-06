@@ -7,33 +7,36 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/store"
 )
 
 type crossSpaceSyncHTTPTestStore struct {
 	Store
+	crossSpaceTestService
 	path  [3]string
 	grant store.CrossSpaceSyncGrantInput
 	rule  store.CrossSpaceSyncRuleInput
-	page  store.RecordPageQuery
+	page  crossspacekit.ReceiptPageQuery
 }
 
-func (s *crossSpaceSyncHTTPTestStore) ListCrossSpaceSync(_ context.Context, _ store.Principal, spaceID, relationID string) ([]store.CrossSpaceSyncDirection, error) {
+func (s *crossSpaceSyncHTTPTestStore) ListCrossSpaceSync(_ context.Context, _ authz.Subject, _ string, spaceID, relationID string) ([]store.CrossSpaceSyncDirection, error) {
 	s.path = [3]string{spaceID, relationID}
 	return []store.CrossSpaceSyncDirection{{}}, nil
 }
 
-func (s *crossSpaceSyncHTTPTestStore) ListCrossSpaceSyncRuns(_ context.Context, _ store.Principal, spaceID, relationID, direction string, input store.RecordPageQuery) (store.CrossSpaceSyncRunPage, error) {
+func (s *crossSpaceSyncHTTPTestStore) ListCrossSpaceSyncRuns(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input crossspacekit.ReceiptPageQuery) (store.CrossSpaceSyncRunPage, error) {
 	s.path, s.page = [3]string{spaceID, relationID, direction}, input
 	return store.CrossSpaceSyncRunPage{Items: []store.CrossSpaceSyncRun{}, NextCursor: "next"}, nil
 }
 
-func (s *crossSpaceSyncHTTPTestStore) SetCrossSpaceSyncGrant(_ context.Context, _ store.Principal, spaceID, relationID, direction string, input store.CrossSpaceSyncGrantInput) (store.CrossSpaceSyncDirection, error) {
+func (s *crossSpaceSyncHTTPTestStore) SetCrossSpaceSyncGrant(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input store.CrossSpaceSyncGrantInput) (store.CrossSpaceSyncDirection, error) {
 	s.path, s.grant = [3]string{spaceID, relationID, direction}, input
 	return store.CrossSpaceSyncDirection{}, nil
 }
 
-func (s *crossSpaceSyncHTTPTestStore) SetCrossSpaceSyncRule(_ context.Context, _ store.Principal, spaceID, relationID, direction string, input store.CrossSpaceSyncRuleInput) (store.CrossSpaceSyncDirection, error) {
+func (s *crossSpaceSyncHTTPTestStore) SetCrossSpaceSyncRule(_ context.Context, _ authz.Subject, _ string, spaceID, relationID, direction string, input store.CrossSpaceSyncRuleInput) (store.CrossSpaceSyncDirection, error) {
 	s.path, s.rule = [3]string{spaceID, relationID, direction}, input
 	return store.CrossSpaceSyncDirection{}, nil
 }
@@ -81,7 +84,7 @@ func TestCrossSpaceSyncRequestValidation(t *testing.T) {
 	}
 	response = send(http.MethodGet, direction+"/runs?limit=3&cursor=previous", "")
 	if response.Code != http.StatusOK || data.path != [3]string{"space-a", "relation-a", "source_to_target"} ||
-		data.page != (store.RecordPageQuery{Limit: 3, Cursor: "previous"}) || !strings.Contains(response.Body.String(), `"nextCursor":"next"`) {
+		data.page != (crossspacekit.ReceiptPageQuery{Limit: 3, Cursor: "previous"}) || !strings.Contains(response.Body.String(), `"nextCursor":"next"`) {
 		t.Fatalf("receipt list returned %d %s, path %v and page %+v", response.Code, response.Body, data.path, data.page)
 	}
 	response = send(http.MethodGet, direction+"/runs?limit=1&limit=2", "")

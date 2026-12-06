@@ -444,6 +444,7 @@ func TestAutomationCausationAtMixedScopeStartGateOnPostgres(t *testing.T) {
 
 func TestAutomationCausationFromCrossSpacePrerequisiteOnPostgres(t *testing.T) {
 	f := newCrossScopeCauseFixture(t)
+	crossSpace := store.CrossSpaceServiceForTest(f.Store)
 	ctx := t.Context()
 	sourceSpace, sourceRevision := f.release(t, "源空间因果")
 	targetSpace, targetRevision := f.release(t, "目标空间因果")
@@ -451,18 +452,18 @@ func TestAutomationCausationFromCrossSpacePrerequisiteOnPostgres(t *testing.T) {
 	target := f.project(t, targetSpace, targetRevision, "跨空间验收")
 	f.rules(t, source, causeReviewKind, target)
 	const direction = store.CrossSpaceSyncSourceToTarget
-	relation, err := f.CreateCrossSpaceRelation(ctx, f.owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(f.owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "部署依赖", ReverseName: "外部部署",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: causeTaskKind, WorkflowIDs: []string{causeTaskFlow}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: causeReviewKind, WorkflowIDs: []string{causeReviewFlow}},
 	})
 	must(t, err)
-	relation, err = f.AcceptCrossSpaceRelation(ctx, f.owner, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(f.owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	grant, err := f.SetCrossSpaceFlowGrant(ctx, f.owner, source.SpaceID, relation.ID, direction,
+	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, store.CrossSpaceActorForTest(f.owner), source.SpaceID, relation.ID, direction,
 		store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{causeTaskFlow}})
 	must(t, err)
-	_, err = f.SetCrossSpaceFlowRules(ctx, f.owner, target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, store.CrossSpaceActorForTest(f.owner), target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
 		Rules: []store.CrossSpaceFlowRule{{Name: "确认部署后允许验收", Mode: store.CrossSpaceFlowPrerequisite,
 			Source: store.CrossSpaceFlowSource{WorkflowID: causeTaskFlow, Kind: store.CrossSpaceFlowStatusTransition, FromStatusID: "active", ToStatusID: "done"},
@@ -477,7 +478,7 @@ func TestAutomationCausationFromCrossSpacePrerequisiteOnPostgres(t *testing.T) {
 			ctx := t.Context()
 			origin := f.create(t, source, causeTaskKind, "上游部署")
 			receiver := f.create(t, target, causeReviewKind, "跨空间验收")
-			_, err := f.CreateCrossSpaceRecordLink(ctx, f.owner, source.ID, origin.ID, store.CreateCrossSpaceRecordLinkInput{
+			_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(f.owner), source.ID, origin.ID, store.CreateCrossSpaceRecordLinkInput{
 				RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: receiver.ID,
 			})
 			must(t, err)

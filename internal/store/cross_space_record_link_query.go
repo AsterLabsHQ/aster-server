@@ -70,13 +70,6 @@ func crossSpaceAccessibleProjects(actor Principal) (string, string, string) {
 		WHERE p.tenant_id = $1 AND m.member_id = $2 AND p.current_config_revision IS NOT NULL)`, actor.MemberID, "$2"
 }
 
-func (s *Store) ListCrossSpaceRecordLinks(ctx context.Context, actor Principal, projectID, recordID string, input CrossSpaceLinkQueryInput) (CrossSpaceLinkPage, error) {
-	if s.crossSpaceConfiguration == nil {
-		return CrossSpaceLinkPage{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(actor), projectID, recordID, input)
-}
-
 type crossSpaceLinkSelection struct {
 	relationID string
 	direction  string
@@ -144,11 +137,4 @@ func crossSpaceLinkOptionsForAccess(ctx context.Context, tx *sql.Tx, actor Princ
 			AND (project.admin OR cardinality(kind.read_group_ids) = 0 OR `+
 		authzsql.ActivePermissionGroup(authzsql.Ref("kind.tenant_id"), authzsql.Ref("kind.project_id"), authzsql.Ref(member), authzsql.GroupIDsColumn(authzsql.Table("kind")))+`))
 		ORDER BY id COLLATE "C"`, actor.TenantID, identity, anchor.SpaceID, anchor.TypeID, anchor.flowKey, actor.IsApplication(), requireEditor, anchor.ProjectID)
-}
-
-func (s *Store) ListCrossSpaceLinkCandidates(ctx context.Context, actor Principal, projectID, recordID string, input CrossSpaceCandidateQueryInput) (CrossSpaceCandidatePage, error) {
-	if s.crossSpaceConfiguration == nil {
-		return CrossSpaceCandidatePage{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(actor), projectID, recordID, input)
 }

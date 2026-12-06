@@ -66,14 +66,6 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, c
 type CrossSpaceRelatedViewCreateOption = crossspacekit.CrossSpaceRelatedViewCreateOption
 type CrossSpaceRelatedViewCreateOptions = crossspacekit.CrossSpaceRelatedViewCreateOptions
 
-func (s *Store) ListCrossSpaceRelatedViewCreateOptions(ctx context.Context, actor Principal, projectID, recordID string,
-	input CrossSpaceLinkQueryInput) (CrossSpaceRelatedViewCreateOptions, error) {
-	if s.crossSpaceConfiguration == nil {
-		return CrossSpaceRelatedViewCreateOptions{}, errMissingCrossSpaceConfiguration
-	}
-	return s.crossSpaceConfiguration.ListCrossSpaceRelatedViewCreateOptions(ctx, crossSpaceActor(actor), projectID, recordID, input)
-}
-
 func requireCrossSpaceViewCreationAccess(ctx context.Context, anchor crossSpaceLinkReadAnchor) error {
 	tx, actor := anchor.access.tx, anchor.access.actor
 	if _, _, err := authorizeRecordForm(ctx, tx, actor, anchor.ProjectID, true); err != nil {

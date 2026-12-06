@@ -13,6 +13,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const scoped, unscoped, disjoint = "scoped-workflows", "approved-workflows", "disjoint-workflows"
@@ -46,16 +47,16 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 		return result
 	}
 	left, right := project("工作流范围甲"), project("工作流范围乙")
-	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, left.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), left.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "发版关联", ReverseName: "归属事项",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, ProjectID: left.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, ProjectID: right.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, right.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), right.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	for _, item := range []store.Project{left, right} {
-		_, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, item.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		_, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), item.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID}},
 		})
 		must(t, err)
@@ -78,7 +79,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 
 	candidates := func(project store.Project, item store.Record, viewID string, adjustable bool) store.CrossSpaceCandidatePage {
 		t.Helper()
-		page, err := repo.ListCrossSpaceLinkCandidates(ctx, admin, project.ID, item.ID,
+		page, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(admin), project.ID, item.ID,
 			store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: sourceID, Search: "workflow scope", Adjustable: adjustable})
 		must(t, err)
 		return page
@@ -99,7 +100,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	if page := candidates(left, anchor, disjoint, false); len(page.Items) != 0 || page.ViewGuard != nil {
 		t.Fatalf("empty approval intersection expanded the candidate scope: %+v", page)
 	}
-	reverse, err := repo.ListCrossSpaceLinkCandidates(ctx, admin, right.ID, reverseAnchor.ID, store.CrossSpaceCandidateQueryInput{
+	reverse, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(admin), right.ID, reverseAnchor.ID, store.CrossSpaceCandidateQueryInput{
 		ViewID: scoped, SourceID: sourceID,
 	})
 	must(t, err)
@@ -109,7 +110,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 
 	link := func(project store.Project, item store.Record, peer store.Project, target store.Record) {
 		t.Helper()
-		_, err := repo.CreateCrossSpaceRecordLink(ctx, admin, project.ID, item.ID, store.CreateCrossSpaceRecordLinkInput{
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), project.ID, item.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: peer.ID, TargetRecordID: target.ID,
 		})
 		must(t, err)
@@ -123,7 +124,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 		must(t, err)
 		queried, err := repo.QueryRecordRelatedView(ctx, admin, left.ID, anchor.ID, viewID, store.RecordRelatedViewQuery{SortColumnID: "title"})
 		must(t, err)
-		edges, err := repo.ListCrossSpaceRecordLinks(ctx, admin, left.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: sourceID})
+		edges, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(admin), left.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: sourceID})
 		must(t, err)
 		if len(merged.Items) != want || len(queried.Items) != want || len(edges.Items) != want ||
 			(viewID == scoped && (merged.Items[0].RecordID != allowed.ID || queried.Items[0].RecordID != allowed.ID || edges.Items[0].Record.ID != allowed.ID)) {
@@ -137,7 +138,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	}
 
 	const unavailable = "cross_space_link_not_found"
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, admin, left.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), left.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 		View: &guard, TargetProjectID: right.ID, TargetRecordID: blocked.ID,
 	})
 	requireDomainError(t, err, http.StatusNotFound, unavailable)
@@ -145,15 +146,15 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 		return store.RelatedViewAttachTarget{ProjectID: right.ID, RecordID: item.ID}
 	}
 	batchAllowed := create(right, "批量允许", "regular", `"urgent"`)
-	_, err = repo.BatchCreateCrossSpaceLinksFromView(ctx, admin, left.ID, anchor.ID, guard,
+	_, err = crossSpace.BatchCreateCrossSpaceLinksFromView(ctx, store.CrossSpaceActorForTest(admin), left.ID, anchor.ID, guard,
 		[]store.RelatedViewAttachTarget{target(batchAllowed), target(blocked)})
 	requireDomainError(t, err, http.StatusNotFound, unavailable)
-	_, err = repo.PreviewCrossSpaceRelatedViewAttach(ctx, admin, left.ID, anchor.ID, guard,
+	_, err = crossSpace.PreviewCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(admin), left.ID, anchor.ID, guard,
 		[]store.RelatedViewAttachTarget{target(adjustable), target(blockedAdjustable)})
 	requireDomainError(t, err, http.StatusNotFound, unavailable)
-	review, err := repo.PreviewCrossSpaceRelatedViewAttach(ctx, admin, left.ID, anchor.ID, guard, []store.RelatedViewAttachTarget{target(adjustable)})
+	review, err := crossSpace.PreviewCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(admin), left.ID, anchor.ID, guard, []store.RelatedViewAttachTarget{target(adjustable)})
 	must(t, err)
-	_, err = repo.ConfirmCrossSpaceRelatedViewAttach(ctx, admin, left.ID, anchor.ID, guard,
+	_, err = crossSpace.ConfirmCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(admin), left.ID, anchor.ID, guard,
 		[]store.RelatedViewAttachTarget{target(blockedAdjustable)}, review.PreviewHash)
 	requireDomainError(t, err, http.StatusNotFound, unavailable)
 	var count int
@@ -167,11 +168,11 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	if stored.Revision != adjustable.Revision || string(stored.Values["priority"]) != `"normal"` {
 		t.Fatalf("rejected preview or confirmation wrote the approved target: %+v", stored)
 	}
-	_, err = repo.ConfirmCrossSpaceRelatedViewAttach(ctx, admin, left.ID, anchor.ID, guard,
+	_, err = crossSpace.ConfirmCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(admin), left.ID, anchor.ID, guard,
 		[]store.RelatedViewAttachTarget{target(adjustable)}, review.PreviewHash)
 	must(t, err)
 
-	options, err := repo.ListCrossSpaceRelatedViewCreateOptions(ctx, admin, left.ID, anchor.ID, store.CrossSpaceLinkQueryInput{
+	options, err := crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, store.CrossSpaceActorForTest(admin), left.ID, anchor.ID, store.CrossSpaceLinkQueryInput{
 		ViewID: scoped, SourceID: sourceID,
 	})
 	must(t, err)
@@ -179,7 +180,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 		!slices.Equal(options.Items[0].WorkflowIDs, []string{"regular"}) {
 		t.Fatalf("create options exposed out-of-scope workflows: %+v", options)
 	}
-	disjointOptions, err := repo.ListCrossSpaceRelatedViewCreateOptions(ctx, admin, left.ID, anchor.ID, store.CrossSpaceLinkQueryInput{
+	disjointOptions, err := crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, store.CrossSpaceActorForTest(admin), left.ID, anchor.ID, store.CrossSpaceLinkQueryInput{
 		ViewID: disjoint, SourceID: sourceID,
 	})
 	must(t, err)

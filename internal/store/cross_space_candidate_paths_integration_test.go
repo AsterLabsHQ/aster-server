@@ -12,6 +12,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	sourceSpace, err := repo.CreateSpace(ctx, admin, "需求空间")
@@ -45,13 +46,13 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	}
 	createRelation := func(name string, from, to store.Project, toMax *int) store.CrossSpaceRelation {
 		t.Helper()
-		relation, err := repo.CreateCrossSpaceRelation(ctx, admin, from.SpaceID, store.CreateCrossSpaceRelationInput{
+		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), from.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: name + "（反向）", TargetMax: toMax,
 			Source: store.CrossSpaceRelationEndpoint{SpaceID: from.SpaceID, ProjectID: from.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 			Target: store.CrossSpaceRelationEndpoint{SpaceID: to.SpaceID, ProjectID: to.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		})
 		must(t, err)
-		relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, to.SpaceID, relation.ID, relation.Revision)
+		relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), to.SpaceID, relation.ID, relation.Revision)
 		must(t, err)
 		return relation
 	}
@@ -60,7 +61,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	fromSource := createRelation("需求所属 Roadmap", source, roadmap, nil)
 	// The second hop is deliberately stored in the opposite direction.
 	fromIteration := createRelation("Roadmap 下的迭代", roadmap, iteration, nil)
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{
 			{TypeID: "bug", FieldID: "roadmap", RelationID: fromSource.ID},
 			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: &store.CrossSpaceCandidateScope{
@@ -77,7 +78,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	}
 	link := func(actor store.Principal, relation store.CrossSpaceRelation, from store.Project, anchor store.Record, to store.Project, peer store.Record) (store.CrossSpaceRecordLink, error) {
 		t.Helper()
-		return repo.CreateCrossSpaceRecordLink(ctx, actor, from.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
+		return crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(actor), from.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: to.ID, TargetRecordID: peer.ID,
 		})
 	}
@@ -105,7 +106,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		if road.ID != "" {
 			input.SourceLinks = map[string][]store.CrossSpaceFieldValue{field: {{ProjectID: roadmap.ID, RecordID: road.ID}}}
 		}
-		page, err := repo.CrossSpaceFieldCandidates(ctx, actor, source.ID, "bug", "iteration", input)
+		page, err := crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(actor), source.ID, "bug", "iteration", input)
 		must(t, err)
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -126,14 +127,14 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	preview(editor, "roadmap", badFlowRoad)
 	preview(editor, "roadmap", roadA, first.ID, second.ID)
 	preview(editor, "roadmap", roadB, other.ID)
-	page, err := repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "iteration", store.CrossSpaceFieldCandidateQueryInput{
+	page, err := crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, "bug", "iteration", store.CrossSpaceFieldCandidateQueryInput{
 		Limit: 1, SourceLinks: map[string][]store.CrossSpaceFieldValue{"roadmap": {{ProjectID: roadmap.ID, RecordID: roadA.ID}}},
 	})
 	must(t, err)
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("could not page within Roadmap A: %+v", page)
 	}
-	_, err = repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "iteration", store.CrossSpaceFieldCandidateQueryInput{
+	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, "bug", "iteration", store.CrossSpaceFieldCandidateQueryInput{
 		Limit: 1, Cursor: page.NextCursor, SourceLinks: map[string][]store.CrossSpaceFieldValue{"roadmap": {{ProjectID: roadmap.ID, RecordID: roadB.ID}}},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
@@ -165,7 +166,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	_, err = link(editor, main, source, badAnchor, iteration, first)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	actual, err := repo.ListCrossSpaceLinkCandidates(ctx, editor, iteration.ID, second.ID, store.CrossSpaceCandidateQueryInput{RelationID: main.ID})
+	actual, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), iteration.ID, second.ID, store.CrossSpaceCandidateQueryInput{RelationID: main.ID})
 	must(t, err)
 	if len(actual.Items) != 1 || actual.Items[0].ID != anchor.ID || len(actual.Items[0].PathSourceRelationIDs) != 0 {
 		t.Fatalf("reverse candidate query did not apply source scope: %+v", actual)
@@ -173,13 +174,13 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	_, err = repo.SetProjectMember(ctx, admin, roadmap.ID, editor.MemberID, "viewer")
 	must(t, err)
 	preview(editor, "roadmap", roadA)
-	actual, err = repo.ListCrossSpaceLinkCandidates(ctx, editor, iteration.ID, second.ID, store.CrossSpaceCandidateQueryInput{RelationID: main.ID})
+	actual, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), iteration.ID, second.ID, store.CrossSpaceCandidateQueryInput{RelationID: main.ID})
 	must(t, err)
 	if len(actual.Items) != 1 || actual.Items[0].ID != anchor.ID {
 		t.Fatalf("an existing path must be usable with mediator read access: %+v", actual)
 	}
 	must(t, repo.RemoveProjectMember(ctx, admin, roadmap.ID, editor.MemberID))
-	actual, err = repo.ListCrossSpaceLinkCandidates(ctx, editor, iteration.ID, second.ID, store.CrossSpaceCandidateQueryInput{RelationID: main.ID})
+	actual, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), iteration.ID, second.ID, store.CrossSpaceCandidateQueryInput{RelationID: main.ID})
 	must(t, err)
 	if len(actual.Items) != 0 {
 		t.Fatalf("a mediator without a project grant was used as proof: %+v", actual)
@@ -189,7 +190,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	_, err = repo.SetProjectMember(ctx, admin, roadmap.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	cycleBindings, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	cycleBindings, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		ExpectedRevision: 1,
 		Bindings: []store.ProjectCrossSpaceFieldBinding{
 			{TypeID: "bug", FieldID: "roadmap", RelationID: fromSource.ID, CandidateScope: &store.CrossSpaceCandidateScope{
@@ -203,7 +204,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	create.Title = "不能通过同批次循环自证"
 	_, err = repo.CreateRecord(ctx, editor, source.ID, create, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		ExpectedRevision: cycleBindings.Revision,
 		Bindings: []store.ProjectCrossSpaceFieldBinding{
 			{TypeID: "bug", FieldID: "roadmap", RelationID: fromSource.ID, CandidateScope: &store.CrossSpaceCandidateScope{}},
@@ -237,16 +238,16 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 
 	// The opposite project's policy can use a different local draft field as proof.
 	secondSourceHop := createRelation("需求次级 Roadmap", source, roadmap, nil)
-	currentSource, err := repo.ProjectCrossSpaceFieldBindings(ctx, admin, source.ID)
+	currentSource, err := crossSpace.ProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID)
 	must(t, err)
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		ExpectedRevision: currentSource.Revision,
 		Bindings: append(currentSource.Bindings, store.ProjectCrossSpaceFieldBinding{
 			TypeID: "bug", FieldID: "secondary-roadmap", RelationID: secondSourceHop.ID,
 		}),
 	})
 	must(t, err)
-	reciprocal, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, iteration.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	reciprocal, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), iteration.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "demand", RelationID: main.ID,
 			CandidateScope: &store.CrossSpaceCandidateScope{SharedPath: &store.CrossSpaceCandidateSharedPath{
 				SourceRelationID: fromIteration.ID, TargetRelationID: secondSourceHop.ID,
@@ -255,7 +256,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	preview(editor, "roadmap", roadA)
-	dependencies, err := repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "iteration", store.CrossSpaceFieldCandidateQueryInput{
+	dependencies, err := crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, "bug", "iteration", store.CrossSpaceFieldCandidateQueryInput{
 		SourceLinks: map[string][]store.CrossSpaceFieldValue{
 			"roadmap":           {{ProjectID: roadmap.ID, RecordID: roadA.ID}},
 			"secondary-roadmap": {{ProjectID: roadmap.ID, RecordID: roadA.ID}},
@@ -272,7 +273,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 			t.Fatalf("candidate did not project both authorized local draft dependencies: %+v, want %v", item, wantDependencies)
 		}
 	}
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, iteration.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), iteration.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		ExpectedRevision: reciprocal.Revision,
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "demand", RelationID: main.ID,
 			CandidateScope: &store.CrossSpaceCandidateScope{}},
@@ -289,7 +290,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	preview(editor, "roadmap", roadA)
 	_, err = link(app, main, source, badAnchor, iteration, second)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = repo.RevokeCrossSpaceRelation(ctx, admin, roadmap.SpaceID, fromSource.ID, fromSource.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), roadmap.SpaceID, fromSource.ID, fromSource.Revision)
 	must(t, err)
 	preview(editor, "roadmap", roadA)
 	_, err = link(editor, main, source, badAnchor, iteration, second)
@@ -299,5 +300,5 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	if replay.ID != secondLink.ID {
 		t.Fatalf("existing main edge replay changed after revoking the prerequisite: %+v", replay)
 	}
-	must(t, repo.DeleteCrossSpaceRecordLink(ctx, editor, source.ID, anchor.ID, secondLink.ID))
+	must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, secondLink.ID))
 }
