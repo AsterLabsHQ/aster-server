@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
@@ -31,9 +32,9 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
-	calendar, err := repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{
+	calendar, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{
 		WorkingWeekdays: []int{1, 2, 3, 4, 5},
-		Rules: []store.WorkCalendarRule{
+		Rules: []planningfixture.WorkCalendarRule{
 			{Date: "2026-12-10", Working: false},
 			{Date: "2026-12-12", Working: true},
 		},

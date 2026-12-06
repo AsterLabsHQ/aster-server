@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/metricsfixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
@@ -275,16 +276,16 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	if len(baselinePage.Items) != 1 || baselinePage.NextCursor == "" {
 		t.Fatalf("expected a paginated allocation drilldown: %+v", baselinePage)
 	}
-	calendar, err := repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []store.WorkCalendarRule{{Date: "2026-12-16", Working: false}},
+	calendar, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{
+		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-16", Working: false}},
 	})
 	must(t, err)
 	assertAllocated(query(reader, window), "117", "8", "2")
 	allocationDrill.Cursor = baselinePage.NextCursor
 	_, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, allocationChart.ID, allocationDrill)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
-	calendar.Rules = append(calendar.Rules, store.WorkCalendarRule{Date: "2026-12-09", Working: false})
-	_, err = repo.UpdateTenantWorkCalendar(ctx, admin, calendar)
+	calendar.Rules = append(calendar.Rules, planningfixture.WorkCalendarRule{Date: "2026-12-09", Working: false})
+	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, calendar)
 	must(t, err)
 	allocatedChart, err := queryPanoramaMetricChart(repo, ctx, reader, view.ID, allocationChart.ID)
 	must(t, err)

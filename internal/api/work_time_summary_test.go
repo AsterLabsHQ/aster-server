@@ -8,22 +8,25 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 )
 
 type workTimeSummaryHTTPStore struct {
 	workTimeEntryHTTPStore
-	input       store.WorkTimeSummaryInput
-	summary     store.WorkTimeSummary
+	input       domainplanning.WorkTimeSummaryInput
+	summary     domainplanning.WorkTimeSummary
 	summaryErr  error
 	summaryGets int
 }
 
-func (s *workTimeSummaryHTTPStore) WorkTimeSummary(_ context.Context, actor store.Principal, projectID, recordID string, input store.WorkTimeSummaryInput) (store.WorkTimeSummary, error) {
-	s.actor, s.projectID, s.recordID, s.input = actor, projectID, recordID, input
+func (s *workTimeSummaryHTTPStore) WorkTimeSummary(_ context.Context, subject authz.Subject, projectID, recordID string, input domainplanning.WorkTimeSummaryInput) (domainplanning.WorkTimeSummary, error) {
+	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
+	s.projectID, s.recordID, s.input = projectID, recordID, input
 	s.summaryGets++
 	if s.summaryErr != nil {
-		return store.WorkTimeSummary{}, s.summaryErr
+		return domainplanning.WorkTimeSummary{}, s.summaryErr
 	}
 	result := s.summary
 	result.ProjectID, result.RecordID = projectID, recordID
@@ -65,25 +68,25 @@ func TestWorkTimeSummaryTransport(t *testing.T) {
 		t.Fatalf("unauthorized or malformed summary requests reached storage %d times", data.summaryGets)
 	}
 
-	data.summary = store.WorkTimeSummary{TotalMinutes: 235, EntryCount: 3}
+	data.summary = domainplanning.WorkTimeSummary{TotalMinutes: 235, EntryCount: 3}
 	response := send("?startDate=2026-01-01", testToken, http.StatusOK, "")
 	const wantDirect = `{"projectId":"project-a","recordId":"` + httpTestRecordID + `","totalMinutes":235,"entryCount":3,"groups":[]}`
 	if strings.TrimSpace(response.Body.String()) != wantDirect ||
-		data.input != (store.WorkTimeSummaryInput{StartDate: "2026-01-01"}) ||
-		data.actor.MemberID != "member" || data.actor.TenantID != "tenant" || data.actor.RequestID != response.Header().Get("X-Request-ID") {
+		data.input != (domainplanning.WorkTimeSummaryInput{StartDate: "2026-01-01"}) ||
+		data.actor.MemberID != "member" || data.actor.TenantID != "tenant" || response.Header().Get("X-Request-ID") == "" {
 		t.Fatalf("direct scope or totals mismatch: %+v, %+v, %s", data.input, data.actor, response.Body)
 	}
 
-	data.summary = store.WorkTimeSummary{
+	data.summary = domainplanning.WorkTimeSummary{
 		NodeID: "review", WorkflowID: "main", WorkflowConfigRevision: 6, WorkflowEpoch: 3, TotalMinutes: 135, EntryCount: 2,
-		Groups: []store.WorkTimeSummaryGroup{{MemberID: "contributor", WorkDate: "2026-01-04", TotalMinutes: 135, EntryCount: 2}},
+		Groups: []domainplanning.WorkTimeSummaryGroup{{MemberID: "contributor", WorkDate: "2026-01-04", TotalMinutes: 135, EntryCount: 2}},
 	}
 	response = send("?nodeId=review&endDate=2026-01-04&groupBy=member_date", testToken, http.StatusOK, "")
-	var summary store.WorkTimeSummary
+	var summary domainplanning.WorkTimeSummary
 	if err := json.Unmarshal(response.Body.Bytes(), &summary); err != nil {
 		t.Fatal(err)
 	}
-	if data.input != (store.WorkTimeSummaryInput{NodeID: "review", EndDate: "2026-01-04", GroupBy: "member_date"}) ||
+	if data.input != (domainplanning.WorkTimeSummaryInput{NodeID: "review", EndDate: "2026-01-04", GroupBy: "member_date"}) ||
 		summary.ProjectID != "project-a" || summary.RecordID != httpTestRecordID || summary.NodeID != "review" ||
 		summary.WorkflowID != "main" || summary.WorkflowConfigRevision != 6 || summary.WorkflowEpoch != 3 ||
 		len(summary.Groups) != 1 || summary.Groups[0] != data.summary.Groups[0] {

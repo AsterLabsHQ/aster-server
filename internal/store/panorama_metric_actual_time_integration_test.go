@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/metricsfixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
@@ -84,15 +85,15 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	secondChild := createChild(second, private, "measure-task")
 	const workDate = "2026-12-08"
 	const privateNote = "sensitive-note-must-remain-private"
-	logAs := func(actor store.Principal, project store.Project, record store.Record, nodeID, date string, minutes int, key string) store.WorkTimeEntry {
+	logAs := func(actor store.Principal, project store.Project, record store.Record, nodeID, date string, minutes int, key string) planningfixture.WorkTimeEntry {
 		t.Helper()
-		entry, err := repo.CreateWorkTimeEntry(ctx, actor, project.ID, record.ID, store.CreateWorkTimeEntryInput{
+		entry, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, actor, project.ID, record.ID, planningfixture.CreateWorkTimeEntryInput{
 			NodeID: nodeID, WorkDate: date, Minutes: minutes, Description: privateNote,
 		}, key)
 		must(t, err)
 		return entry
 	}
-	logTime := func(project store.Project, record store.Record, nodeID, date string, minutes int, key string) store.WorkTimeEntry {
+	logTime := func(project store.Project, record store.Record, nodeID, date string, minutes int, key string) planningfixture.WorkTimeEntry {
 		t.Helper()
 		return logAs(admin, project, record, nodeID, date, minutes, key)
 	}
@@ -105,7 +106,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	logTime(first, primary, "build", workDate, 500, "restricted-node")
 	logTime(first, primary, "intake", "2026-12-09", 30, "outside-date")
 	voided := logTime(first, primary, "intake", workDate, 400, "voided-entry")
-	_, err = repo.VoidWorkTimeEntry(ctx, admin, first.ID, primary.ID, voided.ID, voided.Revision)
+	_, err = store.PlanningForTest(repo).VoidWorkTimeEntry(ctx, admin, first.ID, primary.ID, voided.ID, voided.Revision)
 	must(t, err)
 	logAs(contributor, first, firstChild, "", workDate, 9, "open-task-time")
 	logTime(first, noGrant, "", workDate, 800, "no-task-grant")

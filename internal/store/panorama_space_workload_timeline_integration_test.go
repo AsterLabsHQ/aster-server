@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/panoramafixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
@@ -93,7 +94,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 		SELECT $1,$2,'hidden-'||n,'hidden-'||n,'hidden-'||n,true,'participants','{"teamWorkload":{}}'::jsonb
 		FROM generate_series(1,205) n`, admin.TenantID, localProject.ID)
 	must(t, err)
-	team, err := repo.CreatePlanningTeam(ctx, admin, store.CreatePlanningTeamInput{Name: "联动团队", Visibility: "spaces",
+	team, err := store.PlanningForTest(repo).CreatePlanningTeam(ctx, admin, planningfixture.CreatePlanningTeamInput{Name: "联动团队", Visibility: "spaces",
 		SpaceIDs: []string{home.ID, linked.ID}, MemberIDs: []string{selected},
 	})
 	must(t, err)

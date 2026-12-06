@@ -23,7 +23,6 @@ import (
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	querypanorama "ones.local/backend/internal/query/panorama"
@@ -277,12 +276,13 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	needsHTTP := slices.ContainsFunc(selected, func(d readScenarioDef) bool { return d.transport == "http" })
 	if needsHTTP {
 		kratosSrv := kratoshttp.NewServer(kratoshttp.Timeout(60 * time.Second))
-		holidays := planning.NewHolidayCalendarService(tx)
+		planningSvc := api.NewPlanningService(tx)
 		platform := openplatform.NewService(tx)
 		searchSvc := querysearch.NewService(tx)
 		if err := api.Register(kratosSrv, repo, api.Config{
 			PlainHTTP:        true,
-			HolidayCalendars: holidays,
+			HolidayCalendars: planningSvc,
+			Planning:         planningSvc,
 			Identity:         identityService,
 			Definition:       api.NewDefinitionService(tx, identityService),
 			OpenPlatform:     platform,

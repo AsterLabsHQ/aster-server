@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
@@ -79,8 +80,8 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 			SourceRowID: node("build"), SourceDate: "finish", TargetRowID: task(pack.ID), TargetDate: "start",
 		}}})
 	must(t, err)
-	_, err = repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
-		Rules: []store.WorkCalendarRule{{Date: "2027-01-14", Working: false}}})
+	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
+		Rules: []planningfixture.WorkCalendarRule{{Date: "2027-01-14", Working: false}}})
 	must(t, err)
 
 	draft := readDraft(editor)

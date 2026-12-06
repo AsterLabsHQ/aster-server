@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
 )
 
 func TestWorkCalendarAndScheduleRequestValidation(t *testing.T) {
@@ -39,18 +40,18 @@ func TestWorkCalendarAndScheduleRequestValidation(t *testing.T) {
 
 type workCalendarHTTPStore struct {
 	testStore
-	current  store.TenantWorkCalendar
-	update   store.TenantWorkCalendar
-	preview  store.WorkCalendarPreviewInput
+	current  domainplanning.TenantWorkCalendar
+	update   domainplanning.TenantWorkCalendar
+	preview  domainplanning.WorkCalendarPreviewInput
 	updates  int
 	previews int
 }
 
-func (s *workCalendarHTTPStore) TenantWorkCalendar(context.Context, store.Principal) (store.TenantWorkCalendar, error) {
+func (s *workCalendarHTTPStore) TenantWorkCalendar(context.Context, authz.Subject) (domainplanning.TenantWorkCalendar, error) {
 	return s.current, nil
 }
 
-func (s *workCalendarHTTPStore) UpdateTenantWorkCalendar(_ context.Context, _ store.Principal, input store.TenantWorkCalendar) (store.TenantWorkCalendar, error) {
+func (s *workCalendarHTTPStore) UpdateTenantWorkCalendar(_ context.Context, _ authz.Subject, _ string, input domainplanning.TenantWorkCalendar) (domainplanning.TenantWorkCalendar, error) {
 	s.update = input
 	s.updates++
 	if input.StandardDailyMinutes != 0 {
@@ -65,14 +66,14 @@ func (s *workCalendarHTTPStore) UpdateTenantWorkCalendar(_ context.Context, _ st
 	return s.current, nil
 }
 
-func (s *workCalendarHTTPStore) PreviewTenantWorkCalendar(_ context.Context, _ store.Principal, input store.WorkCalendarPreviewInput) (store.WorkCalendarPreview, error) {
+func (s *workCalendarHTTPStore) PreviewTenantWorkCalendar(_ context.Context, _ authz.Subject, input domainplanning.WorkCalendarPreviewInput) (domainplanning.WorkCalendarPreview, error) {
 	s.preview = input
 	s.previews++
-	return store.WorkCalendarPreview{Days: []store.WorkCalendarDay{}}, nil
+	return domainplanning.WorkCalendarPreview{Days: []domainplanning.WorkCalendarDay{}}, nil
 }
 
 func TestWorkCalendarStandardMinutesTransport(t *testing.T) {
-	repo := &workCalendarHTTPStore{current: store.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1}, Rules: []store.WorkCalendarRule{}}}
+	repo := &workCalendarHTTPStore{current: domainplanning.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1}, Rules: []domainplanning.WorkCalendarRule{}}}
 	server := testServer(t, repo)
 	const route = "/open/v1/tenant/work-calendar"
 	const input = `{"revision":0,"workingWeekdays":[1]`
@@ -111,7 +112,7 @@ func TestWorkCalendarStandardMinutesTransport(t *testing.T) {
 }
 
 func TestWorkCalendarDailyLimitTransport(t *testing.T) {
-	repo := &workCalendarHTTPStore{current: store.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1}, Rules: []store.WorkCalendarRule{}}}
+	repo := &workCalendarHTTPStore{current: domainplanning.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1}, Rules: []domainplanning.WorkCalendarRule{}}}
 	server := testServer(t, repo)
 	const route = "/open/v1/tenant/work-calendar"
 	const input = `{"revision":0,"workingWeekdays":[1]`
