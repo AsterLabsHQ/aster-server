@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
@@ -15,7 +16,7 @@ import (
 func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "节点期限自动化")
 	must(t, err)
@@ -118,26 +119,26 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	drain := func(at time.Time, want int) {
 		t.Helper()
 		for i := range want + 1 {
-			advanced, err := repo.RunNextDeadlineAutomation(ctx, at)
+			advanced, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, at)
 			must(t, err)
 			if advanced != (i < want) {
 				t.Fatalf("at %s after %d of %d expected occurrences: advanced=%t", at, i, want, advanced)
 			}
 		}
 	}
-	preview := func(ruleID, recordID, nodeID string) store.AutomationPreview {
+	preview := func(ruleID, recordID, nodeID string) automationkit.AutomationPreview {
 		t.Helper()
 		input := map[string]string{"recordId": recordID}
 		if nodeID != "" {
 			input["nodeId"] = nodeID
 		}
-		var result store.AutomationPreview
+		var result automationkit.AutomationPreview
 		must(t, json.Unmarshal(request(http.MethodPost, ruleID+":preview", input, http.StatusOK), &result))
 		return result
 	}
-	runs := func(ruleID string) []store.AutomationRun {
+	runs := func(ruleID string) []automationkit.AutomationRun {
 		t.Helper()
-		var page store.AutomationRunPage
+		var page automationkit.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/runs", nil, http.StatusOK), &page))
 		return page.Items
 	}
@@ -221,7 +222,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	act(record.ID, "review", 1, "confirm", "")
 	for _, active := range []store.AutomationRule{startRule, dueRule} {
-		_, err = repo.PauseAutomationRule(ctx, admin, project.ID, active.ID, active.Revision)
+		_, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, active.ID, active.Revision)
 		must(t, err)
 	}
 
@@ -247,7 +248,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		got.ScheduledFor == nil || !got.ScheduledFor.Equal(day) {
 		t.Fatalf("prospective reopened node lost its planned date: %+v", got)
 	}
-	advanced, err := repo.RunNextDeadlineAutomation(ctx, day)
+	advanced, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, day)
 	must(t, err)
 	if !advanced {
 		t.Fatal("reopened intake did not execute")
@@ -286,7 +287,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		got.ScheduledFor == nil || !got.ScheduledFor.Equal(replanned) {
 		t.Fatalf("removing a node in the adopted definition invalidated an eligible pinned plan: %+v", got)
 	}
-	_, err = repo.PauseAutomationRule(ctx, admin, project.ID, oldReview.ID, oldReview.Revision)
+	_, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, oldReview.ID, oldReview.Revision)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,

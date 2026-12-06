@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
 )
@@ -122,7 +123,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
 	must(t, err)
 
-	var preview store.AutomationCollectionPreview
+	var preview automationkit.AutomationCollectionPreview
 	raw := request(http.MethodGet, "/collection-preview", nil)
 	must(t, json.Unmarshal(raw, &preview))
 	if !preview.Truncated || len(preview.Samples) != 25 || preview.NextScheduledFor == nil || !preview.NextScheduledFor.Equal(firstSlot) {
@@ -145,15 +146,15 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 		must(t, err)
 		return page
 	}
-	batches := func() []store.AutomationCollectionBatch {
+	batches := func() []automationkit.AutomationCollectionBatch {
 		t.Helper()
-		page, err := repo.ListAutomationCollectionBatches(ctx, owner, project.ID, ruleID, store.RecordPageQuery{})
+		page, err := store.AutomationServiceForTest(repo).ListAutomationCollectionBatches(ctx, store.AutomationActorForTest(owner), project.ID, ruleID, automationkit.RecordPageQuery{})
 		must(t, err)
 		return page.Items
 	}
 	next := func(when time.Time) bool {
 		t.Helper()
-		advanced, err := repo.RunNextAutomationCollection(ctx, when)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, when)
 		must(t, err)
 		return advanced
 	}
@@ -180,10 +181,10 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications ADD CONSTRAINT reject_test_collection_notice CHECK
 		(kind <> 'automation_work_item') NOT VALID`)
 	must(t, err)
-	if _, err := repo.RunNextAutomationCollection(ctx, firstSlot); err == nil {
+	if _, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, firstSlot); err == nil {
 		t.Fatal("batch acknowledged a page whose notice write failed")
 	}
-	runs, err := repo.ListAutomationRuns(ctx, owner, project.ID, ruleID, store.RecordPageQuery{Limit: 100})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(owner), project.ID, ruleID, automationkit.RecordPageQuery{Limit: 100})
 	must(t, err)
 	if batches()[0].MatchedCount != 0 || len(runs.Items) != 0 || len(inbox(original).Items) != 0 {
 		t.Fatalf("failed page wrote cursor, receipts or notifications: %+v", runs.Items)
@@ -206,7 +207,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	workers := make(chan error, 4)
 	for range cap(workers) {
 		go func() {
-			_, err := repo.RunNextAutomationCollection(ctx, firstSlot)
+			_, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, firstSlot)
 			workers <- err
 		}()
 	}
@@ -230,9 +231,9 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 			t.Fatalf("separate work items were not kept separate in the inbox: %+v", originalInbox)
 		}
 	}
-	runs, err = repo.ListAutomationRuns(ctx, owner, project.ID, ruleID, store.RecordPageQuery{Limit: 100})
+	runs, err = store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(owner), project.ID, ruleID, automationkit.RecordPageQuery{Limit: 100})
 	must(t, err)
-	if len(runs.Items) != done.MatchedCount || !slices.ContainsFunc(runs.Items, func(run store.AutomationRun) bool {
+	if len(runs.Items) != done.MatchedCount || !slices.ContainsFunc(runs.Items, func(run automationkit.AutomationRun) bool {
 		return run.SourceRecordID == unassigned.ID && run.Status == "skipped" && run.ReasonCode == noRecipients
 	}) {
 		t.Fatalf("collection receipt did not agree with preview's skip reason: %+v", runs.Items)

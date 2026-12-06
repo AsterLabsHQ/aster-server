@@ -1,4 +1,4 @@
-package store
+package automation
 
 import (
 	"context"
@@ -8,17 +8,15 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authzsql"
+	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/id"
 )
 
 const automationCollectionChunkSize = 50
 
-const automationCollectionLastDateSQL = `(SELECT max(previous.occurrence_date) FROM automation_collection_batches previous
-	WHERE (previous.tenant_id, previous.project_id, previous.rule_id, previous.generation) =
-	(r.tenant_id, r.project_id, r.rule_id, r.collection_generation))`
-
 // Include unfinished batches regardless of whether their rule or application
 // is still enabled, so the worker can mark them canceled without running them.
-var automationCollectionQueueSQL = `
+const automationCollectionQueueSQL = `
 	SELECT work.rule_id, work.batch_id, work.occurrence_date, work.scheduled_for
 	FROM (
 		SELECT batch.rule_id, batch.id::text AS batch_id, batch.occurrence_date, batch.scheduled_for
@@ -53,15 +51,15 @@ type automationCollectionBatchState struct {
 
 // RunNextAutomationCollection opens a due batch or advances one bounded page.
 // The project lock covers selection, permission checks, receipts and progress.
-func (s *Store) RunNextAutomationCollection(ctx context.Context, now time.Time) (bool, error) {
-	ctx = s.withNotificationWriter(ctx)
+func (s *Service) RunNextAutomationCollection(ctx context.Context, now time.Time) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
 	now = now.UTC()
-	tenantID, projectID, err := lockScheduledAutomationProject(ctx, tx, automationCollectionQueueSQL, now)
+	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
+		lockScheduledAutomationProjectStart+automationCollectionQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -87,9 +85,9 @@ func (s *Store) RunNextAutomationCollection(ctx context.Context, now time.Time) 
 	}
 	var advanced bool
 	if candidate.batchID == "" {
-		advanced, err = openAutomationCollection(ctx, tx, rule, configRevision, candidate)
+		advanced, err = s.openAutomationCollection(ctx, tx, rule, configRevision, candidate)
 	} else {
-		advanced, err = advanceAutomationCollection(ctx, tx, rule, configRevision, candidate)
+		advanced, err = s.advanceAutomationCollection(ctx, tx, rule, configRevision, candidate)
 	}
 	if err != nil {
 		return false, err
@@ -100,9 +98,9 @@ func (s *Store) RunNextAutomationCollection(ctx context.Context, now time.Time) 
 	return advanced, nil
 }
 
-func openAutomationCollection(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
+func (s *Service) openAutomationCollection(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
 	candidate automationCollectionCandidate) (bool, error) {
-	if _, err := readAutomationRuleGrant(ctx, tx, rule, true); err != nil {
+	if err := s.collaborators.LockExistingRuleGrant(ctx, tx, rule); err != nil {
 		if automationDomainCode(err) == "automation_authority_unavailable" {
 			return false, nil
 		}
@@ -110,7 +108,7 @@ func openAutomationCollection(ctx context.Context, tx *sql.Tx, rule automationRu
 	}
 	var cutoff int64
 	status := "running"
-	definitionErr := validateAutomationExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision,
+	definitionErr := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision,
 		rule.Trigger, rule.Conditions, rule.Action)
 	if definitionErr != nil {
 		if automationDomainCode(definitionErr) == "" {
@@ -124,7 +122,7 @@ func openAutomationCollection(ctx context.Context, tx *sql.Tx, rule automationRu
 			return false, err
 		}
 	}
-	id, err := newSystemID()
+	batchID, err := id.NewString()
 	if err != nil {
 		return false, err
 	}
@@ -134,7 +132,7 @@ func openAutomationCollection(ctx context.Context, tx *sql.Tx, rule automationRu
 		VALUES ($1,$2,$3::uuid,$4,$5,$6,$7,$8,$9,$10,statement_timestamp(),
 			CASE WHEN $10 = 'canceled' THEN statement_timestamp() END)
 		ON CONFLICT (tenant_id, project_id, rule_id, generation, occurrence_date) DO NOTHING RETURNING 1`,
-		rule.TenantID, rule.ProjectID, id, rule.ID, rule.CollectionGeneration.Int64, rule.Revision,
+		rule.TenantID, rule.ProjectID, batchID, rule.ID, rule.CollectionGeneration.Int64, rule.Revision,
 		candidate.occurrenceDate, candidate.scheduledFor, cutoff, status).Scan(&inserted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -149,7 +147,7 @@ func automationCollectionCutoff(ctx context.Context, tx *sql.Tx, rule automation
 	return cutoff, err
 }
 
-func advanceAutomationCollection(ctx context.Context, tx *sql.Tx, current automationRuleRevision, configRevision int64,
+func (s *Service) advanceAutomationCollection(ctx context.Context, tx *sql.Tx, current automationRuleRevision, configRevision int64,
 	candidate automationCollectionCandidate) (bool, error) {
 	var batch automationCollectionBatchState
 	err := tx.QueryRowContext(ctx, `SELECT generation,rule_revision,enrollment_cutoff,cursor_position FROM automation_collection_batches
@@ -179,7 +177,7 @@ func advanceAutomationCollection(ctx context.Context, tx *sql.Tx, current automa
 		current.InstallationID != pinned.InstallationID || current.AuthorizationID != pinned.AuthorizationID {
 		return cancelAutomationCollection(ctx, tx, current, candidate.batchID)
 	}
-	ctx, actor, err := loadAutomationRuleExecution(ctx, tx, pinned, true)
+	ctx, actor, err := s.loadAutomationRuleExecution(ctx, tx, pinned, true)
 	if err != nil {
 		if automationDomainCode(err) == "automation_authority_unavailable" {
 			return cancelAutomationCollection(ctx, tx, current, candidate.batchID)
@@ -187,14 +185,14 @@ func advanceAutomationCollection(ctx context.Context, tx *sql.Tx, current automa
 		return false, err
 	}
 	// Validate current field policy before reading attributes for matching.
-	if err := validateAutomationExecutionDefinition(ctx, tx, pinned.TenantID, pinned.ProjectID, configRevision,
+	if err := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, pinned.TenantID, pinned.ProjectID, configRevision,
 		pinned.Trigger, pinned.Conditions, pinned.Action); err != nil {
 		if automationDomainCode(err) != "" {
 			return cancelAutomationCollection(ctx, tx, current, candidate.batchID)
 		}
 		return false, err
 	}
-	return processAutomationCollectionPage(ctx, tx, actor, pinned, configRevision, candidate, batch)
+	return s.processAutomationCollectionPage(ctx, tx, actor, pinned, configRevision, candidate, batch)
 }
 
 func cancelAutomationCollection(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, id string) (bool, error) {
@@ -226,20 +224,26 @@ func automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automatio
 	if err != nil {
 		return nil, err
 	}
-	return queryRows(ctx, tx, scanAutomationCollectionRecord, `WITH page AS MATERIALIZED (
+	rows, err := tx.QueryContext(ctx, `WITH page AS MATERIALIZED (
 		SELECT tenant_id,project_id,id,type_id,attributes,created_by_member_id,collection_position,archived_at,deleted_at,
 			status,config_revision,flow_key,flow_config_revision,planned_start_date,planned_due_date FROM records
 		WHERE (tenant_id,project_id,type_id) = ($1,$2,$3)
 		AND collection_position > $4 AND collection_position <= $5 ORDER BY collection_position LIMIT $6
 	) SELECT item.collection_position, CASE WHEN matched.visible THEN item.id::text ELSE '' END FROM page item
-	CROSS JOIN LATERAL (SELECT `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
-		AND `+automationConditionsMatchSQL("item", "$7::jsonb")+`
-		AND `+automationCollectionFiltersMatchSQL("$8::jsonb", "$9::date", "$10::text")+` AS visible) matched
+	CROSS JOIN (SELECT $7::jsonb AS predicates) automation_condition
+	CROSS JOIN (SELECT $8::jsonb AS filters, $9::date AS anchor_date, $10::text AS time_zone) collection_input
+	CROSS JOIN LATERAL (SELECT true AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
+		AND `+automationConditionsPredicateSQL+`
+		AND `+automationCollectionFilterPredicateSQL+` AS visible) matched
 	ORDER BY item.collection_position`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, after, cutoff, limit,
 		string(conditions), string(filters), occurrenceDate.Format(time.DateOnly), rule.Trigger.Collection.TimeZone)
+	if err != nil {
+		return nil, err
+	}
+	return platformdb.ScanRows(rows, scanAutomationCollectionRecord)
 }
 
-func processAutomationCollectionPage(ctx context.Context, tx *sql.Tx, actor Principal, rule automationRuleRevision, configRevision int64,
+func (s *Service) processAutomationCollectionPage(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
 	candidate automationCollectionCandidate, batch automationCollectionBatchState) (bool, error) {
 	rows, err := automationCollectionRecords(ctx, tx, rule, batch.cursor, batch.enrollmentCutoff, automationCollectionChunkSize, candidate.occurrenceDate)
 	if err != nil {
@@ -251,7 +255,7 @@ func processAutomationCollectionPage(ctx context.Context, tx *sql.Tx, actor Prin
 		if row.recordID == "" {
 			continue
 		}
-		source, err := automationSourceRecord(ctx, tx, actor, rule, row.recordID)
+		source, err := s.automationSourceRecord(ctx, tx, actor, rule, row.recordID)
 		if automationDomainCode(err) == "record_not_found" {
 			continue
 		}
@@ -261,7 +265,7 @@ func processAutomationCollectionPage(ctx context.Context, tx *sql.Tx, actor Prin
 		if source.ArchivedAt != nil || source.TypeID != rule.Trigger.TypeID {
 			continue
 		}
-		status, err := processAutomationRunWithStatus(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
+		status, err := s.processAutomationRunWithStatus(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
 			scheduledFor: &candidate.scheduledFor, collectionBatchID: candidate.batchID,
 		})
 		if err != nil {

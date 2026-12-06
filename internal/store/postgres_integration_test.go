@@ -36,7 +36,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	projectID := store.DemoProjectID
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "integration"}
 	workspace, err := repo.Workspace(ctx, actor, projectID)

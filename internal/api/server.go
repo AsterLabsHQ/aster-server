@@ -11,6 +11,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	contract "ones.local/backend/api"
+	automationapi "ones.local/backend/internal/api/automation"
 	identityapi "ones.local/backend/internal/api/identity"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
@@ -342,19 +343,6 @@ type Store interface {
 	CreateLink(context.Context, store.Principal, string, store.CreateLinkInput) (store.Link, error)
 	DeleteLink(context.Context, store.Principal, string, store.Link) error
 	ReplaceLink(context.Context, store.Principal, string, string, store.ReplaceLinkInput, string) (store.Link, error)
-	ListProjectAutomationTemplates(context.Context, store.Principal, string) (store.ProjectAutomationTemplateCatalog, error)
-	ListProjectAutomationExecutors(context.Context, store.Principal, string) ([]store.ProjectAutomationExecutor, error)
-	ActivateProjectAutomationTemplate(context.Context, store.Principal, string, string, store.ActivateProjectAutomationTemplateInput) (store.AutomationRule, error)
-	ListAutomationRules(context.Context, store.Principal, string) ([]store.AutomationRule, error)
-	GetAutomationRule(context.Context, store.Principal, string, string) (store.AutomationRule, error)
-	GetAutomationRuleRevision(context.Context, store.Principal, string, string, int64) (store.AutomationRule, error)
-	PutAutomationRule(context.Context, store.Principal, string, string, store.AutomationRuleInput) (store.AutomationRule, error)
-	DeleteAutomationRule(context.Context, store.Principal, string, string, int64) error
-	PauseAutomationRule(context.Context, store.Principal, string, string, int64) (store.AutomationRule, error)
-	PreviewAutomationRule(context.Context, store.Principal, string, string, store.AutomationPreviewInput) (store.AutomationPreview, error)
-	ListAutomationRuns(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.AutomationRunPage, error)
-	PreviewAutomationCollection(context.Context, store.Principal, string, string, *int64) (store.AutomationCollectionPreview, error)
-	ListAutomationCollectionBatches(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.AutomationCollectionBatchPage, error)
 }
 
 // Config holds deployment-specific dependencies and settings for the HTTP surface.
@@ -369,6 +357,7 @@ type Config struct {
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
 	OpenPlatform     openplatformapi.Service
+	Automation       automationapi.Service
 	Notifications    notificationapi.Service
 	// Views serves the read-only project views listing, detail, and tree query
 	// routes owned by internal/query/views.
@@ -407,6 +396,7 @@ type service struct {
 	identity         identityapi.Service
 	webhookKey       []byte
 	openPlatform     openplatformapi.Service
+	automation       automationapi.Service
 	notifications    notificationapi.Service
 }
 
@@ -426,6 +416,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		identity:         cfg.Identity,
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
 		openPlatform:     cfg.OpenPlatform,
+		automation:       cfg.Automation,
 		notifications:    cfg.Notifications,
 	}
 

@@ -10,7 +10,7 @@ import (
 
 func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := store.NewTestAutomationStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "停用周期自动化目标")
 	must(t, err)
@@ -33,7 +33,7 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	installed := installLinkTestApplication(t, repo, admin, project, "集合执行者", "editor", scopes)
 
 	slot := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour).Add(8 * time.Hour)
-	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, "disabled-target", store.AutomationRuleInput{
+	rule, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "disabled-target", store.AutomationRuleInput{
 		Name: "周期创建", InstallationID: installed.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "automation.collection_scheduled", TypeID: "source", Collection: &store.AutomationCollectionSchedule{
 			Frequency: "day", Every: 1, StartDate: slot.Format(time.DateOnly), LocalTime: "08:00", TimeZone: "UTC",
@@ -44,7 +44,7 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	must(t, err)
 	check := func(wantIssue bool) {
 		t.Helper()
-		preview, err := repo.PreviewAutomationCollection(ctx, admin, project.ID, rule.ID, &rule.Revision)
+		preview, err := store.AutomationServiceForTest(repo).PreviewAutomationCollection(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, &rule.Revision)
 		must(t, err)
 		if len(preview.Samples) != 1 || preview.Samples[0].RecordID != record.ID || preview.Samples[0].Title != record.Title ||
 			preview.Samples[0].ActionStatus != "" || preview.Samples[0].ReasonCode != "" || len(preview.Samples[0].RecipientResolution) != 0 ||

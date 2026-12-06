@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -35,14 +37,14 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 	for _, route := range []struct {
 		path     string
 		body     func(string) string
-		settings func(*deadlineAutomationTestStore) (store.AutomationTrigger, []store.AutomationCondition)
+		settings func(*deadlineAutomationTestStore) (automationkit.AutomationTrigger, []automationkit.AutomationCondition)
 	}{
 		{
 			path: "/open/v1/projects/project/automation-rules/rule",
 			body: func(body string) string {
 				return `{"name":"Collect","installationId":"executor","enabled":true,"trigger":` + body + action + "}"
 			},
-			settings: func(data *deadlineAutomationTestStore) (store.AutomationTrigger, []store.AutomationCondition) {
+			settings: func(data *deadlineAutomationTestStore) (automationkit.AutomationTrigger, []automationkit.AutomationCondition) {
 				return data.rule.Trigger, data.rule.Conditions
 			},
 		},
@@ -51,7 +53,7 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 			body: func(body string) string {
 				return `{"revision":2,"automationTemplates":[` + makePreset(body) + "]}"
 			},
-			settings: func(data *deadlineAutomationTestStore) (store.AutomationTrigger, []store.AutomationCondition) {
+			settings: func(data *deadlineAutomationTestStore) (automationkit.AutomationTrigger, []automationkit.AutomationCondition) {
 				preset := data.configurationTestStore.published.AutomationTemplates[0]
 				return preset.Trigger, preset.Conditions
 			},
@@ -61,7 +63,7 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 			body: func(body string) string {
 				return `{"name":"Template","draftRevision":1,"definition":{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[]},"automationTemplates":[` + makePreset(body) + "]}"
 			},
-			settings: func(data *deadlineAutomationTestStore) (store.AutomationTrigger, []store.AutomationCondition) {
+			settings: func(data *deadlineAutomationTestStore) (automationkit.AutomationTrigger, []automationkit.AutomationCondition) {
 				preset := (*data.draft.AutomationTemplates)[0]
 				return preset.Trigger, preset.Conditions
 			},
@@ -79,13 +81,13 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 			}
 			for _, test := range []struct {
 				name, body string
-				want       *store.AutomationCollectionSchedule
+				want       *automationkit.AutomationCollectionSchedule
 			}{
-				{"daily", makeTrigger(daily) + conditions, &store.AutomationCollectionSchedule{
+				{"daily", makeTrigger(daily) + conditions, &automationkit.AutomationCollectionSchedule{
 					Frequency: "day", Every: 1, StartDate: "2026-11-26", LocalTime: "08:30", TimeZone: "UTC"}},
-				{"weekly inclusive end", makeTrigger(weekly) + conditions, &store.AutomationCollectionSchedule{
+				{"weekly inclusive end", makeTrigger(weekly) + conditions, &automationkit.AutomationCollectionSchedule{
 					Frequency: "week", Every: 365, StartDate: "2026-11-26", EndDate: "2026-11-26", LocalTime: "08:30", TimeZone: "UTC", Weekday: 7}},
-				{"monthly last day", makeTrigger(monthly) + conditions, &store.AutomationCollectionSchedule{
+				{"monthly last day", makeTrigger(monthly) + conditions, &automationkit.AutomationCollectionSchedule{
 					Frequency: "month", Every: 2, StartDate: "2026-11-26", LocalTime: "08:30", TimeZone: "UTC", MonthDay: -1}},
 				{"missing schedule", `{"eventType":"automation.collection_scheduled","typeId":"task"}` + conditions, nil},
 				{"null schedule", makeTrigger(`null`) + conditions, nil},
@@ -200,35 +202,36 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 }
 
 type collectionReadTestStore struct {
+	automationTestService
 	Store
-	actor            store.Principal
+	actor            authz.Subject
 	projectID        string
 	ruleID           string
-	input            store.RecordPageQuery
+	input            automationkit.RecordPageQuery
 	expectedRevision *int64
-	samples          []store.AutomationCollectionSample
+	samples          []automationkit.AutomationCollectionSample
 	previewed        bool
 	listed           bool
 }
 
-func (s *collectionReadTestStore) PreviewAutomationCollection(_ context.Context, actor store.Principal, projectID, ruleID string,
-	expectedRevision *int64) (store.AutomationCollectionPreview, error) {
+func (s *collectionReadTestStore) PreviewAutomationCollection(_ context.Context, actor authz.Subject, _ string, projectID, ruleID string,
+	expectedRevision *int64) (automationkit.AutomationCollectionPreview, error) {
 	s.actor, s.projectID, s.ruleID, s.previewed = actor, projectID, ruleID, true
 	s.expectedRevision = expectedRevision
 	if expectedRevision != nil && *expectedRevision != 3 {
-		return store.AutomationCollectionPreview{}, &store.Error{Status: http.StatusConflict, Code: "stale_revision", Message: "Rule changed"}
+		return automationkit.AutomationCollectionPreview{}, &store.Error{Status: http.StatusConflict, Code: "stale_revision", Message: "Rule changed"}
 	}
 	when := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	samples := s.samples
 	if samples == nil {
-		samples = []store.AutomationCollectionSample{{RecordID: "visible", Title: "Visible work item"}}
+		samples = []automationkit.AutomationCollectionSample{{RecordID: "visible", Title: "Visible work item"}}
 	}
-	return store.AutomationCollectionPreview{NextScheduledFor: &when, FilterDate: "2026-11-26", Samples: samples}, nil
+	return automationkit.AutomationCollectionPreview{NextScheduledFor: &when, FilterDate: "2026-11-26", Samples: samples}, nil
 }
 
-func (s *collectionReadTestStore) ListAutomationCollectionBatches(_ context.Context, actor store.Principal, projectID, ruleID string, input store.RecordPageQuery) (store.AutomationCollectionBatchPage, error) {
+func (s *collectionReadTestStore) ListAutomationCollectionBatches(_ context.Context, actor authz.Subject, _ string, projectID, ruleID string, input automationkit.RecordPageQuery) (automationkit.AutomationCollectionBatchPage, error) {
 	s.actor, s.projectID, s.ruleID, s.input, s.listed = actor, projectID, ruleID, input, true
-	return store.AutomationCollectionBatchPage{Items: []store.AutomationCollectionBatch{}, NextCursor: "a994b1c8-0645-4c9b-ac99-446870213ccc"}, nil
+	return automationkit.AutomationCollectionBatchPage{Items: []automationkit.AutomationCollectionBatch{}, NextCursor: "a994b1c8-0645-4c9b-ac99-446870213ccc"}, nil
 }
 
 func TestAutomationCollectionReadRoutes(t *testing.T) {
@@ -241,14 +244,14 @@ func TestAutomationCollectionReadRoutes(t *testing.T) {
 		return response
 	}
 	response := request("/collection-preview")
-	var preview store.AutomationCollectionPreview
+	var preview automationkit.AutomationCollectionPreview
 	if err := json.Unmarshal(response.Body.Bytes(), &preview); err != nil || response.Code != http.StatusOK ||
 		!data.previewed || data.expectedRevision != nil || preview.NextScheduledFor == nil || preview.FilterDate != "2026-11-26" ||
 		len(preview.Samples) != 1 || preview.Samples[0].RecordID != "visible" ||
 		strings.Contains(response.Body.String(), `"actionStatus"`) || strings.Contains(response.Body.String(), `"reasonCode"`) {
 		t.Fatalf("collection preview: %d %s (%v)", response.Code, response.Body.String(), err)
 	}
-	if data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.projectID != "project" || data.ruleID != "rule" {
+	if data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.projectID != "project" || data.ruleID != "rule" {
 		t.Fatalf("unexpected collection preview scope %+v %s %s", data.actor, data.projectID, data.ruleID)
 	}
 	data.previewed = false
@@ -266,7 +269,7 @@ func TestAutomationCollectionReadRoutes(t *testing.T) {
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "stale_revision") {
 		t.Fatalf("stale preview should conflict: %d %s", response.Code, response.Body.String())
 	}
-	data.samples = []store.AutomationCollectionSample{
+	data.samples = []automationkit.AutomationCollectionSample{
 		{RecordID: "assigned", Title: "Assigned work item", ActionStatus: "would_apply"},
 		{RecordID: "unassigned", Title: "Unassigned work item", ActionStatus: "skipped", ReasonCode: "automation_notification_no_recipients"},
 	}
@@ -284,12 +287,12 @@ func TestAutomationCollectionReadRoutes(t *testing.T) {
 	const cursor = "442a6a57-6ca4-4e76-9d1d-8f610767a305"
 	data.projectID, data.ruleID = "", ""
 	response = request("/collection-batches?limit=12&cursor=" + cursor)
-	var page store.AutomationCollectionBatchPage
+	var page automationkit.AutomationCollectionBatchPage
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != http.StatusOK ||
-		!data.listed || data.input != (store.RecordPageQuery{Limit: 12, Cursor: cursor}) || page.Items == nil || page.NextCursor == "" {
+		!data.listed || data.input != (automationkit.RecordPageQuery{Limit: 12, Cursor: cursor}) || page.Items == nil || page.NextCursor == "" {
 		t.Fatalf("collection batches: %+v, %d %s (%v)", data.input, response.Code, response.Body.String(), err)
 	}
-	if data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.projectID != "project" || data.ruleID != "rule" {
+	if data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.projectID != "project" || data.ruleID != "rule" {
 		t.Fatalf("unexpected collection batch scope %+v %s %s", data.actor, data.projectID, data.ruleID)
 	}
 }

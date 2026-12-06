@@ -92,13 +92,13 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 	}
 	if execution := automationExecutionForActor(ctx, principal); execution != nil {
 		command := automationActionFrom(ctx, principal)
-		if command == nil || !command.matchesProject(tx, principal, projectID) || command.dryRun || command.runID == "" ||
+		if command == nil || !automationCommandMatchesProject(command, tx, principal, projectID) || command.DryRun || command.RunID == "" ||
 			actor.Kind != "application" {
 			return automationAuthorityUnavailable()
 		}
-		actor.AutomationRunID = command.runID
+		actor.AutomationRunID = command.RunID
 		if requestID == "" {
-			requestID = command.runID
+			requestID = command.RunID
 		}
 	}
 	event := eventEnvelope{

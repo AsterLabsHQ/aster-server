@@ -2,14 +2,11 @@ package store
 
 import (
 	"context"
-	"errors"
 
 	"ones.local/backend/internal/notificationkit"
 )
 
 type notificationWriterKey struct{}
-
-var errMissingNotificationWriter = errors.New("notification writer is required")
 
 // WithNotificationWriter injects notification commands that use the caller transaction.
 func WithNotificationWriter(writer notificationkit.Writer) StoreOption {

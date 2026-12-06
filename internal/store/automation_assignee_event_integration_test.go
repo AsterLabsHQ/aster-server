@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
 )
@@ -31,7 +32,7 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 	}
 	installation := installStatusAutomationApp(t, repo, admin, project)
 	const eventType = "work_item.assignees_changed"
-	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, "notify-new-assignee", store.AutomationRuleInput{
+	rule, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "notify-new-assignee", store.AutomationRuleInput{
 		Name: "通知负责人", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: eventType, TypeID: "delivery"},
 		Action: store.AutomationAction{
@@ -60,18 +61,18 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 		Revision: updated.Revision, AssigneeIDs: []string{retained.MemberID, assignee.MemberID},
 	})
 	must(t, err)
-	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, rule.ID, store.AutomationPreviewInput{EventID: eventID})
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, automationkit.AutomationPreviewInput{EventID: eventID})
 	must(t, err)
 	if preview.Status != "would_apply" || len(preview.RecipientResolution) != 1 ||
 		!slices.Equal(preview.RecipientResolution[0].MemberIDs, []string{assignee.MemberID}) {
 		t.Fatalf("assignment preview resolved recipients other than the new current assignee: %+v", preview)
 	}
 	drainAutomation(t, ctx, repo)
-	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, rule.ID, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, automationkit.RecordPageQuery{})
 	must(t, err)
-	if len(runs.Items) != 2 || !slices.ContainsFunc(runs.Items, func(run store.AutomationRun) bool {
+	if len(runs.Items) != 2 || !slices.ContainsFunc(runs.Items, func(run automationkit.AutomationRun) bool {
 		return run.EventID == eventID && run.Status == "succeeded"
-	}) || !slices.ContainsFunc(runs.Items, func(run store.AutomationRun) bool {
+	}) || !slices.ContainsFunc(runs.Items, func(run automationkit.AutomationRun) bool {
 		return run.EventID != eventID && run.Status == "skipped" && run.ReasonCode == "automation_notification_no_recipients"
 	}) {
 		t.Fatalf("assignment event did not drive the notification rule: %+v", runs.Items)

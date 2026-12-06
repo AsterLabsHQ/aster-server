@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
@@ -15,7 +16,7 @@ import (
 func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "期限自动化")
 	must(t, err)
@@ -166,10 +167,10 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		invalid := ruleInput
 		invalid.Trigger.FieldID = field
 		invalid.Trigger.Deadline = &store.AutomationDeadline{Source: "date_field", LocalTime: "09:30", TimeZone: "UTC"}
-		_, err = repo.PutAutomationRule(ctx, admin, project.ID, "invalid", invalid)
+		_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "invalid", invalid)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 	}
-	var preview store.AutomationPreview
+	var preview automationkit.AutomationPreview
 	previewBody := request(http.MethodPost, "planned:preview", map[string]string{"recordId": active.ID}, http.StatusOK)
 	must(t, json.Unmarshal(previewBody, &preview))
 	if preview.Status != "would_apply" || preview.SourceRecordID != active.ID || preview.EventID != "" ||
@@ -195,7 +196,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	next := func(now time.Time) bool {
 		t.Helper()
-		advanced, err := repo.RunNextDeadlineAutomation(ctx, now)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, now)
 		must(t, err)
 		return advanced
 	}
@@ -215,7 +216,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	workerErrors := make(chan error, 4)
 	for range cap(workerErrors) {
 		go func() {
-			_, err := repo.RunNextDeadlineAutomation(ctx, deadline)
+			_, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, deadline)
 			workerErrors <- err
 		}()
 	}
@@ -235,9 +236,9 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		get(historical.ID).Values["evidence"] != nil || get(deferred.ID).Values["evidence"] != nil {
 		t.Fatal("a deadline replayed or an ineligible record changed")
 	}
-	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, rule.ID, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, automationkit.RecordPageQuery{})
 	must(t, err)
-	got := map[string]store.AutomationRun{}
+	got := map[string]automationkit.AutomationRun{}
 	for _, run := range runs.Items {
 		got[run.SourceRecordID] = run
 		if run.EventID != "" || run.ScheduledFor == nil || !run.ScheduledFor.Equal(deadline) {
@@ -261,13 +262,13 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	if next(deadline) || !next(deadline.AddDate(0, 0, 1)) || next(deadline.AddDate(0, 0, 1)) {
 		t.Fatal("a rescheduled occurrence did not follow the latest source date")
 	}
-	latest, err := repo.ListAutomationRuns(ctx, admin, project.ID, rule.ID, store.RecordPageQuery{Limit: 1})
+	latest, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, automationkit.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(latest.Items) != 1 || latest.Items[0].ScheduledFor == nil ||
 		!latest.Items[0].ScheduledFor.Equal(deadline.AddDate(0, 0, 1)) || latest.NextCursor == "" {
 		t.Fatalf("unexpected deadline receipt first page: %+v", latest)
 	}
-	previous, err := repo.ListAutomationRuns(ctx, admin, project.ID, rule.ID, store.RecordPageQuery{Cursor: latest.NextCursor})
+	previous, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, automationkit.RecordPageQuery{Cursor: latest.NextCursor})
 	must(t, err)
 	if len(previous.Items) != 2 || previous.Items[0].ID == latest.Items[0].ID {
 		t.Fatalf("unexpected deadline receipt continuation: %+v", previous)
@@ -286,13 +287,13 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	if next(deadline.AddDate(0, 0, 1)) {
 		t.Fatal("revisiting an already processed source date re-ran the action")
 	}
-	_, err = repo.PauseAutomationRule(ctx, admin, project.ID, rule.ID, rule.Revision)
+	_, err = store.AutomationServiceForTest(repo).PauseAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, rule.ID, rule.Revision)
 	must(t, err)
 	newRecord("暂停后不会执行", nextDate.Format(time.DateOnly), "", "\"urgent\"")
 
 	projectConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	custom, err := repo.ActivateProjectAutomationTemplate(ctx, admin, project.ID, preset.ID, store.ActivateProjectAutomationTemplateInput{
+	custom, err := store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, preset.ID, automationkit.ActivateProjectAutomationTemplateInput{
 		ExpectedConfigRevision: projectConfig.Revision, InstallationID: installationID,
 	})
 	must(t, err)
@@ -328,7 +329,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		"WHERE tenant_id=$1 AND project_id=$2 AND id=$3", admin.TenantID, project.ID, normal.ID, "2026-02-30")
 	must(t, err)
 	projectedDate(normal.ID, "")
-	preview = store.AutomationPreview{}
+	preview = automationkit.AutomationPreview{}
 	must(t, json.Unmarshal(request(http.MethodPost, custom.ID+":preview", map[string]string{"recordId": normal.ID}, http.StatusOK), &preview))
 	if preview.ScheduledFor != nil || preview.ReasonCode != "deadline_not_set" {
 		t.Fatalf("unset date was treated as scheduled: %+v", preview)
@@ -340,7 +341,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	setDateVisibility(true)
-	preview = store.AutomationPreview{}
+	preview = automationkit.AutomationPreview{}
 	must(t, json.Unmarshal(request(http.MethodPost, custom.ID+":preview", map[string]string{"recordId": customRecord.ID}, http.StatusOK), &preview))
 	if preview.ScheduledFor != nil || next(customDeadline) {
 		t.Fatal("a reclassified date field remained eligible for preview or execution")
@@ -350,7 +351,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Fatal("the custom date did not produce exactly one occurrence at its offset")
 	}
 	body := request(http.MethodGet, custom.ID+"/runs?limit=1", nil, http.StatusOK)
-	var page store.AutomationRunPage
+	var page automationkit.AutomationRunPage
 	must(t, json.Unmarshal(body, &page))
 	if len(page.Items) != 1 || page.Items[0].SourceRecordID != customRecord.ID ||
 		page.Items[0].ScheduledFor == nil || !page.Items[0].ScheduledFor.Equal(customDeadline) ||

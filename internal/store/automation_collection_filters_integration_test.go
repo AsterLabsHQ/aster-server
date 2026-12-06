@@ -10,13 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
 func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "周期规则流程筛选")
 	must(t, err)
@@ -241,7 +242,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	}
 	verifyPreview := func(ruleID string, want ...string) {
 		t.Helper()
-		var result store.AutomationCollectionPreview
+		var result automationkit.AutomationCollectionPreview
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/collection-preview", nil, http.StatusOK), &result))
 		if result.FilterDate != day || result.NextScheduledFor == nil || result.Truncated {
 			t.Fatalf("unexpected relative preview boundary: %+v", result)
@@ -263,7 +264,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 
 	next := func(at time.Time) bool {
 		t.Helper()
-		advanced, err := repo.RunNextAutomationCollection(ctx, at)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, at)
 		must(t, err)
 		return advanced
 	}
@@ -286,7 +287,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	}
 	verifyRuns := func(ruleID string, scheduled time.Time, want ...string) {
 		t.Helper()
-		var page store.AutomationRunPage
+		var page automationkit.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/runs", nil, http.StatusOK), &page))
 		var ids []string
 		for _, run := range page.Items {

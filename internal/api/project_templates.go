@@ -118,46 +118,7 @@ func validateRecordNumberSeriesJSON(raw json.RawMessage) error {
 }
 
 func validateAutomationTemplatesJSON(value json.RawMessage) error {
-	var presets []json.RawMessage
-	if err := json.Unmarshal(value, &presets); err != nil {
-		return err
-	}
-	for _, preset := range presets {
-		if err := validateAutomationTemplateJSON(preset); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateAutomationTemplateJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "id", "name", "trigger", "conditions", "action"); err != nil {
-		return err
-	}
-	var trigger, matchConditions, action json.RawMessage
-	if err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
-		switch name {
-		case "trigger":
-			trigger = value
-		case "conditions":
-			matchConditions = value
-			var conditions []json.RawMessage
-			if err := json.Unmarshal(value, &conditions); err != nil {
-				return err
-			}
-			for _, condition := range conditions {
-				if err := validateObjectProperties(condition, "fieldId", "equals"); err != nil {
-					return err
-				}
-			}
-		case "action":
-			action = value
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	return validateAutomationAuthoringJSON(trigger, matchConditions, action, true)
+	return automationAuthoringValidation().Templates(value)
 }
 
 // Field assignments use null to clear optional fields.

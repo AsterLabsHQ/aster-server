@@ -46,7 +46,7 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 	create.PreviewHash = preview.PreviewHash
 	project, err := createProjectInOwnSpace(repo, ctx, owner, create)
 	must(t, err)
-	active, err := repo.ListAutomationRules(ctx, owner, project.ID)
+	active, err := store.AutomationServiceForTest(repo).ListAutomationRules(ctx, store.AutomationActorForTest(owner), project.ID)
 	must(t, err)
 	if len(active) != 0 {
 		t.Fatalf("template activation bypassed the project executor grant: %+v", active)

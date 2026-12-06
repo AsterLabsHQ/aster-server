@@ -1,4 +1,4 @@
-package store
+package automation
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/automationkit"
 )
 
 const automationDeadlineSettingsSQL = `
@@ -18,7 +18,19 @@ const automationDeadlineSettingsSQL = `
 const automationDeadlinePublicTypeSQL = `project_public_record_type_allows(kind.visibility, kind.read_group_ids)`
 const automationDeadlinePublicDateFieldSQL = `field.kind = 'date' AND project_public_field_allows(field.read_role_ids, field.read_group_ids)`
 
-var automationScheduledAudienceSQL = authzsql.PublicAudience(authzsql.Table("item"), authzsql.Table("kind"))
+// The candidate must be visible to the public execution audience of its joined type.
+const automationScheduledAudienceSQL = `project_public_record_allows(
+    item.tenant_id, item.project_id, item.id, item.created_by_member_id,
+    item.attributes, kind.visibility, kind.read_group_ids, kind.visibility_rules)`
+
+var automationExecutorScopes = automationkit.ExecutorScopes()
+
+const lockScheduledAutomationProjectStart = `SELECT p.tenant_id, p.id FROM projects p
+    JOIN LATERAL (`
+
+const lockScheduledAutomationProjectEnd = `) due ON true
+    WHERE p.deleted_at IS NULL AND project_scope_is_active(p.tenant_id, p.id)
+    ORDER BY due.scheduled_for, p.tenant_id, p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED`
 
 // Both worker and preview use the same PostgreSQL civil-time conversion,
 // including the database's handling of DST gaps and repeated times.
@@ -49,7 +61,7 @@ const automationScheduledQueueRulesSQL = automationScheduledGrantedRulesSQL + `
 		AND ` + automationDeadlinePublicTypeSQL + `
 `
 
-var automationDeadlineIndexedSourcesSQL = `
+const automationDeadlineIndexedSourcesSQL = `
 		SELECT item.id, item.planned_due_date AS source_date, ''::text, 0::integer, NULL::timestamptz FROM records item
 		WHERE (item.tenant_id, item.project_id, item.type_id) = (kind.tenant_id, kind.project_id, kind.id)
 		AND item.archived_at IS NULL AND item.deleted_at IS NULL AND settings.source = 'planned_due_date'
@@ -70,7 +82,7 @@ var automationDeadlineIndexedSourcesSQL = `
 		UNION ALL
 		` + automationDeadlineNodeQueueSQL
 
-var automationDeadlineQueueSQL = `
+const automationDeadlineQueueSQL = `
 	SELECT r.rule_id, r.revision, source.id AS record_id, source.source_date, timer.scheduled_for,
 		source.node_id, source.node_attempt
 	` + automationScheduledQueueRulesSQL + automationDeadlineSettingsSQL + `
@@ -105,17 +117,13 @@ type automationDeadlineCandidate struct {
 	automationDeadlineSchedule
 }
 
-func lockScheduledAutomationProject(ctx context.Context, tx *sql.Tx, queue string, now time.Time) (string, string, error) {
+// Recheck the scope in a fresh read-committed statement after locking the project.
+func (s *Service) scheduledAutomationProject(ctx context.Context, tx *sql.Tx, row *sql.Row) (string, string, error) {
 	var tenantID, projectID string
-	err := tx.QueryRowContext(ctx, `SELECT p.tenant_id, p.id FROM projects p
-		JOIN LATERAL (`+queue+`) due ON true
-		WHERE p.deleted_at IS NULL AND project_scope_is_active(p.tenant_id, p.id)
-		ORDER BY due.scheduled_for, p.tenant_id, p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED`,
-		now, automationExecutorScopes).Scan(&tenantID, &projectID)
-	if err != nil {
+	if err := row.Scan(&tenantID, &projectID); err != nil {
 		return "", "", err
 	}
-	active, err := lockedProjectScopeActive(ctx, tx, tenantID, projectID)
+	active, err := s.collaborators.Worker.LockedProjectScopeActive(ctx, tx, tenantID, projectID)
 	if err != nil {
 		return "", "", err
 	}
@@ -127,15 +135,15 @@ func lockScheduledAutomationProject(ctx context.Context, tx *sql.Tx, queue strin
 
 // RunNextDeadlineAutomation consumes one due occurrence. Each project command
 // and this worker take the same project lock before acting on its records.
-func (s *Store) RunNextDeadlineAutomation(ctx context.Context, now time.Time) (bool, error) {
-	ctx = s.withNotificationWriter(ctx)
+func (s *Service) RunNextDeadlineAutomation(ctx context.Context, now time.Time) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
 	now = now.UTC()
-	tenantID, projectID, err := lockScheduledAutomationProject(ctx, tx, automationDeadlineQueueSQL, now)
+	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
+		lockScheduledAutomationProjectStart+automationDeadlineQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -162,7 +170,7 @@ func (s *Store) RunNextDeadlineAutomation(ctx context.Context, now time.Time) (b
 	if err != nil {
 		return false, err
 	}
-	if err := processAutomationDeadlineCandidate(ctx, tx, rule, configRevision, candidate); err != nil {
+	if err := s.processAutomationDeadlineCandidate(ctx, tx, rule, configRevision, candidate); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -171,16 +179,16 @@ func (s *Store) RunNextDeadlineAutomation(ctx context.Context, now time.Time) (b
 	return true, nil
 }
 
-func processAutomationDeadlineCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
+func (s *Service) processAutomationDeadlineCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
 	candidate automationDeadlineCandidate) error {
-	ctx, actor, err := loadAutomationRuleExecution(ctx, tx, rule, true)
+	ctx, actor, err := s.loadAutomationRuleExecution(ctx, tx, rule, true)
 	if automationDomainCode(err) == "automation_authority_unavailable" {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	source, err := automationSourceRecord(ctx, tx, actor, rule, candidate.recordID)
+	source, err := s.automationSourceRecord(ctx, tx, actor, rule, candidate.recordID)
 	if automationDomainCode(err) == "record_not_found" {
 		return nil
 	}
@@ -207,7 +215,7 @@ func processAutomationDeadlineCandidate(ctx context.Context, tx *sql.Tx, rule au
 		return err
 	}
 	scheduledFor := candidate.scheduledFor.UTC()
-	return processAutomationRun(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
+	return s.processAutomationRun(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
 		scheduledFor: &scheduledFor, nodeID: candidate.nodeID, nodeAttempt: candidate.nodeAttempt,
 	})
 }
@@ -224,7 +232,7 @@ func automationDeadlineSourceAllowed(ctx context.Context, tx *sql.Tx, rule autom
 	return allowed, err
 }
 
-func automationDeadlinePreviewTime(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, source Record) (*time.Time, error) {
+func automationDeadlinePreviewTime(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, recordID string) (*time.Time, error) {
 	var scheduledFor sql.NullTime
 	err := tx.QueryRowContext(ctx, `SELECT timer.scheduled_for FROM automation_rule_revisions r
 		JOIN records item ON (item.tenant_id, item.project_id, item.id) = (r.tenant_id, r.project_id, $5)
@@ -238,10 +246,66 @@ func automationDeadlinePreviewTime(ctx context.Context, tx *sql.Tx, rule automat
 		END AS source_date) source
 		`+automationDeadlineTimeSQL+`
 		WHERE (r.tenant_id, r.project_id, r.rule_id, r.revision) = ($1,$2,$3,$4)`,
-		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision, source.ID).Scan(&scheduledFor)
+		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision, recordID).Scan(&scheduledFor)
 	if err != nil || !scheduledFor.Valid {
 		return nil, err
 	}
 	value := scheduledFor.Time.UTC()
 	return &value, nil
+}
+
+type automationDeadlinePreview struct {
+	ScheduledFor              *time.Time
+	NodeID                    string
+	NodeAttempt               int
+	OccurrenceDate, DatePhase string
+	ReasonCode                string
+	Failed                    bool
+}
+
+func (s *Service) previewAutomationDeadline(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, source automationWorkItem,
+	nodeID string, now time.Time,
+) (automationDeadlinePreview, error) {
+	var result automationDeadlinePreview
+	allowed, err := automationDeadlineSourceAllowed(ctx, tx, rule)
+	if err != nil || !allowed {
+		return result, err
+	}
+	if rule.Trigger.Deadline.Recurrence != nil {
+		stopped, err := s.automationRecurringDeadlineStopped(ctx, tx, rule, source)
+		if err != nil {
+			if code := automationDomainCode(err); code != "" {
+				result.ReasonCode, result.Failed = code, true
+				return result, nil
+			}
+			return result, err
+		}
+		if stopped {
+			result.ReasonCode = "recurrence_stopped"
+			return result, nil
+		}
+		schedule, err := automationRecurringDeadlinePreview(ctx, tx, rule, source.ID, nodeID, now)
+		if err != nil {
+			return result, err
+		}
+		if schedule.stopped {
+			result.ReasonCode = "recurrence_stopped"
+			return result, nil
+		}
+		if schedule.instant.Valid {
+			when := schedule.instant.Time.UTC()
+			result.ScheduledFor, result.NodeID, result.NodeAttempt = &when, schedule.nodeID, schedule.attempt
+			result.OccurrenceDate, result.DatePhase = schedule.date, schedule.phase
+		}
+		return result, nil
+	}
+	if isAutomationNodeDeadline(rule.Trigger) {
+		schedule, err := automationNodeDeadlinePreview(ctx, tx, rule, source.ID, nodeID)
+		if err == nil && schedule != nil {
+			result.ScheduledFor, result.NodeID, result.NodeAttempt = &schedule.scheduledFor, schedule.nodeID, schedule.nodeAttempt
+		}
+		return result, err
+	}
+	result.ScheduledFor, err = automationDeadlinePreviewTime(ctx, tx, rule, source.ID)
+	return result, err
 }

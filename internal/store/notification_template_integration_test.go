@@ -51,9 +51,9 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 		}
 		broken := input
 		broken.Action.NotificationTemplate = &store.NotificationTemplate{Title: "{{field.unbound}}"}
-		_, err = repo.PutAutomationRule(ctx, admin, project.ID, "deliver-templated", broken)
+		_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "deliver-templated", broken)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
-		_, err = repo.PutAutomationRule(ctx, admin, project.ID, "deliver-templated", input)
+		_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "deliver-templated", input)
 		must(t, err)
 		recordInput := store.CreateRecordInput{TypeID: "bug", Title: "待确认项", AssigneeIDs: []string{recipient.MemberID},
 			Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"private-evidence"`)},

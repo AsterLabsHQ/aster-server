@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
 )
@@ -29,9 +30,9 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 		t.Run(tc.template, func(t *testing.T) {
 			project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: tc.template, TemplateID: tc.template})
 			must(t, err)
-			catalog, err := repo.ListProjectAutomationTemplates(ctx, admin, project.ID)
+			catalog, err := store.AutomationServiceForTest(repo).ListProjectAutomationTemplates(ctx, store.AutomationActorForTest(admin), project.ID)
 			must(t, err)
-			rules, err := repo.ListAutomationRules(ctx, admin, project.ID)
+			rules, err := store.AutomationServiceForTest(repo).ListAutomationRules(ctx, store.AutomationActorForTest(admin), project.ID)
 			must(t, err)
 			if len(catalog.Items) != 3 || len(rules) != 0 {
 				t.Fatalf("expected three dormant presets and no executable rules: catalog=%+v rules=%+v", catalog.Items, rules)
@@ -51,8 +52,8 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 				if preset.Rule != nil {
 					t.Fatalf("project creation activated a preset without selecting an executor: %+v", preset)
 				}
-				rule, err := repo.ActivateProjectAutomationTemplate(ctx, admin, project.ID, preset.ID,
-					store.ActivateProjectAutomationTemplateInput{
+				rule, err := store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, preset.ID,
+					automationkit.ActivateProjectAutomationTemplateInput{
 						ExpectedConfigRevision: catalog.ConfigRevision, InstallationID: executor.Installation.ID,
 					})
 				must(t, err)
@@ -89,7 +90,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 				at  time.Time
 				ran bool
 			}{{remindAt.Add(-time.Second), false}, {remindAt, true}, {remindAt, false}} {
-				ran, err := repo.RunNextDeadlineAutomation(ctx, check.at)
+				ran, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, check.at)
 				must(t, err)
 				if ran != check.ran {
 					t.Fatalf("deadline worker at %s ran=%t, want %t", check.at, ran, check.ran)
@@ -125,7 +126,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 	}
 	blank, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "空白项目", TemplateID: "blank"})
 	must(t, err)
-	catalog, err := repo.ListProjectAutomationTemplates(ctx, admin, blank.ID)
+	catalog, err := store.AutomationServiceForTest(repo).ListProjectAutomationTemplates(ctx, store.AutomationActorForTest(admin), blank.ID)
 	must(t, err)
 	if len(catalog.Items) != 0 {
 		t.Fatalf("blank project acquired notification presets: %+v", catalog.Items)

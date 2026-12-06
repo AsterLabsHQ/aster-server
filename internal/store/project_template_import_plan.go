@@ -211,7 +211,7 @@ func rewriteImportedTemplateAutomation(rule AutomationTemplate, id, name string,
 		selector.MemberIDs = slices.Clone(selector.MemberIDs)
 		selector.RoleIDs = rewriteProjectImportReferences(selector.RoleIDs, projectDefinitionRole, rewrite)
 	}
-	rule.Action.NotificationTemplate = rule.Action.NotificationTemplate.rewriteFields(func(id string) string {
+	rule.Action.NotificationTemplate = rule.Action.NotificationTemplate.RewriteFields(func(id string) string {
 		return rewrite(projectDefinitionField, id)
 	})
 	return rule

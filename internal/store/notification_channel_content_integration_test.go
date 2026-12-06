@@ -60,7 +60,7 @@ func TestNotificationChannelRendersOnlyLiveProjectPublicValues(t *testing.T) {
 			{Label: "验证摘要", FieldID: "derived-evidence"},
 		},
 	}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "notify-channel", store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "notify-channel", store.AutomationRuleInput{
 		Name: "外发通知", Enabled: true, InstallationID: installation.Installation.ID,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
 		Action:  store.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: template},

@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/automationkit"
 )
 
 const (
@@ -19,31 +20,14 @@ const (
 	automationNotificationFollowers              = "followers"
 	automationNotificationCreator                = "creator"
 	automationNotificationTriggerActor           = "trigger_actor"
-	automationNotificationNoRecipientsCode       = "automation_notification_no_recipients"
 	automationNotificationSourceNodeMismatchCode = "automation_notification_source_node_mismatch"
 )
 
-type AutomationNotificationRecipient struct {
-	Kind      string   `json:"kind"`
-	MemberIDs []string `json:"memberIds,omitempty"`
-	RoleIDs   []string `json:"roleIds,omitempty"`
-	AddedOnly bool     `json:"addedOnly,omitempty"`
-}
+type AutomationNotificationRecipient = automationkit.AutomationNotificationRecipient
 
-type AutomationNotificationRecipientSkip struct {
-	MemberID   string `json:"memberId"`
-	ReasonCode string `json:"reasonCode"`
-}
+type AutomationNotificationRecipientSkip = automationkit.AutomationNotificationRecipientSkip
 
-type AutomationNotificationRecipientResolution struct {
-	Kind      string                                `json:"kind"`
-	MemberIDs []string                              `json:"memberIds"`
-	Skipped   []AutomationNotificationRecipientSkip `json:"skipped"`
-}
-
-func (action AutomationAction) includesRecipient(kind string) bool {
-	return slices.ContainsFunc(action.Recipients, func(selector AutomationNotificationRecipient) bool { return selector.Kind == kind })
-}
+type AutomationNotificationRecipientResolution = automationkit.AutomationNotificationRecipientResolution
 
 func validateAutomationNotificationAction(trigger AutomationTrigger, action AutomationAction) error {
 	if action.TypeID != "" || action.Title != "" || action.Values != nil ||
@@ -130,29 +114,6 @@ type automationNotificationPlan struct {
 	resolution []AutomationNotificationRecipientResolution
 }
 
-func applyAutomationNotification(ctx context.Context, access recordAccess, source Record, action AutomationAction,
-	origin automationNotificationNodeOrigin, dryRun bool, preview *[]AutomationNotificationRecipientResolution,
-) error {
-	if err := access.requireRecordVisibility(ctx, source.ID, true); err != nil {
-		return err
-	}
-	plans, err := resolveAutomationNotificationRecipients(ctx, access, []Record{source}, action, origin)
-	if err != nil {
-		return err
-	}
-	plan := plans[source.ID]
-	if preview != nil {
-		*preview = plan.resolution
-	}
-	if len(plan.recipients) == 0 {
-		return conflict(automationNotificationNoRecipientsCode, "当前工作项没有可接收通知的成员")
-	}
-	if dryRun {
-		return nil
-	}
-	return writeAutomationNotifications(ctx, access, source, plan.recipients, action.NotificationTemplate, origin)
-}
-
 func resolveAutomationNotificationRecipients(ctx context.Context, access recordAccess, sources []Record, action AutomationAction,
 	origin automationNotificationNodeOrigin,
 ) (map[string]automationNotificationPlan, error) {
@@ -179,7 +140,7 @@ func resolveAutomationNotificationRecipients(ctx context.Context, access recordA
 		return nil, err
 	}
 	plans := make(map[string]automationNotificationPlan, len(sources))
-	includeActor := action.includesRecipient(automationNotificationTriggerActor)
+	includeActor := action.IncludesRecipient(automationNotificationTriggerActor)
 	for _, source := range sources {
 		plans[source.ID] = planAutomationNotification(source.ID, supplement.actorID, includeActor, action.Recipients,
 			membersByRecord[source.ID], eligibility)
@@ -204,7 +165,7 @@ func loadAutomationNotificationRecipientSources(ctx context.Context, access reco
 			return result, err
 		}
 	}
-	creators, followers := action.includesRecipient(automationNotificationCreator), action.includesRecipient(automationNotificationFollowers)
+	creators, followers := action.IncludesRecipient(automationNotificationCreator), action.IncludesRecipient(automationNotificationFollowers)
 	if !creators && !followers {
 		return result, nil
 	}

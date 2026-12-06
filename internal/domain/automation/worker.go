@@ -1,21 +1,18 @@
-package store
+package automation
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/eventkit"
 )
 
-// Automations ignore both direct and system-derived effects of automation runs.
-// An independently triggered system action can still start an automation.
-const automationEventOriginSQL = `audit.actor_automation_run_id IS NULL
-	AND audit.caused_by_automation_run_id IS NULL AND audit.actor_cross_space_sync_job_id IS NULL`
+const automationEventOriginSQL = automationkit.EventOriginSQL
 
 // Use the project lock before selecting the current rule revision and processing its next event.
 // A project command and its outbox position commit together under the same lock.
@@ -60,14 +57,14 @@ type automationRunTrigger struct {
 	collectionBatchID string
 }
 
-func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRevision, source Record) automationNotificationNodeOrigin {
+func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRevision, source automationWorkItem) automationkit.NotificationNodeOrigin {
 	if rule.Action.Kind != automationSendNotification {
-		return automationNotificationNodeOrigin{}
+		return automationkit.NotificationNodeOrigin{}
 	}
-	origin := automationNotificationNodeOrigin{trigger: rule.Trigger, eventID: trigger.event.ID}
+	origin := automationkit.NotificationNodeOrigin{Trigger: rule.Trigger, EventID: trigger.event.ID}
 	if isAutomationNodeDeadline(rule.Trigger) || isAutomationNodeDwell(rule.Trigger) {
 		if trigger.scheduledFor != nil && source.WorkflowID == rule.Trigger.WorkflowID {
-			origin.nodeID, origin.workflowID, origin.attempt = trigger.nodeID, source.WorkflowID, trigger.nodeAttempt
+			origin.NodeID, origin.WorkflowID, origin.Attempt = trigger.nodeID, source.WorkflowID, trigger.nodeAttempt
 		}
 		return origin
 	}
@@ -79,17 +76,16 @@ func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRe
 	}
 	var nodeID, workflowID string
 	var attempt int
-	if json.Unmarshal(event.Data["nodeId"], &nodeID) == nil && configIdentifier.MatchString(nodeID) &&
-		json.Unmarshal(event.Data["workflowId"], &workflowID) == nil && configIdentifier.MatchString(workflowID) &&
+	if json.Unmarshal(event.Data["nodeId"], &nodeID) == nil && automationkit.ValidIdentifier(nodeID) &&
+		json.Unmarshal(event.Data["workflowId"], &workflowID) == nil && automationkit.ValidIdentifier(workflowID) &&
 		json.Unmarshal(event.Data["attempt"], &attempt) == nil && attempt > 0 {
-		origin.nodeID, origin.workflowID, origin.attempt = nodeID, workflowID, attempt
+		origin.NodeID, origin.WorkflowID, origin.Attempt = nodeID, workflowID, attempt
 	}
 	return origin
 }
 
 // RunNextAutomation processes one candidate and reports whether the cursor advanced.
-func (s *Store) RunNextAutomation(ctx context.Context) (bool, error) {
-	ctx = s.withNotificationWriter(ctx)
+func (s *Service) RunNextAutomation(ctx context.Context) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
@@ -109,7 +105,7 @@ func (s *Store) RunNextAutomation(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if active, err := lockedProjectScopeActive(ctx, tx, tenantID, projectID); err != nil || !active {
+	if active, err := s.collaborators.Worker.LockedProjectScopeActive(ctx, tx, tenantID, projectID); err != nil || !active {
 		return false, err
 	}
 	var candidate automationCandidate
@@ -128,7 +124,7 @@ func (s *Store) RunNextAutomation(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := processAutomationCandidate(ctx, tx, rule, candidate, configRevision); err != nil {
+	if err := s.processAutomationCandidate(ctx, tx, rule, candidate, configRevision); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE automation_rule_progress SET last_position = $5
@@ -142,42 +138,42 @@ func (s *Store) RunNextAutomation(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func processAutomationCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationCandidate, configRevision int64) error {
+func (s *Service) processAutomationCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationCandidate, configRevision int64) error {
 	if len(candidate.payload) == 0 {
 		return nil
 	}
 	event, err := eventkit.ProjectScopedSubscriptionEvent(candidate.payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
-	if err != nil || !automationTriggerMatches(rule.Trigger, event) {
+	if err != nil || !automationkit.TriggerMatchesEvent(rule.Trigger, event) {
 		return nil
 	}
-	ctx, actor, err := loadAutomationRuleExecution(ctx, tx, rule, true)
+	ctx, actor, err := s.loadAutomationRuleExecution(ctx, tx, rule, true)
 	if err != nil {
 		if automationDomainCode(err) != "" {
 			return nil
 		}
 		return err
 	}
-	source, err := automationSourceRecord(ctx, tx, actor, rule, event.Resource.ID)
+	source, err := s.automationSourceRecord(ctx, tx, actor, rule, event.Resource.ID)
 	if automationDomainCode(err) == "record_not_found" {
 		return nil
 	}
 	if err != nil || source.TypeID != rule.Trigger.TypeID {
 		return err
 	}
-	return processAutomationRun(ctx, tx, actor, rule, configRevision, source,
+	return s.processAutomationRun(ctx, tx, actor, rule, configRevision, source,
 		automationRunTrigger{event: event, position: candidate.position})
 }
 
-func processAutomationRun(ctx context.Context, tx *sql.Tx, actor Principal, rule automationRuleRevision, configRevision int64,
-	source Record, trigger automationRunTrigger) error {
-	_, err := processAutomationRunWithStatus(ctx, tx, actor, rule, configRevision, source, trigger)
+func (s *Service) processAutomationRun(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
+	source automationWorkItem, trigger automationRunTrigger) error {
+	_, err := s.processAutomationRunWithStatus(ctx, tx, actor, rule, configRevision, source, trigger)
 	return err
 }
 
-func processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx, actor Principal, rule automationRuleRevision, configRevision int64,
-	source Record, trigger automationRunTrigger) (string, error) {
+func (s *Service) processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
+	source automationWorkItem, trigger automationRunTrigger) (string, error) {
 	status, reason := "succeeded", ""
-	skipReason, err := evaluateAutomationRule(ctx, tx, rule, configRevision, source, trigger.event.Resource.Revision)
+	skipReason, err := s.evaluateAutomationRule(ctx, tx, rule, configRevision, source, trigger.event.Resource.Revision)
 	if err != nil {
 		reason = automationDomainCode(err)
 		if reason == "" {
@@ -210,15 +206,15 @@ func processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx, actor Princ
 	if err != nil || status != "succeeded" {
 		return status, err
 	}
-	return executeAutomationRun(ctx, tx, actor, rule, configRevision, source, runID, trigger.notificationNodeOrigin(rule, source))
+	return s.executeAutomationRun(ctx, tx, actor, rule, configRevision, source, runID, trigger.notificationNodeOrigin(rule, source))
 }
 
-func executeAutomationRun(ctx context.Context, tx *sql.Tx, actor Principal, rule automationRuleRevision, configRevision int64,
-	source Record, runID string, notificationOrigin automationNotificationNodeOrigin) (string, error) {
+func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
+	source automationWorkItem, runID string, notificationOrigin automationkit.NotificationNodeOrigin) (string, error) {
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_action`); err != nil {
 		return "", err
 	}
-	result, err := applyAutomationRecordAction(ctx, tx, actor, rule, configRevision, source, runID, notificationOrigin, false, nil)
+	resultID, _, err := s.applyAutomationRecordAction(ctx, tx, actor, rule, configRevision, source, runID, notificationOrigin, false)
 	status, reason := "succeeded", ""
 	if err != nil {
 		reason = automationDomainCode(err)
@@ -232,64 +228,33 @@ func executeAutomationRun(ctx context.Context, tx *sql.Tx, actor Principal, rule
 		if automationActionSkipped(reason) {
 			status = "skipped"
 		}
-		result = Record{}
+		resultID = ""
 	}
 	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_action`); err != nil {
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE automation_runs SET status = $4, reason_code = NULLIF($5,''), result_record_id = $6
 		WHERE (tenant_id, project_id, id) = ($1,$2,$3)`, rule.TenantID, rule.ProjectID, runID, status, reason,
-		sql.NullString{String: result.ID, Valid: result.ID != ""})
+		sql.NullString{String: resultID, Valid: resultID != ""})
 	return status, err
 }
 
-func automationTriggerMatches(trigger AutomationTrigger, event eventkit.SubscriptionEvent) bool {
-	if event.Type != trigger.EventType {
-		return false
-	}
-	if trigger.EventType == "work_item.created" && !trigger.IncludeImported {
-		var origin string
-		if json.Unmarshal(event.Data["origin"], &origin) == nil && origin == "import" {
-			return false
-		}
-	}
-	for _, selector := range []struct{ key, value string }{
-		{"status", trigger.StatusID}, {"nodeId", trigger.NodeID}, {"workflowId", trigger.WorkflowID},
-	} {
-		if selector.value != "" {
-			var actual string
-			if json.Unmarshal(event.Data[selector.key], &actual) != nil || actual != selector.value {
-				return false
-			}
-		}
-	}
-	if trigger.FieldID == "" {
-		return true
-	}
-	var changed []string
-	return json.Unmarshal(event.Data["fieldIds"], &changed) == nil && slices.Contains(changed, trigger.FieldID)
+func (s *Service) loadAutomationRuleExecution(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, lock bool) (context.Context, actor, error) {
+	return s.collaborators.Worker.LoadExecution(ctx, tx, rule, lock)
 }
 
-func automationSourceRecord(ctx context.Context, tx *sql.Tx, actor Principal, rule automationRuleRevision, recordID string) (Record, error) {
-	if !ValidWorkItemID(recordID) {
-		return Record{}, invisibleRecord()
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, rule.ProjectID)
-	if err != nil {
-		return Record{}, err
-	}
-	if err := access.requireVisible(ctx, recordID); err != nil {
-		return Record{}, err
-	}
-	return findRecord(ctx, tx, actor.TenantID, rule.ProjectID, recordID)
+func (s *Service) automationSourceRecord(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, recordID string) (automationWorkItem, error) {
+	return s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, recordID)
 }
 
-func evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
-	source Record, eventRecordRevision int64) (skipReason string, err error) {
-	if eventRecordRevision > 0 && eventRecordRevision < source.recoveredRevision {
+type automationWorkItem = automationkit.WorkerSource
+
+func (s *Service) evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
+	source automationWorkItem, eventRecordRevision int64) (skipReason string, err error) {
+	if eventRecordRevision > 0 && eventRecordRevision < source.RecoveredRevision {
 		return "work_item_recovered_since_event", nil
 	}
-	if !automationTransitionSourceMatches(rule.Action, source) {
+	if !source.TransitionSourceMatches(rule.Action) {
 		return automationTransitionSourceMismatchCode, nil
 	}
 	current, err := automationTransitionEventCurrent(ctx, tx, rule, source, eventRecordRevision)
@@ -299,7 +264,7 @@ func evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule automationRule
 	if !current {
 		return automationTransitionSourceMismatchCode, nil
 	}
-	if err := validateAutomationExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision, rule.Trigger, rule.Conditions, rule.Action); err != nil {
+	if err := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision, rule.Trigger, rule.Conditions, rule.Action); err != nil {
 		return "", err
 	}
 	matched, err := matchAutomationConditions(ctx, tx, rule, source.ID, rule.Conditions)
@@ -308,6 +273,26 @@ func evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule automationRule
 	}
 	return "", err
 }
+
+func automationTransitionEventCurrent(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
+	source automationWorkItem, eventRecordRevision int64,
+) (bool, error) {
+	if rule.Action.Kind != automationTransitionStatus || eventRecordRevision == 0 || eventRecordRevision == source.Revision {
+		return true, nil
+	}
+	if eventRecordRevision < 1 || eventRecordRevision > source.Revision {
+		return false, nil
+	}
+	// Unrelated record edits may follow the trigger. Re-entering a status or
+	// adopting a different pin starts a new occurrence and supersedes old events.
+	var current bool
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(status_entered_revision <= $4, false)
+		FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`, rule.TenantID, rule.ProjectID, source.ID, eventRecordRevision).Scan(&current)
+	return current, err
+}
+
+const automationConditionsPredicateSQL = `NOT EXISTS (SELECT 1 FROM jsonb_array_elements(automation_condition.predicates) condition
+	WHERE (item.attributes -> (condition->>'fieldId')) IS DISTINCT FROM (condition->'equals'))`
 
 func matchAutomationConditions(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, recordID string, predicates []AutomationCondition) (bool, error) {
 	if len(predicates) == 0 {
@@ -319,21 +304,13 @@ func matchAutomationConditions(ctx context.Context, tx *sql.Tx, rule automationR
 	}
 	var matched bool
 	// PostgreSQL JSON equality preserves Boolean/string distinctions and exact numeric equality.
-	err = tx.QueryRowContext(ctx, `SELECT `+automationConditionsMatchSQL("r", "$4::jsonb")+`
-		FROM records r WHERE (r.tenant_id, r.project_id, r.id) = ($1,$2,$3)`,
+	err = tx.QueryRowContext(ctx, `SELECT `+automationConditionsPredicateSQL+`
+		FROM records item CROSS JOIN (SELECT $4::jsonb AS predicates) automation_condition
+		WHERE (item.tenant_id, item.project_id, item.id) = ($1,$2,$3)`,
 		rule.TenantID, rule.ProjectID, recordID, string(conditions)).Scan(&matched)
 	return matched, err
 }
 
-func automationConditionsMatchSQL(record, conditions string) string {
-	return `NOT EXISTS (SELECT 1 FROM jsonb_array_elements(` + conditions + `) condition
-		WHERE (` + record + `.attributes -> (condition->>'fieldId')) IS DISTINCT FROM (condition->'equals'))`
-}
-
 func automationDomainCode(err error) string {
-	var domain *Error
-	if errors.As(err, &domain) && domain.Status >= 400 && domain.Status < 500 {
-		return domain.Code
-	}
-	return ""
+	return previewDomainCode(err)
 }

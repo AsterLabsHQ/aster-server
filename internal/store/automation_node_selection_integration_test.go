@@ -9,13 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
 func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "自动化节点多选")
 	must(t, err)
@@ -109,10 +110,10 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: plan},
 	})
 	must(t, err)
-	preview := func(id, node string) store.AutomationPreview {
+	preview := func(id, node string) automationkit.AutomationPreview {
 		t.Helper()
-		var result store.AutomationPreview
-		must(t, json.Unmarshal(request(http.MethodPost, id+":preview", store.AutomationPreviewInput{RecordID: record.ID, NodeID: node}, http.StatusOK), &result))
+		var result automationkit.AutomationPreview
+		must(t, json.Unmarshal(request(http.MethodPost, id+":preview", automationkit.AutomationPreviewInput{RecordID: record.ID, NodeID: node}, http.StatusOK), &result))
 		return result
 	}
 	verifySelection := func(id, reason string, now time.Time, worker func(time.Time) (bool, error)) {
@@ -141,7 +142,7 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 				t.Fatalf("occurrence %d: worker advanced=%t", occurrence, advanced)
 			}
 		}
-		var page store.AutomationRunPage
+		var page automationkit.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, id+"/runs", nil, http.StatusOK), &page))
 		var nodes []string
 		for _, run := range page.Items {
@@ -157,9 +158,9 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 		}
 	}
 	verifySelection("subset-dwell", "dwell_not_applicable", time.Now().Add(3*time.Minute), func(at time.Time) (bool, error) {
-		return repo.RunNextDwellAutomation(ctx, at)
+		return store.AutomationServiceForTest(repo).RunNextDwellAutomation(ctx, at)
 	})
 	verifySelection("subset-dates", "deadline_not_set", day.Add(9*time.Hour), func(at time.Time) (bool, error) {
-		return repo.RunNextDeadlineAutomation(ctx, at)
+		return store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, at)
 	})
 }

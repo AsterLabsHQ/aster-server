@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
@@ -65,7 +66,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	}
 	installation := installStatusAutomationApp(t, repo, admin, project)
 	const ruleID = "external-notices"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, store.AutomationRuleInput{
 		Name: "投递工作项", Enabled: true, InstallationID: installation.Installation.ID,
 		Trigger: store.AutomationTrigger{EventType: "work_item.updated", TypeID: "issue"},
 		Action: store.AutomationAction{Kind: "send_channel_message", ChannelID: channel.ID,
@@ -79,7 +80,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
 		must(t, err)
 		drainAutomation(t, ctx, repo)
-		runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+		runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 		must(t, err)
 		for _, run := range runs.Items {
 			if run.ChannelDelivery != nil && run.ChannelDelivery.Status == "pending" {
@@ -103,7 +104,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	})
 	receipt := func(t *testing.T, id string) store.NotificationChannelDeliveryReceipt {
 		t.Helper()
-		runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+		runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 		must(t, err)
 		for _, run := range runs.Items {
 			if run.ChannelDelivery != nil && run.ChannelDelivery.ID == id {

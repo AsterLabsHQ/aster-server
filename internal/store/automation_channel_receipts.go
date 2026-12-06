@@ -4,14 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/notificationkit"
 )
+
+type NotificationChannelDeliveryReceipt = notificationkit.NotificationChannelDeliveryReceipt
 
 type automationRunChannelDelivery struct {
 	runID   string
 	receipt NotificationChannelDeliveryReceipt
 }
 
-func loadAutomationRunChannelDeliveries(ctx context.Context, tx *sql.Tx, tenantID, projectID string, items []AutomationRun) error {
+func loadAutomationRunChannelDeliveries(ctx context.Context, tx *sql.Tx, tenantID, projectID string, items []automationkit.AutomationRun) error {
 	if len(items) == 0 {
 		return nil
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
@@ -215,7 +216,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
@@ -250,7 +251,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Reject includeImported on non-work_item.created trigger.
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "bad-include-imported", store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "bad-include-imported", store.AutomationRuleInput{
 		Name:           "非法的包含导入配置",
 		InstallationID: installationID,
 		Enabled:        true,
@@ -267,7 +268,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 
 	// Rule 1: default (includeImported=false) sets evidence="from-default".
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "rule-default", store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "rule-default", store.AutomationRuleInput{
 		Name:           "默认忽略导入",
 		InstallationID: installationID,
 		Enabled:        true,
@@ -283,7 +284,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Rule 2: includeImported=true spawns a requirement.
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "rule-imported", store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "rule-imported", store.AutomationRuleInput{
 		Name:           "显式包含导入",
 		InstallationID: installationID,
 		Enabled:        true,
@@ -319,7 +320,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	drainRecordImports(t, ctx, repo, 10)
 
 	for range 20 {
-		worked, err := repo.RunNextAutomation(ctx)
+		worked, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 		must(t, err)
 		if !worked {
 			break
@@ -345,12 +346,12 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.created' AND details->>'importId'=$3
 		ORDER BY occurred_at ASC LIMIT 1`,
 		admin.TenantID, project.ID, sess.ID).Scan(&importedEventID))
-	prevDefault, err := repo.PreviewAutomationRule(ctx, admin, project.ID, "rule-default", store.AutomationPreviewInput{EventID: importedEventID})
+	prevDefault, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "rule-default", automationkit.AutomationPreviewInput{EventID: importedEventID})
 	must(t, err)
 	if prevDefault.Status != "skipped" || prevDefault.ReasonCode != "trigger_mismatch" {
 		t.Fatalf("expected rule-default preview on imported event to be trigger_mismatch, got %+v", prevDefault)
 	}
-	prevImported, err := repo.PreviewAutomationRule(ctx, admin, project.ID, "rule-imported", store.AutomationPreviewInput{EventID: importedEventID})
+	prevImported, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "rule-imported", automationkit.AutomationPreviewInput{EventID: importedEventID})
 	must(t, err)
 	if prevImported.Status != "would_apply" {
 		t.Fatalf("expected rule-imported preview on imported event to be would_apply, got %+v", prevImported)
@@ -364,7 +365,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	for range 20 {
-		worked, err := repo.RunNextAutomation(ctx)
+		worked, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 		must(t, err)
 		if !worked {
 			break

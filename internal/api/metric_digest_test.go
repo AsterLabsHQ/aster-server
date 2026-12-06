@@ -11,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/store"
 )
@@ -85,7 +86,7 @@ func TestMetricDigestScheduleTransport(t *testing.T) {
 		t.Fatalf("recurring rule lost notification channel: %+v", got)
 	}
 	scheduled := time.Date(2026, time.December, 1, 1, 0, 0, 0, time.UTC)
-	data.previewResult = store.AutomationPreview{RuleID: "rule", RuleRevision: 2, ActionKind: automationSendMetricDigest,
+	data.previewResult = automationkit.AutomationPreview{RuleID: "rule", RuleRevision: 2, ActionKind: automationSendMetricDigest,
 		ScheduledFor: &scheduled, OccurrenceDate: "2026-12-01", Status: "would_apply"}
 	for _, body := range []string{`{}`, `{"expectedRevision":2}`} {
 		response := sendPanoramaMetricRequest(t, server, http.MethodPost, rulePath+":preview", body, testToken, http.StatusOK)
@@ -101,7 +102,7 @@ func TestMetricDigestScheduleTransport(t *testing.T) {
 	for _, body := range []string{`{"eventId":""}`, `{"recordId":""}`, `{"nodeId":"review"}`, `{"ExpectedRevision":2}`} {
 		sendPanoramaMetricRequest(t, server, http.MethodPost, rulePath+":preview", body, testToken, http.StatusBadRequest)
 	}
-	data.runs.Items = []store.AutomationRun{{ID: "run", OriginKind: "metric_digest", RuleID: "rule", RuleRevision: 2,
+	data.runs.Items = []automationkit.AutomationRun{{ID: "run", OriginKind: "metric_digest", RuleID: "rule", RuleRevision: 2,
 		ScheduledFor: &scheduled, OccurrenceDate: "2026-12-01", Status: "succeeded", ProcessedAt: scheduled}}
 	response := sendPanoramaMetricRequest(t, server, http.MethodGet, rulePath+"/runs", "", testToken, http.StatusOK)
 	if text := response.Body.String(); !strings.Contains(text, `"originKind":"metric_digest"`) ||

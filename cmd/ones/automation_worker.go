@@ -9,12 +9,12 @@ import (
 	"syscall"
 	"time"
 
+	"ones.local/backend/internal/domain/automation"
 	platformconfig "ones.local/backend/internal/platform/config"
 	"ones.local/backend/internal/platform/telemetry"
-	"ones.local/backend/internal/store"
 )
 
-func runAutomation(data *store.Store, workerCfg platformconfig.WorkerConfig) error {
+func runAutomation(data *automation.Service, workerCfg platformconfig.WorkerConfig) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	attemptTimeout := workerCfg.AttemptTimeout

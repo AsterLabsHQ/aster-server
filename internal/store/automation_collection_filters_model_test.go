@@ -78,7 +78,7 @@ func TestAutomationCollectionFilterTemplateRewrite(t *testing.T) {
 		{Kind: "date_window", Source: "node_completed_date", WorkflowID: "flow", NodeID: "review", FromDays: &z, ToDays: &z},
 	}
 	trigger := AutomationTrigger{Collection: &AutomationCollectionSchedule{Filters: filters}}
-	trigger.normalizeSelectors()
+	trigger.NormalizeSelectors()
 	result := rewriteImportedTemplateAutomation(AutomationTemplate{Trigger: trigger}, "copied", "Copy", func(kind, id string) string {
 		if id == "" {
 			return ""

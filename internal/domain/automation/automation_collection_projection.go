@@ -1,4 +1,4 @@
-package store
+package automation
 
 import (
 	"context"
@@ -10,46 +10,23 @@ import (
 	"github.com/google/uuid"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/platform/clock"
+	platformdb "ones.local/backend/internal/platform/db"
 )
+
+type AutomationCollectionSample = automationkit.AutomationCollectionSample
+type AutomationCollectionPreview = automationkit.AutomationCollectionPreview
+type AutomationCollectionBatch = automationkit.AutomationCollectionBatch
+type AutomationCollectionBatchPage = automationkit.AutomationCollectionBatchPage
 
 const automationCollectionPreviewSampleLimit = 25
 
-type AutomationCollectionSample struct {
-	RecordID            string                                      `json:"recordId"`
-	Title               string                                      `json:"title"`
-	ActionStatus        string                                      `json:"actionStatus,omitempty"`
-	ReasonCode          string                                      `json:"reasonCode,omitempty"`
-	RecipientResolution []AutomationNotificationRecipientResolution `json:"recipientResolution,omitempty"`
-}
+const automationCollectionLastDateSQL = `(SELECT max(previous.occurrence_date) FROM automation_collection_batches previous
+	WHERE (previous.tenant_id, previous.project_id, previous.rule_id, previous.generation) =
+	(r.tenant_id, r.project_id, r.rule_id, r.collection_generation))`
 
-type AutomationCollectionPreview struct {
-	NextScheduledFor *time.Time                   `json:"nextScheduledFor,omitempty"`
-	FilterDate       string                       `json:"filterDate,omitempty"`
-	Samples          []AutomationCollectionSample `json:"samples"`
-	Truncated        bool                         `json:"truncated"`
-	ActionIssue      *ConfigurationIssue          `json:"actionIssue,omitempty"`
-}
-
-type AutomationCollectionBatch struct {
-	ID             string     `json:"id"`
-	RuleRevision   int64      `json:"ruleRevision"`
-	OccurrenceDate string     `json:"occurrenceDate"`
-	ScheduledFor   time.Time  `json:"scheduledFor"`
-	Status         string     `json:"status"`
-	MatchedCount   int        `json:"matchedCount"`
-	SucceededCount int        `json:"succeededCount"`
-	FailedCount    int        `json:"failedCount"`
-	SkippedCount   int        `json:"skippedCount"`
-	StartedAt      time.Time  `json:"startedAt"`
-	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
-}
-
-type AutomationCollectionBatchPage struct {
-	Items      []AutomationCollectionBatch `json:"items"`
-	NextCursor string                      `json:"nextCursor,omitempty"`
-}
-
-func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal, projectID, ruleID string,
+func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automationkit.Actor, projectID, ruleID string,
 	expectedRevision *int64) (AutomationCollectionPreview, error) {
 	if expectedRevision != nil && *expectedRevision < 1 {
 		return AutomationCollectionPreview{}, invalid("invalid_revision", "请提供正整数规则修订号")
@@ -59,7 +36,7 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 		return AutomationCollectionPreview{}, err
 	}
 	defer tx.Rollback()
-	configRevision, err := requireConfigAdmin(ctx, tx, actor, projectID, false)
+	configRevision, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return AutomationCollectionPreview{}, err
 	}
@@ -70,27 +47,23 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 	if expectedRevision != nil && *expectedRevision != rule.Revision {
 		return AutomationCollectionPreview{}, staleAutomationRule()
 	}
-	if rule.Trigger.EventType != automationCollectionEventType {
+	if rule.Trigger.EventType != previewCollectionEvent {
 		return AutomationCollectionPreview{}, invalid("invalid_automation_preview_selector", "仅定时集合规则支持集合试算")
 	}
-	if _, err := readAutomationRuleGrant(ctx, tx, rule, false); err != nil {
+	if err := s.collaborators.Preview.CheckGrant(ctx, tx, rule); err != nil {
 		return AutomationCollectionPreview{}, err
 	}
-	callerAccess, err := loadRecordAccess(ctx, tx, actor, projectID)
+	audience, err := s.collaborators.Preview.CollectionAudience(ctx, tx, actor, rule, configRevision)
 	if err != nil {
 		return AutomationCollectionPreview{}, err
 	}
-	if err := validateAutomationExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision,
-		rule.Trigger, rule.Conditions, rule.Action); err != nil {
-		return AutomationCollectionPreview{}, err
-	}
 	var result AutomationCollectionPreview
-	if rule.Action.Kind == automationSendChannelMessage {
-		if _, err := requireProjectNotificationChannel(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.ChannelID, false); err != nil {
-			if automationDomainCode(err) != automationNotificationChannelUnavailableCode {
+	if rule.Action.Kind == "send_channel_message" {
+		if err := s.collaborators.Preview.CheckChannel(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.ChannelID); err != nil {
+			if previewDomainCode(err) != previewChannelUnavailable {
 				return AutomationCollectionPreview{}, err
 			}
-			result.ActionIssue = &ConfigurationIssue{Code: automationNotificationChannelUnavailableCode, Message: err.Error()}
+			result.ActionIssue = &automationkit.AutomationCollectionActionIssue{Code: previewChannelUnavailable, Message: err.Error()}
 		}
 	}
 	if rule.Action.Kind == "create_record" {
@@ -101,7 +74,7 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 			return AutomationCollectionPreview{}, err
 		}
 		if disabled {
-			result.ActionIssue = &ConfigurationIssue{Code: workItemTypeDisabledCode, Message: workItemTypeDisabled().Error()}
+			result.ActionIssue = &automationkit.AutomationCollectionActionIssue{Code: "work_item_type_disabled", Message: "此工作项类型已停用，无法新建工作项"}
 		}
 	}
 	var scheduledFor sql.NullTime
@@ -112,7 +85,7 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 		LEFT JOIN LATERAL automation_collection_occurrence(r.trigger->'collection', COALESCE(r.collection_active_since,r.created_at),
 			$5::timestamptz, `+automationCollectionLastDateSQL+`, true) slot ON true
 		WHERE (r.tenant_id,r.project_id,r.rule_id,r.revision) = ($1,$2,$3,$4)`,
-		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision, time.Now().UTC()).Scan(&scheduledFor, &filterDate)
+		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision, clock.System().Now()).Scan(&scheduledFor, &filterDate)
 	if err != nil {
 		return AutomationCollectionPreview{}, err
 	}
@@ -121,7 +94,7 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 		result.NextScheduledFor = &when
 	}
 	for _, filter := range rule.Trigger.Collection.Filters {
-		if filter.Kind == automationCollectionFilterDateWindow {
+		if filter.Kind == "date_window" {
 			result.FilterDate = filterDate
 			break
 		}
@@ -134,15 +107,21 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 	if err != nil {
 		return AutomationCollectionPreview{}, err
 	}
-	result.Samples, err = queryRows(ctx, tx, scanAutomationCollectionSample, `SELECT item.id,item.title FROM records item
+	rows, err := tx.QueryContext(ctx, `SELECT item.id,item.title FROM records item
+		CROSS JOIN (SELECT $4::jsonb AS predicates) automation_condition
+		CROSS JOIN (SELECT $7::jsonb AS filters, $8::date AS anchor_date, $9::text AS time_zone) collection_input
 		WHERE (item.tenant_id,item.project_id,item.type_id) = ($1,$2,$3)
 		AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
 		AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
-		AND `+automationConditionsMatchSQL("item", "$4::jsonb")+`
-		AND `+automationCollectionFiltersMatchSQL("$7::jsonb", "$8::date", "$9::text")+`
+		AND `+automationConditionsPredicateSQL+`
+		AND `+automationCollectionFilterPredicateSQL+`
 		ORDER BY item.collection_position LIMIT $10`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID,
-		string(conditions), callerAccess.memberID(), callerAccess.admin, string(filters), filterDate, rule.Trigger.Collection.TimeZone,
+		string(conditions), audience.MemberID, audience.Administrator, string(filters), filterDate, rule.Trigger.Collection.TimeZone,
 		automationCollectionPreviewSampleLimit+1)
+	if err != nil {
+		return AutomationCollectionPreview{}, err
+	}
+	result.Samples, err = platformdb.ScanRows(rows, scanAutomationCollectionSample)
 	if err != nil {
 		return AutomationCollectionPreview{}, err
 	}
@@ -150,34 +129,29 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 	if result.Truncated {
 		result.Samples = result.Samples[:automationCollectionPreviewSampleLimit]
 	}
-	if rule.Action.Kind == automationSendChannelMessage && result.ActionIssue == nil {
+	if rule.Action.Kind == "send_channel_message" && result.ActionIssue == nil {
 		for i := range result.Samples {
 			result.Samples[i].ActionStatus = "would_apply"
 		}
 	}
-	if rule.Action.Kind == automationSendNotification && len(result.Samples) > 0 {
+	if rule.Action.Kind == "send_notification" && len(result.Samples) > 0 {
 		ids := make([]string, len(result.Samples))
 		for i, sample := range result.Samples {
 			ids[i] = sample.RecordID
 		}
-		sources, err := queryRows(ctx, tx, scanRecord, recordQuery+`
-			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])`, rule.TenantID, rule.ProjectID, ids)
-		if err != nil {
-			return AutomationCollectionPreview{}, err
-		}
-		plans, err := resolveAutomationNotificationRecipients(ctx, callerAccess, sources, rule.Action, automationNotificationNodeOrigin{})
+		plans, err := audience.ResolveRecipients(ctx, ids)
 		if err != nil {
 			return AutomationCollectionPreview{}, err
 		}
 		for i := range result.Samples {
 			sample := &result.Samples[i]
 			plan := plans[sample.RecordID]
-			sample.RecipientResolution = plan.resolution
-			if len(plan.recipients) != 0 {
+			sample.RecipientResolution = plan.Resolution
+			if plan.HasRecipients {
 				sample.ActionStatus = "would_apply"
 			} else {
 				sample.ActionStatus = "skipped"
-				sample.ReasonCode = automationNotificationNoRecipientsCode
+				sample.ReasonCode = "automation_notification_no_recipients"
 			}
 		}
 	}
@@ -190,9 +164,9 @@ func scanAutomationCollectionSample(row scanner) (AutomationCollectionSample, er
 	return result, err
 }
 
-func (s *Store) ListAutomationCollectionBatches(ctx context.Context, actor Principal, projectID, ruleID string,
-	input RecordPageQuery) (AutomationCollectionBatchPage, error) {
-	limit, err := recordPageLimit(input.Limit)
+func (s *Service) ListAutomationCollectionBatches(ctx context.Context, actor automationkit.Actor, projectID, ruleID string,
+	input automationkit.RecordPageQuery) (AutomationCollectionBatchPage, error) {
+	limit, err := projectionPageLimit(input.Limit)
 	if err != nil {
 		return AutomationCollectionBatchPage{}, err
 	}
@@ -207,7 +181,7 @@ func (s *Store) ListAutomationCollectionBatches(ctx context.Context, actor Princ
 		return AutomationCollectionBatchPage{}, err
 	}
 	defer tx.Rollback()
-	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
+	if _, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, false); err != nil {
 		return AutomationCollectionBatchPage{}, err
 	}
 	if err := requireAutomationRuleHistory(ctx, tx, actor.TenantID, projectID, ruleID); err != nil {
@@ -226,11 +200,15 @@ func (s *Store) ListAutomationCollectionBatches(ctx context.Context, actor Princ
 		}
 		before = &date
 	}
-	items, err := queryRows(ctx, tx, scanAutomationCollectionBatch, `SELECT id::text,rule_revision,
+	rows, err := tx.QueryContext(ctx, `SELECT id::text,rule_revision,
 		to_char(occurrence_date,'YYYY-MM-DD'),scheduled_for,status,matched_count,succeeded_count,failed_count,skipped_count,started_at,finished_at
 		FROM automation_collection_batches WHERE (tenant_id,project_id,rule_id) = ($1,$2,$3)
 		AND ($4::date IS NULL OR (occurrence_date,id) < ($4::date,NULLIF($5,'')::uuid))
 		ORDER BY occurrence_date DESC,id DESC LIMIT $6`, actor.TenantID, projectID, ruleID, before, input.Cursor, limit+1)
+	if err != nil {
+		return AutomationCollectionBatchPage{}, err
+	}
+	items, err := platformdb.ScanRows(rows, scanAutomationCollectionBatch)
 	if err != nil {
 		return AutomationCollectionBatchPage{}, err
 	}

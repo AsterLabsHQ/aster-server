@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -172,7 +173,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, owner, "自动化归档权限")
 	must(t, err)
@@ -197,7 +198,7 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 	credential := installStatusAutomationApp(t, repo, owner, project)
 	createRule := func(ruleID, typeID, target string) {
 		t.Helper()
-		_, err := repo.PutAutomationRule(ctx, owner, project.ID, ruleID, store.AutomationRuleInput{
+		_, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, ruleID, store.AutomationRuleInput{
 			Name: ruleID, InstallationID: credential.Installation.ID, Enabled: true,
 			Trigger: store.AutomationTrigger{EventType: "work_item.status_changed", TypeID: typeID, StatusID: review},
 			Action:  store.AutomationAction{Kind: "transition_status", WorkflowID: flowID, FromStatusID: review, ToStatusID: target},
@@ -219,12 +220,12 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 	}
 	allowed, allowedEvent := reviewItem(allowedType, "可由自动化验收")
 	restricted, restrictedEvent := reviewItem(restrictedType, "需要成员归档")
-	allowTrial, err := repo.PreviewAutomationRule(ctx, owner, project.ID, allowedRule, store.AutomationPreviewInput{EventID: allowedEvent})
+	allowTrial, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, allowedRule, automationkit.AutomationPreviewInput{EventID: allowedEvent})
 	must(t, err)
-	denyTrial, err := repo.PreviewAutomationRule(ctx, owner, project.ID, restrictedRule, store.AutomationPreviewInput{EventID: restrictedEvent})
+	denyTrial, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, restrictedRule, automationkit.AutomationPreviewInput{EventID: restrictedEvent})
 	must(t, err)
 	ordinary, ordinaryEvent := reviewItem(ordinaryType, "无归档的常规验收")
-	ordinaryTrial, err := repo.PreviewAutomationRule(ctx, owner, project.ID, ordinaryRule, store.AutomationPreviewInput{EventID: ordinaryEvent})
+	ordinaryTrial, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(owner), project.ID, ordinaryRule, automationkit.AutomationPreviewInput{EventID: ordinaryEvent})
 	must(t, err)
 	if allowTrial.Status != "failed" || allowTrial.ReasonCode != "record_lifecycle_topology_authority_required" ||
 		denyTrial.Status != "failed" || denyTrial.ReasonCode != "record_action_forbidden" || ordinaryTrial.Status != "would_apply" {
@@ -238,9 +239,9 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 		}
 	}
 	drainAutomation(t, ctx, repo)
-	allowRuns, err := repo.ListAutomationRuns(ctx, owner, project.ID, allowedRule, store.RecordPageQuery{})
+	allowRuns, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(owner), project.ID, allowedRule, automationkit.RecordPageQuery{})
 	must(t, err)
-	denyRuns, err := repo.ListAutomationRuns(ctx, owner, project.ID, restrictedRule, store.RecordPageQuery{})
+	denyRuns, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(owner), project.ID, restrictedRule, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(allowRuns.Items) != 1 || allowRuns.Items[0].Status != "failed" || allowRuns.Items[0].EventID != allowedEvent ||
 		allowRuns.Items[0].ReasonCode != "record_lifecycle_topology_authority_required" || len(denyRuns.Items) != 1 ||
@@ -254,7 +255,7 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 			t.Fatalf("denied archive committed part of the automation: %+v", current)
 		}
 	}
-	runs, err := repo.ListAutomationRuns(ctx, owner, project.ID, ordinaryRule, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(owner), project.ID, ordinaryRule, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].EventID != ordinaryEvent ||
 		runs.Items[0].ResultRecordID != ordinary.ID || runs.Items[0].ID == "" {

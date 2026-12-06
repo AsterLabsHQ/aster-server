@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -61,7 +62,7 @@ func TestAutomationCollectionCalendarOnPostgres(t *testing.T) {
 func TestAutomationCollectionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "周期集合自动化")
 	must(t, err)
@@ -134,7 +135,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	input["conditions"] = []map[string]any{{"fieldId": "eligible", "equals": true}}
 	var rule store.AutomationRule
 	must(t, json.Unmarshal(request(http.MethodPut, "", input, http.StatusOK), &rule))
-	var preview store.AutomationCollectionPreview
+	var preview automationkit.AutomationCollectionPreview
 	must(t, json.Unmarshal(request(http.MethodGet, "/collection-preview", nil, http.StatusOK), &preview))
 	firstSlot := day.Add(8 * time.Hour)
 	sampleIDs := []string{}
@@ -151,7 +152,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	}
 	next := func(at time.Time) bool {
 		t.Helper()
-		advanced, err := repo.RunNextAutomationCollection(ctx, at)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, at)
 		must(t, err)
 		return advanced
 	}
@@ -164,9 +165,9 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 		}
 		t.Fatalf("worker never drained at %s", at)
 	}
-	batches := func() []store.AutomationCollectionBatch {
+	batches := func() []automationkit.AutomationCollectionBatch {
 		t.Helper()
-		var page store.AutomationCollectionBatchPage
+		var page automationkit.AutomationCollectionBatchPage
 		must(t, json.Unmarshal(request(http.MethodGet, "/collection-batches", nil, http.StatusOK), &page))
 		return page.Items
 	}
@@ -190,7 +191,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	workers := make(chan error, 4)
 	for range cap(workers) {
 		go func() {
-			_, err := repo.RunNextAutomationCollection(ctx, firstSlot.Add(5*time.Hour))
+			_, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, firstSlot.Add(5*time.Hour))
 			workers <- err
 		}()
 	}
@@ -204,7 +205,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 		completed[0].MatchedCount != 2 || completed[0].SucceededCount != 2 || completed[0].FailedCount != 0 || completed[0].SkippedCount != 0 {
 		t.Fatalf("batch lost its immutable clock/definition, membership or counts: %+v", completed)
 	}
-	var receipts store.AutomationRunPage
+	var receipts automationkit.AutomationRunPage
 	must(t, json.Unmarshal(request(http.MethodGet, "/runs", nil, http.StatusOK), &receipts))
 	sourceIDs := []string{}
 	for _, run := range receipts.Items {
@@ -231,12 +232,12 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	if len(canceled) != 2 || canceled[0].RuleRevision != changed.Revision || canceled[0].Status != "canceled" || canceled[0].MatchedCount != 0 {
 		t.Fatalf("revoked executor continued an open batch: %+v", canceled)
 	}
-	var page store.AutomationCollectionBatchPage
+	var page automationkit.AutomationCollectionBatchPage
 	must(t, json.Unmarshal(request(http.MethodGet, "/collection-batches?limit=1", nil, http.StatusOK), &page))
 	if len(page.Items) != 1 || page.Items[0].ID != canceled[0].ID || page.NextCursor != canceled[0].ID {
 		t.Fatalf("invalid collection history first page: %+v", page)
 	}
-	var continuation store.AutomationCollectionBatchPage
+	var continuation automationkit.AutomationCollectionBatchPage
 	must(t, json.Unmarshal(request(http.MethodGet, "/collection-batches?limit=1&cursor="+page.NextCursor, nil, http.StatusOK), &continuation))
 	if len(continuation.Items) != 1 || continuation.Items[0].ID != completed[0].ID || continuation.NextCursor != "" {
 		t.Fatalf("collection history did not continue at the original batch: %+v", continuation)

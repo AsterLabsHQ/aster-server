@@ -1,18 +1,28 @@
-package api
+package automation
 
 import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/notificationkit"
+	platformid "ones.local/backend/internal/platform/id"
 )
+
+// AuthoringValidation applies the same strict transport rules to project
+// automation rules and presets embedded in project or template configuration.
+type AuthoringValidation struct {
+	ValidateObjectProperties     func([]byte, ...string) error
+	ValidateObjectMembers        func([]byte, bool, func(string, json.RawMessage) error, ...string) error
+	ValidateFieldAssignments     func([]byte) error
+	ValidateIdentifierList       func(json.RawMessage, int, int, func(string) bool) error
+	DecodeMetricChartRef         func(json.RawMessage) (notificationkit.MetricChartRef, error)
+	ValidateRecipients           func(automationkit.AutomationTrigger, []automationkit.AutomationNotificationRecipient) error
+	ValidateNotificationTemplate func(*notificationkit.NotificationTemplate) error
+}
 
 const automationCollectionScheduled = "automation.collection_scheduled"
 const automationSendNotification = "send_notification"
@@ -20,77 +30,55 @@ const automationSendChannelMessage = "send_channel_message"
 const automationRecurringScheduled = "automation.recurring_scheduled"
 const automationSendMetricDigest = "send_metric_digest"
 
-func (s service) recordRollups(ctx kratoshttp.Context, actor store.Principal) error {
-	projectID, recordID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
-	if !validIdentifier(projectID) || !validIdentifier(recordID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or record identifier")
+func (v AuthoringValidation) Templates(value json.RawMessage) error {
+	var presets []json.RawMessage
+	if err := json.Unmarshal(value, &presets); err != nil {
+		return err
 	}
-	result, err := s.storage.RecordRollups(ctx, actor, projectID, recordID)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+	for _, preset := range presets {
+		if err := v.template(preset); err != nil {
+			return err
+		}
 	}
-	return ctx.JSON(http.StatusOK, result)
+	return nil
 }
 
-func (s service) listAutomationRules(ctx kratoshttp.Context, actor store.Principal) error {
-	projectID := ctx.Vars().Get("projectId")
-	items, err := s.storage.ListAutomationRules(ctx, actor, projectID)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+func (v AuthoringValidation) template(raw []byte) error {
+	if err := v.ValidateObjectProperties(raw, "id", "name", "trigger", "conditions", "action"); err != nil {
+		return err
 	}
-	return ctx.JSON(http.StatusOK, struct {
-		Items []store.AutomationRule `json:"items"`
-	}{Items: items})
-}
-
-func (s service) getAutomationRule(ctx kratoshttp.Context, actor store.Principal) error {
-	vars := ctx.Vars()
-	result, err := s.storage.GetAutomationRule(ctx, actor, vars.Get("projectId"), vars.Get("ruleId"))
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
-
-func (s service) getAutomationRuleRevision(ctx kratoshttp.Context, actor store.Principal) error {
-	vars := ctx.Vars()
-	revision, err := strconv.ParseInt(vars.Get("revision"), 10, 64)
-	if err != nil || revision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive rule revision")
-	}
-	result, err := s.storage.GetAutomationRuleRevision(ctx, actor, vars.Get("projectId"), vars.Get("ruleId"), revision)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
-
-func (s service) putAutomationRule(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[struct {
-		store.AutomationRuleInput
-		Enabled *bool `json:"enabled"`
-	}](ctx, maxRecordValueJSONBody, validateAutomationRuleJSON)
-	if !ok {
+	var trigger, matchConditions, action json.RawMessage
+	if err := v.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "trigger":
+			trigger = value
+		case "conditions":
+			matchConditions = value
+			var conditions []json.RawMessage
+			if err := json.Unmarshal(value, &conditions); err != nil {
+				return err
+			}
+			for _, condition := range conditions {
+				if err := v.ValidateObjectProperties(condition, "fieldId", "equals"); err != nil {
+					return err
+				}
+			}
+		case "action":
+			action = value
+		}
 		return nil
+	}); err != nil {
+		return err
 	}
-	if input.Enabled == nil {
-		return writeError(ctx, http.StatusBadRequest, "invalid_automation_definition", "specify whether the rule is enabled")
-	}
-	input.AutomationRuleInput.Enabled = *input.Enabled
-	vars := ctx.Vars()
-	result, err := s.storage.PutAutomationRule(ctx, actor, vars.Get("projectId"), vars.Get("ruleId"), input.AutomationRuleInput)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
+	return v.authoring(trigger, matchConditions, action, true)
 }
 
-func validateAutomationRuleJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "expectedRevision", "name", "installationId", "enabled", "trigger", "conditions", "action"); err != nil {
+func (v AuthoringValidation) rule(raw []byte) error {
+	if err := v.ValidateObjectProperties(raw, "expectedRevision", "name", "installationId", "enabled", "trigger", "conditions", "action"); err != nil {
 		return err
 	}
 	var trigger, conditions, action json.RawMessage
-	if err := validateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
+	if err := v.ValidateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
 		switch name {
 		case "trigger":
 			trigger = value
@@ -103,10 +91,10 @@ func validateAutomationRuleJSON(raw []byte) error {
 	}); err != nil {
 		return err
 	}
-	return validateAutomationAuthoringJSON(trigger, conditions, action, false)
+	return v.authoring(trigger, conditions, action, false)
 }
 
-func validateAutomationAuthoringJSON(trigger, conditions, action json.RawMessage, templateAction bool) error {
+func (v AuthoringValidation) authoring(trigger, conditions, action json.RawMessage, templateAction bool) error {
 	var origin struct {
 		EventType string `json:"eventType"`
 	}
@@ -120,18 +108,18 @@ func validateAutomationAuthoringJSON(trigger, conditions, action json.RawMessage
 		return errors.New("recurring schedules require a project metric digest action")
 	}
 	if action != nil {
-		if err := validateAutomationActionJSON(action, trigger, templateAction, recurring); err != nil {
+		if err := v.action(action, trigger, templateAction, recurring); err != nil {
 			return err
 		}
 	}
 	if trigger == nil {
 		return nil
 	}
-	return validateAutomationTriggerJSON(trigger, conditions)
+	return v.trigger(trigger, conditions)
 }
 
-func validateAutomationActionJSON(raw, trigger []byte, templateAction, recurring bool) error {
-	if err := validateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "recipients", "channelId", "notificationTemplate", "charts", "memberIds"); err != nil {
+func (v AuthoringValidation) action(raw, trigger []byte, templateAction, recurring bool) error {
+	if err := v.ValidateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "recipients", "channelId", "notificationTemplate", "charts", "memberIds"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -149,48 +137,48 @@ func validateAutomationActionJSON(raw, trigger []byte, templateAction, recurring
 	}
 	switch kind {
 	case automationSendMetricDigest:
-		return validateAutomationMetricDigestActionJSON(fields)
+		return v.metricDigestAction(fields)
 	case automationSendNotification:
 		if len(fields) != 3 || fields["recipients"] == nil || fields["notificationTemplate"] == nil {
 			return errors.New("notification actions require only kind, recipients and notificationTemplate")
 		}
-		if err := validateAutomationRecipientsJSON(fields["recipients"], trigger); err != nil {
+		if err := v.recipients(fields["recipients"], trigger); err != nil {
 			return err
 		}
-		return validateAutomationNotificationTemplateJSON(fields["notificationTemplate"])
+		return v.notificationTemplate(fields["notificationTemplate"])
 	case automationSendChannelMessage:
 		if templateAction {
 			return errors.New("space-scoped channel actions require a project rule")
 		}
 		var channelID string
 		if len(fields) != 3 || fields["notificationTemplate"] == nil ||
-			json.Unmarshal(fields["channelId"], &channelID) != nil || !store.ValidNotificationChannelID(channelID) {
+			json.Unmarshal(fields["channelId"], &channelID) != nil || !platformid.IsValidUUIDv7(channelID) {
 			return errors.New("channel actions require only kind, a valid channelId and notificationTemplate")
 		}
-		return validateAutomationNotificationTemplateJSON(fields["notificationTemplate"])
+		return v.notificationTemplate(fields["notificationTemplate"])
 	}
 	if fields["recipients"] != nil || fields["channelId"] != nil || fields["notificationTemplate"] != nil ||
 		fields["charts"] != nil || fields["memberIds"] != nil {
 		return errors.New("notification settings require a matching notification action")
 	}
 	if values := fields["values"]; values != nil {
-		return validateFieldAssignmentsJSON(values)
+		return v.ValidateFieldAssignments(values)
 	}
 	return nil
 }
 
-func validateAutomationMetricDigestActionJSON(fields map[string]json.RawMessage) error {
+func (v AuthoringValidation) metricDigestAction(fields map[string]json.RawMessage) error {
 	members, channel := fields["memberIds"], fields["channelId"]
 	if len(fields) != 3 || (members == nil) == (channel == nil) {
 		return errors.New("metric digests require charts and either memberIds or channelId")
 	}
 	var charts []json.RawMessage
-	if err := json.Unmarshal(fields["charts"], &charts); err != nil || len(charts) < 1 || len(charts) > store.MaxMetricDigestCharts {
+	if err := json.Unmarshal(fields["charts"], &charts); err != nil || len(charts) < 1 || len(charts) > automationkit.MaxMetricDigestCharts {
 		return errors.New("metric digests require one to ten charts")
 	}
 	seen := make(map[string]struct{}, len(charts))
 	for _, raw := range charts {
-		ref, err := decodeMetricChartRefJSON(raw)
+		ref, err := v.DecodeMetricChartRef(raw)
 		if err != nil {
 			return err
 		}
@@ -203,30 +191,30 @@ func validateAutomationMetricDigestActionJSON(fields map[string]json.RawMessage)
 		seen[ref.ChartID] = struct{}{}
 	}
 	if members != nil {
-		return validatePlanningIdentifierList(members, 1, store.MaxMetricDigestMembers, validIdentifier)
+		return v.ValidateIdentifierList(members, 1, automationkit.MaxMetricDigestMembers, automationkit.ValidIdentifier)
 	}
 	var channelID string
-	if err := json.Unmarshal(channel, &channelID); err != nil || !store.ValidNotificationChannelID(channelID) {
+	if err := json.Unmarshal(channel, &channelID); err != nil || !platformid.IsValidUUIDv7(channelID) {
 		return errors.New("supply a valid notification channel ID")
 	}
 	return nil
 }
 
-func validateAutomationRecipientsJSON(recipientJSON, trigger []byte) error {
+func (v AuthoringValidation) recipients(recipientJSON, trigger []byte) error {
 	var selectors []json.RawMessage
 	if err := json.Unmarshal(recipientJSON, &selectors); err != nil {
 		return err
 	}
 	for _, selector := range selectors {
-		if err := validateObjectProperties(selector, "kind", "memberIds", "roleIds", "addedOnly"); err != nil {
+		if err := v.ValidateObjectProperties(selector, "kind", "memberIds", "roleIds", "addedOnly"); err != nil {
 			return err
 		}
 	}
-	var recipients []store.AutomationNotificationRecipient
+	var recipients []automationkit.AutomationNotificationRecipient
 	if err := json.Unmarshal(recipientJSON, &recipients); err != nil {
 		return err
 	}
-	var source store.AutomationTrigger
+	var source automationkit.AutomationTrigger
 	if len(trigger) != 0 {
 		decoder := json.NewDecoder(bytes.NewReader(trigger))
 		decoder.UseNumber()
@@ -234,11 +222,11 @@ func validateAutomationRecipientsJSON(recipientJSON, trigger []byte) error {
 			return err
 		}
 	}
-	return store.ValidateAutomationNotificationRecipients(source, recipients)
+	return v.ValidateRecipients(source, recipients)
 }
 
-func validateAutomationNotificationTemplateJSON(templateJSON []byte) error {
-	if err := validateObjectProperties(templateJSON, "title", "paragraphs", "fields"); err != nil {
+func (v AuthoringValidation) notificationTemplate(templateJSON []byte) error {
+	if err := v.ValidateObjectProperties(templateJSON, "title", "paragraphs", "fields"); err != nil {
 		return err
 	}
 	var templateFields struct {
@@ -248,19 +236,19 @@ func validateAutomationNotificationTemplateJSON(templateJSON []byte) error {
 		return err
 	}
 	for _, field := range templateFields.Fields {
-		if err := validateObjectProperties(field, "label", "fieldId"); err != nil {
+		if err := v.ValidateObjectProperties(field, "label", "fieldId"); err != nil {
 			return err
 		}
 	}
-	var template store.NotificationTemplate
+	var template notificationkit.NotificationTemplate
 	if err := json.Unmarshal(templateJSON, &template); err != nil {
 		return err
 	}
-	return store.ValidateNotificationTemplate(&template)
+	return v.ValidateNotificationTemplate(&template)
 }
 
-func validateAutomationTriggerJSON(raw, conditions []byte) error {
-	if err := validateObjectProperties(raw, "eventType", "typeId", "fieldId", "statusId", "nodeId", "nodeIds", "workflowId", "includeImported", "deadline", "dwell", "collection", "schedule"); err != nil {
+func (v AuthoringValidation) trigger(raw, conditions []byte) error {
+	if err := v.ValidateObjectProperties(raw, "eventType", "typeId", "fieldId", "statusId", "nodeId", "nodeIds", "workflowId", "includeImported", "deadline", "dwell", "collection", "schedule"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -279,10 +267,10 @@ func validateAutomationTriggerJSON(raw, conditions []byte) error {
 		}
 	}
 	if eventType == automationCollectionScheduled {
-		return validateAutomationCollectionTriggerJSON(raw, conditions, fields)
+		return v.collectionTrigger(raw, conditions, fields)
 	}
 	if eventType == automationRecurringScheduled {
-		return validateAutomationRecurringTriggerJSON(raw, conditions, fields["schedule"])
+		return v.recurringTrigger(raw, conditions, fields["schedule"])
 	}
 	if fields["schedule"] != nil {
 		return errors.New("schedule settings require a recurring trigger")
@@ -291,31 +279,31 @@ func validateAutomationTriggerJSON(raw, conditions []byte) error {
 		return errors.New("collection settings require a collection schedule trigger")
 	}
 	if deadline := fields["deadline"]; deadline != nil {
-		if err := validateAutomationDeadlineJSON(deadline); err != nil {
+		if err := v.deadline(deadline); err != nil {
 			return err
 		}
 	}
 	if dwell := fields["dwell"]; dwell != nil {
-		if err := validateObjectProperties(dwell, "source", "durationMinutes"); err != nil {
+		if err := v.ValidateObjectProperties(dwell, "source", "durationMinutes"); err != nil {
 			return err
 		}
 	}
 	if fields["nodeIds"] != nil {
-		if err := validateAutomationNodeIDsJSON(fields, eventType); err != nil {
+		if err := v.nodeIDs(fields, eventType); err != nil {
 			return err
 		}
 	}
 	if eventType == "work_item.dwell_elapsed" {
-		return validateDwellSelectorJSON(fields)
+		return v.dwellSelector(fields)
 	}
 	return nil
 }
 
-func validateAutomationRecurringTriggerJSON(raw, conditions, calendar json.RawMessage) error {
-	if err := validateObjectProperties(raw, "eventType", "schedule"); err != nil {
+func (v AuthoringValidation) recurringTrigger(raw, conditions, calendar json.RawMessage) error {
+	if err := v.ValidateObjectProperties(raw, "eventType", "schedule"); err != nil {
 		return err
 	}
-	if err := validateObjectProperties(calendar, "frequency", "every", "startDate", "endDate", "localTime", "timeZone", "weekday", "monthDay"); err != nil {
+	if err := v.ValidateObjectProperties(calendar, "frequency", "every", "startDate", "endDate", "localTime", "timeZone", "weekday", "monthDay"); err != nil {
 		return err
 	}
 	var matches []json.RawMessage
@@ -341,16 +329,16 @@ type automationCalendarJSON struct {
 	Filters   []json.RawMessage `json:"filters"`
 }
 
-func validateAutomationCollectionTriggerJSON(raw, conditions []byte, fields map[string]json.RawMessage) error {
-	if err := validateObjectProperties(raw, "eventType", "typeId", "collection"); err != nil {
+func (v AuthoringValidation) collectionTrigger(raw, conditions []byte, fields map[string]json.RawMessage) error {
+	if err := v.ValidateObjectProperties(raw, "eventType", "typeId", "collection"); err != nil {
 		return err
 	}
 	var typeID string
-	if json.Unmarshal(fields["typeId"], &typeID) != nil || !validIdentifier(typeID) {
+	if json.Unmarshal(fields["typeId"], &typeID) != nil || !automationkit.ValidIdentifier(typeID) {
 		return errors.New("collection schedule requires a valid work item type")
 	}
 	collection := fields["collection"]
-	if err := validateObjectProperties(collection, "frequency", "every", "startDate", "endDate", "localTime", "timeZone", "weekday", "monthDay", "filters"); err != nil {
+	if err := v.ValidateObjectProperties(collection, "frequency", "every", "startDate", "endDate", "localTime", "timeZone", "weekday", "monthDay", "filters"); err != nil {
 		return err
 	}
 	var schedule automationCalendarJSON
@@ -369,10 +357,10 @@ func validateAutomationCollectionTriggerJSON(raw, conditions []byte, fields map[
 	if count := len(matches) + len(schedule.Filters); count < 1 || count > 20 {
 		return errors.New("collection schedules require 1 to 20 combined conditions and filters")
 	}
-	if err := validateAutomationCollectionFiltersJSON(schedule.Filters); err != nil {
+	if err := v.collectionFilters(schedule.Filters); err != nil {
 		return err
 	}
-	return validateAutomationScalarConditionsJSON(matches)
+	return v.scalarConditions(matches)
 }
 
 func validateAutomationCalendar(schedule automationCalendarJSON) error {
@@ -414,8 +402,8 @@ func validAutomationCollectionDate(value string) bool {
 	return err == nil && date.Year() > 0 && date.Format(time.DateOnly) == value
 }
 
-func validateAutomationDeadlineJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "source", "offsetDays", "localTime", "timeZone", "recurrence"); err != nil {
+func (v AuthoringValidation) deadline(raw []byte) error {
+	if err := v.ValidateObjectProperties(raw, "source", "offsetDays", "localTime", "timeZone", "recurrence"); err != nil {
 		return err
 	}
 	var deadline struct {
@@ -427,7 +415,7 @@ func validateAutomationDeadlineJSON(raw []byte) error {
 	if deadline.Recurrence == nil {
 		return nil
 	}
-	if err := validateObjectProperties(deadline.Recurrence, "everyDays", "stopWhen"); err != nil {
+	if err := v.ValidateObjectProperties(deadline.Recurrence, "everyDays", "stopWhen"); err != nil {
 		return err
 	}
 	var recurrence struct {
@@ -443,12 +431,12 @@ func validateAutomationDeadlineJSON(raw []byte) error {
 	if recurrence.StopWhen != nil && (len(recurrence.StopWhen) == 0 || len(recurrence.StopWhen) > 20) {
 		return errors.New("recurrence.stopWhen must contain 1 to 20 conditions")
 	}
-	return validateAutomationScalarConditionsJSON(recurrence.StopWhen)
+	return v.scalarConditions(recurrence.StopWhen)
 }
 
-func validateAutomationScalarConditionsJSON(conditions []json.RawMessage) error {
+func (v AuthoringValidation) scalarConditions(conditions []json.RawMessage) error {
 	for _, rawCondition := range conditions {
-		if err := validateObjectProperties(rawCondition, "fieldId", "equals"); err != nil {
+		if err := v.ValidateObjectProperties(rawCondition, "fieldId", "equals"); err != nil {
 			return err
 		}
 		var condition struct {
@@ -460,7 +448,7 @@ func validateAutomationScalarConditionsJSON(conditions []json.RawMessage) error 
 		if err := decoder.Decode(&condition); err != nil {
 			return err
 		}
-		if !validIdentifier(condition.FieldID) {
+		if !automationkit.ValidIdentifier(condition.FieldID) {
 			return errors.New("automation condition requires a valid fieldId")
 		}
 		switch condition.Equals.(type) {
@@ -472,7 +460,7 @@ func validateAutomationScalarConditionsJSON(conditions []json.RawMessage) error 
 	return nil
 }
 
-func validateAutomationNodeIDsJSON(fields map[string]json.RawMessage, eventType string) error {
+func (v AuthoringValidation) nodeIDs(fields map[string]json.RawMessage, eventType string) error {
 	if fields["nodeId"] != nil {
 		return errors.New("nodeId and nodeIds are mutually exclusive")
 	}
@@ -507,7 +495,7 @@ func validateAutomationNodeIDsJSON(fields map[string]json.RawMessage, eventType 
 		return errors.New("nodeIds is limited to node date and node dwell triggers")
 	}
 	var workflowID string
-	if json.Unmarshal(fields["workflowId"], &workflowID) != nil || !validIdentifier(workflowID) {
+	if json.Unmarshal(fields["workflowId"], &workflowID) != nil || !automationkit.ValidIdentifier(workflowID) {
 		return errors.New("nodeIds requires a valid workflow identifier")
 	}
 	var ids []string
@@ -516,7 +504,7 @@ func validateAutomationNodeIDsJSON(fields map[string]json.RawMessage, eventType 
 	}
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		if !validIdentifier(id) || seen[id] {
+		if !automationkit.ValidIdentifier(id) || seen[id] {
 			return errors.New("nodeIds requires unique, valid node identifiers")
 		}
 		seen[id] = true
@@ -524,7 +512,7 @@ func validateAutomationNodeIDsJSON(fields map[string]json.RawMessage, eventType 
 	return nil
 }
 
-func validateDwellSelectorJSON(fields map[string]json.RawMessage) error {
+func (v AuthoringValidation) dwellSelector(fields map[string]json.RawMessage) error {
 	if fields["fieldId"] != nil || fields["deadline"] != nil {
 		return errors.New("dwell triggers do not accept fieldId or deadline")
 	}
@@ -552,129 +540,10 @@ func validateDwellSelectorJSON(fields map[string]json.RawMessage) error {
 	for _, name := range allowed {
 		if raw := fields[name]; raw != nil {
 			var id string
-			if json.Unmarshal(raw, &id) != nil || !validIdentifier(id) {
+			if json.Unmarshal(raw, &id) != nil || !automationkit.ValidIdentifier(id) {
 				return errors.New("invalid dwell trigger selector identifier")
 			}
 		}
 	}
 	return nil
-}
-
-func (s service) deleteAutomationRule(ctx kratoshttp.Context, actor store.Principal) error {
-	revision, ok := readLifecycleDeleteRevision(ctx, "automation rule")
-	if !ok {
-		return nil
-	}
-	vars := ctx.Vars()
-	if err := s.storage.DeleteAutomationRule(ctx, actor, vars.Get("projectId"), vars.Get("ruleId"), revision); err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	ctx.Response().WriteHeader(http.StatusNoContent)
-	return nil
-}
-
-func (s service) pauseAutomationRule(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSON[struct {
-		ExpectedRevision int64 `json:"expectedRevision"`
-	}](ctx)
-	if !ok {
-		return nil
-	}
-	vars := ctx.Vars()
-	result, err := s.storage.PauseAutomationRule(ctx, actor, vars.Get("projectId"), vars.Get("ruleId"), input.ExpectedRevision)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
-
-func (s service) previewAutomationRule(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[struct {
-		store.AutomationPreviewInput
-		EventID  *string `json:"eventId"`
-		RecordID *string `json:"recordId"`
-		NodeID   *string `json:"nodeId"`
-	}](ctx, maxJSONBody, func(raw []byte) error {
-		return validateObjectProperties(raw, "eventId", "recordId", "nodeId", "expectedRevision")
-	})
-	if !ok {
-		return nil
-	}
-	if input.EventID != nil && input.RecordID != nil {
-		return writeError(ctx, http.StatusBadRequest, "invalid_automation_preview_selector", "supply either an event identifier or a work item identifier")
-	}
-	if input.NodeID != nil {
-		if input.RecordID == nil {
-			return writeError(ctx, http.StatusBadRequest, "invalid_automation_preview_selector", "supply a work item identifier with the node identifier")
-		}
-		if !validIdentifier(*input.NodeID) {
-			return writeError(ctx, http.StatusBadRequest, "invalid_node_id", "supply a valid node identifier")
-		}
-		input.AutomationPreviewInput.NodeID = *input.NodeID
-	}
-	if input.EventID != nil {
-		if *input.EventID == "" {
-			return writeError(ctx, http.StatusBadRequest, "invalid_event_id", "supply a valid event identifier")
-		}
-		input.AutomationPreviewInput.EventID = *input.EventID
-	}
-	if input.RecordID != nil {
-		if *input.RecordID == "" {
-			return writeError(ctx, http.StatusBadRequest, "invalid_record_id", "supply a valid work item identifier")
-		}
-		input.AutomationPreviewInput.RecordID = *input.RecordID
-	}
-	vars := ctx.Vars()
-	result, err := s.storage.PreviewAutomationRule(ctx, actor, vars.Get("projectId"), vars.Get("ruleId"), input.AutomationPreviewInput)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
-
-func (s service) listAutomationRuns(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readRecordPage(ctx)
-	if !ok {
-		return nil
-	}
-	vars := ctx.Vars()
-	page, err := s.storage.ListAutomationRuns(ctx, actor, vars.Get("projectId"), vars.Get("ruleId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, page)
-}
-
-func (s service) previewAutomationCollection(ctx kratoshttp.Context, actor store.Principal) error {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
-	if err != nil {
-		return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
-	}
-	var expectedRevision *int64
-	if revisions := query["expectedRevision"]; len(revisions) != 0 {
-		revision, err := strconv.ParseInt(revisions[0], 10, 64)
-		if len(revisions) != 1 || err != nil || revision < 1 {
-			return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply one positive expected rule revision")
-		}
-		expectedRevision = &revision
-	}
-	vars := ctx.Vars()
-	result, err := s.storage.PreviewAutomationCollection(ctx, actor, vars.Get("projectId"), vars.Get("ruleId"), expectedRevision)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
-
-func (s service) listAutomationCollectionBatches(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readRecordPage(ctx)
-	if !ok {
-		return nil
-	}
-	vars := ctx.Vars()
-	page, err := s.storage.ListAutomationCollectionBatches(ctx, actor, vars.Get("projectId"), vars.Get("ruleId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, page)
 }

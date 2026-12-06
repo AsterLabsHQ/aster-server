@@ -1,4 +1,4 @@
-package store
+package automation
 
 import (
 	"context"
@@ -26,7 +26,7 @@ const automationRecurringSeriesSourceSQL = `(series.record_id, series.node_id, s
 	(source.id, source.node_id, source.node_attempt, source.source_date)`
 
 // Suppress rules with a missing or no longer public end-condition field before
-// choosing work. Preview validates the same fields through the store model.
+// choosing work. Preview validates the same fields against the live definition.
 const automationRecurringPublicStopFieldsSQL = `NOT EXISTS (
 	SELECT 1 FROM jsonb_array_elements(COALESCE(r.trigger #> '{deadline,recurrence,stopWhen}', '[]'::jsonb)) predicate
 	LEFT JOIN field_defs stop_field ON (stop_field.tenant_id, stop_field.project_id, stop_field.type_id, stop_field.id) =
@@ -37,8 +37,7 @@ const automationRecurringPublicStopFieldsSQL = `NOT EXISTS (
 // The due-index arm and preview share current source resolution. The expressions
 // are fixed SQL written at the call sites. Reopened nodes retain their existing
 // pin and eligibility checks from single-date scheduling.
-func automationRecurringCurrentSourcesSQL(recordID, recordMatch, nodeMatch string) string {
-	return `SELECT item.id, CASE settings.source WHEN 'planned_due_date' THEN item.planned_due_date
+const automationRecurringCurrentSourcesSQL = `SELECT item.id, CASE settings.source WHEN 'planned_due_date' THEN item.planned_due_date
 			WHEN 'date_field' THEN date_value.value_date END AS source_date,
 		''::text AS node_id, 0::integer AS node_attempt, NULL::timestamptz AS reopened_at
 	FROM records item
@@ -47,8 +46,8 @@ func automationRecurringCurrentSourcesSQL(recordID, recordMatch, nodeMatch strin
 	LEFT JOIN automation_record_date_values date_value ON
 		(date_value.tenant_id, date_value.project_id, date_value.type_id, date_value.record_id, date_value.field_id) =
 		(field.tenant_id, field.project_id, field.type_id, item.id, field.id)
-	WHERE (item.tenant_id, item.project_id, item.type_id, item.id) = (kind.tenant_id, kind.project_id, kind.id, ` + recordID + `)
-	AND item.archived_at IS NULL AND item.deleted_at IS NULL AND settings.source IN ('planned_due_date','date_field') AND ` + recordMatch + `
+	WHERE (item.tenant_id, item.project_id, item.type_id, item.id) = (kind.tenant_id, kind.project_id, kind.id, selection.record_id)
+	AND item.archived_at IS NULL AND item.deleted_at IS NULL AND settings.source IN ('planned_due_date','date_field') AND selection.node_id = ''
 	AND ` + automationScheduledAudienceSQL + `
 	UNION ALL
 	SELECT item.id, CASE settings.source WHEN 'node_planned_start' THEN plan.start_date
@@ -57,22 +56,20 @@ func automationRecurringCurrentSourcesSQL(recordID, recordMatch, nodeMatch strin
 	FROM records item
 	JOIN automation_record_node_dates plan ON ` + automationDeadlineNodePinSQL + `
 	` + automationDeadlineNodeAttemptSQL + `
-	WHERE (item.tenant_id, item.project_id, item.type_id, item.id) = (kind.tenant_id, kind.project_id, kind.id, ` + recordID + `)
-	AND settings.source IN ('node_planned_start','node_planned_due') AND ` + nodeMatch + `
+	WHERE (item.tenant_id, item.project_id, item.type_id, item.id) = (kind.tenant_id, kind.project_id, kind.id, selection.record_id)
+	AND settings.source IN ('node_planned_start','node_planned_due') AND (selection.any_node OR plan.node_id = selection.node_id)
 	AND ` + automationDeadlineNodeEligibleSQL + ` AND ` + automationScheduledAudienceSQL
-}
 
 // Compute a constant number of dates on the recurrence lattice. The closest
 // candidate can straddle a local-time/DST or UTC floor, so check its neighbors
 // before choosing the latest due slot, otherwise the first upcoming slot.
 // Bootstrap eligibility uses the original enabled clock. In an unenabled
 // preview the authored clock is also the hypothetical first clock.
-func automationRecurringClockSQL(now string) string {
-	return `CROSS JOIN LATERAL (SELECT source.source_date + settings.offset_days AS anchor_day,
+const automationRecurringClockSQL = `CROSS JOIN LATERAL (SELECT source.source_date + settings.offset_days AS anchor_day,
 		GREATEST(COALESCE(r.recurrence_active_since, r.created_at), source.reopened_at) AS active_since) series_clock
 	CROSS JOIN LATERAL (SELECT (series_clock.anchor_day + CASE WHEN r.recurrence_started_at IS NULL AND NOT r.enabled
 		THEN settings.local_time ELSE initial_clock.local_time END) AT TIME ZONE settings.time_zone AS first_at,
-		GREATEST((GREATEST(` + now + `, series_clock.active_since) AT TIME ZONE settings.time_zone)::date,
+		GREATEST((GREATEST(clock_input.now_at, series_clock.active_since) AT TIME ZONE settings.time_zone)::date,
 			source.next_local_date, series_clock.anchor_day) AS around_day) series_calendar
 	CROSS JOIN LATERAL (SELECT series_clock.anchor_day +
 		(((series_calendar.around_day - series_clock.anchor_day) / recurrence.every_days) * recurrence.every_days) AS near_day) series_lattice
@@ -88,13 +85,12 @@ func automationRecurringClockSQL(now string) string {
 		AND candidate.scheduled_for >= series_clock.active_since
 		AND candidate.scheduled_for >= TIMESTAMPTZ '0001-01-01 00:00:00+00'
 		AND candidate.scheduled_for < TIMESTAMPTZ '10000-01-01 00:00:00+00'
-		ORDER BY (candidate.scheduled_for <= ` + now + `) DESC,
-			CASE WHEN candidate.scheduled_for <= ` + now + ` THEN days.local_date END DESC, days.local_date
+		ORDER BY (candidate.scheduled_for <= clock_input.now_at) DESC,
+			CASE WHEN candidate.scheduled_for <= clock_input.now_at THEN days.local_date END DESC, days.local_date
 		LIMIT 1
 	) slot ON (source.node_attempt <= 1 OR source.reopened_at IS NOT NULL)`
-}
 
-var automationRecurringDeadlineQueueSQL = `
+const automationRecurringDeadlineQueueSQL = `
 	SELECT r.rule_id, r.revision, r.recurrence_generation AS generation, source.id AS record_id,
 		source.source_date, slot.scheduled_for, source.node_id, source.node_attempt,
 		to_char(slot.local_date, 'YYYY-MM-DD') AS occurrence_date, slot.date_phase
@@ -110,12 +106,14 @@ var automationRecurringDeadlineQueueSQL = `
 		UNION ALL
 		SELECT source.*, series.next_local_date, true
 		FROM automation_deadline_series series
-		JOIN LATERAL (` + automationRecurringCurrentSourcesSQL("series.record_id", "series.node_id = ''", "plan.node_id = series.node_id") + `)
+		CROSS JOIN LATERAL (SELECT series.record_id, series.node_id, false AS any_node) selection
+		JOIN LATERAL (` + automationRecurringCurrentSourcesSQL + `)
 			source ON ` + automationRecurringSeriesSourceSQL + `
 		WHERE ` + automationRecurringSeriesScopeSQL + `
 		AND series.next_local_date <= ($1::timestamptz AT TIME ZONE settings.time_zone)::date + 1
 	) source(id, source_date, node_id, node_attempt, reopened_at, next_local_date, started) ON true
-	` + automationRecurringClockSQL("$1::timestamptz") + `
+	CROSS JOIN LATERAL (SELECT $1::timestamptz AS now_at) clock_input
+	` + automationRecurringClockSQL + `
 	WHERE (h.tenant_id, h.project_id) = (p.tenant_id, p.id)
 	AND r.enabled AND r.trigger_event_type = 'work_item.date_reached' AND r.recurrence_generation IS NOT NULL
 	AND ` + automationRecurringPublicStopFieldsSQL + `
@@ -132,15 +130,15 @@ type automationRecurringDeadlineCandidate struct {
 
 // RunNextRecurringDeadlineAutomation advances a single current series. The
 // series high-water mark and the action receipt commit in the same transaction.
-func (s *Store) RunNextRecurringDeadlineAutomation(ctx context.Context, now time.Time) (bool, error) {
-	ctx = s.withNotificationWriter(ctx)
+func (s *Service) RunNextRecurringDeadlineAutomation(ctx context.Context, now time.Time) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
 	now = now.UTC()
-	tenantID, projectID, err := lockScheduledAutomationProject(ctx, tx, automationRecurringDeadlineQueueSQL, now)
+	tenantID, projectID, err := s.scheduledAutomationProject(ctx, tx, tx.QueryRowContext(ctx,
+		lockScheduledAutomationProjectStart+automationRecurringDeadlineQueueSQL+lockScheduledAutomationProjectEnd, now, automationExecutorScopes))
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -165,7 +163,7 @@ func (s *Store) RunNextRecurringDeadlineAutomation(ctx context.Context, now time
 	if err != nil {
 		return false, err
 	}
-	advanced, err := processAutomationRecurringDeadlineCandidate(ctx, tx, rule, configRevision, candidate)
+	advanced, err := s.processAutomationRecurringDeadlineCandidate(ctx, tx, rule, configRevision, candidate)
 	if err != nil {
 		return false, err
 	}
@@ -175,16 +173,16 @@ func (s *Store) RunNextRecurringDeadlineAutomation(ctx context.Context, now time
 	return advanced, nil
 }
 
-func processAutomationRecurringDeadlineCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
+func (s *Service) processAutomationRecurringDeadlineCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
 	candidate automationRecurringDeadlineCandidate) (bool, error) {
-	ctx, actor, err := loadAutomationRuleExecution(ctx, tx, rule, true)
+	ctx, actor, err := s.loadAutomationRuleExecution(ctx, tx, rule, true)
 	if automationDomainCode(err) == "automation_authority_unavailable" {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	source, err := automationSourceRecord(ctx, tx, actor, rule, candidate.recordID)
+	source, err := s.automationSourceRecord(ctx, tx, actor, rule, candidate.recordID)
 	if automationDomainCode(err) == "record_not_found" {
 		return false, nil
 	}
@@ -195,7 +193,7 @@ func processAutomationRecurringDeadlineCandidate(ctx context.Context, tx *sql.Tx
 	if err != nil || !allowed {
 		return false, err
 	}
-	stopped, err := automationRecurringDeadlineStopped(ctx, tx, rule, source)
+	stopped, err := s.automationRecurringDeadlineStopped(ctx, tx, rule, source)
 	if err != nil && automationDomainCode(err) == "" {
 		return false, err
 	}
@@ -220,27 +218,22 @@ func processAutomationRecurringDeadlineCandidate(ctx context.Context, tx *sql.Tx
 		return err == nil, err
 	}
 	scheduledFor := candidate.scheduledFor.UTC()
-	err = processAutomationRun(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
+	err = s.processAutomationRun(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{
 		scheduledFor: &scheduledFor, nodeID: candidate.nodeID, nodeAttempt: candidate.nodeAttempt,
 		occurrenceDate: candidate.occurrenceDate, datePhase: candidate.datePhase,
 	})
 	return err == nil, err
 }
 
-func automationRecurringDeadlineStopped(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, source Record) (bool, error) {
-	if source.ArchivedAt != nil || (source.Workflow != nil && workflowStatusCategory(source.Workflow.Statuses, source.Status) == "done") {
+func (s *Service) automationRecurringDeadlineStopped(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, source automationWorkItem) (bool, error) {
+	if source.ArchivedAt != nil || source.StatusCategory == "done" {
 		return true, nil
 	}
 	stopWhen := rule.Trigger.Deadline.Recurrence.StopWhen
 	if len(stopWhen) == 0 {
 		return false, nil
 	}
-	types, err := loadProjectTypes(ctx, tx, rule.TenantID, rule.ProjectID)
-	if err != nil {
-		return false, err
-	}
-	kind := indexBy(types, func(kind Type) string { return kind.ID })[source.TypeID]
-	if err := validateAutomationRecurrenceConditions(kind, stopWhen); err != nil {
+	if err := s.collaborators.Worker.ValidateRecurrenceConditions(ctx, tx, rule.TenantID, rule.ProjectID, source.TypeID, stopWhen); err != nil {
 		return false, err
 	}
 	return matchAutomationConditions(ctx, tx, rule, source.ID, stopWhen)
@@ -263,13 +256,15 @@ func automationRecurringDeadlinePreview(ctx context.Context, tx *sql.Tx, rule au
 		FROM automation_rule_revisions r
 		JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.trigger->>'typeId')
 		`+automationDeadlineSettingsSQL+automationRecurringSettingsSQL+`
+		CROSS JOIN LATERAL (SELECT $5::uuid AS record_id, $6::text AS node_id, $6::text = '' AS any_node) selection
 		JOIN LATERAL (
 			SELECT source.*, series.next_local_date, series.generation IS NOT NULL AS started,
 				series.generation IS NOT NULL AND series.next_local_date IS NULL AS stopped
-			FROM (`+automationRecurringCurrentSourcesSQL("$5", "$6::text = ''", "($6::text = '' OR plan.node_id = $6)")+`) source
+			FROM (`+automationRecurringCurrentSourcesSQL+`) source
 			LEFT JOIN automation_deadline_series series ON `+automationRecurringSeriesScopeSQL+` AND `+automationRecurringSeriesSourceSQL+`
 		) source ON true
-		`+automationRecurringClockSQL("$7::timestamptz")+`
+		CROSS JOIN LATERAL (SELECT $7::timestamptz AS now_at) clock_input
+		`+automationRecurringClockSQL+`
 		WHERE (r.tenant_id, r.project_id, r.rule_id, r.revision) = ($1,$2,$3,$4)
 		AND (source.stopped OR (slot.scheduled_for IS NOT NULL AND (source.started OR
 			series_calendar.first_at >= COALESCE(r.recurrence_started_at,r.created_at))))

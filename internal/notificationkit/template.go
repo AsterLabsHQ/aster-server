@@ -130,3 +130,57 @@ func FieldText(value json.RawMessage) string {
 	}
 	return string(value)
 }
+
+// Normalized copies authored text before normalization.
+func (template *NotificationTemplate) Normalized() *NotificationTemplate {
+	if template == nil {
+		return nil
+	}
+	result := NotificationTemplate{
+		Title:      strings.TrimSpace(template.Title),
+		Paragraphs: slices.Clone(template.Paragraphs),
+		Fields:     slices.Clone(template.Fields),
+	}
+	for i := range result.Paragraphs {
+		result.Paragraphs[i] = strings.TrimSpace(result.Paragraphs[i])
+	}
+	for i := range result.Fields {
+		result.Fields[i].Label = strings.TrimSpace(result.Fields[i].Label)
+	}
+	return &result
+}
+
+// RewriteFields copies the template and maps field references through rewrite.
+func (template *NotificationTemplate) RewriteFields(rewrite func(string) string) *NotificationTemplate {
+	if template == nil {
+		return nil
+	}
+	result := template.Normalized()
+	rewriteText := func(text string) string {
+		parts, err := ParseTemplateText(text)
+		if err != nil {
+			return text
+		}
+		var rewritten strings.Builder
+		for _, part := range parts {
+			if part.Reference == "" {
+				rewritten.WriteString(part.Text)
+				continue
+			}
+			ref := part.Reference
+			if id, field := strings.CutPrefix(ref, "field."); field {
+				ref = "field." + rewrite(id)
+			}
+			rewritten.WriteString("{{" + ref + "}}")
+		}
+		return rewritten.String()
+	}
+	result.Title = rewriteText(result.Title)
+	for i := range result.Paragraphs {
+		result.Paragraphs[i] = rewriteText(result.Paragraphs[i])
+	}
+	for i := range result.Fields {
+		result.Fields[i].FieldID = rewrite(result.Fields[i].FieldID)
+	}
+	return result
+}

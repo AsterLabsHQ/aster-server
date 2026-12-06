@@ -216,7 +216,7 @@ func run(args []string) (runErr error) {
 	case "inspect-event-pipeline":
 		return inspectEventPipeline(ctx, newStore(db, identities), eventConfig, os.Stdout)
 	case "run-automation":
-		return runAutomation(newStore(db, identities), cfg.Worker)
+		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":
 		stopWorkers := startWorkflowJobs(processContext, newStore(db, identities))
 		<-processContext.Done()
@@ -356,6 +356,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg pl
 		Schedule:          scheduleReader,
 		Search:            searchReader,
 		Notifications:     notifications,
+		Automation:        api.AutomationHTTPService(api.NewAutomationService(txManager.DB())),
 	}
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),

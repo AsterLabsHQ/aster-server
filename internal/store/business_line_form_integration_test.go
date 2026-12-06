@@ -6,13 +6,14 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
 func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "业务线创建表单")
 	must(t, err)
@@ -151,17 +152,17 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"},
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: "guarded-task", Title: "自动工作项"},
 	}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "spawn", rule)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "spawn", rule)
 	requireStatus(t, err, http.StatusBadRequest)
 	rule.Action.TypeID = "task"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "spawn", rule)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "spawn", rule)
 	must(t, err)
 	created, err := create(store.CreateRecordInput{}, "automation-trigger")
 	must(t, err)
 	drainAutomation(t, ctx, repo)
-	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, "spawn", store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, "spawn", automationkit.RecordPageQuery{})
 	must(t, err)
-	runIndex := slices.IndexFunc(runs.Items, func(run store.AutomationRun) bool { return run.SourceRecordID == created.ID })
+	runIndex := slices.IndexFunc(runs.Items, func(run automationkit.AutomationRun) bool { return run.SourceRecordID == created.ID })
 	if runIndex < 0 || runs.Items[runIndex].Status != "succeeded" {
 		t.Fatalf("automation did not use the configured hidden default: %+v", runs.Items)
 	}

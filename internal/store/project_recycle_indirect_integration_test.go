@@ -20,7 +20,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	_, err := repo.SetProjectMember(ctx, admin, target.ID, editor.MemberID, "editor")
 	must(t, err)
 	installation := installStatusAutomationApp(t, repo, admin, target)
-	_, err = repo.PutAutomationRule(ctx, admin, target.ID, "notify-peer", store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), target.ID, "notify-peer", store.AutomationRuleInput{
 		Name: "Notify peer assignees", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
 		Action: store.AutomationAction{Kind: "send_notification", Recipients: []store.AutomationNotificationRecipient{{Kind: "record_assignees"}},

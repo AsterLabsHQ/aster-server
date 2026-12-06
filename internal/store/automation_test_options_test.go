@@ -1,0 +1,25 @@
+package store
+
+import (
+	"database/sql"
+
+	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/testworld/automationfixture"
+	"ones.local/backend/internal/testworld/notificationfixture"
+)
+
+func NewTestAutomationStore(db *sql.DB, opts ...StoreOption) *Store {
+	all := make([]StoreOption, 0, len(opts)+1)
+	all = append(all, WithNotificationWriter(notificationfixture.Writer()))
+	return New(db, append(all, opts...)...)
+}
+
+// AutomationServiceForTest composes the domain alongside an existing Store fixture.
+func AutomationServiceForTest(repo *Store) *automationfixture.Service {
+	return automationfixture.New(repo.db, AutomationCollaborators(), repo.notificationWriter)
+}
+
+// AutomationActorForTest carries the fixture's authenticated actor into the automation service.
+func AutomationActorForTest(principal Principal) automationkit.Actor {
+	return automationContractActor(principal)
+}

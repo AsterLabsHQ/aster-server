@@ -884,7 +884,7 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 	}
 	command := automationActionFrom(ctx, principal)
 	if (principal.IsApplication() && (input.Status != nil || input.TransitionValues != nil)) ||
-		(command != nil && command.action.Kind == automationTransitionStatus) {
+		(command != nil && command.Action.Kind == automationTransitionStatus) {
 		if err := requireAutomationStatusTransition(ctx, access, before, input, dryRun); err != nil {
 			return Record{}, err
 		}

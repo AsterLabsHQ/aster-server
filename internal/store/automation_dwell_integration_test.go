@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
 func TestAutomationDwellOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "停留触发空间")
 	must(t, err)
@@ -93,31 +94,31 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		must(t, err)
 		return changed
 	}
-	preview := func(ruleID, recordID, nodeID string) store.AutomationPreview {
+	preview := func(ruleID, recordID, nodeID string) automationkit.AutomationPreview {
 		t.Helper()
 		params := map[string]string{"recordId": recordID}
 		if nodeID != "" {
 			params["nodeId"] = nodeID
 		}
-		var out store.AutomationPreview
+		var out automationkit.AutomationPreview
 		must(t, json.Unmarshal(request(http.MethodPost, ruleID+":preview", params, http.StatusOK), &out))
 		return out
 	}
 	next := func(at time.Time, expected bool) {
 		t.Helper()
-		didRun, err := repo.RunNextDwellAutomation(ctx, at)
+		didRun, err := store.AutomationServiceForTest(repo).RunNextDwellAutomation(ctx, at)
 		must(t, err)
 		if didRun != expected {
 			t.Fatalf("worker at %s reported %t, want %t", at, didRun, expected)
 		}
 	}
-	runs := func(ruleID string) []store.AutomationRun {
+	runs := func(ruleID string) []automationkit.AutomationRun {
 		t.Helper()
-		var out store.AutomationRunPage
+		var out automationkit.AutomationRunPage
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/runs", nil, http.StatusOK), &out))
 		return out.Items
 	}
-	assertPreview := func(out store.AutomationPreview) time.Time {
+	assertPreview := func(out automationkit.AutomationPreview) time.Time {
 		t.Helper()
 		if out.Status != "would_apply" || out.SourceEnteredAt == nil || out.ScheduledFor == nil ||
 			!out.SourceEnteredAt.Add(duration).Equal(*out.ScheduledFor) || out.EventID != "" {

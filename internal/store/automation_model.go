@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/automationkit"
 )
 
 const (
@@ -28,151 +30,39 @@ const (
 	automationSendMetricDigest         = "send_metric_digest"
 )
 
-type AutomationTrigger struct {
-	EventType       string                        `json:"eventType"`
-	TypeID          string                        `json:"typeId,omitempty"`
-	FieldID         string                        `json:"fieldId,omitempty"`
-	StatusID        string                        `json:"statusId,omitempty"`
-	NodeID          string                        `json:"nodeId,omitempty"`
-	NodeIDs         []string                      `json:"nodeIds,omitempty"`
-	WorkflowID      string                        `json:"workflowId,omitempty"`
-	IncludeImported bool                          `json:"includeImported,omitempty"`
-	Deadline        *AutomationDeadline           `json:"deadline,omitempty"`
-	Dwell           *AutomationDwell              `json:"dwell,omitempty"`
-	Collection      *AutomationCollectionSchedule `json:"collection,omitempty"`
-	Schedule        *AutomationSchedule           `json:"schedule,omitempty"`
-}
+type AutomationTrigger = automationkit.AutomationTrigger
 
-type AutomationDeadline struct {
-	Source     string                        `json:"source"`
-	OffsetDays int                           `json:"offsetDays"`
-	LocalTime  string                        `json:"localTime"`
-	TimeZone   string                        `json:"timeZone"`
-	Recurrence *AutomationDeadlineRecurrence `json:"recurrence,omitempty"`
-}
+type AutomationDeadline = automationkit.AutomationDeadline
 
-type AutomationDeadlineRecurrence struct {
-	EveryDays int                   `json:"everyDays"`
-	StopWhen  []AutomationCondition `json:"stopWhen,omitempty"`
-}
+type AutomationDeadlineRecurrence = automationkit.AutomationDeadlineRecurrence
 
-type AutomationDwell struct {
-	Source          string `json:"source"`
-	DurationMinutes int    `json:"durationMinutes"`
-}
+type AutomationDwell = automationkit.AutomationDwell
 
-type AutomationCollectionSchedule struct {
-	Frequency string                       `json:"frequency"`
-	Every     int                          `json:"every"`
-	StartDate string                       `json:"startDate"`
-	EndDate   string                       `json:"endDate,omitempty"`
-	LocalTime string                       `json:"localTime"`
-	TimeZone  string                       `json:"timeZone"`
-	Weekday   int                          `json:"weekday,omitempty"`
-	MonthDay  int                          `json:"monthDay,omitempty"`
-	Filters   []AutomationCollectionFilter `json:"filters,omitempty"`
-}
+type AutomationCollectionSchedule = automationkit.AutomationCollectionSchedule
 
-type AutomationSchedule struct {
-	Frequency string `json:"frequency"`
-	Every     int    `json:"every"`
-	StartDate string `json:"startDate"`
-	EndDate   string `json:"endDate,omitempty"`
-	LocalTime string `json:"localTime"`
-	TimeZone  string `json:"timeZone"`
-	Weekday   int    `json:"weekday,omitempty"`
-	MonthDay  int    `json:"monthDay,omitempty"`
-}
+type AutomationSchedule = automationkit.AutomationSchedule
 
 func isAutomationScheduledTrigger(trigger AutomationTrigger) bool {
-	return trigger.EventType == automationDeadlineEventType || trigger.EventType == automationDwellEventType ||
-		trigger.EventType == automationCollectionEventType || trigger.EventType == automationRecurringScheduledEvent
+	return automationkit.IsScheduledTrigger(trigger)
 }
 
-func (trigger *AutomationTrigger) normalizeSelectors() {
-	trigger.NodeIDs = slices.Clone(trigger.NodeIDs)
-	slices.Sort(trigger.NodeIDs)
-	if trigger.Collection != nil && len(trigger.Collection.Filters) > 0 {
-		collection := *trigger.Collection
-		collection.Filters = cloneAutomationCollectionFilters(collection.Filters)
-		for i := range collection.Filters {
-			filter := &collection.Filters[i]
-			slices.Sort(filter.NodeIDs)
-			slices.Sort(filter.StatusIDs)
-			slices.Sort(filter.Categories)
-		}
-		trigger.Collection = &collection
-	}
+func isAutomationNodeDeadline(trigger AutomationTrigger) bool {
+	return automationkit.IsNodeDeadline(trigger)
 }
 
-type AutomationCondition struct {
-	FieldID string          `json:"fieldId"`
-	Equals  json.RawMessage `json:"equals"`
+func isAutomationNodeDwell(trigger AutomationTrigger) bool {
+	return automationkit.IsNodeDwell(trigger)
 }
 
-type AutomationAction struct {
-	Kind                 string                            `json:"kind"`
-	TypeID               string                            `json:"typeId,omitempty"`
-	Title                string                            `json:"title,omitempty"`
-	Values               map[string]json.RawMessage        `json:"values,omitempty"`
-	WorkflowID           string                            `json:"workflowId,omitempty"`
-	FromStatusID         string                            `json:"fromStatusId,omitempty"`
-	ToStatusID           string                            `json:"toStatusId,omitempty"`
-	Recipients           []AutomationNotificationRecipient `json:"recipients,omitempty"`
-	NotificationTemplate *NotificationTemplate             `json:"notificationTemplate,omitempty"`
-	ChannelID            string                            `json:"channelId,omitempty"`
-	Charts               []MetricChartRef                  `json:"charts,omitempty"`
-	MemberIDs            []string                          `json:"memberIds,omitempty"`
-}
+type AutomationCondition = automationkit.AutomationCondition
 
-func (action *AutomationAction) normalize() {
-	switch action.Kind {
-	case "create_record":
-		action.Title = strings.TrimSpace(action.Title)
-	case automationSendNotification, automationSendChannelMessage:
-		action.NotificationTemplate = action.NotificationTemplate.normalized()
-	case automationSendMetricDigest:
-		action.MemberIDs = slices.Clone(action.MemberIDs)
-		slices.Sort(action.MemberIDs)
-	}
-}
+type AutomationAction = automationkit.AutomationAction
 
-type AutomationRuleInput struct {
-	ExpectedRevision int64                 `json:"expectedRevision"`
-	Name             string                `json:"name"`
-	InstallationID   string                `json:"installationId"`
-	Enabled          bool                  `json:"enabled"`
-	Trigger          AutomationTrigger     `json:"trigger"`
-	Conditions       []AutomationCondition `json:"conditions,omitempty"`
-	Action           AutomationAction      `json:"action"`
-}
+type AutomationRuleInput = automationkit.AutomationRuleInput
 
-type AutomationRule struct {
-	ID             string                `json:"id"`
-	ProjectID      string                `json:"projectId"`
-	Revision       int64                 `json:"revision"`
-	Name           string                `json:"name"`
-	InstallationID string                `json:"installationId"`
-	Enabled        bool                  `json:"enabled"`
-	Trigger        AutomationTrigger     `json:"trigger"`
-	Conditions     []AutomationCondition `json:"conditions"`
-	Action         AutomationAction      `json:"action"`
-	UpdatedAt      time.Time             `json:"updatedAt"`
-}
+type AutomationRule = automationkit.AutomationRule
 
-type automationRuleRevision struct {
-	AutomationRule
-	TenantID              string
-	AuthorizationID       int64
-	StartPosition         int64
-	RecurrenceGeneration  sql.NullInt64 `json:"-"`
-	RecurrenceStartedAt   sql.NullTime  `json:"-"`
-	RecurrenceActiveSince sql.NullTime  `json:"-"`
-	CollectionGeneration  sql.NullInt64 `json:"-"`
-	CollectionActiveSince sql.NullTime  `json:"-"`
-	ScheduleGeneration    sql.NullInt64 `json:"-"`
-	ScheduleActiveSince   sql.NullTime  `json:"-"`
-}
+type automationRuleRevision = automationkit.AutomationRuleRevision
 
 func invalidAutomationDefinition(message string) error {
 	return invalid("invalid_automation_definition", message)
@@ -204,10 +94,10 @@ func validateAutomationDefinitionFor(ctx context.Context, tx *sql.Tx, tenantID, 
 	// workflow. Node recipient actions also recheck the event's pinned source.
 	checkWorkflow := !executing || (!isAutomationNodeDeadline(trigger) && trigger.EventType != automationDwellEventType &&
 		trigger.EventType != automationCollectionEventType &&
-		!(action.Kind == automationSendNotification && action.includesRecipient(automationNotificationTriggerNodeAssignees)))
+		!(action.Kind == automationSendNotification && action.IncludesRecipient(automationNotificationTriggerNodeAssignees)))
 	var definition *ProjectDefinition
 	if action.Kind == "create_record" || (!executing && action.Kind == automationTransitionStatus) ||
-		(action.Kind == automationSendNotification && action.includesRecipient(automationNotificationRoles)) || (checkWorkflow &&
+		(action.Kind == automationSendNotification && action.IncludesRecipient(automationNotificationRoles)) || (checkWorkflow &&
 		(trigger.StatusID != "" || trigger.NodeID != "" || trigger.NodeIDs != nil || trigger.WorkflowID != "" ||
 			collectionFiltersNeedWorkflows(trigger.Collection))) {
 		loaded, err := loadProjectDefinition(ctx, tx, tenantID, projectID, configRevision)
@@ -519,7 +409,7 @@ func validateAutomationReferencesWithWorkflowCheck(kinds map[string]Type, defini
 		if err := validateAutomationNotificationRoleReferences(definition, source.ID, action); err != nil {
 			return err
 		}
-		if checkWorkflow && action.includesRecipient(automationNotificationTriggerNodeAssignees) {
+		if checkWorkflow && action.IncludesRecipient(automationNotificationTriggerNodeAssignees) {
 			return validateAutomationNotificationNodeWorkflow(definition, trigger)
 		}
 		return nil

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -41,18 +42,18 @@ func TestAutomationNotificationRecipientSelectorsOnPostgres(t *testing.T) {
 				{Kind: "record_assignees"}, {Kind: "active_node_assignees"}, {Kind: "followers"}, {Kind: "creator"}},
 			NotificationTemplate: &store.NotificationTemplate{Title: "核实交付事项"}},
 	}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, noActorRule, rule)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, noActorRule, rule)
 	must(t, err)
 	rule.Action.Recipients = append(slices.Clone(rule.Action.Recipients), store.AutomationNotificationRecipient{Kind: "trigger_actor"})
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, explicitActorRule, rule)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, explicitActorRule, rule)
 	must(t, err)
 	invalid := rule
 	invalid.Trigger.EventType = "work_item.created"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "invalid-created-rule", invalid)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "invalid-created-rule", invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 	invalid.Trigger = store.AutomationTrigger{TypeID: "delivery", EventType: "work_item.date_reached",
 		Deadline: &store.AutomationDeadline{Source: "planned_due_date", LocalTime: "09:00", TimeZone: "UTC"}}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "invalid-scheduled-rule", invalid)
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "invalid-scheduled-rule", invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "初稿",
@@ -71,7 +72,7 @@ func TestAutomationNotificationRecipientSelectorsOnPostgres(t *testing.T) {
 	eventID := statusAutomationEventID(t, db, admin, project, item, eventType)
 	preview := func(ruleID string) map[string]store.AutomationNotificationRecipientResolution {
 		t.Helper()
-		result, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: eventID})
+		result, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: eventID})
 		must(t, err)
 		if result.Status != "would_apply" {
 			t.Fatalf("recipient trial did not apply: %+v", result)

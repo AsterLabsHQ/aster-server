@@ -5,13 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 )
 
 func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "自动化事件来源")
 	must(t, err)
@@ -53,7 +54,7 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 	installation := installLinkTestApplication(t, repo, admin, project, "事件执行身份", "editor",
 		[]string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
 	const ruleID = "one-generation"
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationRuleInput{
+	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, store.AutomationRuleInput{
 		Name: "完成验证后新建评审", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.node_completed", TypeID: reviewType, WorkflowID: reviewFlow, NodeID: firstNode},
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: reviewType, Title: "自动化创建的评审"},
@@ -97,7 +98,7 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 		return firstEventID
 	}
 	manualEvent := assertCompletions(manual.ID, "")
-	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: manualEvent})
+	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: manualEvent})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.SourceRecordID != manual.ID {
 		t.Fatalf("member-caused system event is not eligible: %+v", preview)
@@ -105,24 +106,24 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 
 	// The member-caused verify runs the rule, and the member-caused handoff advances its cursor.
 	for range 2 {
-		advanced, err := repo.RunNextAutomation(ctx)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 		must(t, err)
 		if !advanced {
 			t.Fatal("automation did not process the member-caused completion")
 		}
 	}
-	advanced, err := repo.RunNextAutomation(ctx)
+	advanced, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 	must(t, err)
 	if advanced {
 		t.Fatal("automation consumed its own derived node completion")
 	}
-	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
 	must(t, err)
 	if len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].SourceRecordID != manual.ID || runs.Items[0].ResultRecordID == "" {
 		t.Fatalf("unexpected automation runs: %+v", runs.Items)
 	}
 	run := runs.Items[0]
 	derivedEvent := assertCompletions(run.ResultRecordID, run.ID)
-	_, err = repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: derivedEvent})
+	_, err = store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: derivedEvent})
 	requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
 }

@@ -77,8 +77,8 @@ func notificationNodeSupported(node ProjectWorkflowNode) bool {
 func automationNotificationNodeCandidates(ctx context.Context, access recordAccess, source Record, action AutomationAction,
 	origin automationNotificationNodeOrigin,
 ) (map[string][]string, error) {
-	triggerNode := action.includesRecipient(automationNotificationTriggerNodeAssignees)
-	activeNodes := action.includesRecipient(automationNotificationActiveNodeAssignees)
+	triggerNode := action.IncludesRecipient(automationNotificationTriggerNodeAssignees)
+	activeNodes := action.IncludesRecipient(automationNotificationActiveNodeAssignees)
 	if !triggerNode && !activeNodes {
 		return nil, nil
 	}

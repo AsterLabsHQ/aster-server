@@ -1,4 +1,4 @@
-package store
+package automation
 
 import (
 	"context"
@@ -6,72 +6,61 @@ import (
 	"errors"
 	"time"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/platform/clock"
+	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/errs"
+	platformid "ones.local/backend/internal/platform/id"
 )
 
-type AutomationPreviewInput struct {
-	EventID          string `json:"eventId,omitempty"`
-	RecordID         string `json:"recordId,omitempty"`
-	NodeID           string `json:"nodeId,omitempty"`
-	ExpectedRevision *int64 `json:"expectedRevision,omitempty"`
+type PreviewCollaborators = automationkit.PreviewCollaborators
+type AutomationPreviewInput = automationkit.AutomationPreviewInput
+type AutomationPreview = automationkit.AutomationPreview
+type AutomationRun = automationkit.AutomationRun
+type AutomationRunPage = automationkit.AutomationRunPage
+
+const (
+	previewDeadlineEvent      = "work_item.date_reached"
+	previewDwellEvent         = "work_item.dwell_elapsed"
+	previewRecurringEvent     = "automation.recurring_scheduled"
+	previewCollectionEvent    = "automation.collection_scheduled"
+	previewChannelUnavailable = "automation_notification_channel_unavailable"
+)
+
+const previewScheduleLastDateSQL = `(SELECT max(previous.occurrence_date) FROM automation_runs previous
+	WHERE (previous.tenant_id,previous.project_id,previous.rule_id,previous.schedule_generation)=
+	(r.tenant_id,r.project_id,r.rule_id,r.schedule_generation))`
+
+func previewDomainCode(err error) string {
+	var domain *errs.Error
+	if errors.As(err, &domain) && domain.Status >= 400 && domain.Status < 500 {
+		return domain.Code
+	}
+	return ""
 }
 
-type AutomationPreview struct {
-	RuleID              string                                      `json:"ruleId"`
-	RuleRevision        int64                                       `json:"ruleRevision"`
-	EventID             string                                      `json:"eventId,omitempty"`
-	ScheduledFor        *time.Time                                  `json:"scheduledFor,omitempty"`
-	OccurrenceDate      string                                      `json:"occurrenceDate,omitempty"`
-	DatePhase           string                                      `json:"datePhase,omitempty"`
-	SourceRecordID      string                                      `json:"sourceRecordId,omitempty"`
-	SourceNodeID        string                                      `json:"sourceNodeId,omitempty"`
-	SourceNodeAttempt   int                                         `json:"sourceNodeAttempt,omitempty"`
-	SourceStatusID      string                                      `json:"sourceStatusId,omitempty"`
-	SourceEnteredAt     *time.Time                                  `json:"sourceEnteredAt,omitempty"`
-	ActionKind          string                                      `json:"actionKind"`
-	Status              string                                      `json:"status"`
-	ReasonCode          string                                      `json:"reasonCode,omitempty"`
-	RecipientResolution []AutomationNotificationRecipientResolution `json:"recipientResolution,omitempty"`
+func projectionPageLimit(limit int) (int, error) {
+	if limit == 0 {
+		return 50, nil
+	}
+	if limit < 1 || limit > 100 {
+		return 0, invalid("invalid_limit", "每页工作项数量须为 1 至 100")
+	}
+	return limit, nil
 }
 
-type AutomationRun struct {
-	ID                string                              `json:"id"`
-	OriginKind        string                              `json:"originKind"`
-	RuleID            string                              `json:"ruleId"`
-	RuleRevision      int64                               `json:"ruleRevision"`
-	EventID           string                              `json:"eventId,omitempty"`
-	ScheduledFor      *time.Time                          `json:"scheduledFor,omitempty"`
-	OccurrenceDate    string                              `json:"occurrenceDate,omitempty"`
-	DatePhase         string                              `json:"datePhase,omitempty"`
-	CollectionBatchID string                              `json:"collectionBatchId,omitempty"`
-	SourceRecordID    string                              `json:"sourceRecordId,omitempty"`
-	SourceNodeID      string                              `json:"sourceNodeId,omitempty"`
-	SourceNodeAttempt int                                 `json:"sourceNodeAttempt,omitempty"`
-	SourceStatusID    string                              `json:"sourceStatusId,omitempty"`
-	SourceEnteredAt   *time.Time                          `json:"sourceEnteredAt,omitempty"`
-	ResultRecordID    string                              `json:"resultRecordId,omitempty"`
-	Status            string                              `json:"status"`
-	ReasonCode        string                              `json:"reasonCode,omitempty"`
-	ProcessedAt       time.Time                           `json:"processedAt"`
-	ChannelDelivery   *NotificationChannelDeliveryReceipt `json:"channelDelivery,omitempty"`
-}
-
-type AutomationRunPage struct {
-	Items      []AutomationRun `json:"items"`
-	NextCursor string          `json:"nextCursor,omitempty"`
-}
-
-func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, projectID, ruleID string, input AutomationPreviewInput) (AutomationPreview, error) {
+func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationkit.Actor, projectID, ruleID string, input AutomationPreviewInput) (AutomationPreview, error) {
 	if input.EventID != "" && input.RecordID != "" {
 		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "请填写一个事件或工作项标识用于预览")
 	}
-	if input.EventID != "" && !configIdentifier.MatchString(input.EventID) {
+	if input.EventID != "" && !automationkit.ValidIdentifier(input.EventID) {
 		return AutomationPreview{}, invalid("invalid_event_id", "请提供有效的触发事件标识")
 	}
-	if input.RecordID != "" && !ValidWorkItemID(input.RecordID) {
+	if input.RecordID != "" && !platformid.IsValidUUIDv7(input.RecordID) {
 		return AutomationPreview{}, invalid("invalid_record_id", "请提供有效的工作项标识")
 	}
-	if input.NodeID != "" && !configIdentifier.MatchString(input.NodeID) {
+	if input.NodeID != "" && !automationkit.ValidIdentifier(input.NodeID) {
 		return AutomationPreview{}, invalid("invalid_node_id", "请提供有效的节点标识")
 	}
 	if input.NodeID != "" && input.RecordID == "" {
@@ -85,7 +74,7 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 		return AutomationPreview{}, err
 	}
 	defer tx.Rollback()
-	configRevision, err := requireConfigAdmin(ctx, tx, actor, projectID, false)
+	configRevision, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return AutomationPreview{}, err
 	}
@@ -96,11 +85,11 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 	if input.ExpectedRevision != nil && *input.ExpectedRevision != rule.Revision {
 		return AutomationPreview{}, conflict("stale_revision", "自动化规则已修改，请刷新后重试")
 	}
-	if rule.Trigger.EventType == automationRecurringScheduledEvent {
+	if rule.Trigger.EventType == previewRecurringEvent {
 		if input.EventID != "" || input.RecordID != "" {
 			return AutomationPreview{}, invalid("invalid_automation_preview_selector", "度量摘要预览无需选择事件或工作项")
 		}
-		result, err := previewMetricDigestAutomation(ctx, tx, rule)
+		result, err := s.previewMetricDigestAutomation(ctx, tx, rule)
 		if err != nil {
 			return AutomationPreview{}, err
 		}
@@ -109,11 +98,11 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 	if input.EventID == "" && input.RecordID == "" {
 		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "请填写一个事件或工作项标识用于预览")
 	}
-	if rule.Trigger.EventType == automationCollectionEventType {
+	if rule.Trigger.EventType == previewCollectionEvent {
 		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "定时集合规则使用集合试算入口")
 	}
-	deadline := rule.Trigger.EventType == automationDeadlineEventType
-	dwell := rule.Trigger.EventType == automationDwellEventType
+	deadline := rule.Trigger.EventType == previewDeadlineEvent
+	dwell := rule.Trigger.EventType == previewDwellEvent
 	recordTrigger := deadline || dwell
 	nodeDeadline := isAutomationNodeDeadline(rule.Trigger)
 	nodeDwell := isAutomationNodeDwell(rule.Trigger)
@@ -123,7 +112,7 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 	if input.NodeID != "" && !nodeDeadline && !nodeDwell {
 		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "仅节点定时规则支持指定节点")
 	}
-	ctx, origin, err := loadAutomationRuleExecution(ctx, tx, rule, false)
+	ctx, origin, err := s.loadAutomationRuleExecution(ctx, tx, rule, false)
 	if err != nil {
 		return AutomationPreview{}, err
 	}
@@ -136,7 +125,7 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 		}
 		sourceID = event.Resource.ID
 	}
-	source, err := automationSourceRecord(ctx, tx, origin, rule, sourceID)
+	source, err := s.automationSourceRecord(ctx, tx, origin, rule, sourceID)
 	if err != nil {
 		return AutomationPreview{}, err
 	}
@@ -145,55 +134,24 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 	if source.TypeID != rule.Trigger.TypeID ||
 		((nodeDeadline || dwell) && rule.Trigger.WorkflowID != "" && source.WorkflowID != rule.Trigger.WorkflowID) ||
 		(dwell && !nodeDwell && source.Status != rule.Trigger.StatusID) ||
-		(!recordTrigger && !automationTriggerMatches(rule.Trigger, event)) {
+		(!recordTrigger && !automationkit.TriggerMatchesEvent(rule.Trigger, event)) {
 		result.ReasonCode = "trigger_mismatch"
 		return result, tx.Commit()
 	}
 	if deadline {
-		allowed, err := automationDeadlineSourceAllowed(ctx, tx, rule)
+		schedule, err := s.previewAutomationDeadline(ctx, tx, rule, source, input.NodeID, clock.System().Now())
 		if err != nil {
 			return AutomationPreview{}, err
 		}
-		if allowed && rule.Trigger.Deadline.Recurrence != nil {
-			stopped, err := automationRecurringDeadlineStopped(ctx, tx, rule, source)
-			if err != nil {
-				if result.ReasonCode = automationDomainCode(err); result.ReasonCode == "" {
-					return AutomationPreview{}, err
-				}
+		if schedule.ReasonCode != "" {
+			result.ReasonCode = schedule.ReasonCode
+			if schedule.Failed {
 				result.Status = "failed"
-				return result, tx.Commit()
 			}
-			if stopped {
-				result.ReasonCode = "recurrence_stopped"
-				return result, tx.Commit()
-			}
-			schedule, err := automationRecurringDeadlinePreview(ctx, tx, rule, source.ID, input.NodeID, time.Now())
-			if err != nil {
-				return AutomationPreview{}, err
-			}
-			if schedule.stopped {
-				result.ReasonCode = "recurrence_stopped"
-				return result, tx.Commit()
-			}
-			if schedule.instant.Valid {
-				when := schedule.instant.Time.UTC()
-				result.ScheduledFor, result.SourceNodeID, result.SourceNodeAttempt = &when, schedule.nodeID, schedule.attempt
-				result.OccurrenceDate, result.DatePhase = schedule.date, schedule.phase
-			}
-		} else if allowed && nodeDeadline {
-			schedule, err := automationNodeDeadlinePreview(ctx, tx, rule, source.ID, input.NodeID)
-			if err != nil {
-				return AutomationPreview{}, err
-			}
-			if schedule != nil {
-				result.ScheduledFor, result.SourceNodeID, result.SourceNodeAttempt = &schedule.scheduledFor, schedule.nodeID, schedule.nodeAttempt
-			}
-		} else if allowed {
-			result.ScheduledFor, err = automationDeadlinePreviewTime(ctx, tx, rule, source)
-			if err != nil {
-				return AutomationPreview{}, err
-			}
+			return result, tx.Commit()
 		}
+		result.ScheduledFor, result.SourceNodeID, result.SourceNodeAttempt = schedule.ScheduledFor, schedule.NodeID, schedule.NodeAttempt
+		result.OccurrenceDate, result.DatePhase = schedule.OccurrenceDate, schedule.DatePhase
 		if result.ScheduledFor == nil {
 			result.ReasonCode = "deadline_not_set"
 			return result, tx.Commit()
@@ -216,22 +174,23 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 			return result, tx.Commit()
 		}
 	}
-	notificationOrigin := (automationRunTrigger{event: event, scheduledFor: result.ScheduledFor,
-		nodeID: result.SourceNodeID, nodeAttempt: result.SourceNodeAttempt}).notificationNodeOrigin(rule, source)
+	notificationOrigin := (automationRunTrigger{
+		event: event, scheduledFor: result.ScheduledFor,
+		nodeID: result.SourceNodeID, nodeAttempt: result.SourceNodeAttempt,
+	}).notificationNodeOrigin(rule, source)
 	if !recordTrigger {
-		result.SourceNodeID, result.SourceNodeAttempt = notificationOrigin.nodeID, notificationOrigin.attempt
+		result.SourceNodeID, result.SourceNodeAttempt = notificationOrigin.NodeID, notificationOrigin.Attempt
 	}
-	skipReason, err := evaluateAutomationRule(ctx, tx, rule, configRevision, source, event.Resource.Revision)
+	skipReason, err := s.evaluateAutomationRule(ctx, tx, rule, configRevision, source, event.Resource.Revision)
 	if err == nil && skipReason != "" {
 		result.ReasonCode = skipReason
 		return result, tx.Commit()
 	}
 	if err == nil {
-		_, err = applyAutomationRecordAction(ctx, tx, origin, rule, configRevision, source, "", notificationOrigin, true,
-			&result.RecipientResolution)
+		_, result.RecipientResolution, err = s.applyAutomationRecordAction(ctx, tx, origin, rule, configRevision, source, "", notificationOrigin, true)
 	}
 	if err != nil {
-		result.ReasonCode = automationDomainCode(err)
+		result.ReasonCode = previewDomainCode(err)
 		if result.ReasonCode == "" {
 			return AutomationPreview{}, err
 		}
@@ -265,12 +224,12 @@ func loadAutomationPreviewEvent(ctx context.Context, tx *sql.Tx, rule automation
 	return event, nil
 }
 
-func (s *Store) ListAutomationRuns(ctx context.Context, actor Principal, projectID, ruleID string, input RecordPageQuery) (AutomationRunPage, error) {
-	limit, err := recordPageLimit(input.Limit)
+func (s *Service) ListAutomationRuns(ctx context.Context, actor automationkit.Actor, projectID, ruleID string, input automationkit.RecordPageQuery) (AutomationRunPage, error) {
+	limit, err := projectionPageLimit(input.Limit)
 	if err != nil {
 		return AutomationRunPage{}, err
 	}
-	if input.Cursor != "" && !configIdentifier.MatchString(input.Cursor) {
+	if input.Cursor != "" && !automationkit.ValidIdentifier(input.Cursor) {
 		return AutomationRunPage{}, invalid("invalid_cursor", "自动化记录分页标识无效")
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -278,7 +237,7 @@ func (s *Store) ListAutomationRuns(ctx context.Context, actor Principal, project
 		return AutomationRunPage{}, err
 	}
 	defer tx.Rollback()
-	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
+	if _, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, false); err != nil {
 		return AutomationRunPage{}, err
 	}
 	if err := requireAutomationRuleHistory(ctx, tx, actor.TenantID, projectID, ruleID); err != nil {
@@ -297,7 +256,7 @@ func (s *Store) ListAutomationRuns(ctx context.Context, actor Principal, project
 		}
 		before = &position
 	}
-	items, err := queryRows(ctx, tx, scanAutomationRun, `SELECT id, origin_kind, rule_id, rule_revision, COALESCE(trigger_event_id, ''),
+	rows, err := tx.QueryContext(ctx, `SELECT id, origin_kind, rule_id, rule_revision, COALESCE(trigger_event_id, ''),
 		COALESCE(source_record_id::text,''), COALESCE(result_record_id::text,''), status, COALESCE(reason_code,''), processed_at, scheduled_for,
 		COALESCE(source_node_id,''), COALESCE(source_node_attempt,0), COALESCE(source_status_id,''), source_entered_at,
 		COALESCE(to_char(occurrence_date, 'YYYY-MM-DD'), ''), COALESCE(date_phase, ''), COALESCE(collection_batch_id::text, '')
@@ -308,11 +267,15 @@ func (s *Store) ListAutomationRuns(ctx context.Context, actor Principal, project
 	if err != nil {
 		return AutomationRunPage{}, err
 	}
+	items, err := platformdb.ScanRows(rows, scanAutomationRun)
+	if err != nil {
+		return AutomationRunPage{}, err
+	}
 	page := AutomationRunPage{Items: items}
 	if len(items) > limit {
 		page.Items, page.NextCursor = items[:limit], items[limit-1].ID
 	}
-	if err := loadAutomationRunChannelDeliveries(ctx, tx, actor.TenantID, projectID, page.Items); err != nil {
+	if err := s.collaborators.Preview.LoadChannelReceipts(ctx, tx, actor.TenantID, projectID, page.Items); err != nil {
 		return AutomationRunPage{}, err
 	}
 	return page, tx.Commit()
@@ -335,4 +298,61 @@ func scanAutomationRun(row scanner) (AutomationRun, error) {
 		result.SourceEnteredAt = &value
 	}
 	return result, err
+}
+
+func previewActiveDigestMemberCount(ctx context.Context, tx *sql.Tx, tenantID, projectID string, members []string) (int, error) {
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM project_members member
+		JOIN tenant_members roster ON (roster.tenant_id,roster.id)=(member.tenant_id,member.member_id)
+		LEFT JOIN users account ON account.id=roster.user_id
+		WHERE (member.tenant_id,member.project_id)=($1,$2) AND member.member_id=ANY($3::text[])
+		AND roster.disabled_at IS NULL AND (roster.user_id IS NULL OR account.status='active')`, tenantID, projectID, members).Scan(&count)
+	return count, err
+}
+
+func (s *Service) previewMetricDigestAutomation(ctx context.Context, tx *sql.Tx, rule automationRuleRevision) (AutomationPreview, error) {
+	result := AutomationPreview{RuleID: rule.ID, RuleRevision: rule.Revision, ActionKind: rule.Action.Kind, Status: "skipped"}
+	if !rule.Enabled {
+		result.ReasonCode = "automation_rule_paused"
+		return result, nil
+	}
+	if err := s.collaborators.Preview.CheckGrant(ctx, tx, rule); err != nil {
+		return AutomationPreview{}, err
+	}
+	var when time.Time
+	err := tx.QueryRowContext(ctx, `SELECT to_char(slot.local_date,'YYYY-MM-DD'),slot.scheduled_for
+		FROM automation_rule_revisions r
+		JOIN LATERAL automation_collection_occurrence(r.trigger->'schedule',r.schedule_active_since,
+			statement_timestamp(),`+previewScheduleLastDateSQL+`,true) slot ON true
+		WHERE (r.tenant_id,r.project_id,r.rule_id,r.revision)=($1,$2,$3,$4)`, rule.TenantID, rule.ProjectID,
+		rule.ID, rule.Revision).Scan(&result.OccurrenceDate, &when)
+	if errors.Is(err, sql.ErrNoRows) {
+		result.ReasonCode = "automation_schedule_finished"
+		return result, nil
+	}
+	if err != nil {
+		return AutomationPreview{}, err
+	}
+	when = when.UTC()
+	result.ScheduledFor = &when
+	if rule.Action.ChannelID != "" {
+		if err := s.collaborators.Preview.CheckChannel(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.ChannelID); err != nil {
+			if previewDomainCode(err) != previewChannelUnavailable {
+				return AutomationPreview{}, err
+			}
+			result.Status, result.ReasonCode = "failed", previewChannelUnavailable
+			return result, nil
+		}
+	} else {
+		count, err := previewActiveDigestMemberCount(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.MemberIDs)
+		if err != nil {
+			return AutomationPreview{}, err
+		}
+		if count == 0 {
+			result.ReasonCode = "metric_digest_recipients_unavailable"
+			return result, nil
+		}
+	}
+	result.Status = "would_apply"
+	return result, nil
 }
