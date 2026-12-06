@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 )
 
@@ -19,13 +20,13 @@ type workTimeEntryHTTPStore struct {
 	projectID  string
 	recordID   string
 	key        string
-	list       store.WorkTimeEntryListInput
+	list       domainplanning.WorkTimeEntryListInput
 	listError  error
 	limitError error
-	create     store.CreateWorkTimeEntryInput
-	update     *store.UpdateWorkTimeEntryInput
-	entry      store.WorkTimeEntry
-	receipt    store.WorkTimeEntry
+	create     domainplanning.CreateWorkTimeEntryInput
+	update     *domainplanning.UpdateWorkTimeEntryInput
+	entry      domainplanning.WorkTimeEntry
+	receipt    domainplanning.WorkTimeEntry
 	voidChecks int
 }
 
@@ -35,32 +36,42 @@ func (s *workTimeEntryHTTPStore) ResolveApplicationToken(ctx context.Context, to
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *workTimeEntryHTTPStore) ListWorkTimeEntries(_ context.Context, actor store.Principal, projectID, recordID string, input store.WorkTimeEntryListInput) (store.WorkTimeEntryPage, error) {
-	s.actor, s.projectID, s.recordID, s.list = actor, projectID, recordID, input
-	if s.listError != nil {
-		return store.WorkTimeEntryPage{}, s.listError
-	}
-	if s.entry.ID == "" || s.entry.VoidedAt != nil {
-		return store.WorkTimeEntryPage{}, nil
-	}
-	return store.WorkTimeEntryPage{Items: []store.WorkTimeEntry{s.entry}, NextCursor: "next-page"}, nil
+func (s *workTimeEntryHTTPStore) MyWorkTime(context.Context, authz.Subject, domainplanning.WorkTimeEntryListInput) (domainplanning.MyWorkTimeOverview, error) {
+	return domainplanning.MyWorkTimeOverview{}, nil
 }
 
-func (s *workTimeEntryHTTPStore) CreateWorkTimeEntry(_ context.Context, actor store.Principal, projectID, recordID string, input store.CreateWorkTimeEntryInput, key string) (store.WorkTimeEntry, error) {
-	s.actor, s.projectID, s.recordID = actor, projectID, recordID
+func (s *workTimeEntryHTTPStore) WorkTimeSummary(context.Context, authz.Subject, string, string, domainplanning.WorkTimeSummaryInput) (domainplanning.WorkTimeSummary, error) {
+	return domainplanning.WorkTimeSummary{}, nil
+}
+
+func (s *workTimeEntryHTTPStore) ListWorkTimeEntries(_ context.Context, subject authz.Subject, projectID, recordID string, input domainplanning.WorkTimeEntryListInput) (domainplanning.WorkTimeEntryPage, error) {
+	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
+	s.projectID, s.recordID, s.list = projectID, recordID, input
+	if s.listError != nil {
+		return domainplanning.WorkTimeEntryPage{}, s.listError
+	}
+	if s.entry.ID == "" || s.entry.VoidedAt != nil {
+		return domainplanning.WorkTimeEntryPage{}, nil
+	}
+	return domainplanning.WorkTimeEntryPage{Items: []domainplanning.WorkTimeEntry{s.entry}, NextCursor: "next-page"}, nil
+}
+
+func (s *workTimeEntryHTTPStore) CreateWorkTimeEntry(_ context.Context, subject authz.Subject, requestID, projectID, recordID string, input domainplanning.CreateWorkTimeEntryInput, key string) (domainplanning.WorkTimeEntry, error) {
+	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
+	s.projectID, s.recordID = projectID, recordID
 	if s.limitError != nil {
-		return store.WorkTimeEntry{}, s.limitError
+		return domainplanning.WorkTimeEntry{}, s.limitError
 	}
 	if s.receipt.ID != "" && s.key == key {
 		if s.create != input {
-			return store.WorkTimeEntry{}, &store.Error{Code: "idempotency_conflict", Status: http.StatusConflict}
+			return domainplanning.WorkTimeEntry{}, &store.Error{Code: "idempotency_conflict", Status: http.StatusConflict}
 		}
 		return s.receipt, nil
 	}
 	s.create, s.key = input, key
 	now := time.Date(2024, 2, 29, 8, 0, 0, 0, time.UTC)
-	s.entry = store.WorkTimeEntry{
-		ID: testWorkTimeEntryID, ProjectID: projectID, RecordID: recordID, MemberID: actor.MemberID,
+	s.entry = domainplanning.WorkTimeEntry{
+		ID: testWorkTimeEntryID, ProjectID: projectID, RecordID: recordID, MemberID: subject.MemberID(),
 		NodeID: input.NodeID, WorkflowID: "delivery-flow", WorkflowConfigRevision: 6, WorkflowEpoch: 3,
 		WorkDate: input.WorkDate, Minutes: input.Minutes, Description: input.Description,
 		Revision: 1, CreatedAt: now, UpdatedAt: now,
@@ -72,16 +83,17 @@ func (s *workTimeEntryHTTPStore) CreateWorkTimeEntry(_ context.Context, actor st
 	return s.entry, nil
 }
 
-func (s *workTimeEntryHTTPStore) UpdateWorkTimeEntry(_ context.Context, actor store.Principal, projectID, recordID, entryID string, input store.UpdateWorkTimeEntryInput) (store.WorkTimeEntry, error) {
-	s.actor, s.projectID, s.recordID, s.update = actor, projectID, recordID, &input
+func (s *workTimeEntryHTTPStore) UpdateWorkTimeEntry(_ context.Context, subject authz.Subject, requestID, projectID, recordID, entryID string, input domainplanning.UpdateWorkTimeEntryInput) (domainplanning.WorkTimeEntry, error) {
+	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
+	s.projectID, s.recordID, s.update = projectID, recordID, &input
 	if s.limitError != nil {
-		return store.WorkTimeEntry{}, s.limitError
+		return domainplanning.WorkTimeEntry{}, s.limitError
 	}
 	if entryID != s.entry.ID {
-		return store.WorkTimeEntry{}, &store.Error{Code: "work_time_entry_not_found", Status: http.StatusNotFound}
+		return domainplanning.WorkTimeEntry{}, &store.Error{Code: "work_time_entry_not_found", Status: http.StatusNotFound}
 	}
 	if input.Revision != s.entry.Revision {
-		return store.WorkTimeEntry{}, &store.Error{Code: "stale_work_time_entry_revision", Status: http.StatusConflict}
+		return domainplanning.WorkTimeEntry{}, &store.Error{Code: "stale_work_time_entry_revision", Status: http.StatusConflict}
 	}
 	s.entry.WorkDate, s.entry.Minutes, s.entry.Description = input.WorkDate, input.Minutes, input.Description
 	s.entry.Revision++
@@ -89,14 +101,15 @@ func (s *workTimeEntryHTTPStore) UpdateWorkTimeEntry(_ context.Context, actor st
 	return s.entry, nil
 }
 
-func (s *workTimeEntryHTTPStore) VoidWorkTimeEntry(_ context.Context, actor store.Principal, projectID, recordID, entryID string, revision int64) (store.WorkTimeEntry, error) {
-	s.actor, s.projectID, s.recordID = actor, projectID, recordID
+func (s *workTimeEntryHTTPStore) VoidWorkTimeEntry(_ context.Context, subject authz.Subject, requestID, projectID, recordID, entryID string, revision int64) (domainplanning.WorkTimeEntry, error) {
+	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
+	s.projectID, s.recordID = projectID, recordID
 	s.voidChecks++
 	if entryID != s.entry.ID {
-		return store.WorkTimeEntry{}, &store.Error{Code: "work_time_entry_not_found", Status: http.StatusNotFound}
+		return domainplanning.WorkTimeEntry{}, &store.Error{Code: "work_time_entry_not_found", Status: http.StatusNotFound}
 	}
 	if revision != s.entry.Revision {
-		return store.WorkTimeEntry{}, &store.Error{Code: "stale_work_time_entry_revision", Status: http.StatusConflict}
+		return domainplanning.WorkTimeEntry{}, &store.Error{Code: "stale_work_time_entry_revision", Status: http.StatusConflict}
 	}
 	s.entry.Revision++
 	s.entry.UpdatedAt = s.entry.UpdatedAt.Add(time.Minute)

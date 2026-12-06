@@ -12,6 +12,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/panoramafixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
@@ -47,9 +48,9 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member, role)
 		must(t, err)
 	}
-	teamInput := store.CreatePlanningTeamInput{Name: "规划团队", Visibility: "spaces",
+	teamInput := planningfixture.CreatePlanningTeamInput{Name: "规划团队", Visibility: "spaces",
 		MemberIDs: []string{scheduledMember, unplannedMember, unusedMember}, SpaceIDs: []string{space.ID}}
-	team, err := repo.CreatePlanningTeam(ctx, admin, teamInput)
+	team, err := store.PlanningForTest(repo).CreatePlanningTeam(ctx, admin, teamInput)
 	must(t, err)
 	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "默认视角交付事项", RoleAssignments: map[string][]string{"lead": {scheduledMember}},
@@ -205,7 +206,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	assertVisibleDefaults(viewer, defaults)
 	updateTeam := func(visibility string, active bool) {
 		t.Helper()
-		updated, err := repo.UpdatePlanningTeam(ctx, admin, team.ID, store.UpdatePlanningTeamInput{
+		updated, err := store.PlanningForTest(repo).UpdatePlanningTeam(ctx, admin, team.ID, planningfixture.UpdatePlanningTeamInput{
 			Name: team.Name, Visibility: visibility, MemberIDs: team.MemberIDs, DepartmentIDs: team.DepartmentIDs,
 			SpaceIDs: team.SpaceIDs, Revision: team.Revision, Active: active,
 		})

@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/identityfixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
@@ -64,36 +65,36 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	linkedSpace, linked := createSource("已列入团队的空间", true)
 	_, external := createSource("团队范围以外的空间", true)
 	projectOnlySpace, projectOnly := createSource("只有项目访问的空间", false)
-	teamInput := store.CreatePlanningTeamInput{Name: "功能排期", Visibility: "spaces", MemberIDs: []string{},
+	teamInput := planningfixture.CreatePlanningTeamInput{Name: "功能排期", Visibility: "spaces", MemberIDs: []string{},
 		DepartmentIDs: []string{departmentID}, SpaceIDs: []string{home.ID, linkedSpace.ID, projectOnlySpace.ID}}
-	team, err := repo.CreatePlanningTeam(ctx, admin, teamInput)
+	team, err := store.PlanningForTest(repo).CreatePlanningTeam(ctx, admin, teamInput)
 	must(t, err)
 	if team.Revision != 1 || !team.Active || team.CreatedAt.IsZero() || team.UpdatedAt.IsZero() || len(team.DepartmentIDs) != 1 {
 		t.Fatalf("invalid new planning team metadata: %+v", team)
 	}
-	privateTeam, err := repo.CreatePlanningTeam(ctx, admin, store.CreatePlanningTeamInput{
+	privateTeam, err := store.PlanningForTest(repo).CreatePlanningTeam(ctx, admin, planningfixture.CreatePlanningTeamInput{
 		Name: "成员内部团队", Visibility: "members", MemberIDs: []string{first.MemberID}, DepartmentIDs: []string{}, SpaceIDs: []string{home.ID},
 	})
 	must(t, err)
-	otherTeam, err := repo.CreatePlanningTeam(ctx, admin, store.CreatePlanningTeamInput{
+	otherTeam, err := store.PlanningForTest(repo).CreatePlanningTeam(ctx, admin, planningfixture.CreatePlanningTeamInput{
 		Name: "另一个公开团队", Visibility: "spaces", MemberIDs: []string{second.MemberID}, DepartmentIDs: []string{}, SpaceIDs: []string{home.ID},
 	})
 	must(t, err)
-	_, err = repo.CreatePlanningTeam(ctx, analyst, teamInput)
+	_, err = store.PlanningForTest(repo).CreatePlanningTeam(ctx, analyst, teamInput)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.PlanningTeam(ctx, analyst, team.ID)
+	_, err = store.PlanningForTest(repo).PlanningTeam(ctx, analyst, team.ID)
 	requireStatus(t, err, http.StatusForbidden)
-	listed, err := repo.PlanningTeams(ctx, analyst, home.ID)
+	listed, err := store.PlanningForTest(repo).PlanningTeams(ctx, analyst, home.ID)
 	must(t, err)
-	if len(listed) != 2 || slices.ContainsFunc(listed, func(item store.PlanningTeamSummary) bool { return item.ID == privateTeam.ID }) {
+	if len(listed) != 2 || slices.ContainsFunc(listed, func(item planningfixture.PlanningTeamSummary) bool { return item.ID == privateTeam.ID }) {
 		t.Fatalf("team option exposed a restricted team: %+v", listed)
 	}
-	listed, err = repo.PlanningTeams(ctx, first, home.ID)
+	listed, err = store.PlanningForTest(repo).PlanningTeams(ctx, first, home.ID)
 	must(t, err)
 	if len(listed) != 3 {
 		t.Fatalf("member could not discover their private team: %+v", listed)
 	}
-	_, err = repo.PlanningTeams(ctx, analyst, projectOnlySpace.ID)
+	_, err = store.PlanningForTest(repo).PlanningTeams(ctx, analyst, projectOnlySpace.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(admin), admin.RequestID, identityfixture.OrganizationDirectoryInput{
 		Revision: directory.Revision, Departments: []identityfixture.OrganizationDepartmentInput{},
@@ -208,21 +209,21 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	drill.Cursor = page.NextCursor
 	_, err = repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	detail, err := repo.PlanningTeam(ctx, admin, team.ID)
+	detail, err := store.PlanningForTest(repo).PlanningTeam(ctx, admin, team.ID)
 	must(t, err)
 	if detail.Revision != team.Revision {
 		t.Fatalf("live department membership unexpectedly rewrote the team definition: %+v", detail)
 	}
-	update := store.UpdatePlanningTeamInput{
+	update := planningfixture.UpdatePlanningTeamInput{
 		Name: team.Name, Visibility: team.Visibility, MemberIDs: team.MemberIDs, DepartmentIDs: team.DepartmentIDs,
 		SpaceIDs: team.SpaceIDs, Revision: team.Revision, Active: false,
 	}
-	stopped, err := repo.UpdatePlanningTeam(ctx, admin, team.ID, update)
+	stopped, err := store.PlanningForTest(repo).UpdatePlanningTeam(ctx, admin, team.ID, update)
 	must(t, err)
 	if stopped.Active || stopped.Revision != team.Revision+1 {
 		t.Fatalf("team deactivation did not advance the revision: %+v", stopped)
 	}
-	_, err = repo.UpdatePlanningTeam(ctx, admin, team.ID, update)
+	_, err = store.PlanningForTest(repo).UpdatePlanningTeam(ctx, admin, team.ID, update)
 	requireDomainError(t, err, http.StatusConflict, "stale_planning_team_revision")
 	_, err = repo.QueryPanoramaMetricChart(ctx, analyst, view.ID, chart.ID)
 	requireDomainError(t, err, http.StatusNotFound, "planning_team_unavailable")

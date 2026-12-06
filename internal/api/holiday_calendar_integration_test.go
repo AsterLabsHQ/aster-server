@@ -104,7 +104,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	}
 
 	repo, identity := newIdentityTestRepository(db, store.WithRegionalHolidays(planningHolidayReader))
-	holidays := planning.NewHolidayCalendarService(platformdb.NewTxManager(db))
+	planningSvc := api.NewPlanningService(platformdb.NewTxManager(db))
 
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "holiday-http", Name: "节假日验证组织", AdminLogin: "holiday-admin", AdminName: "租户管理员",
@@ -165,7 +165,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	appAuth := "Bearer " + appToken.AccessToken
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, HolidayCalendars: holidays, OpenPlatform: platform}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, HolidayCalendars: planningSvc, Planning: planningSvc, OpenPlatform: platform}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -268,7 +268,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 
 	// Tenant work calendar preview consumes planning holiday lookup in the same snapshot:
 	// precedence rule > holiday > weekday, plus missing year reporting.
-	updatedCal := configurationHTTPDecode[store.TenantWorkCalendar](h, http.MethodPut, "/open/v1/tenant/work-calendar", tenantAdminAuth,
+	updatedCal := configurationHTTPDecode[planning.TenantWorkCalendar](h, http.MethodPut, "/open/v1/tenant/work-calendar", tenantAdminAuth,
 		map[string]any{
 			"revision":        0,
 			"workingWeekdays": []int{1, 2, 3, 4, 5},
@@ -278,12 +278,12 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	if updatedCal.HolidayRegion != "CN" {
 		t.Fatalf("expected holidayRegion CN, got %+v", updatedCal)
 	}
-	preview := configurationHTTPDecode[store.WorkCalendarPreview](h, http.MethodPost, "/open/v1/tenant/work-calendar:preview", ordinaryAuth,
-		store.WorkCalendarPreviewInput{StartDate: "2026-09-30", EndDate: "2026-10-11"}, http.StatusOK)
+	preview := configurationHTTPDecode[planning.WorkCalendarPreview](h, http.MethodPost, "/open/v1/tenant/work-calendar:preview", ordinaryAuth,
+		planning.WorkCalendarPreviewInput{StartDate: "2026-09-30", EndDate: "2026-10-11"}, http.StatusOK)
 	if preview.HolidayRegion != "CN" || preview.HolidayDataMissing || len(preview.MissingHolidayYears) != 0 {
 		t.Fatalf("unexpected holiday preview metadata for CN 2026: %+v", preview)
 	}
-	byDate := map[string]store.WorkCalendarDay{}
+	byDate := map[string]planning.WorkCalendarDay{}
 	for _, day := range preview.Days {
 		byDate[day.Date] = day
 	}
@@ -305,8 +305,8 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	checkDay("2026-10-10", true, "holiday", "国庆节调休")
 	checkDay("2026-10-11", false, "weekday", "")
 
-	missingPreview := configurationHTTPDecode[store.WorkCalendarPreview](h, http.MethodPost, "/open/v1/tenant/work-calendar:preview", ordinaryAuth,
-		store.WorkCalendarPreviewInput{StartDate: "2027-12-31", EndDate: "2028-01-03"}, http.StatusOK)
+	missingPreview := configurationHTTPDecode[planning.WorkCalendarPreview](h, http.MethodPost, "/open/v1/tenant/work-calendar:preview", ordinaryAuth,
+		planning.WorkCalendarPreviewInput{StartDate: "2027-12-31", EndDate: "2028-01-03"}, http.StatusOK)
 	if !missingPreview.HolidayDataMissing || !slices.Equal(missingPreview.MissingHolidayYears, []int{2028}) {
 		t.Fatalf("expected missing 2028 holiday data flag, got %+v", missingPreview)
 	}
@@ -325,7 +325,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	}
 
 	repo, identity := newIdentityTestRepository(db, store.WithRegionalHolidays(planningHolidayReader))
-	holidays := planning.NewHolidayCalendarService(platformdb.NewTxManager(db))
+	planningSvc := api.NewPlanningService(platformdb.NewTxManager(db))
 
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "holiday-schedule", Name: "节假日排期组织", AdminLogin: "schedule-admin", AdminName: "排期管理员",
@@ -338,7 +338,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 		t.Fatal(err)
 	}
 
-	if _, err := repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{
+	if _, err := planningSvc.UpdateTenantWorkCalendar(ctx, identityTestSubject(t, admin), admin.RequestID, planning.TenantWorkCalendar{
 		Revision:        0,
 		WorkingWeekdays: []int{1, 2, 3, 4, 5},
 		HolidayRegion:   "CN",
@@ -456,7 +456,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := holidays.ReplaceHolidayCalendar(ctx, adminSubject, "CN", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{}}); err != nil {
+	if _, err := planningSvc.ReplaceHolidayCalendar(ctx, adminSubject, "CN", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{}}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := repo.Record(ctx, admin, project.ID, task.ID)

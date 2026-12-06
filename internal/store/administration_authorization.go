@@ -8,10 +8,6 @@ import (
 	"ones.local/backend/internal/authz"
 )
 
-const (
-	tenantManagePermission = "tenant.manage"
-)
-
 func tenantAdminRequired() error {
 	return &Error{Code: "tenant_admin_required", Message: "需要租户管理员权限", Status: 403}
 }
@@ -66,21 +62,4 @@ func lockTenantAdminSubject(ctx context.Context, tx *sql.Tx, actor Principal) (a
 		return authz.Subject{}, err
 	}
 	return tenantAdminSubject(ctx, tx, actor)
-}
-
-func requireTenantManagement(ctx context.Context, tx *sql.Tx, actor Principal) error {
-	subject, err := tenantAdminSubject(ctx, tx, actor)
-	if err != nil {
-		return err
-	}
-	_, err = authz.NewTenantContext(tx, subject, actor.TenantID, tenantManagePermission)
-	return err
-}
-
-func requireTenantManagementWrite(ctx context.Context, tx *sql.Tx, actor Principal) error {
-	// Tenant-only mutations have no project lock to serialize against deactivation.
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return err
-	}
-	return requireTenantManagement(ctx, tx, actor)
 }

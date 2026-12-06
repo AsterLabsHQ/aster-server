@@ -14,6 +14,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/identityfixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
@@ -286,6 +287,6 @@ func assertRuntimeRolePublishes(t *testing.T, db *sql.DB) {
 	must(t, err)
 	_, err = repo.PublishTemplateDraft(ctx, principal, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
-	_, err = repo.UpdateTenantWorkCalendar(ctx, principal, store.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4}})
+	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, principal, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4}})
 	must(t, err)
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
@@ -72,8 +73,8 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	link(predecessor, origin, child.Revision)
 	link(predecessor, kept, sibling.Revision)
 	link(node, next, successor.Revision)
-	_, err = repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
-		Rules: []store.WorkCalendarRule{{Date: "2026-12-14", Working: false}}})
+	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
+		Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-14", Working: false}}})
 	must(t, err)
 	read := func(e store.CrossProjectPlanEndpoint) store.RecordPlanRow {
 		t.Helper()

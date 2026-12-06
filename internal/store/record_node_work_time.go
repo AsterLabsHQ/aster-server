@@ -2,7 +2,10 @@ package store
 
 import "context"
 
-const recordNodeWorkTimeRequiredCode = "node_work_time_required"
+const (
+	recordNodeWorkTimeRequiredCode = "node_work_time_required"
+	workTimeEntryRecordMatch       = `(e.tenant_id,e.project_id,e.record_id)=(r.tenant_id,r.project_id,r.id)`
+)
 
 // Callers supply a bound node ID expression. The selected attempt belongs to
 // the same record and is active in its current, non-invalidated workflow state.

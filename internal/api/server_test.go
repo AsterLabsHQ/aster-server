@@ -17,6 +17,7 @@ import (
 	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/api/openplatform"
 	panoramaapi "ones.local/backend/internal/api/panorama"
+	planningapi "ones.local/backend/internal/api/planning"
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
@@ -237,6 +238,11 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	scheduleReader, _ := data.(scheduleapi.Reader)
 	searchReader, _ := data.(searchapi.Reader)
 	panoramaReader, _ := data.(panoramaapi.Reader)
+	holidays, _ := data.(planningapi.HolidayCalendarStore)
+	workCalendars, _ := data.(planningapi.WorkCalendarStore)
+	planningTeams, _ := data.(planningapi.PlanningTeamStore)
+	workTime, _ := data.(planningapi.WorkTimeStore)
+	planningSvc, _ := data.(planningapi.Service)
 	workItemQueryReader, _ := data.(workitemqueryapi.Reader)
 	automations, _ := data.(automationapi.Service)
 	crossSpace, _ := data.(crossspaceapi.Service)
@@ -244,8 +250,9 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	imports, _ := data.(importexportapi.Service)
 	definition, _ := data.(definitionapi.Service)
 	if err := Register(server, data, Config{
-		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data), Views: viewsReader,
-		Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, WorkItemQuery: workItemQueryReader,
+		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data),
+		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime, Planning: planningSvc,
+		Views: viewsReader, Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, WorkItemQuery: workItemQueryReader,
 		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Definition: definition,
 	}); err != nil {
 		t.Fatal(err)

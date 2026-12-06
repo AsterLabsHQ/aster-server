@@ -3,8 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+
 	"ones.local/backend/internal/identitycontract"
-	"slices"
 )
 
 type TenantPermissionGroupSummary = identitycontract.TenantPermissionGroupSummary
@@ -44,14 +44,4 @@ func scanTenantPermissionGroup(row scanner) (TenantPermissionGroupSummary, error
 	var group TenantPermissionGroupSummary
 	err := row.Scan(&group.ID, &group.Name, &group.Revision, &group.Active, &group.SpaceID)
 	return group, err
-}
-
-func permissionGroupDifference(all, other []string) []string {
-	var difference []string
-	for _, id := range all {
-		if _, exists := slices.BinarySearch(other, id); !exists {
-			difference = append(difference, id)
-		}
-	}
-	return difference
 }

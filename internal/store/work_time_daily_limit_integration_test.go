@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestWorkTimeDailyLimitOnPostgres(t *testing.T) {
@@ -30,19 +31,19 @@ func TestWorkTimeDailyLimitOnPostgres(t *testing.T) {
 		return destination{projectID: project.ID, recordID: record.ID}
 	}
 	first, second := create("容量项目一"), create("容量项目二")
-	log := func(target destination, date string, minutes int, key string) (store.WorkTimeEntry, error) {
-		return repo.CreateWorkTimeEntry(ctx, author, target.projectID, target.recordID, store.CreateWorkTimeEntryInput{
+	log := func(target destination, date string, minutes int, key string) (planningfixture.WorkTimeEntry, error) {
+		return store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, target.projectID, target.recordID, planningfixture.CreateWorkTimeEntryInput{
 			WorkDate: date, Minutes: minutes,
 		}, key)
 	}
-	correct := func(target destination, entry store.WorkTimeEntry, date string, minutes int, note string) (store.WorkTimeEntry, error) {
-		return repo.UpdateWorkTimeEntry(ctx, author, target.projectID, target.recordID, entry.ID, store.UpdateWorkTimeEntryInput{
+	correct := func(target destination, entry planningfixture.WorkTimeEntry, date string, minutes int, note string) (planningfixture.WorkTimeEntry, error) {
+		return store.PlanningForTest(repo).UpdateWorkTimeEntry(ctx, author, target.projectID, target.recordID, entry.ID, planningfixture.UpdateWorkTimeEntryInput{
 			Revision: entry.Revision, WorkDate: date, Minutes: minutes, Description: note,
 		})
 	}
-	void := func(target destination, entry store.WorkTimeEntry) {
+	void := func(target destination, entry planningfixture.WorkTimeEntry) {
 		t.Helper()
-		_, err := repo.VoidWorkTimeEntry(ctx, author, target.projectID, target.recordID, entry.ID, entry.Revision)
+		_, err := store.PlanningForTest(repo).VoidWorkTimeEntry(ctx, author, target.projectID, target.recordID, entry.ID, entry.Revision)
 		must(t, err)
 	}
 	limitError := func(err error) {
@@ -57,23 +58,23 @@ func TestWorkTimeDailyLimitOnPostgres(t *testing.T) {
 	must(t, err)
 	secondEntry, err := log(second, monday, 500, "before-limit-second")
 	must(t, err)
-	calendar, err := repo.TenantWorkCalendar(ctx, author)
+	calendar, err := store.PlanningForTest(repo).TenantWorkCalendar(ctx, author)
 	must(t, err)
 	if calendar.DailyWorkTimeLimitMinutes != nil {
 		t.Fatalf("tenant unexpectedly had a default cap: %+v", calendar)
 	}
 	limit := 600
 	calendar.DailyWorkTimeLimitMinutes = &limit
-	_, err = repo.UpdateTenantWorkCalendar(ctx, author, calendar)
+	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, author, calendar)
 	requireStatus(t, err, http.StatusForbidden)
-	calendar, err = repo.UpdateTenantWorkCalendar(ctx, admin, calendar)
+	calendar, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, calendar)
 	must(t, err)
 	if calendar.DailyWorkTimeLimitMinutes == nil || *calendar.DailyWorkTimeLimitMinutes != limit {
 		t.Fatalf("tenant admin update did not persist the daily cap: %+v", calendar)
 	}
 	previousClient := calendar
 	previousClient.DailyWorkTimeLimitMinutes = nil
-	retained, err := repo.UpdateTenantWorkCalendar(ctx, admin, previousClient)
+	retained, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, previousClient)
 	must(t, err)
 	if retained.Revision != calendar.Revision || retained.DailyWorkTimeLimitMinutes == nil || *retained.DailyWorkTimeLimitMinutes != limit {
 		t.Fatalf("omitting the limit reset a configured policy: %+v", retained)
@@ -104,7 +105,7 @@ func TestWorkTimeDailyLimitOnPostgres(t *testing.T) {
 	type submission struct {
 		target destination
 		key    string
-		entry  store.WorkTimeEntry
+		entry  planningfixture.WorkTimeEntry
 		err    error
 	}
 	start := make(chan struct{})
@@ -166,14 +167,14 @@ func TestWorkTimeDailyLimitOnPostgres(t *testing.T) {
 	limitError(err)
 	_, err = log(first, sunday, 10, "last-visible-minutes")
 	must(t, err)
-	summary, err := repo.MyWorkTime(ctx, author, store.WorkTimeEntryListInput{StartDate: sunday, EndDate: sunday})
+	summary, err := store.PlanningForTest(repo).MyWorkTime(ctx, author, planningfixture.WorkTimeEntryListInput{StartDate: sunday, EndDate: sunday})
 	must(t, err)
 	if summary.TotalActualMinutes != 50 || summary.EntryCount != 2 || summary.DailyWorkTimeLimitMinutes == nil || *summary.DailyWorkTimeLimitMinutes != limit {
 		t.Fatalf("personal read should display the configured cap and only visible work: %+v", summary)
 	}
 	uncapped := 0
 	calendar.DailyWorkTimeLimitMinutes = &uncapped
-	cleared, err := repo.UpdateTenantWorkCalendar(ctx, admin, calendar)
+	cleared, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, calendar)
 	must(t, err)
 	if cleared.DailyWorkTimeLimitMinutes != nil || cleared.Revision != calendar.Revision+1 {
 		t.Fatalf("explicit zero did not remove the cap: %+v", cleared)

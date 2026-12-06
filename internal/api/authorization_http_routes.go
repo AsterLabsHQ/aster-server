@@ -83,6 +83,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	planningHandler := planningapi.NewHandler(
 		svc.holidayCalendars,
+		planningapi.WithWorkCalendars(svc.workCalendars),
+		planningapi.WithPlanningTeams(svc.planningTeams),
+		planningapi.WithWorkTime(svc.workTime),
+		planningapi.WithService(svc.planning),
 		planningapi.WithErrorCodeObserver(captureAccessLogErrorCode),
 		planningapi.WithFailureLogger(logRequestFailure),
 	)
@@ -310,11 +314,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		}
 		bindings = append(bindings, authorizationHTTPBinding{entry: route.Entry, handler: handler})
 	}
-	bindings = append(bindings,
-		member(http.MethodGet, "/open/v1/tenant/work-calendar", svc.tenantWorkCalendar),
-		member(http.MethodPut, "/open/v1/tenant/work-calendar", svc.updateTenantWorkCalendar),
-		member(http.MethodPost, "/open/v1/tenant/work-calendar:preview", svc.previewTenantWorkCalendar),
-	)
+	for _, route := range planningHandler.WorkCalendarRoutes() {
+		bindings = append(bindings, mountPlanning(route))
+	}
 	mountNotification := func(routes ...notificationapi.Route) {
 		for _, route := range routes {
 			bindings = append(bindings, authorizationHTTPBinding{
@@ -328,11 +330,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	for _, route := range planningHandler.Routes() {
 		bindings = append(bindings, mountPlanning(route))
 	}
+	for _, route := range planningHandler.PlanningTeamRoutes() {
+		bindings = append(bindings, mountPlanning(route))
+	}
 	bindings = append(bindings,
-		member(http.MethodGet, "/open/v1/planning-teams", svc.planningTeams),
-		member(http.MethodPost, "/open/v1/planning-teams", svc.createPlanningTeam),
-		member(http.MethodGet, "/open/v1/planning-teams/{teamId}", svc.planningTeam),
-		member(http.MethodPut, "/open/v1/planning-teams/{teamId}", svc.updatePlanningTeam),
 		authorizationHTTPBinding{entry: meEntry, handler: meHandler},
 		mountSearch(searchHandler.RecentSearchItemsRoute()),
 		member(http.MethodPost, "/open/v1/me/recent-items", svc.recordRecentSearchItem),
@@ -361,7 +362,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	bindings = append(bindings,
 		member(http.MethodGet, "/open/v1/my-work", svc.myWork),
-		member(http.MethodGet, "/open/v1/my-work/time-entries", svc.myWorkTime),
+		mountPlanning(planningHandler.MyWorkTimeRoute()),
 		member(http.MethodGet, "/open/v1/panorama-views", svc.panoramaViews),
 		member(http.MethodPost, "/open/v1/panorama-views", svc.createPanoramaView),
 		member(http.MethodGet, "/open/v1/panorama-views/{viewId}", svc.panoramaView),
@@ -653,11 +654,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", svc.recordComment),
 		member(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", svc.updateRecordComment),
 		member(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", svc.deleteRecordComment),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/time-entries", svc.listWorkTimeEntries),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary", svc.workTimeSummary),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/time-entries", svc.createWorkTimeEntry),
-		member(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}", svc.updateWorkTimeEntry),
-		member(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}", svc.voidWorkTimeEntry),
+	)
+	for _, route := range planningHandler.WorkTimeEntryRoutes() {
+		bindings = append(bindings, mountPlanning(route))
+	}
+	bindings = append(bindings,
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/links", svc.listRecordLinks, workItemsRead),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}", svc.readRecordRelatedView, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query", svc.queryRecordRelatedView, workItemsRead),

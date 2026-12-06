@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
@@ -78,9 +79,9 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	saveDue("2026-12-11")
-	_, err = repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{
+	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{
 		WorkingWeekdays: []int{1, 2, 3, 4, 5},
-		Rules:           []store.WorkCalendarRule{{Date: "2026-12-10", Working: false}, {Date: "2026-12-14", Working: false}},
+		Rules:           []planningfixture.WorkCalendarRule{{Date: "2026-12-10", Working: false}, {Date: "2026-12-14", Working: false}},
 	})
 	must(t, err)
 	before := read()

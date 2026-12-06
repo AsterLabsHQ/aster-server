@@ -11,7 +11,22 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/google/uuid"
 )
+
+const planningTeamVisibleInSpaceSQL = `team.active AND EXISTS (
+	SELECT 1 FROM tenant_planning_team_spaces scope WHERE (scope.tenant_id,scope.team_id,scope.space_id)=(team.tenant_id,team.id,$2)
+) AND (team.visibility='spaces' OR EXISTS (
+	SELECT 1 FROM tenant_admins admin WHERE (admin.tenant_id,admin.member_id)=(team.tenant_id,$3)
+) OR EXISTS (
+	SELECT 1 FROM tenant_planning_team_effective_members roster WHERE (roster.tenant_id,roster.team_id,roster.member_id)=(team.tenant_id,team.id,$3)
+))`
+
+func validPlanningTeamID(id string) bool {
+	value, err := uuid.Parse(id)
+	return err == nil && value != uuid.Nil && value.String() == id
+}
 
 func planningTeamUnavailable() error {
 	return missing("planning_team_unavailable", "部分规划团队不可用或无法访问")
