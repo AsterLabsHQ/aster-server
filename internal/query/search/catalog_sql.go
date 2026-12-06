@@ -9,6 +9,32 @@ import (
 )
 
 const (
+	sqlPageFooterBody = `COALESCE(jsonb_agg(jsonb_build_object(
+				'kind',page.object_kind,'id',page.object_id,'projectId',page.project_id,'spaceId',page.space_id,
+				'ownerKind',page.owner_kind,'ownerId',page.owner_id,'title',page.title,'typeId',page.type_id,'status',page.status,
+				'statusCategory',page.status_category,'archived',page.archived,'createdAt',page.created_at,'updatedAt',page.visible_updated_at,
+				'score',page.score,'direct',page.direct,'content',document.content,
+				'titleMatched',page.title_matched,'descriptionMatched',page.description_matched,'commentMatched',page.comment_matched
+			) ORDER BY page.score DESC,page.visible_updated_at DESC,page.object_kind COLLATE "C" DESC,
+				page.project_id COLLATE "C" DESC,page.object_id COLLATE "C" DESC),'[]'::jsonb)
+		FROM search_page page
+		JOIN LATERAL (
+			SELECT document.content FROM search_documents document
+			WHERE (document.tenant_id,document.object_kind,document.object_id,document.fragment_kind,document.fragment_id)
+				=($1,page.object_kind,page.object_id,page.fragment_kind,page.fragment_id)
+				AND document.project_id=page.document_project_id
+			UNION ALL
+			SELECT document.content FROM search_documents document
+			WHERE (document.tenant_id,document.object_kind,document.object_id,document.fragment_kind,document.fragment_id)
+				=($1,page.object_kind,page.object_id,page.fragment_kind,page.fragment_id)
+				AND page.document_project_id='' AND document.project_id IS NULL
+		) document ON true`
+
+	sqlPageSelectSuggest = `, search_page AS (
+			SELECT * FROM search_timed_objects ORDER BY ` + sqlSearchPageOrder + ` LIMIT $3::int
+		)
+		SELECT 0, ` + sqlPageFooterBody
+
 	// Shared catalog matched_search_fragments clauses.
 	// Suggest uses $1=tenant, $2=actor, $3=limit, match params from $4.
 	// Search uses $1..$15 base params ($9=limit, $10..$15=cursor), match params from $16.
