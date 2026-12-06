@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
@@ -95,13 +96,13 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
 	})
 	must(t, err)
-	query := func(actor store.Principal, input store.PanoramaWorkloadTimelineInput) store.PanoramaWorkloadTimelinePage {
+	query := func(actor store.Principal, input panoramafixture.WorkloadTimelineInput) panoramafixture.PanoramaWorkloadTimeline {
 		t.Helper()
-		page, err := repo.QueryPanoramaWorkloadTimeline(ctx, actor, view.ID, input)
+		page, err := queryPanoramaWorkloadTimeline(repo, ctx, actor, view.ID, input)
 		must(t, err)
 		return page
 	}
-	nodeItem := func(page store.PanoramaWorkloadTimelinePage, node string) store.PanoramaWorkloadTimelineItem {
+	nodeItem := func(page panoramafixture.PanoramaWorkloadTimeline, node string) panoramafixture.WorkloadTimelineItem {
 		t.Helper()
 		for _, item := range page.Items {
 			if item.RecordID == parent.ID && item.Kind == "node" && item.NodeID == node && item.MemberID == subject.MemberID {
@@ -109,9 +110,9 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("missing node %s for %s in %+v", node, subject.MemberID, page.Items)
-		return store.PanoramaWorkloadTimelineItem{}
+		return panoramafixture.WorkloadTimelineItem{}
 	}
-	taskDetail := func(item store.PanoramaWorkloadTimelineItem, id string) store.PanoramaWorkloadTimelineNodeTask {
+	taskDetail := func(item panoramafixture.WorkloadTimelineItem, id string) panoramafixture.WorkloadTimelineNodeTask {
 		t.Helper()
 		for _, task := range item.NodeTasks {
 			if task.RecordID == id {
@@ -119,10 +120,10 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("missing node task %s in %+v", id, item.NodeTasks)
-		return store.PanoramaWorkloadTimelineNodeTask{}
+		return panoramafixture.WorkloadTimelineNodeTask{}
 	}
-	input := store.PanoramaWorkloadTimelineInput{Scope: "team", MemberIDs: []string{subject.MemberID},
-		DateRange: store.PanoramaMetricDateRange{StartDate: tuesday, EndDate: tuesday}}
+	input := panoramafixture.WorkloadTimelineInput{Scope: "team", MemberIDs: []string{subject.MemberID},
+		DateRange: panoramafixture.MetricDateRange{StartDate: tuesday, EndDate: tuesday}}
 	base := query(viewer, input)
 	if len(base.Items) != 1 || len(base.Members) != 1 || len(nodeItem(base, "intake").NodeTasks) != 0 {
 		t.Fatalf("default timeline returned additional work or node detail: %+v", base)
@@ -147,7 +148,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 		t.Fatal("the two workload projections must have distinct read revisions")
 	}
 	intake := nodeItem(page, "intake")
-	if len(intake.NodeTasks) != 2 || slices.ContainsFunc(intake.NodeTasks, func(task store.PanoramaWorkloadTimelineNodeTask) bool {
+	if len(intake.NodeTasks) != 2 || slices.ContainsFunc(intake.NodeTasks, func(task panoramafixture.WorkloadTimelineNodeTask) bool {
 		return task.RecordID != shared.ID && task.RecordID != sameDates.ID
 	}) {
 		t.Fatalf("viewer saw hidden, unrelated, disjoint, unplanned or archived details: %+v", intake.NodeTasks)
@@ -156,11 +157,11 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	if subject.MemberID < coworker.MemberID {
 		share, window = 41, "20.5"
 	}
-	assertSharedEstimate := func(detail store.PanoramaWorkloadTimelineNodeTask, task store.Record, full, memberMinutes int, allocated string) {
+	assertSharedEstimate := func(detail panoramafixture.WorkloadTimelineNodeTask, task store.Record, full, memberMinutes int, allocated string) {
 		t.Helper()
 		workItem, err := repo.Record(ctx, viewer, project.ID, task.ID)
 		must(t, err)
-		if !detail.Revision.Valid() || detail.Revision != workItem.WorkItemRevision {
+		if !detail.Revision.Valid() || string(detail.Revision) != string(workItem.WorkItemRevision) {
 			t.Fatalf("timeline did not return the caller's work item revision: timeline=%s detail=%s", detail.Revision, workItem.WorkItemRevision)
 		}
 		if detail.RecordID != task.ID || detail.RecordTypeID != task.TypeID || detail.Title != task.Title || detail.Status != task.Status ||
@@ -186,12 +187,12 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	withPartial := detailed
 	withPartial.IncludeUnscheduled = true
 	rowsWithPartial := nodeItem(query(viewer, withPartial), "intake").NodeTasks
-	if len(rowsWithPartial) != 3 || slices.ContainsFunc(rowsWithPartial, func(task store.PanoramaWorkloadTimelineNodeTask) bool {
+	if len(rowsWithPartial) != 3 || slices.ContainsFunc(rowsWithPartial, func(task panoramafixture.WorkloadTimelineNodeTask) bool {
 		return task.RecordID == blank.ID || task.RecordID == disjoint.ID || task.RecordID == archived.ID || task.RecordID == otherOwner.ID
 	}) {
 		t.Fatalf("unexpected inline tasks with incomplete plans enabled: %+v", rowsWithPartial)
 	}
-	incomplete := taskDetail(store.PanoramaWorkloadTimelineItem{NodeTasks: rowsWithPartial}, partial.ID)
+	incomplete := taskDetail(panoramafixture.WorkloadTimelineItem{NodeTasks: rowsWithPartial}, partial.ID)
 	if incomplete.ScheduleStatus != "incomplete" || incomplete.PlannedDueDate != tuesday || incomplete.PlannedStartDate != "" ||
 		incomplete.DisplayStartDate != "" || incomplete.DisplayDueDate != "" || incomplete.TaskEstimatedMinutes != nil ||
 		incomplete.MemberEstimatedMinutes != nil || incomplete.AllocatedMinutes != nil {
@@ -201,7 +202,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	expand.IncludeDirectSubtasks = true
 	expanded := query(viewer, expand)
 	if len(expanded.Items) != 2 || !reflect.DeepEqual(nodeItem(expanded, "intake").NodeTasks, intake.NodeTasks) ||
-		!slices.ContainsFunc(expanded.Items, func(item store.PanoramaWorkloadTimelineItem) bool {
+		!slices.ContainsFunc(expanded.Items, func(item panoramafixture.WorkloadTimelineItem) bool {
 			return item.RecordID == ordinary.ID && item.Kind == "subtask" && item.ParentRecordID == parent.ID && len(item.NodeTasks) == 0
 		}) {
 		t.Fatalf("ordinary expansion altered inline node shares or identities: %+v", expanded)
@@ -218,7 +219,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	next.Cursor = firstPage.NextCursor
 	wrongMode := next
 	wrongMode.IncludeNodeTasks = false
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, wrongMode)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, wrongMode)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	rename := func(task store.Record, title string) store.Record {
 		t.Helper()
@@ -250,7 +251,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 		t.Fatalf("editing a hidden task changed the authorized detail page: %+v", stable)
 	}
 	shared = rename(shared, "查看人能读到的新标题")
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, next)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, next)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	plain.Cursor = plainPage.NextCursor
 	if stable := query(viewer, plain); len(stable.Items) != 1 || stable.NextCursor != "" {
@@ -273,7 +274,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	changed := taskDetail(intake, shared.ID)
 	current, err := repo.Record(ctx, viewer, project.ID, shared.ID)
 	must(t, err)
-	if !changed.Revision.Valid() || changed.Revision != current.WorkItemRevision || changed.Revision == beforePrivateEdit.WorkItemRevision || changed.PlannedStartDate != tuesday || changed.PlannedDueDate != wednesday ||
+	if !changed.Revision.Valid() || string(changed.Revision) != string(current.WorkItemRevision) || string(changed.Revision) == string(beforePrivateEdit.WorkItemRevision) || changed.PlannedStartDate != tuesday || changed.PlannedDueDate != wednesday ||
 		changed.DisplayStartDate != tuesday || changed.DisplayDueDate != tuesday ||
 		changed.TaskEstimatedMinutes == nil || *changed.TaskEstimatedMinutes != 100 ||
 		changed.MemberEstimatedMinutes == nil || *changed.MemberEstimatedMinutes != 50 || changed.AllocatedMinutes == nil || *changed.AllocatedMinutes != "25" {

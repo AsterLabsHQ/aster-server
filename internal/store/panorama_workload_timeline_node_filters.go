@@ -48,15 +48,6 @@ func validatePanoramaWorkloadTimelineNodeFilterSources(filters []PanoramaWorkloa
 	return true
 }
 
-func panoramaWorkloadTimelineNodeIDs(filters []PanoramaWorkloadTimelineNodeFilter, source PanoramaViewSource) []string {
-	for _, filter := range filters {
-		if source.ProjectID == filter.ProjectID && source.TypeID == filter.TypeID {
-			return filter.NodeIDs
-		}
-	}
-	return nil
-}
-
 func panoramaSelectedWorkloadNodes(nodes []ProjectWorkflowNode, nodeIDs []string) []ProjectWorkflowNode {
 	if nodeIDs == nil {
 		return nodes

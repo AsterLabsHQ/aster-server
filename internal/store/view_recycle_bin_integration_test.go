@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 const unmatchedProjectViewLifecycleRevision store.ProjectViewLifecycleRevision = "9898989898989898989898989898989898989898989898989898989898989898"
@@ -144,7 +145,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	must(t, repo.DeletePanoramaView(ctx, admin, panorama.ID, panorama.Revision))
 	_, err = repo.PanoramaView(ctx, reader, panorama.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.QueryPanoramaView(ctx, admin, panorama.ID, store.PanoramaViewQueryInput{})
+	_, err = queryPanoramaView(repo, ctx, admin, panorama.ID, panoramafixture.ViewQueryInput{})
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	spacePage, err := repo.PanoramaViewRecycleBin(ctx, admin, space.ID, store.RecordPageQuery{})
 	must(t, err)
@@ -181,7 +182,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 	requireDomainError(t, repo.DeletePanoramaView(ctx, admin, back.ID, panorama.Revision),
 		http.StatusConflict, "stale_panorama_view_revision")
-	panoramic, err := repo.QueryPanoramaView(ctx, reader, panorama.ID, store.PanoramaViewQueryInput{})
+	panoramic, err := queryPanoramaView(repo, ctx, reader, panorama.ID, panoramafixture.ViewQueryInput{})
 	must(t, err)
 	if len(panoramic.Items) != 1 || panoramic.Items[0].Record.ID != record.ID {
 		t.Fatalf("restoring panorama view lost its fixed membership: %+v", panoramic)

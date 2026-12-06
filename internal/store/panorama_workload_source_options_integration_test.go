@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
@@ -27,7 +28,7 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 	must(t, err)
 	blankConfig, err := repo.Config(ctx, admin, blank.ID)
 	must(t, err)
-	blankOptions, err := repo.PanoramaWorkloadSourceOptions(ctx, admin, blank.ID)
+	blankOptions, err := panoramaWorkloadSourceOptions(repo, ctx, admin, blank.ID)
 	must(t, err)
 	if blankOptions.ProjectID != blank.ID || blankOptions.ProjectName != blank.Name || blankOptions.ConfigRevision != blankConfig.Revision || len(blankOptions.Types) != 0 {
 		t.Fatalf("a blank project returned unexpected source options or revision: %+v", blankOptions)
@@ -64,24 +65,24 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
-	read := func(actor store.Principal) store.PanoramaWorkloadSourceOptions {
+	read := func(actor store.Principal) panoramafixture.WorkloadSourceOptions {
 		t.Helper()
-		result, err := repo.PanoramaWorkloadSourceOptions(ctx, actor, project.ID)
+		result, err := panoramaWorkloadSourceOptions(repo, ctx, actor, project.ID)
 		must(t, err)
 		if result.ProjectID != project.ID || result.ProjectName != project.Name || result.ConfigRevision < 1 {
 			t.Fatalf("source options lacked stable project identity: %+v", result)
 		}
 		return result
 	}
-	get := func(result store.PanoramaWorkloadSourceOptions, id string) (store.PanoramaWorkloadSourceOption, bool) {
+	get := func(result panoramafixture.WorkloadSourceOptions, id string) (panoramafixture.WorkloadSourceOption, bool) {
 		for _, item := range result.Types {
 			if item.TypeID == id {
 				return item, true
 			}
 		}
-		return store.PanoramaWorkloadSourceOption{}, false
+		return panoramafixture.WorkloadSourceOption{}, false
 	}
-	assertKind := func(result store.PanoramaWorkloadSourceOptions, id string, expected ...string) store.PanoramaWorkloadSourceOption {
+	assertKind := func(result panoramafixture.WorkloadSourceOptions, id string, expected ...string) panoramafixture.WorkloadSourceOption {
 		t.Helper()
 		item, found := get(result, id)
 		if !found || !slices.Equal(item.ScheduleKinds, expected) {
@@ -91,9 +92,9 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 	}
 	ordinary := read(reader)
 	delivery := assertKind(ordinary, "delivery", "node")
-	if !delivery.TeamWorkloadConfigured || !slices.ContainsFunc(delivery.Nodes, func(node store.PanoramaWorkloadSourceNode) bool {
+	if !delivery.TeamWorkloadConfigured || !slices.ContainsFunc(delivery.Nodes, func(node panoramafixture.WorkloadSourceNode) bool {
 		return node.ID == "intake" && node.Name == "受理"
-	}) || slices.ContainsFunc(delivery.Nodes, func(node store.PanoramaWorkloadSourceNode) bool { return node.ID == "build" }) {
+	}) || slices.ContainsFunc(delivery.Nodes, func(node panoramafixture.WorkloadSourceNode) bool { return node.ID == "build" }) {
 		t.Fatalf("ordinary source options omitted a public node or disclosed a restricted one: %+v", delivery)
 	}
 	assertKind(ordinary, status.ID, "overall")
@@ -117,7 +118,7 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 	assertKind(authorized, protected.ID, "overall")
 	adminOptions := read(admin)
 	assertKind(adminOptions, "participant-task", "task")
-	if !slices.ContainsFunc(assertKind(adminOptions, "delivery", "node").Nodes, func(node store.PanoramaWorkloadSourceNode) bool {
+	if !slices.ContainsFunc(assertKind(adminOptions, "delivery", "node").Nodes, func(node panoramafixture.WorkloadSourceNode) bool {
 		return node.ID == "build" && node.Name == "实施"
 	}) {
 		t.Fatal("an administrator did not receive the project's protected node option")
@@ -125,9 +126,9 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 	if _, found := get(adminOptions, "retired-task"); found {
 		t.Fatal("administrator should not be offered a disabled type")
 	}
-	_, err = repo.PanoramaWorkloadSourceOptions(ctx, outsider, project.ID)
+	_, err = panoramaWorkloadSourceOptions(repo, ctx, outsider, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.PanoramaWorkloadSourceOptions(ctx, store.Principal{TenantID: admin.TenantID, AppID: "source-options-app"}, project.ID)
+	_, err = panoramaWorkloadSourceOptions(repo, ctx, store.Principal{TenantID: admin.TenantID, AppID: "source-options-app"}, project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	_, err = repo.CreatePanoramaView(ctx, reader, store.PanoramaViewInput{Name: "按可选类型配置", SpaceID: space.ID, Visibility: "private",
@@ -145,7 +146,7 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 	must(t, err)
 	updated := read(reader)
 	if updated.ConfigRevision <= ordinary.ConfigRevision || !slices.ContainsFunc(assertKind(updated, "delivery", "node").Nodes,
-		func(node store.PanoramaWorkloadSourceNode) bool {
+		func(node panoramafixture.WorkloadSourceNode) bool {
 			return node.ID == "intake" && node.Name == "新版受理"
 		}) {
 		t.Fatalf("picker did not reflect adopted workflow release: %+v", updated)

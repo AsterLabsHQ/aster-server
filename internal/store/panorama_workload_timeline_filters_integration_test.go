@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
@@ -110,16 +111,17 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	}
 	view, err := repo.CreatePanoramaView(ctx, admin, settings)
 	must(t, err)
-	timeline := store.PanoramaWorkloadTimelineInput{Scope: "team", DateRange: store.PanoramaMetricDateRange{StartDate: day, EndDate: day},
-		IncludeDirectSubtasks: true, IncludeUnscheduled: true, NodeFilters: defaults.NodeFilters, MemberSort: defaults.MemberSort,
+	timelineFilter := panoramafixture.WorkloadTimelineNodeFilter{ProjectID: first.ID, TypeID: "delivery", NodeIDs: []string{"intake"}}
+	timeline := panoramafixture.WorkloadTimelineInput{Scope: "team", DateRange: panoramafixture.MetricDateRange{StartDate: day, EndDate: day},
+		IncludeDirectSubtasks: true, IncludeUnscheduled: true, NodeFilters: []panoramafixture.WorkloadTimelineNodeFilter{timelineFilter}, MemberSort: defaults.MemberSort,
 	}
-	query := func(viewID string, input store.PanoramaWorkloadTimelineInput) store.PanoramaWorkloadTimelinePage {
+	query := func(viewID string, input panoramafixture.WorkloadTimelineInput) panoramafixture.PanoramaWorkloadTimeline {
 		t.Helper()
-		value, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, viewID, input)
+		value, err := queryPanoramaWorkloadTimeline(repo, ctx, viewer, viewID, input)
 		must(t, err)
 		return value
 	}
-	assertOrder := func(page store.PanoramaWorkloadTimelinePage, expected ...string) {
+	assertOrder := func(page panoramafixture.PanoramaWorkloadTimeline, expected ...string) {
 		t.Helper()
 		memberIDs := make([]string, 0, len(page.Members))
 		for _, member := range page.Members {
@@ -150,7 +152,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	}
 	for _, match := range []struct{ id, node, name string }{{old.ID, "intake", oldName}, {newItem.ID, "intake", "新版受理"},
 		{other.ID, "build", "实施"}, {retained.ID, "", retained.Title}, {blank.ID, "", blank.Title}} {
-		if !slices.ContainsFunc(page.Items, func(row store.PanoramaWorkloadTimelineItem) bool {
+		if !slices.ContainsFunc(page.Items, func(row panoramafixture.WorkloadTimelineItem) bool {
 			return row.RecordID == match.id && row.NodeID == match.node && row.Name == match.name
 		}) {
 			t.Fatalf("missing selected historical/current node or unfiltered source row: %+v", match)
@@ -174,7 +176,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 		(detail.CanEdit && !reflect.DeepEqual(detail.WorkloadTimelineDefaults, defaults)) {
 		t.Fatalf("saved node selectors and member order were not reopened: %+v", detail)
 	}
-	saved := store.PanoramaWorkloadTimelineInput{DateRange: timeline.DateRange, UseViewDefaults: true}
+	saved := panoramafixture.WorkloadTimelineInput{DateRange: timeline.DateRange, UseViewDefaults: true}
 	if opened := query(view.ID, saved); !reflect.DeepEqual(opened, page) {
 		t.Fatalf("saved filters or member sort differed from manual query: %+v", opened)
 	}
@@ -190,15 +192,15 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	}
 	wrongSort := limit
 	wrongSort.MemberSort = "allocated_minutes_asc"
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, wrongSort)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, wrongSort)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	wrongFilter := limit
-	wrongFilter.NodeFilters = []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: first.ID, TypeID: "delivery", NodeIDs: []string{"build"}}}
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, wrongFilter)
+	wrongFilter.NodeFilters = []panoramafixture.WorkloadTimelineNodeFilter{{ProjectID: first.ID, TypeID: "delivery", NodeIDs: []string{"build"}}}
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, wrongFilter)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	wrongFilter.Cursor, wrongFilter.Limit = "", 0
 	historical := query(view.ID, wrongFilter)
-	var firstRows []store.PanoramaWorkloadTimelineItem
+	var firstRows []panoramafixture.WorkloadTimelineItem
 	for _, row := range historical.Items {
 		if row.ProjectID == first.ID {
 			firstRows = append(firstRows, row)
@@ -208,15 +210,15 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 		t.Fatalf("retired node did not remain selectable on the historical pin alone: %+v", firstRows)
 	}
 	unreadable := timeline
-	unreadable.NodeFilters = []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: private.ID, TypeID: "delivery", NodeIDs: []string{"intake"}}}
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, unreadable)
+	unreadable.NodeFilters = []panoramafixture.WorkloadTimelineNodeFilter{{ProjectID: private.ID, TypeID: "delivery", NodeIDs: []string{"intake"}}}
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, unreadable)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_workload_node_filters")
 	unconfigured := timeline
-	unconfigured.NodeFilters = []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: first.ID, TypeID: "timeline-task", NodeIDs: []string{"intake"}}}
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, unconfigured)
+	unconfigured.NodeFilters = []panoramafixture.WorkloadTimelineNodeFilter{{ProjectID: first.ID, TypeID: "timeline-task", NodeIDs: []string{"intake"}}}
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, unconfigured)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_workload_node_filters")
 	privateDefaults := *defaults
-	privateDefaults.NodeFilters = unreadable.NodeFilters
+	privateDefaults.NodeFilters = []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: private.ID, TypeID: "delivery", NodeIDs: []string{"intake"}}}
 	settings.WorkloadTimelineDefaults = &privateDefaults
 	otherView, err := repo.CreatePanoramaView(ctx, admin, settings)
 	must(t, err)
@@ -225,7 +227,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	if detail.HasWorkloadTimelineDefaults || detail.WorkloadTimelineDefaults != nil {
 		t.Fatalf("unreadable saved source escaped the generic availability projection: %+v", detail)
 	}
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, otherView.ID, saved)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, otherView.ID, saved)
 	requireDomainError(t, err, http.StatusConflict, "panorama_workload_defaults_unavailable")
 	if explicit := query(otherView.ID, timeline); !reflect.DeepEqual(explicit.WorkloadTimelinePage, page.WorkloadTimelinePage) {
 		t.Fatalf("unavailable defaults changed explicit readable node selection: %+v", explicit)
@@ -236,12 +238,12 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 		t.Fatal("test needs a saved-settings cursor")
 	}
 	modified := *defaults
-	modified.NodeFilters = wrongFilter.NodeFilters
+	modified.NodeFilters = []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: first.ID, TypeID: "delivery", NodeIDs: []string{"build"}}}
 	current, err := repo.PanoramaView(ctx, admin, view.ID)
 	must(t, err)
 	input := store.PanoramaViewEditInput{Revision: current.Revision, WorkloadTimelineDefaults: &modified}
 	_, err = repo.UpdatePanoramaView(ctx, admin, view.ID, input)
 	must(t, err)
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, saved)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, saved)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 }

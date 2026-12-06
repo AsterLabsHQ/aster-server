@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaViewAccessOnPostgres(t *testing.T) {
@@ -109,14 +110,14 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		}
 		_, err = repo.PanoramaView(ctx, actor, view.ID)
 		requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-		_, err = repo.QueryPanoramaView(ctx, actor, view.ID, store.PanoramaViewQueryInput{})
+		_, err = queryPanoramaView(repo, ctx, actor, view.ID, panoramafixture.ViewQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	}
 	assertHidden(outsider)
 	assertHidden(missingHomeMembership)
 	_, err = repo.PanoramaView(ctx, store.Principal{TenantID: "another-tenant", MemberID: reader.MemberID}, view.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.QueryPanoramaView(ctx, store.Principal{TenantID: admin.TenantID, AppID: "integration-app"}, view.ID, store.PanoramaViewQueryInput{})
+	_, err = queryPanoramaView(repo, ctx, store.Principal{TenantID: admin.TenantID, AppID: "integration-app"}, view.ID, panoramafixture.ViewQueryInput{})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	visible, err := repo.PanoramaView(ctx, reader, view.ID)
 	must(t, err)
@@ -147,7 +148,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.UpdatePanoramaView(ctx, collaborator, view.ID, readOnlyEdit)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_source")
-	page, err := repo.QueryPanoramaView(ctx, collaborator, view.ID, store.PanoramaViewQueryInput{})
+	page, err := queryPanoramaView(repo, ctx, collaborator, view.ID, panoramafixture.ViewQueryInput{})
 	must(t, err)
 	ids := []string{firstRecord.ID, secondRecord.ID}
 	if len(page.Items) != len(ids) {
@@ -166,7 +167,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	for _, actor := range []store.Principal{reader, collaborator} {
-		page, err := repo.QueryPanoramaView(ctx, actor, protected.ID, store.PanoramaViewQueryInput{})
+		page, err := queryPanoramaView(repo, ctx, actor, protected.ID, panoramafixture.ViewQueryInput{})
 		must(t, err)
 		if len(page.Items) != len(ids) {
 			t.Fatalf("field permission changed work item visibility for %s: %+v", actor.MemberID, page)
@@ -184,7 +185,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	firstPage, err := repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Limit: 1})
+	firstPage, err := queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{Limit: 1})
 	must(t, err)
 	if firstPage.NextCursor == "" {
 		t.Fatal("expected a resumable panorama view query")
@@ -200,12 +201,12 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if len(ownerSettings.Sources) != len(settings.Sources) {
 		t.Fatalf("collaborator edit removed a concealed source: %+v", ownerSettings.Sources)
 	}
-	continued, err := repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Limit: 1, Cursor: firstPage.NextCursor})
+	continued, err := queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{Limit: 1, Cursor: firstPage.NextCursor})
 	must(t, err)
 	if continued.ViewRevision != firstPage.ViewRevision || len(continued.Items) != 1 {
 		t.Fatalf("a rename changed the reader's query state: %+v", continued)
 	}
-	firstPage, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Limit: 1})
+	firstPage, err = queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{Limit: 1})
 	must(t, err)
 	if firstPage.NextCursor == "" {
 		t.Fatal("expected a resumable query before the access-only change")
@@ -216,7 +217,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if len(policy.Grants) != 0 || len(policy.GroupGrants) != 2 || policy.Revision == beforeACL.Revision {
 		t.Fatalf("omitting groupGrants in an old client lost group policy: %+v", policy)
 	}
-	continued, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Limit: 1, Cursor: firstPage.NextCursor})
+	continued, err = queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{Limit: 1, Cursor: firstPage.NextCursor})
 	must(t, err)
 	if continued.ViewRevision != firstPage.ViewRevision || len(continued.Items) != 1 {
 		t.Fatalf("an unrelated ACL edit changed the reader's query state: %+v", continued)

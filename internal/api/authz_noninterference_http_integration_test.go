@@ -19,6 +19,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	querypanorama "ones.local/backend/internal/query/panorama"
 	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
@@ -85,7 +86,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	if err := api.Register(handler, repo, api.Config{
 		Identity: identity, OpenPlatform: platform, Views: api.NewViewsReader(db),
-		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db),
+		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), Panorama: api.NewPanoramaReader(db),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +275,7 @@ func TestAuthorizationWorkItemHTTPNoninterferenceOnPostgres(t *testing.T) {
 			return projectPath + "/record-recycle-bin?" + query.Encode(), nil
 		}), 2},
 		{"panorama records pagination", world.query(http.MethodPost, world.reader, "nextCursor", func(cursor string) (string, any) {
-			return panoramaPath + "/records:query", store.PanoramaViewQueryInput{Limit: 1, Cursor: cursor}
+			return panoramaPath + "/records:query", querypanorama.ViewQueryInput{Limit: 1, Cursor: cursor}
 		}), 2},
 		{"title search totals ranking and pagination", search("共同前缀", []string{"title"}), 2},
 		{"hidden description cannot match", search("private-after", []string{"description"}), 1},

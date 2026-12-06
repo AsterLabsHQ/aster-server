@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestFixedPanoramaViewOnPostgres(t *testing.T) {
@@ -89,9 +90,9 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	if len(list) != 1 || list[0].Scope != "fixed" || list[0].CanEdit || strings.Contains(string(metadata), private.ID) || strings.Contains(string(metadata), `"records"`) {
 		t.Fatalf("list exposed unfiltered membership: %s", metadata)
 	}
-	assertQuery := func(actor store.Principal, input store.PanoramaViewQueryInput, want ...store.PanoramaViewRecordRef) store.PanoramaViewPage {
+	assertQuery := func(actor store.Principal, input panoramafixture.ViewQueryInput, want ...store.PanoramaViewRecordRef) panoramafixture.ViewPage {
 		t.Helper()
-		page, err := repo.QueryPanoramaView(ctx, actor, view.ID, input)
+		page, err := queryPanoramaView(repo, ctx, actor, view.ID, input)
 		must(t, err)
 		items := make([]store.PanoramaViewRecordRef, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -102,12 +103,12 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		}
 		return page
 	}
-	base := store.PanoramaViewQueryInput{}
+	base := panoramafixture.ViewQueryInput{}
 	assertQuery(owner, base, firstItem, secondItem, privateRef)
 	assertQuery(reader, base, firstItem, secondItem)
-	assertQuery(reader, store.PanoramaViewQueryInput{Search: "not selected"})
-	assertQuery(reader, store.PanoramaViewQueryInput{Search: "filtered"})
-	operation := store.PanoramaViewQueryInput{GroupColumnID: "severity", Filter: &store.RecordQueryFilter{
+	assertQuery(reader, panoramafixture.ViewQueryInput{Search: "not selected"})
+	assertQuery(reader, panoramafixture.ViewQueryInput{Search: "filtered"})
+	operation := panoramafixture.ViewQueryInput{GroupColumnID: "severity", Filter: &panoramafixture.RecordQueryFilter{
 		FieldID: "severity", Operator: "eq", Value: json.RawMessage(`"紧急"`),
 	}}
 	assertQuery(reader, operation, firstItem, secondItem)
@@ -172,7 +173,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	if updated.Revision == collaboratorView.Revision || updated.Records != nil || !updated.CanEdit || updated.CanDelete {
 		t.Fatalf("incorrect membership update response: %+v", updated)
 	}
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, operation)
+	_, err = queryPanoramaView(repo, ctx, reader, view.ID, operation)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	_, err = repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change)
 	requireStatus(t, err, http.StatusConflict)
@@ -183,7 +184,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		t.Fatalf("equivalent update advanced fixed membership revision: %+v", unchanged)
 	}
 	assertQuery(collaborator, base, secondItem, replacement)
-	assertQuery(reader, store.PanoramaViewQueryInput{Search: "not selected"})
+	assertQuery(reader, panoramafixture.ViewQueryInput{Search: "not selected"})
 
 	_, err = repo.Record(ctx, owner, second.ID, secondItem.RecordID)
 	must(t, err)
@@ -231,14 +232,14 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	emptySettings.Access, emptySettings.Records = nil, nil
 	empty, err := repo.CreatePanoramaView(ctx, owner, emptySettings)
 	must(t, err)
-	for _, input := range []store.PanoramaViewQueryInput{base, {Filter: &store.RecordQueryFilter{FieldID: "severity", Operator: "is_empty"}}} {
-		page, err := repo.QueryPanoramaView(ctx, owner, empty.ID, input)
+	for _, input := range []panoramafixture.ViewQueryInput{base, {Filter: &panoramafixture.RecordQueryFilter{FieldID: "severity", Operator: "is_empty"}}} {
+		page, err := queryPanoramaView(repo, ctx, owner, empty.ID, input)
 		must(t, err)
 		if len(page.Items) != 0 || page.NextCursor != "" {
 			t.Fatalf("fixed view without selected items returned candidates: %+v", page)
 		}
 	}
-	_, err = repo.QueryPanoramaView(ctx, reader, empty.ID, base)
+	_, err = queryPanoramaView(repo, ctx, reader, empty.ID, base)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = repo.UpdatePanoramaViewMembership(ctx, owner, empty.ID, store.PanoramaViewMembershipInput{
 		Revision: empty.Revision, AddRecords: []store.PanoramaViewRecordRef{firstItem},

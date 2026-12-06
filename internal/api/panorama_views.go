@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	panoramaapi "ones.local/backend/internal/api/panorama"
 	"ones.local/backend/internal/store"
 )
 
@@ -103,18 +104,6 @@ func (s service) deletePanoramaView(ctx kratoshttp.Context, actor store.Principa
 	return nil
 }
 
-func (s service) queryPanoramaView(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.PanoramaViewQueryInput](ctx, maxJSONBody, validatePanoramaQueryJSON)
-	if !ok {
-		return nil
-	}
-	result, err := s.storage.QueryPanoramaView(ctx, actor, ctx.Vars().Get("viewId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
-
 func validatePanoramaViewJSON(raw []byte, create bool) error {
 	properties := []string{"name", "sort", "sources", "columns", "defaultOperations", "workloadTimelineDefaults"}
 	if create {
@@ -156,7 +145,7 @@ func validatePanoramaViewJSON(raw []byte, create bool) error {
 			}
 			return validateObjectMembers(value, false, validateMappedViewOperationProperty)
 		case "workloadTimelineDefaults":
-			return validatePanoramaWorkloadTimelineDefaultsJSON(value)
+			return panoramaapi.ValidateWorkloadTimelineDefaultsJSON(value)
 		}
 		return nil
 	})
@@ -216,29 +205,6 @@ func visitPanoramaViewArray(raw json.RawMessage, limit int, visit func(json.RawM
 		}
 	}
 	return nil
-}
-
-func validatePanoramaQueryJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "search", "limit", "cursor", "filter", "sortColumnId", "sortDirection", "groupColumnId", "skipViewDefaults"); err != nil {
-		return err
-	}
-	return validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
-		switch name {
-		case "limit":
-			var limit int
-			if json.Unmarshal(value, &limit) != nil || limit < 1 || limit > 100 {
-				return errors.New("invalid panorama query page size")
-			}
-		case "skipViewDefaults":
-			var skip *bool
-			if json.Unmarshal(value, &skip) != nil || skip == nil {
-				return errors.New("panorama defaults override must be a boolean")
-			}
-		default:
-			return validateMappedViewOperationProperty(name, value)
-		}
-		return nil
-	})
 }
 
 func validateMappedViewOperationProperty(name string, value json.RawMessage) error {

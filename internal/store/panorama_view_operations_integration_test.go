@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
@@ -110,13 +111,13 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	if len(list) != 1 || list[0].Columns[0].OperationsKind != "" {
 		t.Fatalf("list exposed runtime capability: %+v", list)
 	}
-	query := func(input store.PanoramaViewQueryInput) store.PanoramaViewPage {
+	query := func(input panoramafixture.ViewQueryInput) panoramafixture.ViewPage {
 		t.Helper()
-		page, err := repo.QueryPanoramaView(ctx, reader, view.ID, input)
+		page, err := queryPanoramaView(repo, ctx, reader, view.ID, input)
 		must(t, err)
 		return page
 	}
-	assertOrder := func(input store.PanoramaViewQueryInput, want []string) {
+	assertOrder := func(input panoramafixture.ViewQueryInput, want []string) {
 		t.Helper()
 		var actual []string
 		input.Limit = 1
@@ -132,41 +133,41 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 			t.Fatalf("row order = %v, want %v with no remaining cursor", actual, want)
 		}
 	}
-	assertOrder(store.PanoramaViewQueryInput{SortColumnID: "effort"}, []string{low.ID, next.ID, high.ID, empty.ID})
-	assertOrder(store.PanoramaViewQueryInput{SortColumnID: "effort", SortDirection: "desc"}, []string{high.ID, next.ID, low.ID, empty.ID})
-	assertOrder(store.PanoramaViewQueryInput{GroupColumnID: "phase", SortColumnID: "effort", SortDirection: "desc"}, []string{low.ID, high.ID, next.ID, empty.ID})
-	assertOrder(store.PanoramaViewQueryInput{SortColumnID: "description"}, []string{next.ID, high.ID, empty.ID, low.ID})
-	filter := store.PanoramaViewQueryInput{GroupColumnID: "phase", Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
+	assertOrder(panoramafixture.ViewQueryInput{SortColumnID: "effort"}, []string{low.ID, next.ID, high.ID, empty.ID})
+	assertOrder(panoramafixture.ViewQueryInput{SortColumnID: "effort", SortDirection: "desc"}, []string{high.ID, next.ID, low.ID, empty.ID})
+	assertOrder(panoramafixture.ViewQueryInput{GroupColumnID: "phase", SortColumnID: "effort", SortDirection: "desc"}, []string{low.ID, high.ID, next.ID, empty.ID})
+	assertOrder(panoramafixture.ViewQueryInput{SortColumnID: "description"}, []string{next.ID, high.ID, empty.ID, low.ID})
+	filter := panoramafixture.ViewQueryInput{GroupColumnID: "phase", Filter: &panoramafixture.RecordQueryFilter{All: []panoramafixture.RecordQueryFilter{
 		{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)},
-		{Any: []store.RecordQueryFilter{{FieldID: "effort", Operator: "gt", Value: json.RawMessage("9007199254740992")}}},
+		{Any: []panoramafixture.RecordQueryFilter{{FieldID: "effort", Operator: "gt", Value: json.RawMessage("9007199254740992")}}},
 	}}}
 	page := query(filter)
 	if len(page.Items) != 1 || page.Items[0].Record.ID != high.ID || page.Items[0].GroupValue == nil ||
 		*page.Items[0].GroupValue != "待处理" || page.Items[0].DisplayValues["effort"] != "9007199254740993" {
 		t.Fatalf("unexpected grouped and filtered results: %+v", page)
 	}
-	assertOrder(store.PanoramaViewQueryInput{Filter: &store.RecordQueryFilter{FieldID: "second-only", Operator: "is_empty"}},
+	assertOrder(panoramafixture.ViewQueryInput{Filter: &panoramafixture.RecordQueryFilter{FieldID: "second-only", Operator: "is_empty"}},
 		[]string{high.ID, empty.ID})
-	assertOrder(store.PanoramaViewQueryInput{Filter: &store.RecordQueryFilter{FieldID: "description", Operator: "contains", Value: json.RawMessage(`"équipe"`)}},
+	assertOrder(panoramafixture.ViewQueryInput{Filter: &panoramafixture.RecordQueryFilter{FieldID: "description", Operator: "contains", Value: json.RawMessage(`"équipe"`)}},
 		[]string{empty.ID})
-	_, err = repo.QueryPanoramaView(ctx, owner, view.ID, store.PanoramaViewQueryInput{SortColumnID: "secret"})
+	_, err = queryPanoramaView(repo, ctx, owner, view.ID, panoramafixture.ViewQueryInput{SortColumnID: "secret"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_column")
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{GroupColumnID: "private-type"})
+	_, err = queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{GroupColumnID: "private-type"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_column")
-	ordered := store.PanoramaViewQueryInput{SortColumnID: "effort", SortDirection: "desc", Limit: 1}
+	ordered := panoramafixture.ViewQueryInput{SortColumnID: "effort", SortDirection: "desc", Limit: 1}
 	ordered.Cursor = query(ordered).NextCursor
 	changed := ordered
 	changed.SortDirection = "asc"
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, changed)
+	_, err = queryPanoramaView(repo, ctx, reader, view.ID, changed)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = repo.SetRecordArchived(ctx, owner, first.ID, high.ID, lifecycleFixtureRevision(t, repo, owner, first.ID, high.ID), true)
 	must(t, err)
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, ordered)
+	_, err = queryPanoramaView(repo, ctx, reader, view.ID, ordered)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	revoke := store.PanoramaViewQueryInput{SortColumnID: "second-only", Limit: 1}
+	revoke := panoramafixture.ViewQueryInput{SortColumnID: "second-only", Limit: 1}
 	revoke.Cursor = query(revoke).NextCursor
 	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, revoke)
+	_, err = queryPanoramaView(repo, ctx, reader, view.ID, revoke)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	detail, err = repo.PanoramaView(ctx, reader, view.ID)
 	must(t, err)

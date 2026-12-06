@@ -1,29 +1,16 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authzsql"
 )
-
-type PanoramaViewQueryInput struct {
-	Search           string             `json:"search,omitempty"`
-	Limit            int                `json:"limit,omitempty"`
-	Cursor           string             `json:"cursor,omitempty"`
-	Filter           *RecordQueryFilter `json:"filter,omitempty"`
-	SortColumnID     string             `json:"sortColumnId,omitempty"`
-	SortDirection    string             `json:"sortDirection,omitempty"`
-	GroupColumnID    string             `json:"groupColumnId,omitempty"`
-	SkipViewDefaults bool               `json:"skipViewDefaults,omitempty"`
-}
 
 type PanoramaViewItem struct {
 	Project        *Project              `json:"project,omitempty"`
@@ -35,12 +22,6 @@ type PanoramaViewItem struct {
 	GroupValue     *string               `json:"groupValue,omitempty"`
 	Record         WorkItemQuerySnapshot `json:"record"`
 	DisplayValues  map[string]string     `json:"displayValues,omitempty"`
-}
-
-type PanoramaViewPage struct {
-	Items        []PanoramaViewItem   `json:"items"`
-	ViewRevision PanoramaReadRevision `json:"viewRevision"`
-	NextCursor   string               `json:"nextCursor,omitempty"`
 }
 
 type panoramaQuerySource struct {
@@ -76,111 +57,6 @@ type panoramaQueryRow struct {
 	displayValues              map[string]string
 	statusName, statusCategory string
 	groupValue, sortValue      *string
-}
-
-func (s *Store) QueryPanoramaView(ctx context.Context, actor Principal, viewID string, input PanoramaViewQueryInput) (PanoramaViewPage, error) {
-	if actor.IsApplication() {
-		return PanoramaViewPage{}, applicationOperationForbidden()
-	}
-	if !configIdentifier.MatchString(viewID) {
-		return PanoramaViewPage{}, invalid("invalid_panorama_view", "请提供有效的全景视图标识")
-	}
-	queryInput := RecordQueryInput{Search: input.Search, Limit: input.Limit}
-	if err := normalizeRecordQuery(&queryInput); err != nil {
-		return PanoramaViewPage{}, err
-	}
-	requested, err := normalizePanoramaOperations(PanoramaViewOperations{
-		Filter: input.Filter, SortColumnID: input.SortColumnID, SortDirection: input.SortDirection, GroupColumnID: input.GroupColumnID,
-	})
-	if err != nil {
-		return PanoramaViewPage{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return PanoramaViewPage{}, err
-	}
-	defer tx.Rollback()
-	view, err := findPanoramaView(ctx, tx, actor, viewID)
-	if err != nil {
-		return PanoramaViewPage{}, err
-	}
-	order := recordQueryOrderFor(view.Sort, SavedView{})
-	sources, err := loadPanoramaQuerySources(ctx, tx, actor, view, true)
-	if err != nil {
-		return PanoramaViewPage{}, err
-	}
-	scope, err := panoramaRecordQueryScope(actor, view.ID, queryInput.Search, requested, input.SkipViewDefaults)
-	if err != nil {
-		return PanoramaViewPage{}, err
-	}
-	sourceStamps, operationSources, kinds, err := panoramaRecordReadProjection(ctx, tx, actor, view, sources)
-	if err != nil {
-		return PanoramaViewPage{}, err
-	}
-	operations := requested
-	if !requested.active() && !input.SkipViewDefaults && view.DefaultOperations != nil && validPanoramaDefaultOperations(*view.DefaultOperations, kinds) {
-		operations = *view.DefaultOperations
-	}
-	fixedMembers, err := panoramaVisibleFixedMembers(ctx, tx, sources)
-	if err != nil {
-		return PanoramaViewPage{}, err
-	}
-	revision, err := panoramaRecordReadRevision(scope, view, sourceStamps, operations, kinds, fixedMembers)
-	if err != nil {
-		return PanoramaViewPage{}, err
-	}
-	state := string(revision)
-	var candidates []panoramaQueryRow
-	if operations.active() {
-		position, err := decodePanoramaOperationCursor(input.Cursor, scope, state, true)
-		if err != nil {
-			return PanoramaViewPage{}, err
-		}
-		candidates, err = queryPanoramaOperationCandidates(ctx, tx, operationSources, queryInput, order, operations, kinds, position)
-		if err != nil {
-			return PanoramaViewPage{}, err
-		}
-	} else {
-		position, err := decodePanoramaViewCursor(input.Cursor, scope, state, order)
-		if err != nil {
-			return PanoramaViewPage{}, err
-		}
-		candidates, err = queryPanoramaCandidates(ctx, tx, sources, queryInput, order, position)
-		if err != nil {
-			return PanoramaViewPage{}, err
-		}
-	}
-	page := PanoramaViewPage{Items: make([]PanoramaViewItem, 0, min(len(candidates), queryInput.Limit)), ViewRevision: revision}
-	if len(candidates) > queryInput.Limit {
-		candidates = candidates[:queryInput.Limit]
-		last := candidates[len(candidates)-1]
-		projectID := sources[last.source].source.ProjectID
-		if operations.active() {
-			page.NextCursor, err = encodePanoramaOperationCursor(scope, state, last, projectID)
-		} else {
-			page.NextCursor, err = encodePanoramaViewCursor(scope, state, order, last, projectID)
-		}
-		if err != nil {
-			return PanoramaViewPage{}, err
-		}
-	}
-	if err := populatePanoramaQueryCells(ctx, tx, sources, candidates); err != nil {
-		return PanoramaViewPage{}, err
-	}
-	if err := populatePanoramaQueryStatuses(ctx, tx, actor.TenantID, sources, candidates); err != nil {
-		return PanoramaViewPage{}, err
-	}
-	items, err := projectPanoramaWorkItemSnapshots(ctx, tx, actor, sources, candidates)
-	if err != nil {
-		return PanoramaViewPage{}, err
-	}
-	for i, row := range candidates {
-		source := sources[row.source]
-		page.Items = append(page.Items, PanoramaViewItem{Project: &source.project, SpaceName: source.spaceName,
-			TypeName: source.typeName, StatusName: row.statusName, StatusCategory: row.statusCategory,
-			GroupValue: row.groupValue, Record: items[i], DisplayValues: row.displayValues})
-	}
-	return page, tx.Commit()
 }
 
 func projectPanoramaWorkItemSnapshots(ctx context.Context, tx *sql.Tx, actor Principal,
@@ -285,61 +161,6 @@ func (source panoramaQuerySource) addRecordCriteria(ctx context.Context, query *
 		return source.addMappedMetricFilter(query, source.mappedViewFilter)
 	}
 	return nil
-}
-
-func queryPanoramaCandidates(ctx context.Context, tx *sql.Tx, sources []panoramaQuerySource, input RecordQueryInput,
-	order recordQueryOrder, position panoramaViewCursor) ([]panoramaQueryRow, error) {
-	var candidates []panoramaQueryRow
-	noFields := []string{}
-	for i, source := range sources {
-		query := newPanoramaCandidateQuery(source, 0)
-		input.TypeIDs, input.Filter, input.FieldIDs = []string{source.source.TypeID}, source.source.Filter, &noFields
-		if err := query.addCriteria(ctx, source.access, input, SavedView{}); err != nil {
-			return nil, err
-		}
-		localPosition := query.addPanoramaCursor(position, order, source.source.ProjectID)
-		statement := query.statement(input, SavedView{}, order, localPosition)
-		rows, err := queryRows(ctx, tx, scanRecordQueryRow, statement, query.args...)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			candidates = append(candidates, panoramaQueryRow{source: i, recordQueryRow: row})
-		}
-	}
-	slices.SortFunc(candidates, func(a, b panoramaQueryRow) int {
-		comparison := a.CreatedAt.Compare(b.CreatedAt)
-		if order.title {
-			comparison = strings.Compare(a.titleKey, b.titleKey)
-		}
-		if comparison == 0 {
-			comparison = strings.Compare(sources[a.source].source.ProjectID, sources[b.source].source.ProjectID)
-		}
-		if comparison == 0 {
-			comparison = strings.Compare(a.ID, b.ID)
-		}
-		if order.direction == "DESC" {
-			return -comparison
-		}
-		return comparison
-	})
-	return candidates, nil
-}
-
-func (query *recordQueryStatement) addPanoramaCursor(position panoramaViewCursor, order recordQueryOrder, projectID string) recordQueryPosition {
-	if position.ID == "" || position.ProjectID == projectID {
-		return position.queryPosition()
-	}
-	comparison := cmp.Compare(projectID, position.ProjectID)
-	if order.direction == "DESC" {
-		comparison = -comparison
-	}
-	operator := order.comparison
-	if comparison > 0 {
-		operator += "="
-	}
-	query.predicates = append(query.predicates, order.key+" "+operator+" "+query.bindPositionKey(position.queryPosition(), order))
-	return recordQueryPosition{}
 }
 
 // Read projected values only for the merged page so a wide column cannot be
@@ -483,45 +304,9 @@ type panoramaViewCursor struct {
 	Anchor    string     `json:"anchor,omitempty"`
 }
 
-func (cursor panoramaViewCursor) queryPosition() recordQueryPosition {
-	return recordQueryPosition{ID: cursor.ID, At: cursor.At, Title: cursor.Title}
-}
-
-func panoramaRecordQueryScope(actor Principal, viewID, search string, requested PanoramaViewOperations, skipDefaults bool) (string, error) {
-	raw, err := json.Marshal([]any{"panorama_records_v1", actor.TenantID, actor.MemberID, viewID, search, requested, skipDefaults})
-	if err != nil {
-		return "", err
-	}
-	return recordQueryChecksum(raw), nil
-}
-
-func encodePanoramaViewCursor(scope, state string, order recordQueryOrder, row panoramaQueryRow, projectID string) (string, error) {
-	position := panoramaViewCursor{Version: panoramaBasicCursorVersion, Scope: scope, State: state, ProjectID: projectID, ID: row.ID}
-	if order.title {
-		position.Title = &row.titleKey
-	} else {
-		position.At = &row.CreatedAt
-	}
-	return encodePanoramaCursor(position)
-}
-
 func encodePanoramaCursor(position panoramaViewCursor) (string, error) {
 	raw, err := json.Marshal(position)
 	return base64.RawURLEncoding.EncodeToString(raw), err
-}
-
-func decodePanoramaViewCursor(cursor, scope, state string, order recordQueryOrder) (panoramaViewCursor, error) {
-	position, err := readPanoramaViewCursor(cursor, scope, state, panoramaBasicCursorVersion)
-	if err != nil || cursor == "" {
-		return position, err
-	}
-	invalidCursor := invalid("invalid_cursor", "全景视图分页标识无效或不属于此查询")
-	if !ValidWorkItemID(position.ID) || (position.At == nil) == (position.Title == nil) || position.Anchor != "" ||
-		order.title != (position.Title != nil) || (position.At != nil && position.At.IsZero()) ||
-		(position.Title != nil && strings.ContainsRune(*position.Title, 0)) {
-		return panoramaViewCursor{}, invalidCursor
-	}
-	return position, nil
 }
 
 func readPanoramaViewCursor(cursor, scope, state string, version int) (panoramaViewCursor, error) {

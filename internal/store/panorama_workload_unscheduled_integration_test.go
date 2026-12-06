@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
@@ -125,9 +126,9 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 			{ProjectID: project.ID, TypeID: workType.ID}, {ProjectID: project.ID, TypeID: privateType.ID}},
 	})
 	must(t, err)
-	input := store.PanoramaWorkloadTimelineInput{Scope: "team", IncludeDirectSubtasks: true, IncludeUnscheduled: true,
-		DateRange: store.PanoramaMetricDateRange{StartDate: tuesday, EndDate: wednesday}}
-	page, err := repo.QueryPanoramaWorkloadTimeline(ctx, analyst, view.ID, input)
+	input := panoramafixture.WorkloadTimelineInput{Scope: "team", IncludeDirectSubtasks: true, IncludeUnscheduled: true,
+		DateRange: panoramafixture.MetricDateRange{StartDate: tuesday, EndDate: wednesday}}
+	page, err := queryPanoramaWorkloadTimeline(repo, ctx, analyst, view.ID, input)
 	must(t, err)
 	if len(page.Items) != 8 || len(page.Members) != 2 {
 		t.Fatalf("unexpected open member workload: %+v", page)
@@ -160,19 +161,19 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	}
 	without := input
 	without.IncludeUnscheduled = false
-	ready, err := repo.QueryPanoramaWorkloadTimeline(ctx, analyst, view.ID, without)
+	ready, err := queryPanoramaWorkloadTimeline(repo, ctx, analyst, view.ID, without)
 	must(t, err)
 	if len(ready.Items) != 1 || ready.Items[0].RecordID != mixed.ID || ready.Items[0].ScheduleStatus != "scheduled" {
 		t.Fatalf("blank plan appeared by default: %+v", ready)
 	}
-	denied, err := repo.QueryPanoramaWorkloadTimeline(ctx, outsider, view.ID, input)
+	denied, err := queryPanoramaWorkloadTimeline(repo, ctx, outsider, view.ID, input)
 	must(t, err)
 	if len(denied.Items) != 0 || len(denied.Members) != 0 {
 		t.Fatalf("pending list bypassed the team gate: %+v", denied)
 	}
 	limit := input
 	limit.Limit = 1
-	firstPage, err := repo.QueryPanoramaWorkloadTimeline(ctx, analyst, view.ID, limit)
+	firstPage, err := queryPanoramaWorkloadTimeline(repo, ctx, analyst, view.ID, limit)
 	must(t, err)
 	if firstPage.NextCursor == "" {
 		t.Fatal("pending rows did not produce a cursor")
@@ -181,7 +182,7 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 		Schedule: &store.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: &estimate}})
 	must(t, err)
 	limit.Cursor = firstPage.NextCursor
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, analyst, view.ID, limit)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, analyst, view.ID, limit)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	flow, err := repo.RecordNodeFlow(ctx, first, project.ID, blank.ID)
 	must(t, err)
@@ -189,18 +190,18 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 		Revision: requireNodeState(t, flow, "intake", "active").ActionRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)},
 	})
 	must(t, err)
-	updated, err := repo.QueryPanoramaWorkloadTimeline(ctx, analyst, view.ID, input)
+	updated, err := queryPanoramaWorkloadTimeline(repo, ctx, analyst, view.ID, input)
 	must(t, err)
-	if slices.ContainsFunc(updated.Items, func(row store.PanoramaWorkloadTimelineItem) bool {
+	if slices.ContainsFunc(updated.Items, func(row panoramafixture.WorkloadTimelineItem) bool {
 		return row.Kind == "node" && row.RecordID == blank.ID
 	}) {
 		t.Fatalf("completed intake or restricted successor appeared as a team pending node: %+v", updated)
 	}
 	personal := input
 	personal.Scope = "personal"
-	mine, err := repo.QueryPanoramaWorkloadTimeline(ctx, first, view.ID, personal)
+	mine, err := queryPanoramaWorkloadTimeline(repo, ctx, first, view.ID, personal)
 	must(t, err)
-	if !slices.ContainsFunc(mine.Items, func(row store.PanoramaWorkloadTimelineItem) bool {
+	if !slices.ContainsFunc(mine.Items, func(row panoramafixture.WorkloadTimelineItem) bool {
 		return row.RecordID == blank.ID && row.NodeID == "build" && row.ScheduleStatus == "unscheduled"
 	}) {
 		t.Fatalf("the current owner lost their active restricted pending node: %+v", mine)

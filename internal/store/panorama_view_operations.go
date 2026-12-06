@@ -123,51 +123,6 @@ func disableWideUnionParallelism(ctx context.Context, tx *sql.Tx, sourceCount in
 	return err
 }
 
-func queryPanoramaOperationCandidates(ctx context.Context, tx *sql.Tx, sources []panoramaQuerySource, input RecordQueryInput,
-	order recordQueryOrder, operations PanoramaViewOperations, kinds map[string]string, position panoramaViewCursor) ([]panoramaQueryRow, error) {
-	ids := panoramaOperationColumnIDs(operations)
-	columns, err := panoramaOperationColumns(ids, kinds)
-	if err != nil {
-		return nil, err
-	}
-	// The expression and operand validation is required even if no rows match.
-	parts, args, err := panoramaCandidateParts(ctx, sources, input, order, operations, ids, columns)
-	if err != nil {
-		return nil, err
-	}
-	if len(parts) == 0 {
-		return nil, nil
-	}
-	if err := disableWideUnionParallelism(ctx, tx, len(parts)); err != nil {
-		return nil, err
-	}
-	candidates := "WITH candidates AS NOT MATERIALIZED (" + strings.Join(parts, " UNION ALL ") + ")"
-	q := &recordQueryStatement{args: args}
-	groupColumn, sortColumn := columns[operations.GroupColumnID], columns[operations.SortColumnID]
-	groupKey := panoramaScalarText("group_key", groupColumn.kind)
-	sortKey := panoramaScalarText("sort_key", sortColumn.kind)
-	predicate := ""
-	if position.ID != "" {
-		anchor, err := lookupPanoramaOperationAnchor(ctx, tx, candidates, args, position, groupKey, sortKey)
-		if err != nil {
-			return nil, err
-		}
-		predicate = "WHERE " + panoramaAfterAnchor(q, order, operations, groupColumn, sortColumn, anchor, position.ProjectID)
-	}
-	orderBy := panoramaOperationOrder(order, operations)
-	limit := q.bind(input.Limit + 1)
-	statement := candidates + `, selected AS MATERIALIZED (
-		SELECT * FROM candidates ` + predicate + ` ORDER BY ` + orderBy + ` LIMIT ` + limit + `
-	)
-	SELECT r.id, r.type_id, r.title, r.status, r.revision, r.created_at, r.title_key,
-		'{}'::jsonb, '[]'::jsonb,
-		COALESCE((SELECT jsonb_agg(assignee.member_id ORDER BY assignee.member_id) FROM record_assignees assignee
-			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb),
-		COALESCE(r.business_line_id, ''), r.source_index, ` + groupKey + `, ` + sortKey + `
-	FROM selected r ORDER BY ` + orderBy
-	return queryRows(ctx, tx, scanPanoramaOperationRow, statement, q.args...)
-}
-
 type panoramaOperationColumn struct {
 	alias string
 	kind  string
@@ -191,34 +146,6 @@ func (column panoramaOperationColumn) operand(bind func(any) string, value strin
 	default:
 		return bind(value) + "::text::" + column.sqlType()
 	}
-}
-
-func panoramaCandidateParts(ctx context.Context, sources []panoramaQuerySource, input RecordQueryInput, order recordQueryOrder,
-	operations PanoramaViewOperations, ids []string, columns map[string]panoramaOperationColumn) ([]string, []any, error) {
-	parts := make([]string, 0, len(sources))
-	var args []any
-	titleKey := "''::text"
-	if order.title {
-		titleKey = order.key
-	}
-	groupKey, sortKey := "NULL::text", "NULL::text"
-	if operations.GroupColumnID != "" {
-		groupKey = "mapped." + columns[operations.GroupColumnID].alias
-	}
-	if operations.SortColumnID != "" {
-		sortKey = "mapped." + columns[operations.SortColumnID].alias
-	}
-	for index, source := range sources {
-		relation, params, err := panoramaMappedCandidates(ctx, source, input, operations.Filter, ids, columns, len(args))
-		if err != nil {
-			return nil, nil, err
-		}
-		parts = append(parts, `SELECT r.tenant_id, r.project_id, r.id, r.type_id, r.title, r.status, r.revision, r.created_at, r.business_line_id,
-			`+titleKey+` AS title_key, `+order.key+` AS base_key, `+strconv.Itoa(index)+` AS source_index,
-			`+groupKey+` AS group_key, `+sortKey+` AS sort_key `+relation)
-		args = append(args, params...)
-	}
-	return parts, args, nil
 }
 
 func panoramaMappedCandidates(ctx context.Context, source panoramaQuerySource, input RecordQueryInput, filter *RecordQueryFilter,

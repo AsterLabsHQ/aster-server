@@ -10,20 +10,6 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-func (s service) panoramaWorkloadNavigation(ctx kratoshttp.Context, actor store.Principal) error {
-	navigation, err := s.storage.PanoramaWorkloadNavigation(ctx, actor, ctx.Vars().Get("spaceId"))
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	if navigation.System == nil {
-		navigation.System = []store.PanoramaWorkloadNavigationView{}
-	}
-	if navigation.Personal == nil {
-		navigation.Personal = []store.PanoramaWorkloadViewPin{}
-	}
-	return ctx.JSON(http.StatusOK, navigation)
-}
-
 func (s service) setPanoramaWorkloadNavigation(ctx kratoshttp.Context, actor store.Principal) error {
 	input, ok := readJSONWithValidator[store.PanoramaWorkloadNavigationPublication](ctx, maxJSONBody, validatePanoramaWorkloadNavigationPublicationJSON)
 	if !ok {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
@@ -96,16 +97,16 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 		SpaceIDs: []string{home.ID, linked.ID}, MemberIDs: []string{selected},
 	})
 	must(t, err)
-	base := store.PanoramaWorkloadTimelineInput{Scope: "team", IncludeNodeTasks: true, MemberIDs: []string{selected},
-		DateRange: store.PanoramaMetricDateRange{StartDate: day, EndDate: day},
+	base := panoramafixture.WorkloadTimelineInput{Scope: "team", IncludeNodeTasks: true, MemberIDs: []string{selected},
+		DateRange: panoramafixture.MetricDateRange{StartDate: day, EndDate: day},
 	}
-	query := func(input store.PanoramaWorkloadTimelineInput) store.WorkloadTimelinePage {
+	query := func(input panoramafixture.WorkloadTimelineInput) panoramafixture.WorkloadTimelinePage {
 		t.Helper()
-		page, err := repo.QuerySpaceWorkloadTimeline(ctx, viewer, home.ID, input)
+		page, err := querySpaceWorkloadTimeline(repo, ctx, viewer, home.ID, input)
 		must(t, err)
 		return page
 	}
-	assertRecords := func(page store.WorkloadTimelinePage, expected ...string) {
+	assertRecords := func(page panoramafixture.WorkloadTimelinePage, expected ...string) {
 		t.Helper()
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -120,7 +121,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	if len(all.Members) != 1 || all.Members[0].MemberID != selected || all.Members[0].AllocatedMinutes == nil || *all.Members[0].AllocatedMinutes != "190" {
 		t.Fatalf("cross-project total changed or leaked another participant: %+v", all.Members)
 	}
-	if !slices.ContainsFunc(all.Items, func(item store.PanoramaWorkloadTimelineItem) bool {
+	if !slices.ContainsFunc(all.Items, func(item panoramafixture.WorkloadTimelineItem) bool {
 		return item.RecordID == parent.ID && item.NodeID == "intake" && len(item.NodeTasks) == 1 && item.NodeTasks[0].RecordID == child.ID
 	}) {
 		t.Fatalf("automatic sources lost pinned nodes or bound task details: %+v", all.Items)
@@ -133,18 +134,18 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	byTeam.MemberIDs = []string{selected}
 	assertRecords(query(byTeam), parent.ID, localItem.ID, linkedItem.ID)
 	filtered := base
-	filtered.NodeFilters = []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: localProject.ID, TypeID: "delivery", NodeIDs: []string{"build"}}}
+	filtered.NodeFilters = []panoramafixture.WorkloadTimelineNodeFilter{{ProjectID: localProject.ID, TypeID: "delivery", NodeIDs: []string{"build"}}}
 	assertRecords(query(filtered), localItem.ID, linkedItem.ID, unlinkedItem.ID)
-	for _, invalid := range []store.PanoramaWorkloadTimelineInput{
+	for _, invalid := range []panoramafixture.WorkloadTimelineInput{
 		{Scope: "team", DateRange: base.DateRange}, {Scope: "personal", MemberIDs: base.MemberIDs, DateRange: base.DateRange},
 		{Scope: "team", MemberIDs: base.MemberIDs, IncludeDirectSubtasks: true, DateRange: base.DateRange},
 	} {
-		_, err = repo.QuerySpaceWorkloadTimeline(ctx, viewer, home.ID, invalid)
+		_, err = querySpaceWorkloadTimeline(repo, ctx, viewer, home.ID, invalid)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_workload_timeline")
 	}
-	_, err = repo.QuerySpaceWorkloadTimeline(ctx, viewer, private.ID, base)
+	_, err = querySpaceWorkloadTimeline(repo, ctx, viewer, private.ID, base)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.QuerySpaceWorkloadTimeline(ctx, store.Principal{TenantID: admin.TenantID, AppID: "all-workload-app"}, home.ID, base)
+	_, err = querySpaceWorkloadTimeline(repo, ctx, store.Principal{TenantID: admin.TenantID, AppID: "all-workload-app"}, home.ID, base)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	paged := base
 	paged.Limit = 1
@@ -161,10 +162,10 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 		Sources: []store.PanoramaViewSource{{ProjectID: localProject.ID, TypeID: "timeline-task"}},
 	})
 	must(t, err)
-	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, saved.ID, paged)
+	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, saved.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	must(t, repo.RemoveProjectMember(ctx, admin, linkedProject.ID, viewer.MemberID))
-	_, err = repo.QuerySpaceWorkloadTimeline(ctx, viewer, home.ID, paged)
+	_, err = querySpaceWorkloadTimeline(repo, ctx, viewer, home.ID, paged)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	assertRecords(query(base), parent.ID, localItem.ID, unlinkedItem.ID)
 }
