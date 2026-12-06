@@ -20,7 +20,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	ctx := t.Context()
 	foreign := otherTenantAdmin(t, db)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "公开工作项目录")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "公开工作项目录")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

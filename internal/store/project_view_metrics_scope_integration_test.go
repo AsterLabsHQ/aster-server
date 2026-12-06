@@ -8,24 +8,25 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	finance := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	const assignee = "chen"
 
-	space, err := repo.CreateSpace(ctx, admin, "项目视图度量范围")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "项目视图度量范围")
 	must(t, err)
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "度量金额组", MemberIDs: []string{finance.MemberID},
 	})
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{
 			{ID: "delivery", Name: "交付业务", Active: true},
 			{ID: "other", Name: "其他业务", Active: true},

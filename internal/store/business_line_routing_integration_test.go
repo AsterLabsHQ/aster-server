@@ -8,21 +8,22 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	source, err := repo.CreateSpace(ctx, admin, "流程规则来源")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "流程规则来源")
 	must(t, err)
-	target, err := repo.CreateSpace(ctx, admin, "使用本地业务线")
+	target, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "使用本地业务线")
 	must(t, err)
 	writeDirectory := func(spaceID string, revision int64, lines []store.BusinessLineDefinition) store.BusinessLineDirectory {
 		t.Helper()
-		directory, err := repo.ReplaceSpaceBusinessLines(ctx, admin, spaceID, store.ReplaceBusinessLineDirectoryInput{
+		directory, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), spaceID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 			Revision: revision, Items: lines,
 		})
 		must(t, err)

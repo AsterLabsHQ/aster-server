@@ -8,6 +8,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/identityfixture"
 )
@@ -28,6 +29,8 @@ func memberAPIWithConfig(t *testing.T, repo *store.Store, actor store.Principal,
 	}
 	server := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	identity := identityServiceForTest(repo)
+	spaces := api.NewDefinitionService(platformdb.NewTxManager(store.DefinitionDBForTest(repo)), identity)
+	api.WithSpaceCommands(spaces)(repo)
 	if config.Identity == nil {
 		config.Identity = identity
 	}

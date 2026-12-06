@@ -11,9 +11,9 @@ import (
 func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "父子关系")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "父子关系")
 	must(t, err)
 	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "父子关系", SpaceID: space.ID})
 	must(t, err)

@@ -25,7 +25,7 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 
 	createProject := func(name string, restricted bool) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		draft := sampleProjectDefinition()
 		draft.Revision = 1

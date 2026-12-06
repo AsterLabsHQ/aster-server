@@ -11,9 +11,9 @@ import (
 func TestReviewElementTypeReuseOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "reuse-review-elements"}
-	space, err := repo.CreateSpace(ctx, actor, "Review element reuse")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "Review element reuse")
 	must(t, err)
 	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Review source", SpaceID: space.ID})
 	must(t, err)
@@ -157,9 +157,9 @@ func TestReviewElementTypeReuseOnPostgres(t *testing.T) {
 func TestReviewElementTypeReuseRetainsGeneratedRecordsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "Review element reuse history")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "Review element reuse history")
 	must(t, err)
 	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Review configuration", SpaceID: space.ID})
 	must(t, err)
@@ -290,9 +290,9 @@ func TestReviewElementTypeReuseRetainsGeneratedRecordsOnPostgres(t *testing.T) {
 func TestReviewElementTypeReuseRetainsElementReferencedByLocalWorkflowOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "Review element local references")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "Review element local references")
 	must(t, err)
 	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Shared review", SpaceID: space.ID})
 	must(t, err)

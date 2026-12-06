@@ -17,7 +17,7 @@ import (
 func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Store, owner, spaceMember, spaceAdminOnly, projectOnly, foreign store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, owner, "模板生命周期")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "模板生命周期")
 	must(t, err)
 	configuration := sampleProjectDefinition()
 	configuration.Revision = 1
@@ -46,9 +46,9 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		must(t, err)
 		return project, config, view
 	}
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, spaceMember.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, spaceMember.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, spaceAdminOnly.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, spaceAdminOnly.MemberID, "admin")
 	must(t, err)
 	firstSource, sourceConfig, firstView := newSource("首版来源", v1.Revision, "首版模块")
 	input := store.CreateTemplateInput{ProjectID: firstSource.ID, Name: "未发布模板", Description: "第一版草稿", DraftOnly: true}
@@ -274,7 +274,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 			t.Fatalf("wrong creation event provenance for %+v: %d", clone.project, created)
 		}
 	}
-	must(t, repo.RemoveSpaceMember(ctx, owner, space.ID, spaceMember.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(owner), space.ID, spaceMember.MemberID))
 	assertListed(spaceMember, 0, "")
 	_, err = repo.TemplateRelease(ctx, spaceMember, template.ID, 1)
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")

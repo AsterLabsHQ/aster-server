@@ -12,9 +12,9 @@ import (
 func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "node-presets-runtime"}
-	space, err := repo.CreateSpace(ctx, owner, "预设流程依赖")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "预设流程依赖")
 	must(t, err)
 	config := batchWorkflowMigrationConfiguration()
 	graph := config.Workflows[0].NodeFlow

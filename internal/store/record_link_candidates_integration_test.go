@@ -11,11 +11,11 @@ import (
 
 func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "关联视图候选空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "关联视图候选空间")
 	must(t, err)
 	const sourceID = "primary"
 	makeForm := func(id, kind, direction string, filter *store.RecordQueryFilter) store.ProjectForm {
@@ -153,10 +153,10 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 
 func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "可调整候选空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "可调整候选空间")
 	must(t, err)
 	const viewID, sourceID, relationID = "adjustable-issues", "primary", "followup"
 	view := func(id string, filter store.RecordQueryFilter) store.ProjectDetailRelatedView {

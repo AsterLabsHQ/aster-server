@@ -13,12 +13,12 @@ import (
 func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	first := createLinkTestProject(t, repo, admin, "优先级来源一")
 	second := createLinkTestProject(t, repo, admin, "优先级来源二")
-	_, err := repo.SetSpaceMember(ctx, admin, first.SpaceID, reader.MemberID, "member")
+	_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), first.SpaceID, reader.MemberID, "member")
 	must(t, err)
 	for _, project := range []store.Project{first, second} {
 		_, err := repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")

@@ -16,9 +16,9 @@ import (
 func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "internal-recycle-event-request"}
-	space, err := repo.CreateSpace(ctx, admin, "回收站客户事件空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "回收站客户事件空间")
 	must(t, err)
 	const publicType, privateType = "event-public", "event-private"
 	const title, secret = "recycle-secret-title", "recycle-secret-value"

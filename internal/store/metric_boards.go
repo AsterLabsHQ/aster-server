@@ -375,7 +375,7 @@ func (s *Store) CreateMetricBoard(ctx context.Context, actor Principal, scope Me
 	if err := replaceMetricBoardGrants(ctx, tx, actor.TenantID, board, ViewAccessSettings{}, access); err != nil {
 		return MetricBoard{}, err
 	}
-	if err := appendMetricBoardEvent(ctx, tx, actor, board, "created"); err != nil {
+	if err := s.appendMetricBoardEvent(ctx, tx, actor, board, "created"); err != nil {
 		return MetricBoard{}, err
 	}
 	return board, tx.Commit()
@@ -422,17 +422,17 @@ func (s *Store) UpdateMetricBoard(ctx context.Context, actor Principal, id strin
 		}
 	}
 	board.Name, board.Filters = input.Name, input.Filters
-	if err := appendMetricBoardEvent(ctx, tx, actor, board, "updated"); err != nil {
+	if err := s.appendMetricBoardEvent(ctx, tx, actor, board, "updated"); err != nil {
 		return MetricBoard{}, err
 	}
 	return board, tx.Commit()
 }
 
-func appendMetricBoardEvent(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, action string) error {
+func (s *Store) appendMetricBoardEvent(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, action string) error {
 	resource := eventResource{Type: "metric_board", ID: board.ID, Revision: board.Revision}
 	data := map[string]any{"boardId": board.ID, "revision": board.Revision}
 	if board.ProjectID != "" {
 		return appendEvent(ctx, tx, actor, board.ProjectID, "project.metric_board_"+action, resource, data)
 	}
-	return appendSpaceEvent(ctx, tx, actor, board.SpaceID, "space.metric_board_"+action, resource, time.Now().UTC(), data, data)
+	return s.appendSpaceEvent(ctx, tx, actor, board.SpaceID, "space.metric_board_"+action, resource, time.Now().UTC(), data, data)
 }

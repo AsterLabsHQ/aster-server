@@ -19,15 +19,15 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	receiver := store.Principal{TenantID: sender.TenantID, MemberID: "zhou"}
 	member := store.Principal{TenantID: sender.TenantID, MemberID: "chen"}
 	const forward, reverse = store.CrossSpaceSyncSourceToTarget, store.CrossSpaceSyncTargetToSource
-	sourceSpace, err := repo.CreateSpace(ctx, sender, "节点同步来源空间")
+	sourceSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(sender), "节点同步来源空间")
 	must(t, err)
-	targetSpace, err := repo.CreateSpace(ctx, receiver, "节点同步接收空间")
+	targetSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(receiver), "节点同步接收空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, sender, sourceSpace.ID, receiver.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(sender), sourceSpace.ID, receiver.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, receiver, targetSpace.ID, sender.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(receiver), targetSpace.ID, sender.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, receiver, targetSpace.ID, member.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(receiver), targetSpace.ID, member.MemberID, "member")
 	must(t, err)
 	origin := nodeFlowConfiguration()
 	originNodes := origin.Workflows[0].NodeFlow.Nodes
@@ -59,8 +59,8 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(receiver), targetSpace.ID, relation.ID, relation.Revision)
 	must(t, err)
-	must(t, repo.RemoveSpaceMember(ctx, sender, sourceSpace.ID, receiver.MemberID))
-	must(t, repo.RemoveSpaceMember(ctx, receiver, targetSpace.ID, sender.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(sender), sourceSpace.ID, receiver.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(receiver), targetSpace.ID, sender.MemberID))
 
 	node := func(id string) store.CrossSpaceNodeSyncNodeRef {
 		return store.CrossSpaceNodeSyncNodeRef{WorkflowID: "delivery-flow", NodeID: id}

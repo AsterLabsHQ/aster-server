@@ -22,9 +22,9 @@ func portableReviewIssueConfiguration() store.ProjectDefinition {
 func TestProjectNodeReviewIssueTypeReuseOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "Review issue reuse")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "Review issue reuse")
 	must(t, err)
 	source, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "Source of review settings", SpaceID: space.ID})
 	must(t, err)

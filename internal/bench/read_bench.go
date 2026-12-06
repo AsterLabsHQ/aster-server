@@ -226,7 +226,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 
 	tx := platformdb.NewTxManager(db)
 	identityService := identity.NewService(tx, identity.WithProjectMemberDeactivation(store.ApplyProjectMemberDeactivation))
-	repo := newBenchStore(db, store.WithSpacePermissionGroupMutations(identityService))
+	repo := newBenchStore(db)
 	viewsSvc := queryviews.NewService(tx)
 	scheduleSvc := queryschedule.NewService(tx)
 	panoramaSvc := querypanorama.NewService(tx)

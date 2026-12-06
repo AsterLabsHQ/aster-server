@@ -13,11 +13,11 @@ import (
 func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	last := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "交付物完成条件")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "交付物完成条件")
 	must(t, err)
 
 	const requiredNode = "required-node"

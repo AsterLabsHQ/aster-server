@@ -4,20 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
-	"time"
-
-	"github.com/google/uuid"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit"
 )
 
-type Space struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	Role              string `json:"role"`
-	IconKey           string `json:"iconKey,omitempty"`
-	LifecycleRevision int64  `json:"lifecycleRevision,omitempty"`
-}
+type Space = definitionkit.Space
 
 type SpaceMember struct {
 	ID   string `json:"id"`
@@ -133,41 +124,6 @@ func (s *Store) Spaces(ctx context.Context, actor Principal) ([]Space, error) {
 		WHERE s.tenant_id = $1 AND m.member_id = $2 ORDER BY s.name, s.id`, actor.TenantID, actor.MemberID)
 }
 
-func (s *Store) CreateSpace(ctx context.Context, actor Principal, name string) (Space, error) {
-	name = strings.TrimSpace(name)
-	if !configText(name, 120) {
-		return Space{}, invalid("invalid_space_name", "空间名称须为 1 至 120 字")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Space{}, err
-	}
-	defer tx.Rollback()
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return Space{}, err
-	}
-	if err := requireTenantMember(ctx, tx, actor); err != nil {
-		return Space{}, err
-	}
-	space := Space{ID: uuid.NewString(), Name: name, Role: "admin", LifecycleRevision: 1}
-	if err := insertSpace(ctx, tx, actor, space.ID, space.Name); err != nil {
-		return Space{}, err
-	}
-	return space, tx.Commit()
-}
-
-func insertSpace(ctx context.Context, tx *sql.Tx, actor Principal, spaceID, name string) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO spaces (tenant_id, id, name) VALUES ($1, $2, $3)`,
-		actor.TenantID, spaceID, name); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_members (tenant_id, space_id, member_id, role)
-		VALUES ($1, $2, $3, 'admin')`, actor.TenantID, spaceID, actor.MemberID); err != nil {
-		return err
-	}
-	return writeSpaceAccessPolicy(ctx, tx, actor.TenantID, spaceID, SpaceAccessPolicy{Revision: 1, ApproverMemberIDs: []string{actor.MemberID}})
-}
-
 func (s *Store) SpaceMembers(ctx context.Context, actor Principal, spaceID string) ([]SpaceMember, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -215,120 +171,4 @@ func (s *Store) SpaceMemberCandidates(ctx context.Context, actor Principal, spac
 		return nil, err
 	}
 	return members, tx.Commit()
-}
-
-func (s *Store) SetSpaceMember(ctx context.Context, actor Principal, spaceID, memberID, role string) (SpaceMember, error) {
-	if role != "admin" && role != "member" {
-		return SpaceMember{}, invalid("invalid_project_role_definition", "请选择空间管理员或成员")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return SpaceMember{}, err
-	}
-	defer tx.Rollback()
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return SpaceMember{}, err
-	}
-	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, true); err != nil {
-		return SpaceMember{}, err
-	}
-	var member SpaceMember
-	var previousRole sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT tm.id, COALESCE(tm.name, u.nickname, u.name), m.role FROM tenant_members tm LEFT JOIN users u ON u.id = tm.user_id
-		LEFT JOIN space_members m ON (m.tenant_id, m.space_id, m.member_id) = (tm.tenant_id, $2, tm.id)
-		WHERE tm.tenant_id = $1 AND tm.id = $3 AND tm.disabled_at IS NULL`, actor.TenantID, spaceID, memberID).Scan(&member.ID, &member.Name, &previousRole)
-	if errors.Is(err, sql.ErrNoRows) {
-		return SpaceMember{}, missing("tenant_member_not_found", "组织成员不存在或无法访问")
-	}
-	if err != nil {
-		return SpaceMember{}, err
-	}
-	member.Role = role
-	if previousRole.Valid && previousRole.String == role {
-		return member, tx.Commit()
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_members (tenant_id, space_id, member_id, role)
-		VALUES ($1, $2, $3, $4) ON CONFLICT (tenant_id, space_id, member_id) DO UPDATE SET role = excluded.role`,
-		actor.TenantID, spaceID, memberID, role); err != nil {
-		return SpaceMember{}, err
-	}
-	if previousRole.String == "admin" {
-		if err := requireAnyEffectiveSpaceAdmin(ctx, tx, actor.TenantID, spaceID); err != nil {
-			return SpaceMember{}, err
-		}
-	}
-	if err := appendSpaceMembershipChange(ctx, tx, actor, spaceID, memberID, previousRole.String, role); err != nil {
-		return SpaceMember{}, err
-	}
-	return member, tx.Commit()
-}
-
-func (s *Store) RemoveSpaceMember(ctx context.Context, actor Principal, spaceID, memberID string) error {
-	for {
-		err := s.removeSpaceMember(ctx, actor, spaceID, memberID)
-		if !errors.Is(err, errSpaceUserGroupLocksBusy) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(15 * time.Millisecond):
-		}
-	}
-}
-
-func (s *Store) removeSpaceMember(ctx context.Context, actor Principal, spaceID, memberID string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return err
-	}
-	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, true); err != nil {
-		return err
-	}
-	var role string
-	err = tx.QueryRowContext(ctx, `SELECT role FROM space_members WHERE tenant_id = $1 AND space_id = $2 AND member_id = $3`,
-		actor.TenantID, spaceID, memberID).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return tx.Commit()
-	}
-	if err != nil {
-		return err
-	}
-	if err := s.removeMemberFromSpaceUserGroups(ctx, tx, actor, spaceID, memberID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM space_members WHERE tenant_id = $1 AND space_id = $2 AND member_id = $3`,
-		actor.TenantID, spaceID, memberID); err != nil {
-		return err
-	}
-	if role == "admin" {
-		if err := requireAnyEffectiveSpaceAdmin(ctx, tx, actor.TenantID, spaceID); err != nil {
-			return err
-		}
-	}
-	if err := appendSpaceMembershipChange(ctx, tx, actor, spaceID, memberID, role, ""); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func requireAnyEffectiveSpaceAdmin(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) error {
-	return requireEffectiveSpaceAdmin(ctx, tx, tenantID, spaceID, "")
-}
-
-func requireEffectiveSpaceAdmin(ctx context.Context, tx *sql.Tx, tenantID, spaceID, exceptMemberID string) error {
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM space_effective_members
-		WHERE (tenant_id,space_id)=($1,$2) AND role='admin' AND ($3='' OR member_id<>$3))`,
-		tenantID, spaceID, exceptMemberID).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		return conflict("last_space_admin", "空间至少需要保留一位管理员")
-	}
-	return nil
 }

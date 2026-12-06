@@ -18,7 +18,7 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	createProject := func(name string, types []store.ProjectWorkItemType, fields ...store.ProjectField) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1, Types: types, Fields: fields})
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{

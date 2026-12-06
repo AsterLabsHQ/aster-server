@@ -1,7 +1,8 @@
-package store
+package definitionkit
 
 import (
 	"errors"
+	"ones.local/backend/internal/platform/errs"
 	"slices"
 	"strconv"
 	"testing"
@@ -15,7 +16,7 @@ func TestBusinessLineTreeProjectsStableOrderAndActivity(t *testing.T) {
 		{ID: "verify", ParentID: "test", Name: "验收", Active: true},
 		{ID: "other", ParentID: "studio", Name: "其他", Position: 3, Active: false},
 	}
-	items, err := projectBusinessLineTree(definitions)
+	items, err := ProjectBusinessLineTree(definitions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +34,7 @@ func TestBusinessLineTreeProjectsStableOrderAndActivity(t *testing.T) {
 		t.Fatal("ancestor availability or normalization changed a stored definition")
 	}
 	definitions[2].Active = true
-	items, err = projectBusinessLineTree(definitions)
+	items, err = ProjectBusinessLineTree(definitions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestBusinessLineTreeProjectsStableOrderAndActivity(t *testing.T) {
 }
 
 func TestBusinessLineTreeProjectsOptionalSharedRoutingKeys(t *testing.T) {
-	items, err := projectBusinessLineTree([]BusinessLineDefinition{
+	items, err := ProjectBusinessLineTree([]BusinessLineDefinition{
 		{ID: "engineering", Name: "研发", Active: true, RoutingKey: "release.v2"},
 		{ID: "web", Name: "网页", ParentID: "engineering", Active: true},
 		{ID: "mobile", Name: "移动端", ParentID: "engineering", Active: true, RoutingKey: "release.v2"},
@@ -70,27 +71,27 @@ func TestBusinessLineTreeRejectsInvalidTopology(t *testing.T) {
 		"too many items":  make([]BusinessLineDefinition, maxBusinessLines+1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := projectBusinessLineTree(definitions)
+			_, err := ProjectBusinessLineTree(definitions)
 			assertInvalidBusinessLineTree(t, err)
 		})
 	}
 	var parent string
-	definitions := make([]BusinessLineDefinition, 0, maxBusinessLineDepth+1)
-	for i := range maxBusinessLineDepth + 1 {
+	definitions := make([]BusinessLineDefinition, 0, MaxBusinessLineDepth+1)
+	for i := range MaxBusinessLineDepth + 1 {
 		id := "level-" + strconv.Itoa(i)
 		definitions = append(definitions, BusinessLineDefinition{ID: id, Name: id, ParentID: parent, Active: true})
 		parent = id
 	}
-	if items, err := projectBusinessLineTree(definitions[:maxBusinessLineDepth]); err != nil || len(items) != maxBusinessLineDepth {
+	if items, err := ProjectBusinessLineTree(definitions[:MaxBusinessLineDepth]); err != nil || len(items) != MaxBusinessLineDepth {
 		t.Fatalf("maximum configured depth rejected: %+v, %v", items, err)
 	}
-	_, err := projectBusinessLineTree(definitions)
+	_, err := ProjectBusinessLineTree(definitions)
 	assertInvalidBusinessLineTree(t, err)
 }
 
 func assertInvalidBusinessLineTree(t *testing.T, err error) {
 	t.Helper()
-	var domain *Error
+	var domain *errs.Error
 	if !errors.As(err, &domain) || domain.Code != "invalid_business_line_directory" {
 		t.Fatalf("expected invalid business line directory, got %v", err)
 	}

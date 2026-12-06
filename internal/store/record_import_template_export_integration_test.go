@@ -28,7 +28,7 @@ func TestRecordImportTemplateOnPostgres(t *testing.T) {
 		Name: "管理员专用组", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "导入模板测试空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导入模板测试空间")
 	must(t, err)
 
 	draft := sampleProjectDefinition()
@@ -160,7 +160,7 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 		Name: "导出机密组", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "导出导入对齐")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "导出导入对齐")
 	must(t, err)
 
 	draft := sampleProjectDefinition()

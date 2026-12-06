@@ -14,12 +14,12 @@ import (
 func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	project := func(prefix string, participants bool) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, prefix+" 来源")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), prefix+" 来源")
 		must(t, err)
 		fields := []store.ProjectField{
 			{ID: prefix + "-estimate", Key: prefix + "-estimate", Name: "预计工时", Kind: "number"},
@@ -46,7 +46,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 		return result
 	}
 	first, second, hidden := project("one", false), project("two", false), project("hidden", true)
-	_, err := repo.SetSpaceMember(ctx, owner, first.SpaceID, reader.MemberID, "member")
+	_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), first.SpaceID, reader.MemberID, "member")
 	must(t, err)
 	large := strings.Repeat("a", 9000)
 	create := func(project store.Project, title, estimate, phase, description string) store.Record {

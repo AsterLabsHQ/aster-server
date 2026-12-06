@@ -26,16 +26,16 @@ func projectViewTombstoneRevisionFixture(t *testing.T, repo *store.Store, actor 
 func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	other := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "视图回收空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "视图回收空间")
 	must(t, err)
-	separate, err := repo.CreateSpace(ctx, admin, "其他视图空间")
+	separate, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "其他视图空间")
 	must(t, err)
 	for _, member := range []store.Principal{reader, other} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, member.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, member.MemberID, "member")
 		must(t, err)
 	}
 	release := publishDefinitionFixture(t, repo, admin, space.ID, nodeFlowConfiguration())

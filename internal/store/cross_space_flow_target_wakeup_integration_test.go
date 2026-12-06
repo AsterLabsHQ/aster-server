@@ -17,7 +17,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	project := func(name string, config store.ProjectDefinition, spaceID string, revision int64) (store.Project, int64) {
 		t.Helper()
 		if spaceID == "" {
-			space, err := repo.CreateSpace(ctx, owner, name+"空间")
+			space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name+"空间")
 			must(t, err)
 			spaceID = space.ID
 			config.Revision = 1

@@ -12,11 +12,11 @@ func TestTaskTemplateLinksOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	_ = store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	_ = store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "内容制作工序关联")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "内容制作工序关联")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
 		Name: "角色制作模板", SpaceID: space.ID, DraftOnly: true,

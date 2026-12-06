@@ -54,9 +54,9 @@ func reviewElementConfiguration() store.ProjectDefinition {
 func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "elements-admin"}
-	space, err := repo.CreateSpace(ctx, admin, "评审要素空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "评审要素空间")
 	must(t, err)
 
 	for name, change := range map[string]struct {
@@ -72,7 +72,7 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Each case uses its own space because saving a draft advances its revision.
-			scratch, err := repo.CreateSpace(ctx, admin, name)
+			scratch, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 			must(t, err)
 			invalid := reviewElementConfiguration()
 			change.mutate(&invalid.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Generate[2])

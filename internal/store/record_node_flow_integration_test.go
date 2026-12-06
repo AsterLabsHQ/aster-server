@@ -82,7 +82,7 @@ func exerciseNodeFlowPublication(t *testing.T, repo *store.Store, actor store.Pr
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			space, err := repo.CreateSpace(ctx, actor, tc.name)
+			space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), tc.name)
 			must(t, err)
 			input := nodeFlowConfiguration()
 			tc.change(&input, input.Workflows[0].NodeFlow)
@@ -97,7 +97,7 @@ func exerciseNodeFlowPublication(t *testing.T, repo *store.Store, actor store.Pr
 func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, actor, "节点流验证空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "节点流验证空间")
 	must(t, err)
 	publish := func(input store.ProjectDefinition) definitionVersion {
 		t.Helper()
@@ -407,7 +407,7 @@ func exerciseNodeVoteRevocation(t *testing.T, db *sql.DB, repo *store.Store, own
 func exerciseBoundedNodeHistory(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, actor, "长节点历史验证空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "长节点历史验证空间")
 	must(t, err)
 	input := nodeFlowConfiguration()
 	graph := input.Workflows[0].NodeFlow

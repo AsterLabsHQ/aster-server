@@ -11,7 +11,7 @@ import (
 
 func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.CrossSpaceStoreForTest(openProjectModelTestDB(t, ctx))
+	repo := store.AttachCrossSpaceForTest(newDefinitionTestStore(openProjectModelTestDB(t, ctx)))
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
@@ -22,9 +22,9 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 		localLink   = "followup"
 		crossSlot   = "peer-followup"
 	)
-	space, err := repo.CreateSpace(ctx, admin, "聚合字段")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "聚合字段")
 	must(t, err)
-	peer, err := repo.CreateSpace(ctx, admin, "交付空间")
+	peer, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "交付空间")
 	must(t, err)
 	makeChoice := func(id, key string) store.ProjectField {
 		return store.ProjectField{ID: id, Key: key, Name: "交付优先级", Kind: "select", Options: []store.Option{{ID: id + "-urgent", Label: "加急"}}}

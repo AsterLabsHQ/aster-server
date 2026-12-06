@@ -8,17 +8,12 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/platform/clock"
 	platformid "ones.local/backend/internal/platform/id"
 )
 
-type Space struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	Role              string `json:"role"`
-	IconKey           string `json:"iconKey,omitempty"`
-	LifecycleRevision int64  `json:"lifecycleRevision,omitempty"`
-}
+type Space = definitionkit.Space
 
 type SpaceMember struct {
 	ID   string `json:"id"`
@@ -69,6 +64,9 @@ func requireSpaceAdmin(ctx context.Context, tx *sql.Tx, actor Actor, spaceID str
 }
 
 func requireScopedSpaceAdmin(ctx context.Context, tx *sql.Tx, actor Actor, spaceID, permissionID string, write bool) (Space, error) {
+	if actor.Kind() == authz.Delegated {
+		return Space{}, &Error{Status: 401, Code: "invalid_token", Message: "应用访问令牌无效或已过期"}
+	}
 	if !configIdentifier.MatchString(spaceID) || actor.TenantID() == "" {
 		return Space{}, missing("space_not_found", "空间不存在或无法访问")
 	}
@@ -250,10 +248,7 @@ func (s *Service) removeSpaceMember(ctx context.Context, actor Actor, spaceID, m
 		if err != nil {
 			return err
 		}
-		if s.removeGroupMember == nil {
-			return errors.New("definition service has no space permission group member remover")
-		}
-		if err := s.removeGroupMember(ctx, tx, actor, spaceID, memberID); err != nil {
+		if err := s.removeMemberFromSpaceUserGroups(ctx, tx, actor, spaceID, memberID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_members WHERE tenant_id = $1 AND space_id = $2 AND member_id = $3`,

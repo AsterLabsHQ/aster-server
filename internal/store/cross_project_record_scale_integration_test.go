@@ -43,7 +43,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 			FieldBindings: []store.ProjectFieldBinding{{FieldID: rankID}, {FieldID: summaryID}, {FieldID: bodyID}},
 		})
 	}
-	space, err := repo.CreateSpace(ctx, admin, "跨项目查询规模验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨项目查询规模验收")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 

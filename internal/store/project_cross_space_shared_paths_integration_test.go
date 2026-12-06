@@ -14,16 +14,16 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	otherAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	source, err := repo.CreateSpace(ctx, admin, "需求空间")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "需求空间")
 	must(t, err)
 	target := createLinkTestProject(t, repo, admin, "迭代空间")
-	via, err := repo.CreateSpace(ctx, admin, "路线图空间")
+	via, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "路线图空间")
 	must(t, err)
 	for _, id := range []string{target.SpaceID, via.ID} {
-		_, err := repo.SetSpaceMember(ctx, admin, id, otherAdmin.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), id, otherAdmin.MemberID, "member")
 		must(t, err)
 	}
-	group, err := repo.CreateSpaceUserGroup(ctx, admin, via.ID, store.CreateTenantPermissionGroupInput{
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), via.ID, store.CreateTenantPermissionGroupInput{
 		Name: "路线图读者", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)

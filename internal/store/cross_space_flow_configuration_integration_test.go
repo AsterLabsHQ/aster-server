@@ -19,15 +19,15 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 	receiver := store.Principal{TenantID: sender.TenantID, MemberID: "zhou"}
 	member := store.Principal{TenantID: sender.TenantID, MemberID: "chen"}
 	const forward, reverse = store.CrossSpaceSyncSourceToTarget, store.CrossSpaceSyncTargetToSource
-	source, err := repo.CreateSpace(ctx, sender, "流程联动来源")
+	source, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(sender), "流程联动来源")
 	must(t, err)
-	target, err := repo.CreateSpace(ctx, receiver, "流程联动接收")
+	target, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(receiver), "流程联动接收")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, sender, source.ID, receiver.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(sender), source.ID, receiver.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, receiver, target.ID, sender.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(receiver), target.ID, sender.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, receiver, target.ID, member.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(receiver), target.ID, member.MemberID, "member")
 	must(t, err)
 	origin := sampleProjectDefinition()
 	origin.Revision = 1

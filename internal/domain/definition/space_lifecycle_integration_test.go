@@ -2,11 +2,12 @@ package definition_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"testing"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/identitycontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
@@ -59,23 +60,20 @@ func TestSpaceLifecycleAndRosterInDomainOnPostgres(t *testing.T) {
 		t.Fatalf("stale settings revision returned %v", err)
 	}
 
+	const groupID = "lifecycle-test-group"
+	execDefinition(t, db, `INSERT INTO tenant_permission_groups (tenant_id,id,name,space_id) VALUES ($1,$2,$2,$3)`, tenant, groupID, space.ID)
+	execDefinition(t, db, `INSERT INTO tenant_permission_group_members (tenant_id,group_id,member_id) VALUES ($1,$2,$3)`, tenant, groupID, member.MemberID())
 	cleanupFailure := errors.New("test group update failed")
-	remover := definition.NewService(manager, definition.WithSpaceGroupMemberRemoval(
-		func(ctx context.Context, tx *sql.Tx, actor definition.Actor, spaceID, memberID string) error {
-			var role string
-			err := tx.QueryRowContext(ctx, `SELECT role FROM space_members WHERE (tenant_id, space_id, member_id) = ($1, $2, $3)`,
-				actor.TenantID(), spaceID, memberID).Scan(&role)
-			if err != nil {
-				return err
-			}
-			if role != "member" {
-				t.Fatalf("unexpected member role in removal transaction: %q", role)
-			}
-			return cleanupFailure
-		},
-	))
+	mutations := &failingRemovalGroupMutations{failure: cleanupFailure, groupID: groupID, memberID: member.MemberID()}
+	remover := definition.NewService(manager, definition.WithSpacePermissionGroupMutations(mutations))
 	if err := remover.RemoveSpaceMember(ctx, admin, space.ID, member.MemberID()); !errors.Is(err, cleanupFailure) {
 		t.Fatalf("group cleanup error was not propagated: %v", err)
+	}
+	var stillAssigned bool
+	mustDefinition(t, db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_permission_group_members
+		WHERE (tenant_id,group_id,member_id) = ($1,$2,$3))`, tenant, groupID, member.MemberID()).Scan(&stillAssigned))
+	if !stillAssigned {
+		t.Fatal("permission-group removal survived the failed membership transaction")
 	}
 	roster, err := service.SpaceMembers(ctx, admin, space.ID)
 	mustDefinition(t, err)
@@ -119,4 +117,34 @@ func TestSpaceLifecycleAndRosterInDomainOnPostgres(t *testing.T) {
 	if audits != 4 || outbox != audits {
 		t.Fatalf("expected four committed mutation events in both stores, got audit=%d outbox=%d", audits, outbox)
 	}
+}
+
+type failingRemovalGroupMutations struct {
+	failure  error
+	groupID  string
+	memberID string
+}
+
+func (fake *failingRemovalGroupMutations) CreateSpacePermissionGroup(context.Context, authz.Context, string, []string, []string) (identitycontract.TenantPermissionGroup, error) {
+	return identitycontract.TenantPermissionGroup{}, errors.New("unexpected space permission-group creation")
+}
+
+func (fake *failingRemovalGroupMutations) ReplaceSpacePermissionGroup(ctx context.Context, scope authz.Context,
+	before identitycontract.TenantPermissionGroup, _ string, _ bool, members, _ []string) (identitycontract.TenantPermissionGroup, error) {
+	if before.ID != fake.groupID || before.SpaceID != scope.SpaceID() || len(members) != 0 {
+		return identitycontract.TenantPermissionGroup{}, errors.New("unexpected space permission-group removal")
+	}
+	result, err := scope.Transaction().ExecContext(ctx, `DELETE FROM tenant_permission_group_members
+		WHERE (tenant_id,group_id,member_id) = ($1,$2,$3)`, scope.TenantID(), fake.groupID, fake.memberID)
+	if err != nil {
+		return identitycontract.TenantPermissionGroup{}, err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return identitycontract.TenantPermissionGroup{}, err
+	}
+	if rows != 1 {
+		return identitycontract.TenantPermissionGroup{}, errors.New("test permission-group membership was not deleted")
+	}
+	return identitycontract.TenantPermissionGroup{}, fake.failure
 }

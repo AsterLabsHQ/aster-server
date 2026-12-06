@@ -12,10 +12,10 @@ import (
 func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, owner, "按条件选择工作流")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "按条件选择工作流")
 	must(t, err)
 	configuration := recordFlowTestConfiguration()
 	configuration.Types[0].CreateFormID = "route-create"
@@ -136,9 +136,9 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "工序流程条件空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "工序流程条件空间")
 	must(t, err)
 	definitions := recordFlowTestConfiguration()
 	childType := &definitions.Types[2]

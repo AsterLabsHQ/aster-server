@@ -16,14 +16,14 @@ import (
 func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "panorama-chart-owner"}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou", RequestID: "panorama-chart-editor"}
 	reader := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	outsider := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	app := store.Principal{TenantID: owner.TenantID, AppID: "chart-recycle-app", InstallationID: "chart-recycle-installation"}
 	foreign := otherTenantAdmin(t, db)
-	space, err := repo.CreateSpace(ctx, owner, "指标图表回收空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "指标图表回收空间")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, owner, space.ID, store.ProjectDefinition{
 		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "work", Key: "work", Name: "工作项"}},
@@ -32,7 +32,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 		Name: "指标图表回收来源", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, reader, outsider} {
-		_, err = repo.SetSpaceMember(ctx, owner, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, actor.MemberID, "member")
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "viewer")
 		must(t, err)
@@ -263,12 +263,12 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	if operations != 2 || exact != 2 {
 		t.Fatalf("shared chart recycle lost audit or exposed query settings: %d/%d", operations, exact)
 	}
-	audit, err := repo.SpaceAudit(ctx, owner, space.ID, store.SpaceAuditQuery{EventType: "space.metric_chart_restored"})
+	audit, err := definitionServiceForTest(repo).SpaceAudit(ctx, definitionActorForTest(owner), space.ID, store.SpaceAuditQuery{EventType: "space.metric_chart_restored"})
 	must(t, err)
 	if len(audit.Items) != 2 || audit.Items[1].Resource == nil || audit.Items[1].Resource.ID != first.ID {
 		t.Fatalf("shared restore was omitted from space audit: %+v", audit)
 	}
-	detail, err := repo.SpaceAuditEvent(ctx, owner, space.ID, audit.Items[1].ID)
+	detail, err := definitionServiceForTest(repo).SpaceAuditEvent(ctx, definitionActorForTest(owner), space.ID, audit.Items[1].ID)
 	must(t, err)
 	if len(detail.Details) != 4 || detail.Details["chartId"] != first.ID || detail.Details["ownerKind"] != "panorama_view" ||
 		detail.Details["ownerId"] != view.ID || detail.Details["revision"] != recovered.Revision {

@@ -13,10 +13,10 @@ import (
 func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "交付物自动完成")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "交付物自动完成")
 	must(t, err)
 
 	const proofNode = "collect-evidence"
@@ -360,7 +360,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 
 func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.CrossSpaceStoreForTest(openProjectModelTestDB(t, ctx))
+	repo := store.AttachCrossSpaceForTest(newDefinitionTestStore(openProjectModelTestDB(t, ctx)))
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
@@ -368,7 +368,7 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 	const flowID, nodeID = "proof-flow", "proof-gate"
 	project := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, owner, name+"空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), name+"空间")
 		must(t, err)
 		config.Revision = 1
 		release := publishDefinitionFixture(t, repo, owner, space.ID, config)

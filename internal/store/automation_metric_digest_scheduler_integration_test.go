@@ -16,7 +16,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo, _ := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "度量摘要排程空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "度量摘要排程空间")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1,
 		Types: []store.ProjectWorkItemType{{ID: "work", Key: "work", Name: "工作项"}}})

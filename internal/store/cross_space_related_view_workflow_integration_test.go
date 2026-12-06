@@ -26,7 +26,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	}
 	project := func(name string) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		config := sampleProjectDefinition()
 		config.Revision = 1

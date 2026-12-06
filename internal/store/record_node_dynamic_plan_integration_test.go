@@ -12,13 +12,13 @@ import (
 func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	ownerA := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	ownerB := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	ownerC := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	participant := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
-	space, err := repo.CreateSpace(ctx, admin, "节点动态估分")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "节点动态估分")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Roles[0].Multiple = true

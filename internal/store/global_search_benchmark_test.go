@@ -40,7 +40,7 @@ func TestGlobalSearchRoughPerformanceOnPostgres(t *testing.T) {
 		tracer = planTrace
 	}
 	db := openBlankSearchBenchmarkDB(t, ctx, tracer)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	var pgVersion, locale string
 	must(t, db.QueryRowContext(ctx, `SELECT current_setting('server_version'),datctype
 		FROM pg_catalog.pg_database WHERE datname=current_database()`).Scan(&pgVersion, &locale))
@@ -125,7 +125,7 @@ func seedRoughSearchBenchmark(t *testing.T, ctx context.Context, db *sql.DB, rep
 	must(t, err)
 	spaces := make([]store.Space, 0, roughSearchSpaceCount)
 	for index := range roughSearchSpaceCount {
-		space, err := repo.CreateSpace(ctx, admin, fmt.Sprintf("搜索基准空间 %02d", index+1))
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), fmt.Sprintf("搜索基准空间 %02d", index+1))
 		must(t, err)
 		spaces = append(spaces, space)
 	}
@@ -428,7 +428,7 @@ func TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres(t *testing.T) {
 		tracer = planTrace
 	}
 	db := openBlankSearchBenchmarkDB(t, ctx, tracer)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 
 	reader, _, _ := seedRoughSearchBenchmark(t, ctx, db, repo)
 

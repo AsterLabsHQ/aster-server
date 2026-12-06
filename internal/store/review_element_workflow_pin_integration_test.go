@@ -12,9 +12,9 @@ import (
 func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "评审要素流程绑定")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "评审要素流程绑定")
 	must(t, err)
 	config := reviewRoutingConfiguration()
 	config.Workflows[1].NodeFlow.Nodes[1].ReturnToNodeIDs = []string{"decide"}

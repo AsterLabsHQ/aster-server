@@ -13,9 +13,9 @@ import (
 func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "task-dependency-runtime"}
-	space, err := repo.CreateSpace(ctx, actor, "任务依赖运行空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "任务依赖运行空间")
 	must(t, err)
 	config := batchWorkflowMigrationConfiguration()
 	config.Types[0].IsTask = true

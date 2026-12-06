@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
@@ -15,9 +16,9 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.NewTestAutomationStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "节点默认人员")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "节点默认人员")
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, owner, space.ID, store.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
 		{ID: "shipping-id", RoutingKey: "shipping", Name: "交付线", Active: true},
 	}})
 	must(t, err)

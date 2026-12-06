@@ -13,7 +13,7 @@ func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 	repo, notifications := store.NewTestNotificationStore(t, openProjectModelTestDB(t, ctx))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	space, err := repo.CreateSpace(ctx, owner, "通知筛选")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "通知筛选")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, owner, space.ID, store.ProjectDefinition{
 		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项"}},

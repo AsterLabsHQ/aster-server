@@ -20,12 +20,12 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	collaborator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "度量看板空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "度量看板空间")
 	must(t, err)
-	otherSpace, err := repo.CreateSpace(ctx, admin, "度量看板另一空间")
+	otherSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "度量看板另一空间")
 	must(t, err)
 	for _, member := range []store.Principal{collaborator, reader} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, member.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, member.MemberID, "member")
 		must(t, err)
 	}
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "度量看板项目", SpaceID: space.ID})
@@ -34,7 +34,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 		must(t, err)
 	}
-	group, err := repo.CreateSpaceUserGroup(ctx, admin, space.ID, store.CreateTenantPermissionGroupInput{
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "看板协作者组", MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)
@@ -79,7 +79,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 		t.Fatalf("group collaborator could not update the board: %+v", updated)
 	}
 	requireDomainError(t, repo.DeleteMetricBoard(ctx, collaborator, board.ID, updated.Revision), http.StatusForbidden, "space_admin_required")
-	_, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Active: false, Revision: group.Revision, MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)
@@ -209,12 +209,12 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	if restoredBoard.AccessMode != "space" || restoredBoard.Filters.CreatedFrom == nil || !restoredBoard.Filters.CreatedFrom.Equal(start) {
 		t.Fatalf("board restoration lost access or filters: %+v", restoredBoard)
 	}
-	spaceAudit, err := repo.SpaceAudit(ctx, admin, space.ID, store.SpaceAuditQuery{EventType: "space.metric_board_restored"})
+	spaceAudit, err := definitionServiceForTest(repo).SpaceAudit(ctx, definitionActorForTest(admin), space.ID, store.SpaceAuditQuery{EventType: "space.metric_board_restored"})
 	must(t, err)
 	if len(spaceAudit.Items) != 1 {
 		t.Fatalf("board restoration absent from space audit: %+v", spaceAudit)
 	}
-	spaceDetails, err := repo.SpaceAuditEvent(ctx, admin, space.ID, spaceAudit.Items[0].ID)
+	spaceDetails, err := definitionServiceForTest(repo).SpaceAuditEvent(ctx, definitionActorForTest(admin), space.ID, spaceAudit.Items[0].ID)
 	must(t, err)
 	if len(spaceDetails.Details) != 2 || spaceDetails.Details["boardId"] != board.ID || spaceDetails.Details["revision"] != restored.Revision {
 		t.Fatalf("invalid safe space audit details: %+v", spaceDetails)

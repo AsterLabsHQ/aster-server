@@ -10,7 +10,7 @@ import (
 
 func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -19,10 +19,10 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 		Name: "有权汇总普通任务", MemberIDs: []string{analyst.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "从父项展开排期")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "从父项展开排期")
 	must(t, err)
 	for _, actor := range []store.Principal{first, second, analyst} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
 	config := nodeFlowConfiguration()

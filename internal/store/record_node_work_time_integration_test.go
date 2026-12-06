@@ -10,11 +10,11 @@ import (
 
 func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	peer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "必填实际工时")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "必填实际工时")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Roles[1].Multiple = true
@@ -161,9 +161,9 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 
 func TestRequiredNodeWorkTimeMigrationGuardOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "工时必填迁移检查")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工时必填迁移检查")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types[0].WorkTimeTracking = store.WorkTimeTrackingWorkItem

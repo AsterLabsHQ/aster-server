@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func reviewConclusionConfiguration() store.ProjectDefinition {
@@ -37,9 +38,9 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	const failedComment = "事务回滚时不得保存的意见"
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "review-admin"}
-	space, err := repo.CreateSpace(ctx, admin, "评审结论空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "评审结论空间")
 	must(t, err)
 
 	invalid := reviewConclusionConfiguration()
@@ -250,18 +251,18 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "review-owner"}
 	lin := store.Principal{TenantID: owner.TenantID, MemberID: "lin", RequestID: "review-lin"}
 	chen := store.Principal{TenantID: owner.TenantID, MemberID: "chen", RequestID: "review-chen"}
 	delegate := store.Principal{TenantID: owner.TenantID, MemberID: "zhou", RequestID: "review-delegate"}
-	space, err := repo.CreateSpace(ctx, owner, "评审资源空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "评审资源空间")
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, owner, space.ID, store.ReplaceBusinessLineDirectoryInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "review", Name: "评审", Active: true}}})
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLineNodeGrants(ctx, owner, space.ID, "review", store.ReplaceBusinessLineNodeGrantsInput{
-		Grants: []store.BusinessLineNodeGrant{{MemberID: delegate.MemberID, Role: "super_admin"}}})
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLineNodeGrants(ctx, definitionActorForTest(owner), space.ID, "review", definitionfixture.ReplaceBusinessLineNodeGrantsInput{
+		Grants: []definitionfixture.BusinessLineNodeGrant{{MemberID: delegate.MemberID, Role: "super_admin"}}})
 	must(t, err)
 
 	conclusion := &store.ProjectNodeConclusion{

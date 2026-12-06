@@ -21,7 +21,7 @@ const replacementInboundRelation = "one_inbound"
 func createReplacementTestProject(t *testing.T, repo *store.Store, admin store.Principal, name string, limitOpposite bool) (store.Project, int64) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, name)
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

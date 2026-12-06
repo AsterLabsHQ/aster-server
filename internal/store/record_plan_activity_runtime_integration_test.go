@@ -13,10 +13,10 @@ import (
 func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "plan-activity-runtime"}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "lin", RequestID: owner.RequestID}
-	space, err := repo.CreateSpace(ctx, owner, "计划活动依赖运行")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "计划活动依赖运行")
 	must(t, err)
 	config := batchWorkflowMigrationConfiguration()
 	config.Types[0].IsTask, config.Types[1].IsTask = true, true

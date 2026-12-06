@@ -9,9 +9,9 @@ import (
 func TestWorkItemTypeReuseIndependentTypeLineagesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "类型复用链")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "类型复用链")
 	must(t, err)
 	create := func(name string) store.Project {
 		t.Helper()

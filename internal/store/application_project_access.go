@@ -18,6 +18,12 @@ func projectRevisionForScope(ctx context.Context, tx *sql.Tx, actor Principal, p
 	return revision, err
 }
 
+// AuthorizeProjectBusinessLinesTx checks live project and installation access.
+func AuthorizeProjectBusinessLinesTx(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) error {
+	_, err := projectRevisionForScope(ctx, tx, actor, projectID, ApplicationScopeWorkItemsRead, false)
+	return err
+}
+
 func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Principal, projectID, scope string, write bool) (int64, error) {
 	if read := metricDigestChartReadFrom(ctx); read != nil {
 		if err := read.requireProject(tx, actor, projectID, scope, write); err != nil {

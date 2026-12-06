@@ -18,7 +18,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	zhou, lin, chen := member("zhou"), member("lin"), member("chen")
@@ -27,7 +27,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 		Name: "需求保密组", MemberIDs: []string{zhou.MemberID, lin.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "关联权限研发空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "关联权限研发空间")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
 		Name: "研发交付关联权限", SpaceID: space.ID, DraftOnly: true,

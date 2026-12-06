@@ -224,11 +224,11 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	repo := newIdentityStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, owner, "批量生命周期的逐项权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "批量生命周期的逐项权限")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "member")
 	must(t, err)
-	group, err := repo.CreateSpaceUserGroup(ctx, owner, space.ID, store.CreateTenantPermissionGroupInput{
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "可以批量归档", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
@@ -334,7 +334,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	groupBatch.IdempotencyKey = "restore-by-group"
 	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, groupBatch)
 	must(t, err)
-	_, err = repo.UpdateSpaceUserGroup(ctx, owner, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)

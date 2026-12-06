@@ -13,10 +13,10 @@ import (
 func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, owner, "条件人员空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "条件人员空间")
 	must(t, err)
 	configuration := recordFlowTestConfiguration()
 	issue, child := &configuration.Types[0], &configuration.Types[2]

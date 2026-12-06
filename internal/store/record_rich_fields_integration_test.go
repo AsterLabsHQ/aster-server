@@ -127,7 +127,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	const markdown = "  # 草稿\r\n\tLiteral _% / **编辑器**\n"
 	labels := []string{"Case", "镜头 / 场景🎬"}
-	space, err := repo.CreateSpace(ctx, admin, "空间 Markdown 与自由标签")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "空间 Markdown 与自由标签")
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)

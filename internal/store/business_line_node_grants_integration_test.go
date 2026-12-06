@@ -8,56 +8,57 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	lineAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	superAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	reviewer := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "fang"}
-	space, err := repo.CreateSpace(ctx, owner, "业务线节点授权")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "业务线节点授权")
 	must(t, err)
 	lines := []store.BusinessLineDefinition{
 		{ID: "delivery", Name: "交付", Active: true},
 		{ID: "review", Name: "评审", ParentID: "delivery", Active: true},
 		{ID: "independent", Name: "独立协作", Active: true},
 	}
-	directory, err := repo.ReplaceSpaceBusinessLines(ctx, owner, space.ID, store.ReplaceBusinessLineDirectoryInput{Items: lines})
+	directory, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: lines})
 	must(t, err)
-	replaceGrants := func(lineID string, revision int64, grants []store.BusinessLineNodeGrant) store.BusinessLineNodeGrants {
+	replaceGrants := func(lineID string, revision int64, grants []definitionfixture.BusinessLineNodeGrant) definitionfixture.BusinessLineNodeGrants {
 		t.Helper()
-		result, err := repo.ReplaceSpaceBusinessLineNodeGrants(ctx, owner, space.ID, lineID, store.ReplaceBusinessLineNodeGrantsInput{Revision: revision, Grants: grants})
+		result, err := definitionServiceForTest(repo).ReplaceSpaceBusinessLineNodeGrants(ctx, definitionActorForTest(owner), space.ID, lineID, definitionfixture.ReplaceBusinessLineNodeGrantsInput{Revision: revision, Grants: grants})
 		must(t, err)
 		return result
 	}
-	initial, err := repo.SpaceBusinessLineNodeGrants(ctx, owner, space.ID, "delivery")
+	initial, err := definitionServiceForTest(repo).SpaceBusinessLineNodeGrants(ctx, definitionActorForTest(owner), space.ID, "delivery")
 	must(t, err)
 	if initial.Revision != 0 || len(initial.Grants) != 0 {
 		t.Fatalf("unexpected grants in blank directory: %+v", initial)
 	}
-	exact := replaceGrants("delivery", 0, []store.BusinessLineNodeGrant{{MemberID: lineAdmin.MemberID, Role: "admin"}})
-	inherited := replaceGrants("delivery", exact.Revision, []store.BusinessLineNodeGrant{{MemberID: lineAdmin.MemberID, Role: "admin", IncludeDescendants: true}})
-	childGrants := replaceGrants("review", 0, []store.BusinessLineNodeGrant{
+	exact := replaceGrants("delivery", 0, []definitionfixture.BusinessLineNodeGrant{{MemberID: lineAdmin.MemberID, Role: "admin"}})
+	inherited := replaceGrants("delivery", exact.Revision, []definitionfixture.BusinessLineNodeGrant{{MemberID: lineAdmin.MemberID, Role: "admin", IncludeDescendants: true}})
+	childGrants := replaceGrants("review", 0, []definitionfixture.BusinessLineNodeGrant{
 		{MemberID: superAdmin.MemberID, Role: "super_admin"},
 		{MemberID: viewer.MemberID, Role: "super_admin"},
 	})
 	if same := replaceGrants("review", childGrants.Revision, slices.Clone(childGrants.Grants)); same.Revision != childGrants.Revision {
 		t.Fatalf("no-op grant replacement advanced its revision: %+v", same)
 	}
-	_, err = repo.ReplaceSpaceBusinessLineNodeGrants(ctx, owner, space.ID, "review", store.ReplaceBusinessLineNodeGrantsInput{
-		Revision: 0, Grants: []store.BusinessLineNodeGrant{},
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLineNodeGrants(ctx, definitionActorForTest(owner), space.ID, "review", definitionfixture.ReplaceBusinessLineNodeGrantsInput{
+		Revision: 0, Grants: []definitionfixture.BusinessLineNodeGrant{},
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_business_line_node_grants_revision")
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, lineAdmin.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, lineAdmin.MemberID, "member")
 	must(t, err)
-	_, err = repo.SpaceBusinessLineNodeGrants(ctx, lineAdmin, space.ID, "delivery")
+	_, err = definitionServiceForTest(repo).SpaceBusinessLineNodeGrants(ctx, definitionActorForTest(lineAdmin), space.ID, "delivery")
 	requireStatus(t, err, http.StatusForbidden)
-	if current, err := repo.SpaceBusinessLines(ctx, owner, space.ID); err != nil || current.Revision != directory.Revision {
+	if current, err := definitionServiceForTest(repo).SpaceBusinessLines(ctx, definitionActorForTest(owner), space.ID); err != nil || current.Revision != directory.Revision {
 		t.Fatalf("operation grants unexpectedly rewrote the routing directory: %+v / %v", current, err)
 	}
 
@@ -273,11 +274,11 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	if hint := capabilities(lineAdmin, direct.ID, "prepare"); !hint.CanSubmitOverride {
 		t.Fatalf("the exact grant stopped covering its own business line: %+v", hint)
 	}
-	replaceGrants("delivery", limited.Revision, []store.BusinessLineNodeGrant{})
+	replaceGrants("delivery", limited.Revision, []definitionfixture.BusinessLineNodeGrant{})
 	_, err = act(lineAdmin, direct.ID, "prepare", override)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_override_forbidden")
 	lines[0].Active = false
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, owner, space.ID, store.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
 	must(t, err)
 	_, err = act(superAdmin, live.ID, "prepare", override)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_override_forbidden")

@@ -13,9 +13,9 @@ import (
 func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "verify-template-diagnostics"}
-	space, err := repo.CreateSpace(ctx, owner, "测试多项模板依赖")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "测试多项模板依赖")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "产品交付模板", SpaceID: space.ID, DraftOnly: true,

@@ -23,7 +23,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	const viewID, fieldID, restrictedID = "peer-view", "delivery-field", "reviewer-only-peer-view"
-	space, err := repo.CreateSpace(ctx, admin, "跨空间视图来源")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨空间视图来源")
 	must(t, err)
 	definition := sampleProjectDefinition()
 	definition.Revision = 1
@@ -45,7 +45,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "项目配置实例", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 
-	peerSpace, err := repo.CreateSpace(ctx, admin, "跨空间视图对端")
+	peerSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨空间视图对端")
 	must(t, err)
 	peerDefinition := sampleProjectDefinition()
 	peerDefinition.Revision = 1

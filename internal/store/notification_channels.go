@@ -40,14 +40,6 @@ func AuthorizeProjectNotificationChannelsTx(ctx context.Context, tx *sql.Tx, sub
 	return authorization, err
 }
 
-// AppendNotificationChannelAuditTx records the channel event in the owning space's outbox.
-func AppendNotificationChannelAuditTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID string, item notificationkit.NotificationChannel, operation string, invalidated bool) error {
-	actor := Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
-	data := map[string]any{"kind": item.Kind, "enabled": item.Enabled, "deliveryConfigurationChanged": invalidated}
-	return appendSpaceEvent(ctx, tx, actor, item.SpaceID, "space.notification_channel_"+operation,
-		eventResource{Type: "notification_channel", ID: item.ID, Revision: item.Revision}, item.UpdatedAt, data, data)
-}
-
 // CheckNotificationAutomationGrantTx rechecks the rule's saved authorization.
 func CheckNotificationAutomationGrantTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string, authorizationID int64) error {
 	_, err := readAutomationGrant(ctx, tx, tenantID, projectID, installationID, authorizationID, true)

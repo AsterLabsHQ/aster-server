@@ -12,7 +12,7 @@ import (
 
 func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -21,10 +21,10 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 		Name: "时间轴团队排期授权", MemberIDs: []string{viewer.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "人员排期时间轴")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "人员排期时间轴")
 	must(t, err)
 	for _, actor := range []store.Principal{first, second, viewer} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
 	config := nodeFlowConfiguration()

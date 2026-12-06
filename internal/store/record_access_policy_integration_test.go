@@ -13,7 +13,7 @@ func exerciseRecordAccessPolicyAdoption(t *testing.T, repo *store.Store, admin s
 	t.Helper()
 	t.Run("published changes cannot hide a field driving retained record routes", func(t *testing.T) {
 		ctx := t.Context()
-		space, err := repo.CreateSpace(ctx, admin, "分支隐私兼容性")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "分支隐私兼容性")
 		must(t, err)
 		initial := nodeFlowConfiguration()
 		first := publishDefinitionFixture(t, repo, admin, space.ID, initial)
@@ -58,7 +58,7 @@ func exerciseRecordAccessPolicyAdoption(t *testing.T, repo *store.Store, admin s
 
 	t.Run("retired fields keep their last published role policy", func(t *testing.T) {
 		ctx := t.Context()
-		space, err := repo.CreateSpace(ctx, admin, "已退役字段权限")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "已退役字段权限")
 		must(t, err)
 		initial := sampleProjectDefinition()
 		initial.Revision = 1

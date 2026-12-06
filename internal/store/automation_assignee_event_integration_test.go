@@ -17,7 +17,7 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	retained := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	removed := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "工作项负责人变更")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工作项负责人变更")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项"}},

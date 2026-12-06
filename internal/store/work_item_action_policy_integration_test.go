@@ -56,7 +56,7 @@ func exerciseActionPolicyValidation(t *testing.T, repo *store.Store, admin store
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			ctx := t.Context()
-			space, err := repo.CreateSpace(ctx, admin, check.name)
+			space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), check.name)
 			must(t, err)
 			draft := actionPolicyConfiguration()
 			draft.Types[1].ActionPolicy = &check.policy
@@ -88,7 +88,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	roleEditor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
-	space, err := repo.CreateSpace(ctx, admin, "类型动作权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "类型动作权限")
 	must(t, err)
 	initial := publishDefinitionFixture(t, repo, admin, space.ID, actionPolicyConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "类型动作约束", SpaceID: space.ID}, initial.Revision)

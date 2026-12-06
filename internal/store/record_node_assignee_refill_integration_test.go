@@ -8,23 +8,24 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const matched, fallback, viewer = "chen", "zhou", "fang"
-	space, err := repo.CreateSpace(ctx, owner, "空节点负责人补齐")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "空节点负责人补齐")
 	must(t, err)
 	shipmentLine := "shipping-id"
-	_, err = repo.ReplaceSpaceBusinessLines(ctx, owner, space.ID, store.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
 		{ID: shipmentLine, RoutingKey: "shipping", Name: "交付线", Active: true},
 	}})
 	must(t, err)
-	_, err = repo.ReplaceSpaceBusinessLineNodeGrants(ctx, owner, space.ID, shipmentLine, store.ReplaceBusinessLineNodeGrantsInput{
-		Grants: []store.BusinessLineNodeGrant{{MemberID: owner.MemberID, Role: "super_admin"}},
+	_, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLineNodeGrants(ctx, definitionActorForTest(owner), space.ID, shipmentLine, definitionfixture.ReplaceBusinessLineNodeGrantsInput{
+		Grants: []definitionfixture.BusinessLineNodeGrant{{MemberID: owner.MemberID, Role: "super_admin"}},
 	})
 	must(t, err)
 
@@ -275,9 +276,9 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "节点补填批量预检")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "节点补填批量预检")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	node := &config.Workflows[0].NodeFlow.Nodes[0]
@@ -355,10 +356,10 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, owner, "节点补填字段权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "节点补填字段权限")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	flow := config.Workflows[0].NodeFlow

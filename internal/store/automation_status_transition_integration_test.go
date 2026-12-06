@@ -15,7 +15,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "自动化直接状态流转")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "自动化直接状态流转")
 	must(t, err)
 	const kind, workflow, alternate, ruleID = "story", "standard", "alternate", "advance-review"
 	statuses := []store.WorkflowStatus{
@@ -202,7 +202,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "状态流转运行权限")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "状态流转运行权限")
 	must(t, err)
 	statuses := []store.WorkflowStatus{{ID: "open", Name: "待处理", Category: "todo"}, {ID: "closed", Name: "已关闭", Category: "done"}}
 	flow := func(id string, edge store.ProjectWorkflowTransition) store.ProjectWorkflow {
@@ -321,7 +321,7 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "状态流转及系统完成来源")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "状态流转及系统完成来源")
 	must(t, err)
 	const reviewKind, evidenceKind = "review", "evidence"
 	const reviewFlow, evidenceFlow, proofNode = "review-flow", "evidence-flow", "verify"

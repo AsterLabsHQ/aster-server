@@ -19,7 +19,7 @@ import (
 func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	trace := &relatedViewCapabilityTracer{}
-	repo := store.CrossSpaceStoreForTest(openProjectModelTestDBWithTracer(t, ctx, trace))
+	repo := store.AttachCrossSpaceForTest(newDefinitionTestStore(openProjectModelTestDBWithTracer(t, ctx, trace)))
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
@@ -91,7 +91,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	}
 	makeProject := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)

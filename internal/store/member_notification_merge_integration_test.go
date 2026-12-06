@@ -237,7 +237,7 @@ func TestMemberNotificationMergeKeepsAutomationRuleIdentityOnPostgres(t *testing
 func notificationMergeProject(t *testing.T, repo *store.Store, admin store.Principal, name string, definition store.ProjectDefinition) store.Project {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, name)
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)

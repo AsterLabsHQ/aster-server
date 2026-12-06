@@ -23,7 +23,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: "可导出的观察成员", MemberIDs: []string{viewer.MemberID}})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "工作项导出")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "工作项导出")
 	must(t, err)
 	draft := sampleProjectDefinition()
 	draft.Revision = 1

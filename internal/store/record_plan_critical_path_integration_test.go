@@ -11,11 +11,11 @@ import (
 func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "cp-admin"}
 	editor := store.Principal{TenantID: store.DemoTenantID, MemberID: "chen", RequestID: "cp-editor"}
 
-	space, err := repo.CreateSpace(ctx, admin, "关键路径空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "关键路径空间")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,

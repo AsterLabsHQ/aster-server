@@ -12,9 +12,9 @@ import (
 func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "停用子任务类型验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "停用子任务类型验收")
 	must(t, err)
 	definition := store.ProjectDefinition{
 		Revision: 1,

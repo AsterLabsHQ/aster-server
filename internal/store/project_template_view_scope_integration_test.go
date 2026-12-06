@@ -11,9 +11,9 @@ import (
 func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "固定视图模板隔离空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "固定视图模板隔离空间")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, actor, space.ID, store.ProjectDefinition{
 		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "request", Key: "request", Name: "需求"}},

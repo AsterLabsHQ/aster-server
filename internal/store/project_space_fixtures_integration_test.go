@@ -23,7 +23,7 @@ func projectTestSpace(ctx context.Context, repo *store.Store, actor store.Princi
 	if spaceID, ok := projectTestSpaces.Load(key); ok {
 		return spaceID.(string), nil
 	}
-	space, err := repo.CreateSpace(ctx, actor, name)
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), name)
 	if err != nil {
 		return "", err
 	}

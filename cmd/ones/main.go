@@ -22,6 +22,7 @@ import (
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/domain/crossspace"
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
@@ -242,10 +243,11 @@ func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 }
 
 func newStore(db *sql.DB, identities *identity.Service, hooks crossspacekit.Hooks, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+4)
+	spaces := api.NewDefinitionService(platformdb.NewTxManager(db), identities)
+	all := make([]store.StoreOption, 0, len(opts)+5)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
-		store.WithNotificationWriter(notification.Writer()), store.WithSpacePermissionGroupMutations(identities),
-		store.WithCrossSpaceHooks(hooks))
+		store.WithNotificationWriter(notification.Writer()), store.WithCrossSpaceHooks(hooks),
+		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx), api.WithSpaceCommands(spaces))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }

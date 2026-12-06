@@ -19,25 +19,20 @@ import (
 type Actor struct {
 	authz.Subject
 	RequestID string
+	Bearer    authz.InstallationBearer
 }
 
 func (a Actor) IsApplication() bool {
 	return a.Kind() == authz.Installation || a.Kind() == authz.Delegated
 }
 
-// SpaceGroupMemberRemoval removes direct group grants in the membership transaction.
-type SpaceGroupMemberRemoval func(context.Context, *sql.Tx, Actor, string, string) error
-
 type Option func(*Service)
 
-func WithSpaceGroupMemberRemoval(remove SpaceGroupMemberRemoval) Option {
-	return func(s *Service) { s.removeGroupMember = remove }
-}
-
 type Service struct {
-	tx                *platformdb.TxManager
-	clock             clock.Clock
-	removeGroupMember SpaceGroupMemberRemoval
+	tx                            *platformdb.TxManager
+	clock                         clock.Clock
+	projectBusinessLineAccess     ProjectBusinessLineAccess
+	spacePermissionGroupMutations SpacePermissionGroupMutations
 }
 
 func NewService(tx *platformdb.TxManager, options ...Option) *Service {
@@ -138,5 +133,9 @@ func writeSpaceValue[T any](ctx context.Context, service *Service, write func(*s
 		value, err = write(tx)
 		return err
 	})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
 	return value, err
 }

@@ -14,9 +14,9 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
-	sourceSpace, err := repo.CreateSpace(ctx, owner, "自有定义联动来源空间")
+	sourceSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "自有定义联动来源空间")
 	must(t, err)
-	targetSpace, err := repo.CreateSpace(ctx, owner, "自有定义联动接收空间")
+	targetSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "自有定义联动接收空间")
 	must(t, err)
 	localProject := func(spaceID, name string) store.Project {
 		t.Helper()
@@ -47,7 +47,7 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	spaceAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	_, err = repo.SetSpaceMember(ctx, owner, source.SpaceID, spaceAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), source.SpaceID, spaceAdmin.MemberID, "admin")
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, source.ID, spaceAdmin.MemberID, "editor")
 	must(t, err)

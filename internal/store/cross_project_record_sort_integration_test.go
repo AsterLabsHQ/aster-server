@@ -22,7 +22,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	must(t, err)
 	makeProject := func(name string, fields []store.ProjectField, types ...store.ProjectWorkItemType) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1, Types: types, Fields: fields})
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)

@@ -260,7 +260,7 @@ func requireCreatedTaskPack(t *testing.T, parent store.Record, templateID string
 func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "任务模板可见性发布空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "任务模板可见性发布空间")
 	must(t, err)
 	publish := func(config store.ProjectDefinition) definitionVersion {
 		t.Helper()

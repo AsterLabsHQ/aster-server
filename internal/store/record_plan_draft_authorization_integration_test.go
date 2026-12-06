@@ -10,9 +10,9 @@ import (
 
 func TestRecordPlanDraftStoreAuthorizationBoundaryOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, admin, "计划草稿授权边界")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "计划草稿授权边界")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types = append(definition.Types,

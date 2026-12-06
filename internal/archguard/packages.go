@@ -103,6 +103,9 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/crossspacefixture", "internal/eventkit"}:              "integration fixtures use the production outbox authorization snapshot statement",
 	{"internal/testworld/crossspacefixture", "internal/domain/crossspace"}:     "integration fixtures exercise cross-space services",
 	{"internal/testworld/crossspacefixture", "internal/crossspacekit"}:         "integration fixtures share cross-space transaction contracts",
+	{"internal/testworld/definitionfixture", "internal/domain/definition"}:     "integration fixtures exercise Definition services",
+	{"internal/testworld/definitionfixture", "internal/domain/identity"}:       "integration fixtures attach Identity permission group commands",
+	{"internal/testworld/definitionfixture", "internal/platform/db"}:           "integration fixtures use the domain transaction manager",
 	{"internal/testworld/automationfixture", "internal/domain/automation"}:     "integration fixtures exercise automation services",
 	{"internal/testworld/automationfixture", "internal/automationkit"}:         "integration fixtures share automation contracts",
 	{"internal/testworld/automationfixture", "internal/notificationkit"}:       "integration fixtures attach notification writers",
@@ -225,7 +228,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case legacyStorePath:
 		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
-	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/workitemqueryfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture", "internal/testworld/importexportfixture":
+	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/workitemqueryfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture", "internal/testworld/importexportfixture", "internal/testworld/definitionfixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true

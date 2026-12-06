@@ -13,13 +13,13 @@ import (
 func TestRecordCommentsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	author := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	peer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
 	app := store.Principal{TenantID: admin.TenantID, AppID: "comment-app", InstallationID: "comment-installation"}
-	space, err := repo.CreateSpace(ctx, admin, "评论验收空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "评论验收空间")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1,

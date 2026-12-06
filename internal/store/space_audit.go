@@ -8,12 +8,8 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"time"
-
-	"github.com/google/uuid"
 
 	"ones.local/backend/internal/definitionkit"
-	"ones.local/backend/internal/eventkit"
 )
 
 type (
@@ -159,43 +155,4 @@ func scanSpaceAuditEntry(row scanner, entry *SpaceAuditEntry, extra ...any) erro
 	}
 	entry.OccurredAt = entry.OccurredAt.UTC()
 	return nil
-}
-
-// appendSpaceEvent records a space administration event in the space audit log and publishes it.
-func appendSpaceEvent(ctx context.Context, tx *sql.Tx, actor Principal, spaceID, eventType string, resource eventResource,
-	occurredAt time.Time, data, auditDetails map[string]any) error {
-	event := struct {
-		EventID       string         `json:"event_id"`
-		Type          string         `json:"type"`
-		SchemaVersion int            `json:"schema_version"`
-		OccurredAt    time.Time      `json:"occurred_at"`
-		TenantID      string         `json:"tenant_id"`
-		SpaceID       string         `json:"space_id"`
-		Actor         eventActor     `json:"actor"`
-		Resource      eventResource  `json:"resource"`
-		Data          map[string]any `json:"data"`
-	}{
-		EventID: uuid.NewString(), Type: eventType, SchemaVersion: 1, OccurredAt: occurredAt,
-		TenantID: actor.TenantID, SpaceID: spaceID, Actor: principalEventActor(actor),
-		Resource: resource, Data: data,
-	}
-	payload, err := json.Marshal(event)
-	if err != nil {
-		return err
-	}
-	details, err := json.Marshal(auditDetails)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_audit_events
-		(id, tenant_id, space_id, actor_member_id, request_id, event_type, details, occurred_at, resource_type, resource_id, resource_revision)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, ''), NULLIF($11::bigint, 0))`,
-		event.EventID, actor.TenantID, spaceID, actor.MemberID, actor.RequestID, eventType, string(details), event.OccurredAt,
-		resource.Type, resource.ID, resource.Revision); err != nil {
-		return err
-	}
-	return eventkit.AppendSpaceEventOutbox(ctx, tx, eventkit.SpaceOutboxEntry{
-		EventID: event.EventID, TenantID: actor.TenantID, SpaceID: spaceID, EventType: eventType,
-		SchemaVersion: event.SchemaVersion, Payload: payload, OccurredAt: event.OccurredAt,
-	})
 }

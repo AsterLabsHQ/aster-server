@@ -9,16 +9,18 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/notificationkit"
 )
 
 type Store struct {
-	crossSpaceHooks               crossspacekit.Hooks
-	db                            *sql.DB
-	notificationIntent            notificationIntentReader
-	notificationWriter            notificationkit.Writer
-	regionalHolidays              RegionalHolidayReader
-	spacePermissionGroupMutations SpacePermissionGroupMutations
+	crossSpaceHooks    crossspacekit.Hooks
+	db                 *sql.DB
+	notificationIntent notificationIntentReader
+	notificationWriter notificationkit.Writer
+	regionalHolidays   RegionalHolidayReader
+	spaceAuditWriter   definitionkit.SpaceAuditWriter
+	spaceCommands      *SpaceCommands
 }
 
 type StoreOption func(*Store)

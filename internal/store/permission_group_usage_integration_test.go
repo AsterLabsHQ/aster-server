@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/identityfixture"
 )
 
@@ -21,15 +22,15 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	projectAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	ordinary := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	foreign := permissionGroupFixture(t, db, repo, owner)
-	space, err := repo.CreateSpace(ctx, owner, "权限组来源")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "权限组来源")
 	must(t, err)
-	sibling, err := repo.CreateSpace(ctx, owner, "邻接空间")
+	sibling, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "邻接空间")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, spaceAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, spaceAdmin.MemberID, "admin")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, ordinary.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, ordinary.MemberID, "member")
 	must(t, err)
-	group, err := repo.CreateSpaceUserGroup(ctx, owner, space.ID, store.CreateTenantPermissionGroupInput{
+	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, store.CreateTenantPermissionGroupInput{
 		Name: "采购组", MemberIDs: []string{ordinary.MemberID},
 	})
 	must(t, err)
@@ -37,7 +38,7 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 		Name: "映射到全局组", MemberIDs: []string{ordinary.MemberID},
 	})
 	must(t, err)
-	foreignGroup, err := repo.CreateSpaceUserGroup(ctx, owner, sibling.ID, store.CreateTenantPermissionGroupInput{Name: "相邻空间组"})
+	foreignGroup, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(owner), sibling.ID, store.CreateTenantPermissionGroupInput{Name: "相邻空间组"})
 	must(t, err)
 
 	const privatePolicyValue = "hidden-condition-payload-marker"
@@ -133,13 +134,13 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	list := func(actor store.Principal, groupID string, query store.PermissionGroupUsageQuery) store.PermissionGroupUsagePage {
+	list := func(actor store.Principal, groupID string, query definitionfixture.PermissionGroupUsageQuery) definitionfixture.PermissionGroupUsagePage {
 		t.Helper()
-		page, err := repo.SpacePermissionGroupUsage(ctx, actor, space.ID, groupID, query)
+		page, err := definitionServiceForTest(repo).SpacePermissionGroupUsage(ctx, definitionActorForTest(actor), space.ID, groupID, query)
 		must(t, err)
 		return page
 	}
-	query := store.PermissionGroupUsageQuery{Limit: 1}
+	query := definitionfixture.PermissionGroupUsageQuery{Limit: 1}
 	first := list(spaceAdmin, group.ID, query)
 	if first.GroupID != group.ID || !first.Active || first.NextCursor == "" || len(first.Items) != 1 {
 		t.Fatalf("expected the first authorized source and cursor: %+v", first)
@@ -149,8 +150,8 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 		group string
 		kind  string
 	}{{owner, group.ID, ""}, {spaceAdmin, alternate.ID, ""}, {spaceAdmin, group.ID, "template"}} {
-		_, err := repo.SpacePermissionGroupUsage(ctx, check.actor, space.ID, check.group,
-			store.PermissionGroupUsageQuery{Cursor: first.NextCursor, SourceKind: check.kind})
+		_, err := definitionServiceForTest(repo).SpacePermissionGroupUsage(ctx, definitionActorForTest(check.actor), space.ID, check.group,
+			definitionfixture.PermissionGroupUsageQuery{Cursor: first.NextCursor, SourceKind: check.kind})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	}
 	query.Cursor = first.NextCursor
@@ -187,7 +188,7 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 		{"template", template.ID, "published", "模板发布的订单", templateRelease.Revision, true},
 	}
 	for _, target := range expected {
-		i := slices.IndexFunc(sources, func(source store.PermissionGroupUsageSource) bool {
+		i := slices.IndexFunc(sources, func(source definitionfixture.PermissionGroupUsageSource) bool {
 			return source.Kind == target.kind && source.ID == target.id && source.State == target.state
 		})
 		if i < 0 || sources[i].Revision != target.revision {
@@ -218,21 +219,21 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 			t.Fatalf("usage projection exposed %q: %s", secret, raw)
 		}
 	}
-	alternateUsage := list(spaceAdmin, alternate.ID, store.PermissionGroupUsageQuery{SourceKind: "project"})
+	alternateUsage := list(spaceAdmin, alternate.ID, definitionfixture.PermissionGroupUsageQuery{SourceKind: "project"})
 	if len(alternateUsage.Items) != 1 || alternateUsage.Items[0].ID != mapped.ID || len(alternateUsage.Items[0].References) != 6 {
 		t.Fatalf("project group mapping did not use the currently effective target group: %+v", alternateUsage)
 	}
-	_, err = repo.SpacePermissionGroupUsage(ctx, owner, space.ID, foreignGroup.ID, store.PermissionGroupUsageQuery{})
+	_, err = definitionServiceForTest(repo).SpacePermissionGroupUsage(ctx, definitionActorForTest(owner), space.ID, foreignGroup.ID, definitionfixture.PermissionGroupUsageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
 	for _, check := range []struct {
 		actor store.Principal
 		code  int
 	}{{ordinary, http.StatusForbidden}, {projectAdmin, http.StatusNotFound}, {foreign, http.StatusNotFound},
 		{store.Principal{TenantID: owner.TenantID, AppID: "app"}, http.StatusForbidden}} {
-		_, err = repo.SpacePermissionGroupUsage(ctx, check.actor, space.ID, group.ID, store.PermissionGroupUsageQuery{})
+		_, err = definitionServiceForTest(repo).SpacePermissionGroupUsage(ctx, definitionActorForTest(check.actor), space.ID, group.ID, definitionfixture.PermissionGroupUsageQuery{})
 		requireStatus(t, err, check.code)
 	}
-	_, err = repo.UpdateSpaceUserGroup(ctx, owner, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: false, MemberIDs: group.MemberIDs,
 	})
 	must(t, err)
@@ -244,14 +245,14 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("admin HTTP did not expose the scoped no-store usage response: %d %s", response.Code, response.Body)
 	}
-	var inactive store.PermissionGroupUsagePage
+	var inactive definitionfixture.PermissionGroupUsagePage
 	must(t, json.Unmarshal(response.Body.Bytes(), &inactive))
 	if inactive.Active || len(inactive.Items) != 2 {
 		t.Fatalf("disabled group lost its configured locations: %+v", inactive)
 	}
 	_, err = repo.SetProjectMember(ctx, owner, owned.ID, spaceAdmin.MemberID, "viewer")
 	must(t, err)
-	if demoted := list(spaceAdmin, group.ID, store.PermissionGroupUsageQuery{SourceKind: "project"}); len(demoted.Items) != 0 {
+	if demoted := list(spaceAdmin, group.ID, definitionfixture.PermissionGroupUsageQuery{SourceKind: "project"}); len(demoted.Items) != 0 {
 		t.Fatalf("space administrator retained inspection after project role was removed: %+v", demoted)
 	}
 
@@ -261,26 +262,26 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 			MemberIDs: []string{inherited.MemberID}}},
 	})
 	must(t, err)
-	grants, err := repo.ReplaceSpaceDepartmentGrants(ctx, owner, space.ID, store.SpaceDepartmentGrantsInput{
+	grants, err := definitionServiceForTest(repo).ReplaceSpaceDepartmentGrants(ctx, definitionActorForTest(owner), space.ID, definitionfixture.SpaceDepartmentGrantsInput{
 		AdminDepartmentIDs: []string{directory.Departments[0].ID}, MemberDepartmentIDs: []string{},
 	})
 	must(t, err)
-	inheritedView := list(inherited, group.ID, store.PermissionGroupUsageQuery{})
-	if len(inheritedView.Items) != 4 || slices.ContainsFunc(inheritedView.Items, func(item store.PermissionGroupUsageSource) bool {
+	inheritedView := list(inherited, group.ID, definitionfixture.PermissionGroupUsageQuery{})
+	if len(inheritedView.Items) != 4 || slices.ContainsFunc(inheritedView.Items, func(item definitionfixture.PermissionGroupUsageSource) bool {
 		return item.Kind == "project"
 	}) {
 		t.Fatalf("inherited space admin got incorrect source scope: %+v", inheritedView)
 	}
-	inheritedFirst := list(inherited, group.ID, store.PermissionGroupUsageQuery{Limit: 1})
-	_, err = repo.ReplaceSpaceDepartmentGrants(ctx, owner, space.ID, store.SpaceDepartmentGrantsInput{
+	inheritedFirst := list(inherited, group.ID, definitionfixture.PermissionGroupUsageQuery{Limit: 1})
+	_, err = definitionServiceForTest(repo).ReplaceSpaceDepartmentGrants(ctx, definitionActorForTest(owner), space.ID, definitionfixture.SpaceDepartmentGrantsInput{
 		Revision: grants.Revision, AdminDepartmentIDs: []string{}, MemberDepartmentIDs: []string{},
 	})
 	must(t, err)
-	_, err = repo.SpacePermissionGroupUsage(ctx, inherited, space.ID, group.ID, store.PermissionGroupUsageQuery{Cursor: inheritedFirst.NextCursor})
+	_, err = definitionServiceForTest(repo).SpacePermissionGroupUsage(ctx, definitionActorForTest(inherited), space.ID, group.ID, definitionfixture.PermissionGroupUsageQuery{Cursor: inheritedFirst.NextCursor})
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 
-	_, err = repo.SetSpaceMember(ctx, owner, space.ID, spaceAdmin.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, spaceAdmin.MemberID, "member")
 	must(t, err)
-	_, err = repo.SpacePermissionGroupUsage(ctx, spaceAdmin, space.ID, group.ID, store.PermissionGroupUsageQuery{Cursor: first.NextCursor})
+	_, err = definitionServiceForTest(repo).SpacePermissionGroupUsage(ctx, definitionActorForTest(spaceAdmin), space.ID, group.ID, definitionfixture.PermissionGroupUsageQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 }

@@ -12,7 +12,7 @@ import (
 func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	contributor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
@@ -20,16 +20,16 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 		Name: "工时数据汇总", MemberIDs: []string{reader.MemberID},
 	})
 	must(t, err)
-	home, err := repo.CreateSpace(ctx, admin, "实际工时全景")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "实际工时全景")
 	must(t, err)
-	_, err = repo.SetSpaceMember(ctx, admin, home.ID, reader.MemberID, "member")
+	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.ID, reader.MemberID, "member")
 	must(t, err)
 	const alternateFlow = "changed-time-flow"
 	openSummary := &store.WorkItemActionPolicy{TeamWorkTime: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	adminSummary := &store.WorkItemActionPolicy{TeamWorkTime: &store.WorkItemActionRule{}}
 	newSource := func(name string, policy *store.WorkItemActionPolicy) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name)
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name)
 		must(t, err)
 		definition := nodeFlowConfiguration()
 		definition.Roles[0].Multiple = true

@@ -11,10 +11,10 @@ import (
 
 func TestRecordPlanRestrictedSettingsAndActivityRevisionOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "计划可见修订号")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "计划可见修订号")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "task", Key: "task", Name: "任务", IsTask: true})

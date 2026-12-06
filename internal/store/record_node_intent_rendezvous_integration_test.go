@@ -14,11 +14,11 @@ import (
 func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "私有会签")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "私有会签")
 	must(t, err)
 	config := reviewConclusionConfiguration()
 	flow := config.Workflows[0].NodeFlow
@@ -193,12 +193,12 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	for _, kind := range []string{"related", "manager"} {
 		t.Run(kind, func(t *testing.T) {
-			space, err := repo.CreateSpace(ctx, admin, kind+"-intent-scope")
+			space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), kind+"-intent-scope")
 			must(t, err)
 			config := nodeFlowConfiguration()
 			rule := store.WorkItemVisibilityRule{ID: kind, Name: kind, Match: "all", Conditions: []store.WorkItemVisibilityCondition{
@@ -269,11 +269,11 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 func TestRecordNodeIntentRendezvousDoesNotSplitBatchesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	primary := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	peer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "批量会签")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "批量会签")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Workflows[0].NodeFlow.Nodes[0].Completion = "all"

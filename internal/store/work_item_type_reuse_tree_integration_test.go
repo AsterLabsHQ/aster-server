@@ -10,9 +10,9 @@ import (
 func TestWorkItemTypeReuseRewritesDetailTreeDependencyOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, actor, "Reusable detail trees")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "Reusable detail trees")
 	must(t, err)
 	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Source", SpaceID: space.ID})
 	must(t, err)

@@ -13,15 +13,15 @@ import (
 
 func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	scheduleReader := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	space, err := repo.CreateSpace(ctx, admin, "排期来源选择")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "排期来源选择")
 	must(t, err)
 	for _, actor := range []store.Principal{reader, outsider} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
 	blank, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "空白项目", SpaceID: space.ID})

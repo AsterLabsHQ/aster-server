@@ -39,7 +39,7 @@ func makeLegacyAttachmentProject(t *testing.T, repo *store.Store, actor store.Pr
 func makeAdoptedAttachmentProject(t *testing.T, repo *store.Store, admin store.Principal) (store.Project, store.ProjectDefinition) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, admin, "附件字段空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "附件字段空间")
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
@@ -365,7 +365,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 			ctx := t.Context()
 			const fieldID, formID, typeID = "proof", "review", "entry"
 			const todo, progressing, done = "waiting", "reviewing", "approved"
-			space, err := repo.CreateSpace(ctx, admin, tc.name)
+			space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), tc.name)
 			must(t, err)
 			draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 			must(t, err)

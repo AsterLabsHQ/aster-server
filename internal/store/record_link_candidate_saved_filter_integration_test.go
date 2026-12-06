@@ -13,10 +13,10 @@ import (
 func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "候选使用已保存筛选")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "候选使用已保存筛选")
 	must(t, err)
 	const viewID, formID, sourceID, primaryRelation, preferredRelation = "followups", "detail", "primary", "followup", "preferred-followup"
 	view := store.ProjectDetailRelatedView{

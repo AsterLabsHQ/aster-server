@@ -20,9 +20,9 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	const viewID = "peer-items"
 	const sourceField = "peer-slot"
 	const requiredField = "source-slot"
-	sourceSpace, err := repo.CreateSpace(ctx, admin, "关联视图来源")
+	sourceSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "关联视图来源")
 	must(t, err)
-	peerSpace, err := repo.CreateSpace(ctx, admin, "关联视图目标")
+	peerSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "关联视图目标")
 	must(t, err)
 	sourceDefinition := sampleProjectDefinition()
 	sourceDefinition.Revision = 1

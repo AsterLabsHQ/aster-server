@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
@@ -15,19 +16,18 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo, notifications := store.NewTestNotificationStore(t, db)
-	store.WithSpacePermissionGroupMutations(identityServiceForTest(repo))(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	initialReviewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	laterReviewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	applicant := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	foreign := permissionGroupFixture(t, db, repo, owner)
-	space, err := repo.CreateSpace(ctx, owner, "空间通知验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "空间通知验收")
 	must(t, err)
 	for _, reviewer := range []store.Principal{initialReviewer, laterReviewer} {
-		_, err := repo.SetSpaceMember(ctx, owner, space.ID, reviewer.MemberID, "member")
+		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, reviewer.MemberID, "member")
 		must(t, err)
 	}
-	policy, err := repo.ReplaceSpaceAccessPolicy(ctx, owner, space.ID, store.ReplaceSpaceAccessPolicyInput{
+	policy, err := definitionServiceForTest(repo).ReplaceSpaceAccessPolicy(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceSpaceAccessPolicyInput{
 		ExpectedRevision: 1, ApproverMemberIDs: []string{owner.MemberID, initialReviewer.MemberID},
 	})
 	must(t, err)
@@ -51,10 +51,10 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 			t.Fatalf("incorrect notification or live request state: %+v", item)
 		}
 	}
-	requestInput := store.SubmitSpaceAccessRequestInput{Reason: "member-inbox-private-reason"}
-	first, err := repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "first-notification-key", requestInput)
+	requestInput := definitionfixture.SubmitSpaceAccessRequestInput{Reason: "member-inbox-private-reason"}
+	first, err := definitionServiceForTest(repo).SubmitSpaceAccessRequest(ctx, definitionActorForTest(applicant), space.ID, "first-notification-key", requestInput)
 	must(t, err)
-	repeat, err := repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "first-notification-key", requestInput)
+	repeat, err := definitionServiceForTest(repo).SubmitSpaceAccessRequest(ctx, definitionActorForTest(applicant), space.ID, "first-notification-key", requestInput)
 	must(t, err)
 	if repeat.ID != first.ID {
 		t.Fatal("replayed submission created a different request")
@@ -64,13 +64,13 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 		t.Fatalf("replayed submission duplicated reviewer alerts: %+v", firstPage)
 	}
 	assertNotification(firstPage.Items[0], first.ID, "space_access_review", "pending", true)
-	linked, err := repo.SpaceAccessRequestDetail(ctx, owner, space.ID, firstPage.Items[0].RequestID)
+	linked, err := definitionServiceForTest(repo).SpaceAccessRequestDetail(ctx, definitionActorForTest(owner), space.ID, firstPage.Items[0].RequestID)
 	must(t, err)
 	if linked.ID != first.ID || linked.Reason != requestInput.Reason {
 		t.Fatalf("review notification did not open its source request: %+v", linked)
 	}
 	for _, actor := range []store.Principal{foreign, laterReviewer} {
-		_, err := repo.SpaceAccessRequestDetail(ctx, actor, space.ID, linked.ID)
+		_, err := definitionServiceForTest(repo).SpaceAccessRequestDetail(ctx, definitionActorForTest(actor), space.ID, linked.ID)
 		requireDomainError(t, err, http.StatusNotFound, "space_access_request_not_found")
 	}
 	if !firstPage.Items[0].CreatedAt.Equal(first.CreatedAt) {
@@ -93,8 +93,8 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	_, err = notifications.MemberMetricDigest(ctx, openPlatformSubject(mixed), firstPage.Items[0].ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
-	second, err := repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "replacement-notification-key",
-		store.SubmitSpaceAccessRequestInput{Reason: "updated-private-reason", ReplacesRequestID: first.ID})
+	second, err := definitionServiceForTest(repo).SubmitSpaceAccessRequest(ctx, definitionActorForTest(applicant), space.ID, "replacement-notification-key",
+		definitionfixture.SubmitSpaceAccessRequestInput{Reason: "updated-private-reason", ReplacesRequestID: first.ID})
 	must(t, err)
 	ownerFirst := list(owner, notificationfixture.MemberNotificationQuery{Limit: 1, UnreadOnly: true})
 	if len(ownerFirst.Items) != 1 || ownerFirst.UnreadCount != 2 || ownerFirst.NextCursor == "" {
@@ -131,7 +131,7 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	if len(initialPage.Items) != 1 || initialPage.UnreadCount != 2 || initialPage.NextCursor == "" {
 		t.Fatalf("original reviewer did not receive both notifications: %+v", initialPage)
 	}
-	policy, err = repo.ReplaceSpaceAccessPolicy(ctx, owner, space.ID, store.ReplaceSpaceAccessPolicyInput{
+	policy, err = definitionServiceForTest(repo).ReplaceSpaceAccessPolicy(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceSpaceAccessPolicyInput{
 		ExpectedRevision: policy.Revision, ApproverMemberIDs: []string{owner.MemberID, laterReviewer.MemberID},
 	})
 	must(t, err)
@@ -142,7 +142,7 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	}
 	_, err = notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(initialReviewer), initialPage.Items[0].ID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
-	_, err = repo.SpaceAccessRequestDetail(ctx, initialReviewer, space.ID, initialPage.Items[0].RequestID)
+	_, err = definitionServiceForTest(repo).SpaceAccessRequestDetail(ctx, definitionActorForTest(initialReviewer), space.ID, initialPage.Items[0].RequestID)
 	requireDomainError(t, err, http.StatusNotFound, "space_access_request_not_found")
 	changed, err := notifications.MarkAllMemberNotificationsRead(ctx, openPlatformSubject(initialReviewer), "")
 	must(t, err)
@@ -163,22 +163,22 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications ADD CONSTRAINT reject_test_access_result CHECK
 		(kind <> 'space_access_result') NOT VALID`)
 	must(t, err)
-	approve := store.DecideSpaceAccessRequestInput{Decision: "approve"}
-	if _, err := repo.DecideSpaceAccessRequest(ctx, laterReviewer, space.ID, second.ID, approve); err == nil {
+	approve := definitionfixture.DecideSpaceAccessRequestInput{Decision: "approve"}
+	if _, err := definitionServiceForTest(repo).DecideSpaceAccessRequest(ctx, definitionActorForTest(laterReviewer), space.ID, second.ID, approve); err == nil {
 		t.Fatal("approval succeeded after its member notification insert failed")
 	}
-	_, err = repo.SpaceMembers(ctx, applicant, space.ID)
+	_, err = definitionServiceForTest(repo).SpaceMembers(ctx, definitionActorForTest(applicant), space.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	queue, err := repo.SpaceAccessRequests(ctx, laterReviewer, space.ID, store.SpaceAccessRequestQuery{View: "review"})
+	queue, err := definitionServiceForTest(repo).SpaceAccessRequests(ctx, definitionActorForTest(laterReviewer), space.ID, definitionfixture.SpaceAccessRequestQuery{View: "review"})
 	must(t, err)
 	if len(queue.Items) != 1 || queue.Items[0].ID != second.ID {
 		t.Fatalf("failed notification insert committed the decision: %+v", queue)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications DROP CONSTRAINT reject_test_access_result`)
 	must(t, err)
-	decided, err := repo.DecideSpaceAccessRequest(ctx, laterReviewer, space.ID, second.ID, approve)
+	decided, err := definitionServiceForTest(repo).DecideSpaceAccessRequest(ctx, definitionActorForTest(laterReviewer), space.ID, second.ID, approve)
 	must(t, err)
-	_, err = repo.DecideSpaceAccessRequest(ctx, laterReviewer, space.ID, second.ID, approve)
+	_, err = definitionServiceForTest(repo).DecideSpaceAccessRequest(ctx, definitionActorForTest(laterReviewer), space.ID, second.ID, approve)
 	must(t, err)
 	result := list(applicant, notificationfixture.MemberNotificationQuery{UnreadOnly: true})
 	if len(result.Items) != 1 || result.UnreadCount != 1 || decided.DecidedAt == nil || !result.Items[0].CreatedAt.Equal(*decided.DecidedAt) {
@@ -192,12 +192,12 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 			t.Fatalf("member notice exposes private application data: %s", serialized)
 		}
 	}
-	must(t, repo.RemoveSpaceMember(ctx, owner, space.ID, applicant.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(owner), space.ID, applicant.MemberID))
 	afterRemoval := list(applicant, notificationfixture.MemberNotificationQuery{})
 	if len(afterRemoval.Items) != 1 || afterRemoval.Items[0].ID != result.Items[0].ID {
 		t.Fatalf("loss of space membership erased the applicant's own receipt: %+v", afterRemoval)
 	}
-	linked, err = repo.SpaceAccessRequestDetail(ctx, applicant, space.ID, afterRemoval.Items[0].RequestID)
+	linked, err = definitionServiceForTest(repo).SpaceAccessRequestDetail(ctx, definitionActorForTest(applicant), space.ID, afterRemoval.Items[0].RequestID)
 	must(t, err)
 	if linked.ID != second.ID || linked.Status != "approved" {
 		t.Fatalf("applicant could not open their result after leaving: %+v", linked)
@@ -209,16 +209,16 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	}
 	assertNotification(current.Items[approvedIndex], second.ID, "space_access_review", "approved", false)
 
-	_, err = repo.ReplaceSpaceAccessPolicy(ctx, owner, space.ID, store.ReplaceSpaceAccessPolicyInput{
+	_, err = definitionServiceForTest(repo).ReplaceSpaceAccessPolicy(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceSpaceAccessPolicyInput{
 		ExpectedRevision: policy.Revision, ApproverMemberIDs: []string{owner.MemberID, initialReviewer.MemberID},
 	})
 	must(t, err)
 	if reauthorized := list(initialReviewer, notificationfixture.MemberNotificationQuery{}); len(reauthorized.Items) != 2 || reauthorized.UnreadCount != 2 {
 		t.Fatalf("hidden items were modified by marking all while revoked: %+v", reauthorized)
 	}
-	rejected, err := repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "rejected-notification-key", requestInput)
+	rejected, err := definitionServiceForTest(repo).SubmitSpaceAccessRequest(ctx, definitionActorForTest(applicant), space.ID, "rejected-notification-key", requestInput)
 	must(t, err)
-	_, err = repo.DecideSpaceAccessRequest(ctx, owner, space.ID, rejected.ID, store.DecideSpaceAccessRequestInput{Decision: "reject"})
+	_, err = definitionServiceForTest(repo).DecideSpaceAccessRequest(ctx, definitionActorForTest(owner), space.ID, rejected.ID, definitionfixture.DecideSpaceAccessRequestInput{Decision: "reject"})
 	must(t, err)
 	denied := list(applicant, notificationfixture.MemberNotificationQuery{})
 	if len(denied.Items) != 2 || denied.UnreadCount != 2 {

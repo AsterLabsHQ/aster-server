@@ -11,7 +11,7 @@ import (
 func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	space, err := repo.CreateSpace(ctx, owner, "自动化模板空间")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "自动化模板空间")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "缺陷自动化模板", SpaceID: space.ID, DraftOnly: true,

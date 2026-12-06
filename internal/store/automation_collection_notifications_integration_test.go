@@ -23,7 +23,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	original := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	replacement := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, owner, "定时集合通知")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "定时集合通知")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Fields = append(definition.Fields,

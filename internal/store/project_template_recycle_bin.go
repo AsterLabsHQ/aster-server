@@ -146,7 +146,7 @@ func (s *Store) changeTemplateLifecycle(ctx context.Context, actor Principal, te
 	if entry.SpaceID != "" {
 		resource := eventResource{Type: "project_template_lifecycle", ID: entry.ID, Revision: entry.Revision}
 		data := map[string]any{"templateId": entry.ID, "lifecycleRevision": entry.Revision}
-		if err := appendSpaceEvent(ctx, tx, actor, entry.SpaceID, "space.project_template_"+action, resource, occurredAt, data, data); err != nil {
+		if err := s.appendSpaceEvent(ctx, tx, actor, entry.SpaceID, "space.project_template_"+action, resource, occurredAt, data, data); err != nil {
 			return TemplateRecycleBinEntry{}, err
 		}
 	}

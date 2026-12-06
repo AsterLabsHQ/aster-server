@@ -12,19 +12,19 @@ import (
 func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	home, err := repo.CreateSpace(ctx, admin, "节点和任务度量")
+	home, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "节点和任务度量")
 	must(t, err)
 	for _, actor := range []store.Principal{reader, assignee} {
-		_, err = repo.SetSpaceMember(ctx, admin, home.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.ID, actor.MemberID, "member")
 		must(t, err)
 	}
 	newProject := func(name string) store.Project {
 		t.Helper()
-		space, err := repo.CreateSpace(ctx, admin, name+"空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), name+"空间")
 		must(t, err)
 		config := nodeFlowConfiguration()
 		config.Workflows[0].NodeFlow.Nodes[1].Restricted = true

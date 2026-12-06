@@ -10,9 +10,9 @@ import (
 func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "schedule-link-toggle"}
-	space, err := repo.CreateSpace(ctx, actor, "流程和排期独立配置")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "流程和排期独立配置")
 	must(t, err)
 	configuration := nodeFlowConfiguration()
 	configuration.Types = append(configuration.Types, store.ProjectWorkItemType{ID: "linked-task", Key: "linked-task", Name: "执行任务", IsTask: true})

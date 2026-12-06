@@ -9,10 +9,10 @@ import (
 
 func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	creator := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	space, err := repo.CreateSpace(ctx, admin, "跨项目交接排期")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨项目交接排期")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{

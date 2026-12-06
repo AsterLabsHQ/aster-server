@@ -12,7 +12,7 @@ import (
 
 func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	second := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -26,7 +26,7 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 		Name: "不公开工作量字段", MemberIDs: []string{second.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, admin, "待排期清单")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "待排期清单")
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Roles[0].Multiple = true
@@ -63,7 +63,7 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "多种未填写排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{first, second, analyst, outsider} {
-		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 		role := "viewer"
 		if actor.MemberID == first.MemberID || actor.MemberID == second.MemberID {

@@ -11,7 +11,7 @@ import (
 func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	other := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
@@ -20,7 +20,7 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 		Name: "Private node form readers", MemberIDs: []string{owner.MemberID},
 	})
 	must(t, err)
-	space, err := repo.CreateSpace(ctx, owner, "Scoped node revision")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "Scoped node revision")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Workflows[0].NodeFlow.Nodes[0].AssigneeMode = store.NodeAssigneeModeDirect
@@ -127,7 +127,7 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 
 func TestRecordNodeScopedOpinionABAOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newDefinitionTestStore(openProjectModelTestDB(t, ctx))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	first := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	second := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}

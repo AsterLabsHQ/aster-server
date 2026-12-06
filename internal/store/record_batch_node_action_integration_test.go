@@ -14,12 +14,12 @@ import (
 func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reviewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	other := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	space, err := repo.CreateSpace(ctx, owner, "批量节点流程")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "批量节点流程")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types[0].IsTask = true
@@ -287,9 +287,9 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "批量节点附件验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "批量节点附件验收")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types[0].IsTask = true
@@ -382,9 +382,9 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 func TestRecordBatchNodeActionPersistsReconciledStatesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "批次联动修订验收")
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "批次联动修订验收")
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types[0].IsTask = true

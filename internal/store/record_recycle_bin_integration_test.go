@@ -14,7 +14,7 @@ import (
 func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newDefinitionTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "work-item-recycle-integration"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "工作项回收站", TemplateID: "content"})
 	must(t, err)
@@ -259,7 +259,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.CrossSpaceStoreForTest(db)
+	repo := store.AttachCrossSpaceForTest(newDefinitionTestStore(db))
 	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "回收站依赖", TemplateID: "software"})
@@ -308,7 +308,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 
 	t.Run("cross-project plan reference and retained workflow", func(t *testing.T) {
 		ctx := t.Context()
-		space, err := repo.CreateSpace(ctx, admin, "回收站流程空间")
+		space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "回收站流程空间")
 		must(t, err)
 		release := publishDefinitionFixture(t, repo, admin, space.ID, nodeFlowConfiguration())
 		create := func(name string) (store.Project, store.Record) {
