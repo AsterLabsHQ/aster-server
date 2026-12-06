@@ -90,6 +90,7 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/api", "internal/api/automation"}:            "HTTP composition root mounts the automation adapter",
 	{"internal/api", "internal/api/notification"}:          "HTTP composition root mounts the notification adapter",
 	{"internal/importexportkit", "internal/authz"}:         "import collaborators carry authenticated subjects and installation proof",
+	{"internal/api", "internal/api/importexport"}:          "HTTP composition root mounts the import adapter",
 }
 
 var buildToolEdges = map[packagePair]string{

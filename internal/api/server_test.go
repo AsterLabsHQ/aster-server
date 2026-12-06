@@ -11,6 +11,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	automationapi "ones.local/backend/internal/api/automation"
 	identityapi "ones.local/backend/internal/api/identity"
+	importexportapi "ones.local/backend/internal/api/importexport"
 	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/api/openplatform"
 	scheduleapi "ones.local/backend/internal/api/schedule"
@@ -233,9 +234,10 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	searchReader, _ := data.(searchapi.Reader)
 	automations, _ := data.(automationapi.Service)
 	notifications, _ := data.(notificationapi.Service)
+	imports, _ := data.(importexportapi.Service)
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data), Views: viewsReader,
-		Schedule: scheduleReader, Search: searchReader, Automation: automations, Notifications: notifications,
+		Schedule: scheduleReader, Search: searchReader, Automation: automations, Notifications: notifications, ImportExport: imports,
 	}); err != nil {
 		t.Fatal(err)
 	}

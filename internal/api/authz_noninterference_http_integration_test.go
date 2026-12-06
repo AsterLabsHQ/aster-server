@@ -18,7 +18,9 @@ import (
 
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
+	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domain "ones.local/backend/internal/domain/openplatform"
+	platformdb "ones.local/backend/internal/platform/db"
 	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
@@ -29,6 +31,7 @@ type authzWorkItemWorld struct {
 	db       *sql.DB
 	repo     *store.Store
 	identity *domainidentity.Service
+	importer *domainimportexport.Service
 	platform *domain.Service
 	admin    store.Principal
 	editor   store.Principal
@@ -45,6 +48,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	t.Cleanup(cancel)
 	db := workItemConfigurationHTTPDB(t, ctx)
 	repo, identity := newIdentityTestRepository(db)
+	importer := api.NewImportExportService(platformdb.NewTxManager(db), repo)
 	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "noninterference", Name: "授权观察测试", AdminLogin: "world-admin", AdminName: "测试管理员",
@@ -85,14 +89,14 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	if err := api.Register(handler, repo, api.Config{
 		Identity: identity, OpenPlatform: platform, Views: api.NewViewsReader(db),
-		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db),
+		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), ImportExport: importer,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return authzWorkItemWorld{
-		ctx: ctx, db: db, repo: repo, identity: identity, platform: platform, admin: admin, editor: editor, project: project,
+		ctx: ctx, db: db, repo: repo, identity: identity, importer: importer, platform: platform, admin: admin, editor: editor, project: project,
 		owner: auth(admin), reader: auth(editor), readOnly: auth(viewer), http: configurationHTTP{t, ctx, server},
 	}
 }

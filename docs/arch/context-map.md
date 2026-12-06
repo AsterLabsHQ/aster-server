@@ -13,7 +13,7 @@
 | `automation` | 规则版本、触发器、运行记录、消费水位与定时事件 | 规则执行发布者和应用安装需有当前业务权限。经用例触发工作项、通知等动作。 [事件 worker](../../internal/domain/automation/worker.go) |
 | `notification` | 成员收件、未读归并、标读、渠道配置和渠道发件 | 接收域事件作为来源并生成按受众呈现的内容。标读与是否可读都使用当前作用域权限。 [收件事实](../../internal/domain/notification/member_notifications.go) · [归并](../../internal/domain/notification/member_notification_merge.go) |
 | `openplatform` | 应用、安装、项目授权、订阅、Webhook 投递与管理审计 | 项目业务授权仍走域的权限点。订阅和投递按授权代际与当前可披露事实裁剪。 [安装授权](../../internal/domain/openplatform/application_grants.go) · [订阅](../../internal/domain/openplatform/event_subscriptions.go) |
-| `importexport` | 导入配置与会话、行映射/错误、运行态批次与回执 | 调用共享工作项创建用例，支持逐行保存点与成员或安装的范围证明。 [导入执行](../../internal/store/record_import_execution.go) |
+| `importexport` | 导入配置与会话、行映射/错误、运行态批次与回执 | 调用共享工作项创建用例，支持逐行保存点与成员或安装的范围证明。 [导入执行](../../internal/domain/importexport/worker.go) |
 | `search` / `views` | 搜索文档和最近访问；视图配置、度量/全景等投影定义 | 搜索和分析按只读查询层组织，行/字段权限、受众与排序在查询前收拢。视图/索引的业务维护由本域写路径承担。 [搜索](../../internal/query/search/service.go) · [全景](../../internal/store/panorama_view_query.go) |
 | `eventkit` / `platform` | 事务发件、审计信封、relay 和技术投影；迁移及平台基础能力 | `authz` 与事件协议为共享内核。业务回调的拆出归各业务上下文，事务与公共规则由下层提供。 [发件入口](../../internal/store/events.go#L57) · [中继](../../internal/store/event_relay.go) |
 
@@ -21,7 +21,7 @@
 
 | 通道 | 方向和边界 | 冻结版锚点 |
 |---|---|---|
-| 同步命令编排 | 接入层 → `usecase` → 各域窄命令。编排明确租户、应用或成员权限、事务、锁和保存点。域拥有自己的写表，编排多个域在同一 PG 事务完成需要原子的动作。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/store/record_import_execution.go#L892) · [节点](../../internal/store/record_node_runtime.go#L224) · [写回](../../internal/store/cross_space_sync_queue.go#L340) |
+| 同步命令编排 | 接入层 → `usecase` → 各域窄命令。编排明确租户、应用或成员权限、事务、锁和保存点。域拥有自己的写表，编排多个域在同一 PG 事务完成需要原子的动作。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/domain/importexport/worker.go#L613) · [节点](../../internal/store/record_node_runtime.go#L224) · [写回](../../internal/store/cross_space_sync_queue.go#L340) |
 | 只读查询投影 | 接入层 → `query` → 登记的只读事实与共享 SQL 谓词。按主体和范围合并数据，排序前裁剪，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索及跨项目查询。 [列表](../../internal/store/record_query.go#L171) · [树形](../../internal/store/record_tree_query.go#L243) · [搜索](../../internal/query/search/records_sql.go) |
 | 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。先描绘真实原子性，再迁出同步回调；任何受众或排序调整单独验收。 | 当前 `appendEventWithChanges` 在同事务调用多个业务生产器；项目/空间 relay 已有分区序号；补拉与自动化仍依赖项目出箱位置。 [同步回调](../../internal/store/events.go#L142) · [取号](../../internal/store/migrations/0001_baseline.sql#L406) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
 

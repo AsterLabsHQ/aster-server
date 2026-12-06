@@ -13,6 +13,7 @@ import (
 	contract "ones.local/backend/api"
 	automationapi "ones.local/backend/internal/api/automation"
 	identityapi "ones.local/backend/internal/api/identity"
+	importexportapi "ones.local/backend/internal/api/importexport"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
@@ -238,14 +239,6 @@ type Store interface {
 	PreviewRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error)
 	ApplyRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error)
 	ExportRecords(context.Context, store.Principal, string, store.RecordExportInput) (store.RecordExportResult, error)
-	RecordImportTemplate(context.Context, store.Principal, string, string, string) (store.RecordImportTemplateResult, error)
-	CreateRecordImport(context.Context, store.Principal, string, store.CreateRecordImportInput) (store.RecordImportSession, error)
-	RecordImport(context.Context, store.Principal, string, string) (store.RecordImportSession, error)
-	UpdateRecordImportMapping(context.Context, store.Principal, string, string, store.UpdateRecordImportMappingInput) (store.RecordImportSession, error)
-	PreviewRecordImport(context.Context, store.Principal, string, string) (store.RecordImportPreviewResult, error)
-	ApplyRecordImport(context.Context, store.Principal, string, string, store.ApplyRecordImportInput) (store.RecordImportSession, error)
-	CancelRecordImport(context.Context, store.Principal, string, string) (store.RecordImportSession, error)
-	RecordImportErrors(context.Context, store.Principal, string, string, string) (store.RecordImportTemplateResult, error)
 	RecordDetailForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
 	RecordDetailMetricCharts(context.Context, store.Principal, string, string) ([]store.MetricChart, error)
 	QueryRecordDetailMetricChart(context.Context, store.Principal, string, string, string) (store.RecordDetailMetricChartResult, error)
@@ -351,8 +344,9 @@ type Config struct {
 	PlainHTTP         bool
 	WebhookSigningKey []byte
 	// MemberOIDC is nil when people sign in with local logins only.
-	MemberOIDC MemberOIDC
-	Identity   identityapi.Service
+	MemberOIDC   MemberOIDC
+	Identity     identityapi.Service
+	ImportExport importexportapi.Service
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
@@ -394,6 +388,7 @@ type service struct {
 	secureCookies    bool
 	memberOIDC       MemberOIDC
 	identity         identityapi.Service
+	importExport     importexportapi.Service
 	webhookKey       []byte
 	openPlatform     openplatformapi.Service
 	automation       automationapi.Service
@@ -414,6 +409,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,
 		identity:         cfg.Identity,
+		importExport:     cfg.ImportExport,
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
 		openPlatform:     cfg.OpenPlatform,
 		automation:       cfg.Automation,

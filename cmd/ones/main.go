@@ -365,11 +365,12 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg pl
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	repo := newStore(txManager.DB(), identities,
 		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
+	imports := api.NewImportExportService(txManager, repo)
+	apiConfig.ImportExport = imports
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		imports := api.NewImportExportService(txManager, repo)
 		stopWorkers := startWorkflowJobs(context.Background(), repo, imports)
 		defer stopWorkers()
 	}

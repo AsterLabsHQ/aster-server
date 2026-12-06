@@ -71,16 +71,6 @@ func recordImportApplicationExecutionFrom(ctx context.Context) *recordImportAppl
 	return execution
 }
 
-func bindRecordImportApplicationExecution(ctx context.Context, tx *sql.Tx, row recordImportSessionRow, actor Principal,
-	projects map[string]bool, proof recordImportInstallationProof,
-) (context.Context, error) {
-	return bindImportExportApplicationExecution(ctx, tx, importexportkit.QueuedAuthorization{
-		ImportID: row.session.ID, ProjectID: row.session.ProjectID, Status: row.session.Status,
-		MemberID: row.actorMemberID, ApplicationID: row.actorApplicationID, InstallationID: row.actorInstallationID,
-		Queued: row.session.QueuedAt != nil, Scopes: row.actorScopes, GrantID: row.actorAuthorizationID,
-	}, actor, projects, proof)
-}
-
 func bindImportExportApplicationExecution(ctx context.Context, tx *sql.Tx, queued importexportkit.QueuedAuthorization,
 	actor Principal, projects map[string]bool, proof recordImportInstallationProof,
 ) (context.Context, error) {
@@ -88,7 +78,7 @@ func bindImportExportApplicationExecution(ctx context.Context, tx *sql.Tx, queue
 		queued.MemberID != "" || queued.ApplicationID != proof.subject.ApplicationID() ||
 		queued.InstallationID != proof.subject.InstallationID() ||
 		queued.ImportID == "" || !queued.Queued ||
-		(queued.Status != RecordImportStatusPending && queued.Status != RecordImportStatusRunning) {
+		(queued.Status != "pending" && queued.Status != "running") {
 		return nil, invalidApplicationToken()
 	}
 	grantID, err := recordImportApplicationGrantID(ctx, tx, actor, queued.ProjectID)
