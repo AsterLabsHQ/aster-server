@@ -10,7 +10,8 @@ import (
 func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	sourceAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	targetAdmin := store.Principal{TenantID: sourceAdmin.TenantID, MemberID: "zhou"}
 	source, err := repo.CreateSpace(ctx, sourceAdmin, "研发需求")
@@ -73,30 +74,30 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: sourceProject.ID, TypeID: "requirement"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.ID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	}
-	first, err := repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
+	first, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, input)
 	must(t, err)
 
 	// Editing the definitions without publishing them does not affect proposals or acceptance.
 	native.Types[1].Disabled = true
 	independent.Types[0].Disabled = true
 	templateDraft = saveTemplate(templateDraft.DraftRevision)
-	active, err := repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, first.ID, first.Revision)
+	active, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, first.ID, first.Revision)
 	must(t, err)
 	input.Name = "待确认的交付关系"
-	pending, err := repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
+	pending, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, input)
 	must(t, err)
 	input.Name = "停用期间不可建立"
 
 	assertBlocked := func() {
 		t.Helper()
-		_, err := repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
+		_, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, input)
 		requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
-		_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, pending.ID, pending.Revision)
+		_, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, pending.ID, pending.Revision)
 		requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
 	}
 	publishSource()
 	assertBlocked()
-	retry, err := repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, active.ID, active.Revision)
+	retry, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, active.ID, active.Revision)
 	must(t, err)
 	if retry.State != "active" || retry.Revision != active.Revision {
 		t.Fatalf("published disable changed an accepted relation: %+v", retry)
@@ -112,7 +113,7 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 		Name: group.Name, Revision: group.Revision, Active: true,
 	})
 	must(t, err)
-	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
+	_, err = crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
 	for _, projectID := range []string{sourceProject.ID, targetProject.ID} {
 		var events, audits int
@@ -125,14 +126,14 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 		}
 	}
 
-	revoked, err := repo.RevokeCrossSpaceRelation(ctx, targetAdmin, target.ID, active.ID, active.Revision)
+	revoked, err := crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, active.ID, active.Revision)
 	must(t, err)
 	if revoked.State != "revoked" || revoked.Revision != active.Revision+1 {
 		t.Fatalf("disabled counterpart prevented revocation: %+v", revoked)
 	}
 	independent.Types[0].Disabled = false
 	publishTarget()
-	accepted, err := repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, pending.ID, pending.Revision)
+	accepted, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, pending.ID, pending.Revision)
 	must(t, err)
 	if accepted.State != "active" || accepted.Revision != pending.Revision+1 {
 		t.Fatalf("valid pending relationship did not survive the disables: %+v", accepted)

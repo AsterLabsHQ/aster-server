@@ -11,7 +11,8 @@ import (
 func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "候选规则来源空间")
 	must(t, err)
@@ -36,13 +37,13 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 	must(t, err)
 	approve := func(name string) store.CrossSpaceRelation {
 		t.Helper()
-		relation, err := repo.CreateCrossSpaceRelation(ctx, admin, space.ID, store.CreateCrossSpaceRelationInput{
+		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), space.ID, store.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: "反向" + name,
 			Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug"},
 			Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug"},
 		})
 		must(t, err)
-		relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, peer.SpaceID, relation.ID, relation.Revision)
+		relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), peer.SpaceID, relation.ID, relation.Revision)
 		must(t, err)
 		return relation
 	}
@@ -51,7 +52,7 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 	oldBinding := store.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: "obsolete", RelationID: old.ID}
 	set := func(revision int64, items ...store.ProjectCrossSpaceFieldBinding) (store.ProjectCrossSpaceFieldBindings, error) {
 		t.Helper()
-		return repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		return crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: revision, Bindings: items,
 		})
 	}
@@ -93,7 +94,7 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 	changedRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, saved.ConfigRevision, changedRelease.Revision)
 	must(t, err)
-	retained, err := repo.ProjectCrossSpaceFieldBindings(ctx, admin, project.ID)
+	retained, err := crossSpace.ProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), project.ID)
 	must(t, err)
 	if retained.Revision != saved.Revision+1 || !reflect.DeepEqual(retained.Bindings, saved.Bindings[:1]) {
 		t.Fatalf("release adoption failed to keep the remaining scope: %+v", retained)

@@ -7,105 +7,31 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/crossspacekit"
 )
 
-type CrossSpaceRelatedViewFilter struct {
-	All           []CrossSpaceRelatedViewFilter `json:"all,omitempty"`
-	Any           []CrossSpaceRelatedViewFilter `json:"any,omitempty"`
-	FieldKey      string                        `json:"fieldKey,omitempty"`
-	FieldKind     string                        `json:"fieldKind,omitempty"`
-	Operator      string                        `json:"operator,omitempty"`
-	Value         json.RawMessage               `json:"value,omitempty"`
-	AnchorFieldID string                        `json:"anchorFieldId,omitempty"`
-}
+type CrossSpaceRelatedViewFilter = crossspacekit.CrossSpaceRelatedViewFilter
 
 func normalizeCrossSpaceRelatedViewFilter(filter *CrossSpaceRelatedViewFilter) (*CrossSpaceRelatedViewFilter, error) {
 	return normalizeCrossSpaceRelatedViewFilterWithAnchor(filter, false)
 }
 
 func normalizeCrossSpaceRelatedViewFilterWithAnchor(filter *CrossSpaceRelatedViewFilter, allowAnchor bool) (*CrossSpaceRelatedViewFilter, error) {
-	if filter == nil {
-		return nil, nil
-	}
-	nodes := 0
-	normalized, err := normalizeCrossSpaceRelatedFilterNode(*filter, 1, &nodes, allowAnchor)
-	if err != nil {
-		return nil, err
-	}
-	return &normalized, nil
-}
-
-func normalizeCrossSpaceRelatedFilterNode(node CrossSpaceRelatedViewFilter, depth int, nodes *int, allowAnchor bool) (CrossSpaceRelatedViewFilter, error) {
-	(*nodes)++
-	if depth > 4 || *nodes > 32 {
-		return CrossSpaceRelatedViewFilter{}, invalidRecordFilter("跨空间筛选条件最多 4 层、32 个节点")
-	}
-	if node.All != nil || node.Any != nil {
-		if (node.All != nil && node.Any != nil) || node.FieldKey != "" || node.FieldKind != "" || node.Operator != "" || node.Value != nil || node.AnchorFieldID != "" {
-			return CrossSpaceRelatedViewFilter{}, invalidRecordFilter("每个跨空间筛选节点只能是一个条件组或字段条件")
-		}
-		children, target := node.All, &node.All
-		if node.Any != nil {
-			children, target = node.Any, &node.Any
-		}
-		if len(children) == 0 || len(children) > 32-*nodes {
-			return CrossSpaceRelatedViewFilter{}, invalidRecordFilter("跨空间筛选条件组不能为空或超出节点数量上限")
-		}
-		group := make([]CrossSpaceRelatedViewFilter, len(children))
-		for i, child := range children {
-			var err error
-			group[i], err = normalizeCrossSpaceRelatedFilterNode(child, depth+1, nodes, allowAnchor)
-			if err != nil {
-				return CrossSpaceRelatedViewFilter{}, err
-			}
-		}
-		*target = group
-		return node, nil
-	}
-	if !configIdentifier.MatchString(node.FieldKey) || !supportsRelatedViewField(node.FieldKind) {
-		return CrossSpaceRelatedViewFilter{}, invalidRecordFilter("跨空间筛选条件须使用有效字段标识符和摘要字段类型")
-	}
-	if node.AnchorFieldID != "" {
-		if !allowAnchor || !validRelatedViewAnchorOperand(node.AnchorFieldID, node.Operator, node.Value) || !supportsRelatedViewAnchorKind(node.FieldKind) {
-			return CrossSpaceRelatedViewFilter{}, invalidRelatedViewAnchorOperand()
-		}
-		return node, nil
-	}
-	switch node.Operator {
-	case "is_empty", "is_set":
-		if node.Value != nil {
-			return CrossSpaceRelatedViewFilter{}, invalidRecordFilter("为空和有值条件无需提供比较值")
-		}
-	case "eq", "ne", "lt", "lte", "gt", "gte", "contains":
-		var err error
-		node.Value, err = normalizeRecordFilterValue(node.Value)
-		if err != nil {
-			return CrossSpaceRelatedViewFilter{}, err
-		}
-	default:
-		return CrossSpaceRelatedViewFilter{}, invalidRecordFilter("筛选运算符不受支持")
-	}
-	if _, _, err := crossSpaceRelatedFilterOperand(node); err != nil {
-		return CrossSpaceRelatedViewFilter{}, err
-	}
-	return node, nil
+	return crossspacekit.NormalizeRelatedViewFilter(filter, allowAnchor, crossspacekit.RelatedViewFilterPolicy{
+		SupportsField: supportsRelatedViewField,
+		SupportsAnchor: func(node CrossSpaceRelatedViewFilter) bool {
+			return validRelatedViewAnchorOperand(node.AnchorFieldID, node.Operator, node.Value) && supportsRelatedViewAnchorKind(node.FieldKind)
+		},
+		NormalizeValue: normalizeRecordFilterValue,
+		ValidateOperand: func(node CrossSpaceRelatedViewFilter) error {
+			_, _, err := crossSpaceRelatedFilterOperand(node)
+			return err
+		},
+	})
 }
 
 func cloneCrossSpaceRelatedViewFilter(input *CrossSpaceRelatedViewFilter) *CrossSpaceRelatedViewFilter {
-	if input == nil {
-		return nil
-	}
-	filter := *input
-	filter.Value = slices.Clone(filter.Value)
-	filter.All = slices.Clone(filter.All)
-	for i := range filter.All {
-		filter.All[i] = *cloneCrossSpaceRelatedViewFilter(&filter.All[i])
-	}
-	filter.Any = slices.Clone(filter.Any)
-	for i := range filter.Any {
-		filter.Any[i] = *cloneCrossSpaceRelatedViewFilter(&filter.Any[i])
-	}
-	return &filter
+	return crossspacekit.CloneRelatedViewFilter(input)
 }
 
 func crossSpaceRelatedFilterOperand(filter CrossSpaceRelatedViewFilter) (string, string, error) {
@@ -238,17 +164,6 @@ func relatedMultiSelectLabelsQuery(field, stored string) string {
 			WITH ORDINALITY selected(value,ordinality)
 		LEFT JOIN field_options portable_option ON ` + relatedOptionScope(field) + `
 			AND jsonb_typeof(selected.value) = 'string' AND portable_option.id = (selected.value #>> '{}')`
-}
-
-func crossSpaceRelatedViewFilterClause(filter *CrossSpaceRelatedViewFilter, member string, args *[]any) (string, error) {
-	predicate, err := crossSpaceRelatedViewFilterPredicate(filter, func(value any) string {
-		*args = append(*args, value)
-		return "$" + strconv.Itoa(len(*args))
-	}, member, "project.admin")
-	if err != nil || predicate == "" {
-		return "", err
-	}
-	return " AND " + predicate, nil
 }
 
 func crossSpaceRelatedViewReadScope(source ProjectDetailRelatedViewSource, member string, bind func(any) string) (string, error) {

@@ -28,12 +28,12 @@ func TestCrossSpaceFieldImportCopiesPortableSlotAndRewritesWorkflows(t *testing.
 	}).(ProjectWorkItemType)
 	slot := rewritten.CrossSpaceFields[0]
 	if slot.ID != "origin" || slot.Name != "来源工作" || !slot.RequiredOnCreate ||
-		!slot.applies("create", "mapped-normal") || !slot.applies("detail", "mapped-normal") || slot.applies("create", "urgent") ||
+		!slot.Applies("create", "mapped-normal") || !slot.Applies("detail", "mapped-normal") || slot.Applies("create", "urgent") ||
 		!slices.Contains(references, ProjectTemplateImportReference{Kind: projectDefinitionWorkflow, ID: "normal"}) {
 		t.Fatalf("incorrect rewritten slot: %+v, references=%v", slot, references)
 	}
 	slot.Contexts[0], slot.WorkflowIDs[0] = "new-context", "new-flow"
-	if !kind.CrossSpaceFields[0].applies("create", "normal") {
+	if !kind.CrossSpaceFields[0].Applies("create", "normal") {
 		t.Fatal("rewritten field shares mutable definition slices with source")
 	}
 

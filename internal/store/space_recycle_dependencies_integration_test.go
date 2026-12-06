@@ -10,7 +10,8 @@ import (
 func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	definition := sampleProjectDefinition()
 	definition.Revision = 1
@@ -97,7 +98,7 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `DELETE FROM project_cross_project_date_rule_bindings WHERE (tenant_id,project_id)=($1,$2)`, owner.TenantID, peer.projectID)
 	must(t, err)
 
-	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, sourceSpace.ID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), sourceSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "关联缺陷", ReverseName: "被关联缺陷",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.projectID, TypeID: "bug"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: peer.projectID, TypeID: "bug"},
@@ -105,14 +106,14 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 	requireBlocked(sourceSpace, "space_has_cross_space_relations")
 	requireBlocked(peerSpace, "space_has_cross_space_relations")
-	active, err := repo.AcceptCrossSpaceRelation(ctx, owner, peerSpace.ID, relation.ID, relation.Revision)
+	active, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), peerSpace.ID, relation.ID, relation.Revision)
 	must(t, err)
-	edge, err := repo.CreateCrossSpaceRecordLink(ctx, owner, source.projectID, source.rootID, store.CreateCrossSpaceRecordLinkInput{
+	edge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.projectID, source.rootID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: active.ID, TargetProjectID: peer.projectID, TargetRecordID: peer.rootID,
 	})
 	must(t, err)
 	requireBlocked(sourceSpace, "space_has_cross_space_relations")
-	_, err = repo.RevokeCrossSpaceRelation(ctx, owner, sourceSpace.ID, active.ID, active.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), sourceSpace.ID, active.ID, active.Revision)
 	must(t, err)
 
 	must(t, err)

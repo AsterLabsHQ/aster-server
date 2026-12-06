@@ -9,7 +9,7 @@
 | `workitem` | 工作项、任务、普通关联、角色与指派、节点执行台账、附件绑定、工作项生命周期 | 给计划/评审提供窄工作项与节点命令，公开按主体投影的节点和工作项数据。 [写路径](../../internal/store/records.go) · [节点](../../internal/store/record_node_runtime.go) |
 | `planning` | 排期、依赖、草稿/发布、基线、区域节假日、计划团队和生成交付物关系 | 提供可用时段、节点计划门禁和图依赖事实。变更工作项或节点运行态经用例协调。 [排期](../../internal/store/record_plan_schedule.go) · [交付物](../../internal/store/record_plan_deliverable_generation.go) |
 | `review` | 评审要素与问题关系、轮次结论、问题闭合门禁 | 提供可阻断节点完成的计划与评审事实。新问题的工作项和评审绑定在同一用例事务。 [问题写入](../../internal/store/record_review_issues.go) · [问题门禁](../../internal/store/record_review_issue_gates.go) |
-| `crossspace` | 空间关系、双端方向授权、字段/流转/节点同步规则、同步任务和收据 | 以双端授权与当前版本证明调用目标域命令。收据可供当前端授权查看。 [同步领取](../../internal/store/cross_space_sync_queue.go) |
+| `crossspace` | 空间关系、双端方向授权、字段/流转/节点同步规则、同步任务和收据 | 以双端授权与当前版本证明调用目标域命令。收据可供当前端授权查看。 成员或安装凭据经 HTTP 授权后进入域服务。 [HTTP 适配器](../../internal/api/crossspace/handler.go) · [事务协作者](../../internal/api/crossspace_composition.go#L15) · [同步领取](../../internal/domain/crossspace/worker.go#L31) |
 | `automation` | 规则版本、触发器、运行记录、消费水位与定时事件 | 规则执行发布者和应用安装需有当前业务权限。经用例触发工作项、通知等动作。 [事件 worker](../../internal/domain/automation/worker.go) |
 | `notification` | 成员收件、未读归并、标读、渠道配置和渠道发件 | 接收域事件作为来源并生成按受众呈现的内容。标读与是否可读都使用当前作用域权限。 [收件事实](../../internal/domain/notification/member_notifications.go) · [归并](../../internal/domain/notification/member_notification_merge.go) |
 | `openplatform` | 应用、安装、项目授权、订阅、Webhook 投递与管理审计 | 项目业务授权仍走域的权限点。订阅和投递按授权代际与当前可披露事实裁剪。 [安装授权](../../internal/domain/openplatform/application_grants.go) · [订阅](../../internal/domain/openplatform/event_subscriptions.go) |
@@ -21,7 +21,7 @@
 
 | 通道 | 方向和边界 | 冻结版锚点 |
 |---|---|---|
-| 同步命令编排 | 接入层 → `usecase` → 各域窄命令。编排明确租户、应用或成员权限、事务、锁和保存点。域拥有自己的写表，编排多个域在同一 PG 事务完成需要原子的动作。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/domain/importexport/worker.go#L613) · [节点](../../internal/store/record_node_runtime.go#L224) · [写回](../../internal/store/cross_space_sync_queue.go#L340) |
+| 同步命令编排 | 接入层 → `usecase` → 各域窄命令。编排明确租户、应用或成员权限、事务、锁和保存点。域拥有自己的写表，编排多个域在同一 PG 事务完成需要原子的动作。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/domain/importexport/worker.go#L613) · [节点](../../internal/store/record_node_runtime.go#L224) · [写回](../../internal/domain/crossspace/worker.go#L154) |
 | 只读查询投影 | 接入层 → `query` → 登记的只读事实与共享 SQL 谓词。按主体和范围合并数据，排序前裁剪，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索及跨项目查询。 [列表](../../internal/store/record_query.go#L171) · [树形](../../internal/store/record_tree_query.go#L243) · [搜索](../../internal/query/search/records_sql.go) |
 | 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。先描绘真实原子性，再迁出同步回调；任何受众或排序调整单独验收。 | 当前 `appendEventWithChanges` 在同事务调用多个业务生产器；项目/空间 relay 已有分区序号；补拉与自动化仍依赖项目出箱位置。 [同步回调](../../internal/store/events.go#L142) · [取号](../../internal/store/migrations/0001_baseline.sql#L406) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
 

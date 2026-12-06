@@ -5,10 +5,11 @@ import (
 	"database/sql"
 
 	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/notificationkit"
 )
 
-func automationWorkerCollaborators() automationkit.WorkerCollaborators {
+func automationWorkerCollaborators(crossSpace crossspacekit.Hooks) automationkit.WorkerCollaborators {
 	return automationkit.WorkerCollaborators{
 		LockedProjectScopeActive: lockedProjectScopeActive,
 		LoadExecution: func(ctx context.Context, tx *sql.Tx, rule automationkit.AutomationRuleRevision, lock bool) (context.Context, automationkit.Actor, error) {
@@ -19,12 +20,18 @@ func automationWorkerCollaborators() automationkit.WorkerCollaborators {
 		ValidateExecutionDefinition:  validateAutomationExecutionDefinition,
 		ValidateRecurrenceConditions: validateAutomationRecurrenceConditionsTx,
 		ValidateMetricDigest:         validateMetricDigestAutomation,
-		TransitionWorkItem:           transitionAutomationWorkItem,
-		UpdateWorkItemFields:         updateAutomationWorkItemFields,
-		CreateWorkItem:               createAutomationWorkItem,
-		LoadNotificationRecipients:   loadAutomationWorkerRecipients,
-		LoadNotificationChannel:      loadAutomationWorkerChannel,
-		MetricDigestChannel:          metricDigestChannel,
+		TransitionWorkItem: func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
+			return transitionAutomationWorkItem(crossspacekit.WithHooks(ctx, crossSpace), tx, input)
+		},
+		UpdateWorkItemFields: func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
+			return updateAutomationWorkItemFields(crossspacekit.WithHooks(ctx, crossSpace), tx, input)
+		},
+		CreateWorkItem: func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
+			return createAutomationWorkItem(crossspacekit.WithHooks(ctx, crossSpace), tx, input)
+		},
+		LoadNotificationRecipients: loadAutomationWorkerRecipients,
+		LoadNotificationChannel:    loadAutomationWorkerChannel,
+		MetricDigestChannel:        metricDigestChannel,
 	}
 }
 

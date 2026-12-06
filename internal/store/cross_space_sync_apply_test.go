@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"testing"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
 func TestCrossSpaceSyncMapValue(t *testing.T) {
@@ -134,4 +136,8 @@ func TestCrossSpaceAssigneeRefillAuditPayload(t *testing.T) {
 	if refill.matches(resource, details, nil) {
 		t.Error("an unscoped node job could authorize a derived roster audit")
 	}
+}
+
+func mapCrossSpaceSyncValue(source, target Field, value json.RawMessage, options map[string]string) (json.RawMessage, string) {
+	return crossspacekit.MapCrossSpaceSyncValue(syncWorkerField(source), syncWorkerField(target), value, options)
 }

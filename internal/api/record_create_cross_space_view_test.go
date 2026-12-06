@@ -7,18 +7,20 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
 type crossSpaceViewCreateTestStore struct {
 	Store
+	crossSpaceTestService
 	query    store.CrossSpaceLinkQueryInput
 	created  store.CreateRecordInput
 	project  string
 	retryKey string
 }
 
-func (s *crossSpaceViewCreateTestStore) ListCrossSpaceRelatedViewCreateOptions(_ context.Context, _ store.Principal, _, _ string,
+func (s *crossSpaceViewCreateTestStore) ListCrossSpaceRelatedViewCreateOptions(_ context.Context, _ authz.Subject, _ string, _, _ string,
 	input store.CrossSpaceLinkQueryInput) (store.CrossSpaceRelatedViewCreateOptions, error) {
 	s.query = input
 	return store.CrossSpaceRelatedViewCreateOptions{Items: []store.CrossSpaceRelatedViewCreateOption{{ProjectID: "peer", TypeID: "test-type", ConfigRevision: 5}},

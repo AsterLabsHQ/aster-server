@@ -3,33 +3,17 @@ package store
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"slices"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
-type RelatedViewAttachPreview struct {
-	PreviewHash string                         `json:"previewHash"`
-	Items       []RelatedViewAttachPreviewItem `json:"items"`
-}
+type RelatedViewAttachPreview = crossspacekit.RelatedViewAttachPreview
 
-type RelatedViewAttachPreviewItem struct {
-	RelatedViewAttachTarget
-	Title          string                       `json:"title"`
-	Revision       int64                        `json:"revision"`
-	ConfigRevision int64                        `json:"configRevision"`
-	Changes        []RelatedViewFieldAdjustment `json:"changes"`
-}
+type RelatedViewAttachPreviewItem = crossspacekit.RelatedViewAttachPreviewItem
 
-type RelatedViewFieldAdjustment struct {
-	FieldID     string          `json:"fieldId"`
-	FieldName   string          `json:"fieldName"`
-	Before      json.RawMessage `json:"before"`
-	After       json.RawMessage `json:"after"`
-	BeforeLabel string          `json:"beforeLabel,omitempty"`
-	AfterLabel  string          `json:"afterLabel,omitempty"`
-}
+type RelatedViewFieldAdjustment = crossspacekit.RelatedViewFieldAdjustment
 
 func staleRelatedViewAttachPreview() error {
 	return conflict("stale_related_view_attach_preview", "工作项、配置或字段变更预览已更新，请重新预览")
@@ -40,10 +24,7 @@ func unsupportedRelatedViewAdjustment() error {
 }
 
 func relatedViewAttachPreviewHash(actor Principal, projectID, recordID string, guard any, items []RelatedViewAttachPreviewItem) string {
-	scope := crossSpaceCursorScope(actor, projectID, recordID, "", "", "related_view_attach_preview")
-	data, _ := json.Marshal([]any{scope, guard, items})
-	digest := sha256.Sum256(data)
-	return hex.EncodeToString(digest[:])
+	return crossspacekit.RelatedViewAttachPreviewHash(crossSpaceActor(actor), projectID, recordID, guard, items)
 }
 
 type relatedViewAdjustmentLeaf struct {

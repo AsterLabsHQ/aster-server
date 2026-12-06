@@ -16,7 +16,8 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	source := createLinkTestProject(t, repo, admin, "跨空间来源")
@@ -50,20 +51,20 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	_, err = repo.SetProjectMember(ctx, admin, source.ID, editor.MemberID, "editor")
 	must(t, err)
 	one := 1
-	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "下游交付", ReverseName: "上游需求", SourceMax: &one,
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
 	createLink := func(actor store.Principal, record store.Record, project store.Project) (store.CrossSpaceRecordLink, error) {
-		return repo.CreateCrossSpaceRecordLink(ctx, actor, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
+		return crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(actor), source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: project.ID, TargetRecordID: record.ID,
 		})
 	}
 	_, err = createLink(admin, peer, target)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	_, err = createLink(admin, outOfFlow, target)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_link_endpoint")
@@ -73,13 +74,13 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusNotFound)
 
 	query := store.CrossSpaceCandidateQueryInput{RelationID: relation.ID, Limit: 1}
-	candidates, err := repo.ListCrossSpaceLinkCandidates(ctx, admin, source.ID, anchor.ID, query)
+	candidates, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(admin), source.ID, anchor.ID, query)
 	must(t, err)
 	if len(candidates.Items) != 1 || candidates.NextCursor == "" {
 		t.Fatalf("expected paginated candidates, got %+v", candidates)
 	}
 	query.Cursor = candidates.NextCursor
-	next, err := repo.ListCrossSpaceLinkCandidates(ctx, admin, source.ID, anchor.ID, query)
+	next, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(admin), source.ID, anchor.ID, query)
 	must(t, err)
 	if len(next.Items) != 1 || next.Items[0].ID == candidates.Items[0].ID || next.NextCursor != "" {
 		t.Fatalf("unexpected next candidates %+v", next)
@@ -89,7 +90,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 		t.Fatalf("workflow or template family escaped the candidates query %+v %+v", first, second)
 	}
 	query.Cursor = ""
-	_, err = repo.ListCrossSpaceLinkCandidates(ctx, editor, source.ID, anchor.ID, query)
+	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 
 	type attempt struct {
@@ -118,14 +119,14 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	if linked.ID == "" || linked.Direction != "outbound" || linked.SourceRecordID != anchor.ID {
 		t.Fatalf("unexpected link %+v", linked)
 	}
-	reverse, err := repo.CreateCrossSpaceRecordLink(ctx, admin, target.ID, linked.TargetRecordID, store.CreateCrossSpaceRecordLinkInput{
+	reverse, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), target.ID, linked.TargetRecordID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: source.ID, TargetRecordID: anchor.ID,
 	})
 	must(t, err)
 	if reverse.ID != linked.ID || reverse.Direction != "inbound" || reverse.Record.ID != anchor.ID {
 		t.Fatalf("reverse retry did not reuse link: %+v", reverse)
 	}
-	inbound, err := repo.ListCrossSpaceRecordLinks(ctx, admin, target.ID, linked.TargetRecordID, store.CrossSpaceLinkQueryInput{})
+	inbound, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(admin), target.ID, linked.TargetRecordID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(inbound.Items) != 1 || inbound.Items[0].ID != linked.ID || inbound.Items[0].Direction != "inbound" || len(inbound.Relations) != 1 {
 		t.Fatalf("unexpected inbound links %+v", inbound)
@@ -154,7 +155,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 			{"outbound", source.ID, anchor.ID, target.ID, linked.TargetRecordID},
 			{"inbound", target.ID, linked.TargetRecordID, source.ID, anchor.ID},
 		} {
-			page, err := repo.ListCrossSpaceRecordLinks(ctx, admin, direction.projectID, direction.recordID, store.CrossSpaceLinkQueryInput{})
+			page, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(admin), direction.projectID, direction.recordID, store.CrossSpaceLinkQueryInput{})
 			must(t, err)
 			if len(page.Items) != 1 || page.Items[0].ID != linked.ID || page.Items[0].Direction != direction.name ||
 				page.Items[0].Record.ProjectID != direction.oppositeProjectID || page.Items[0].Record.ID != direction.oppositeRecordID {
@@ -162,27 +163,27 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 			}
 		}
 	})
-	unseen, err := repo.ListCrossSpaceRecordLinks(ctx, editor, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
+	unseen, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(unseen.Items) != 0 || len(unseen.Relations) != 0 {
 		t.Fatalf("related project escaped grants %+v", unseen)
 	}
-	err = repo.DeleteCrossSpaceRecordLink(ctx, editor, source.ID, anchor.ID, linked.ID)
+	err = crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, linked.ID)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 
 	credential := installLinkTestApplication(t, repo, admin, source, "跨空间关系应用", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeEventsRead})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	_, err = repo.ListCrossSpaceLinkCandidates(ctx, app, source.ID, anchor.ID, query)
+	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(app), source.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
 	must(t, err)
-	appPage, err := repo.ListCrossSpaceRecordLinks(ctx, app, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
+	appPage, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(app), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(appPage.Items) != 1 || appPage.Items[0].ID != linked.ID {
 		t.Fatalf("both grants should authorize a public record link %+v", appPage)
 	}
-	must(t, repo.DeleteCrossSpaceRecordLink(ctx, app, target.ID, linked.TargetRecordID, linked.ID))
+	must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(app), target.ID, linked.TargetRecordID, linked.ID))
 	linked, err = createLink(app, peer, target)
 	must(t, err)
 	// The initial link had no eligible consumers. Retrying recipient capture
@@ -203,9 +204,9 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected cross-space outbox counts: total=%d public=%d sealed=%d recipients=%d audits=%d",
 			total, exported, sealed, recipients, audits)
 	}
-	_, err = repo.RevokeCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	finalPage, err := repo.ListCrossSpaceRecordLinks(ctx, app, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
+	finalPage, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(app), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)
 	if len(finalPage.Items) != 0 || len(finalPage.Relations) != 0 {
 		t.Fatalf("revoked relation remained visible %+v", finalPage)

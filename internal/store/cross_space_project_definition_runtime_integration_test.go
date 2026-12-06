@@ -10,7 +10,8 @@ import (
 
 func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := store.CrossSpaceStoreForTest(openProjectModelTestDB(t, ctx))
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	sourceSpace, err := repo.CreateSpace(ctx, owner, "自有定义联动来源空间")
@@ -39,33 +40,33 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	endpoint := func(project store.Project) store.CrossSpaceRelationEndpoint {
 		return store.CrossSpaceRelationEndpoint{SpaceID: project.SpaceID, ProjectID: project.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}}
 	}
-	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "项目交付联动", ReverseName: "项目交付来源", Source: endpoint(source), Target: endpoint(target),
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	spaceAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	_, err = repo.SetSpaceMember(ctx, owner, source.SpaceID, spaceAdmin.MemberID, "admin")
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, source.ID, spaceAdmin.MemberID, "editor")
 	must(t, err)
-	_, err = repo.ListCrossSpaceSync(ctx, spaceAdmin, source.SpaceID, relation.ID)
+	_, err = crossSpace.ListCrossSpaceSync(ctx, store.CrossSpaceActorForTest(spaceAdmin), source.SpaceID, relation.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	fieldInput := store.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"evidence"}}
-	_, err = repo.SetCrossSpaceSyncGrant(ctx, spaceAdmin, source.SpaceID, relation.ID, direction, fieldInput)
+	_, err = crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(spaceAdmin), source.SpaceID, relation.ID, direction, fieldInput)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	fieldGrant, err := repo.SetCrossSpaceSyncGrant(ctx, owner, source.SpaceID, relation.ID, direction, fieldInput)
+	fieldGrant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, direction, fieldInput)
 	must(t, err)
-	_, err = repo.SetCrossSpaceSyncRule(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceSyncRuleInput{
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, direction, store.CrossSpaceSyncRuleInput{
 		Enabled: true, ExpectedGrantRevision: fieldGrant.Grant.Revision,
 		Mappings: []store.CrossSpaceSyncFieldMapping{{SourceFieldID: "evidence", TargetFieldID: "evidence"}},
 	})
 	must(t, err)
-	flowGrant, err := repo.SetCrossSpaceFlowGrant(ctx, owner, source.SpaceID, relation.ID, direction,
+	flowGrant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, direction,
 		store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
 	must(t, err)
-	_, err = repo.SetCrossSpaceFlowRules(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
 		Enabled: true, ExpectedGrantRevision: flowGrant.Grant.Revision, Rules: []store.CrossSpaceFlowRule{{
 			Name: "等待授权项目流转", Mode: store.CrossSpaceFlowPrerequisite,
 			Source: store.CrossSpaceFlowSource{Kind: store.CrossSpaceFlowStatusTransition, WorkflowID: "regular", FromStatusID: "open", ToStatusID: "closed"},
@@ -80,7 +81,7 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 		return record
 	}
 	from, to, unrelated := create(source.ID, "授权来源"), create(target.ID, "明示接收"), create(sibling.ID, "同空间旁支")
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
 	})
 	must(t, err)
@@ -97,7 +98,7 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	from, err = repo.UpdateRecord(ctx, owner, source.ID, from.ID, store.UpdateRecordInput{Revision: from.Revision,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(evidence)}})
 	must(t, err)
-	worked, err := repo.RunNextCrossSpaceSync(ctx)
+	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("project-owned source did not enqueue a field sync job")

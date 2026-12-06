@@ -12,6 +12,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	contract "ones.local/backend/api"
 	automationapi "ones.local/backend/internal/api/automation"
+	crossspaceapi "ones.local/backend/internal/api/crossspace"
 	identityapi "ones.local/backend/internal/api/identity"
 	importexportapi "ones.local/backend/internal/api/importexport"
 	notificationapi "ones.local/backend/internal/api/notification"
@@ -134,20 +135,6 @@ type Store interface {
 	RemoveSpaceMember(context.Context, store.Principal, string, string) error
 	SpaceAudit(context.Context, store.Principal, string, store.SpaceAuditQuery) (store.SpaceAuditPage, error)
 	SpaceAuditEvent(context.Context, store.Principal, string, string) (store.SpaceAuditDetail, error)
-	CrossSpaceRelations(context.Context, store.Principal, string) ([]store.CrossSpaceRelation, error)
-	CreateCrossSpaceRelation(context.Context, store.Principal, string, store.CreateCrossSpaceRelationInput) (store.CrossSpaceRelation, error)
-	AcceptCrossSpaceRelation(context.Context, store.Principal, string, string, int64) (store.CrossSpaceRelation, error)
-	RevokeCrossSpaceRelation(context.Context, store.Principal, string, string, int64) (store.CrossSpaceRelation, error)
-	ListCrossSpaceSync(context.Context, store.Principal, string, string) ([]store.CrossSpaceSyncDirection, error)
-	ListCrossSpaceSyncRuns(context.Context, store.Principal, string, string, string, store.RecordPageQuery) (store.CrossSpaceSyncRunPage, error)
-	ListCrossSpaceFlows(context.Context, store.Principal, string, string) ([]store.CrossSpaceFlowDirection, error)
-	SetCrossSpaceFlowGrant(context.Context, store.Principal, string, string, string, store.CrossSpaceFlowGrantInput) (store.CrossSpaceFlowDirection, error)
-	SetCrossSpaceFlowRules(context.Context, store.Principal, string, string, string, store.CrossSpaceFlowRulesInput) (store.CrossSpaceFlowDirection, error)
-	ListCrossSpaceNodeSync(context.Context, store.Principal, string, string) ([]store.CrossSpaceNodeSyncDirection, error)
-	SetCrossSpaceNodeSyncGrant(context.Context, store.Principal, string, string, string, store.CrossSpaceNodeSyncGrantInput) (store.CrossSpaceNodeSyncDirection, error)
-	SetCrossSpaceNodeSyncRules(context.Context, store.Principal, string, string, string, store.CrossSpaceNodeSyncRulesInput) (store.CrossSpaceNodeSyncDirection, error)
-	SetCrossSpaceSyncGrant(context.Context, store.Principal, string, string, string, store.CrossSpaceSyncGrantInput) (store.CrossSpaceSyncDirection, error)
-	SetCrossSpaceSyncRule(context.Context, store.Principal, string, string, string, store.CrossSpaceSyncRuleInput) (store.CrossSpaceSyncDirection, error)
 	Projects(context.Context, store.Principal) ([]store.Project, error)
 	CreateProject(context.Context, store.Principal, store.CreateProjectInput) (store.Project, error)
 	ProjectLifecycle(context.Context, store.Principal, string) (store.ProjectRecycleBinEntry, error)
@@ -177,8 +164,6 @@ type Store interface {
 	ProjectBusinessLines(context.Context, store.Principal, string) (store.BusinessLineDirectory, error)
 	ProjectRoleDefaultBindings(context.Context, store.Principal, string) (store.ProjectRoleDefaultBindings, error)
 	ReplaceProjectRoleDefaultBindings(context.Context, store.Principal, string, store.ReplaceProjectRoleDefaultBindingsInput) (store.ProjectRoleDefaultBindings, error)
-	ProjectCrossSpaceFieldBindings(context.Context, store.Principal, string) (store.ProjectCrossSpaceFieldBindings, error)
-	ReplaceProjectCrossSpaceFieldBindings(context.Context, store.Principal, string, store.ReplaceProjectCrossSpaceFieldBindingsInput) (store.ProjectCrossSpaceFieldBindings, error)
 	ProjectCrossProjectDateRuleBindings(context.Context, store.Principal, string) (store.ProjectCrossProjectDateRuleBindings, error)
 	ReplaceProjectCrossProjectDateRuleBindings(context.Context, store.Principal, string, store.ReplaceProjectCrossProjectDateRuleBindingsInput) (store.ProjectCrossProjectDateRuleBindings, error)
 	Templates(context.Context, store.Principal) ([]store.Template, error)
@@ -316,20 +301,10 @@ type Store interface {
 	PutRecordRelatedViewSettings(context.Context, store.Principal, string, string, string, store.RecordRelatedViewSettingsInput) (store.RecordRelatedViewSettings, error)
 	BatchCreateRecordLinksFromView(context.Context, store.Principal, string, string, store.RecordLinkViewAttachGuard, []string) ([]store.Link, error)
 	LocalRelatedViewCreateOptions(context.Context, store.Principal, string, string, string, string) (store.RecordLinkViewCreateOptions, error)
-	BatchCreateCrossSpaceLinksFromView(context.Context, store.Principal, string, string, store.CrossSpaceRelatedViewGuard, []store.RelatedViewAttachTarget) ([]store.CrossSpaceRecordLink, error)
 	PreviewLocalRelatedViewAttach(context.Context, store.Principal, string, string, store.RecordLinkViewAttachGuard, []string) (store.RelatedViewAttachPreview, error)
 	ConfirmLocalRelatedViewAttach(context.Context, store.Principal, string, string, store.RecordLinkViewAttachGuard, []string, string) ([]store.Link, error)
-	PreviewCrossSpaceRelatedViewAttach(context.Context, store.Principal, string, string, store.CrossSpaceRelatedViewGuard, []store.RelatedViewAttachTarget) (store.RelatedViewAttachPreview, error)
-	ConfirmCrossSpaceRelatedViewAttach(context.Context, store.Principal, string, string, store.CrossSpaceRelatedViewGuard, []store.RelatedViewAttachTarget, string) ([]store.CrossSpaceRecordLink, error)
 	CreateRecordLinkFromView(context.Context, store.Principal, string, string, store.CreateRecordLinkFromViewInput) (store.Link, error)
 	ListRecordLinkCandidates(context.Context, store.Principal, string, string, store.RecordLinkCandidateQuery) (store.RecordLinkCandidatePage, error)
-	ListCrossSpaceRecordLinks(context.Context, store.Principal, string, string, store.CrossSpaceLinkQueryInput) (store.CrossSpaceLinkPage, error)
-	ListCrossSpaceRelatedViewCreateOptions(context.Context, store.Principal, string, string, store.CrossSpaceLinkQueryInput) (store.CrossSpaceRelatedViewCreateOptions, error)
-	ListCrossSpaceLinkCandidates(context.Context, store.Principal, string, string, store.CrossSpaceCandidateQueryInput) (store.CrossSpaceCandidatePage, error)
-	CrossSpaceFieldCandidates(context.Context, store.Principal, string, string, string, store.CrossSpaceFieldCandidateQueryInput) (store.CrossSpaceCandidatePage, error)
-	CreateCrossSpaceRecordLink(context.Context, store.Principal, string, string, store.CreateCrossSpaceRecordLinkInput) (store.CrossSpaceRecordLink, error)
-	DeleteCrossSpaceRecordLink(context.Context, store.Principal, string, string, string) error
-	DeleteCrossSpaceFieldRecordLink(context.Context, store.Principal, string, string, string, store.CrossSpaceFieldLinkGuard) error
 	CreateLink(context.Context, store.Principal, string, store.CreateLinkInput) (store.Link, error)
 	DeleteLink(context.Context, store.Principal, string, store.Link) error
 	ReplaceLink(context.Context, store.Principal, string, string, store.ReplaceLinkInput, string) (store.Link, error)
@@ -349,6 +324,7 @@ type Config struct {
 	HolidayCalendars planningapi.HolidayCalendarStore
 	OpenPlatform     openplatformapi.Service
 	Automation       automationapi.Service
+	CrossSpace       crossspaceapi.Service
 	Notifications    notificationapi.Service
 	// Views serves the read-only project views listing, detail, and tree query
 	// routes owned by internal/query/views.
@@ -399,6 +375,7 @@ type service struct {
 	webhookKey       []byte
 	openPlatform     openplatformapi.Service
 	automation       automationapi.Service
+	crossSpace       crossspaceapi.Service
 	notifications    notificationapi.Service
 }
 
@@ -421,6 +398,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
 		openPlatform:     cfg.OpenPlatform,
 		automation:       cfg.Automation,
+		crossSpace:       cfg.CrossSpace,
 		notifications:    cfg.Notifications,
 	}
 

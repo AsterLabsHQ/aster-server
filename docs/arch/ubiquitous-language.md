@@ -4,7 +4,7 @@
 
 | 术语 | 含义和可核对的坐标 |
 |---|---|
-| 租户、空间、项目 | 租户是成员与数据隔离范围，空间承载组织与空间配置，项目承载运行中的工作项和项目定义。跨项目与跨空间动作仍在租户坐标内校验两端；一端可见性不会授权读另一端。 [项目与空间事实](../../internal/store/store.go#L45) · [跨空间锁](../../internal/store/cross_space_sync_queue.go#L223) |
+| 租户、空间、项目 | 租户是成员与数据隔离范围，空间承载组织与空间配置，项目承载运行中的工作项和项目定义。跨项目与跨空间动作仍在租户坐标内校验两端；一端可见性不会授权读另一端。 [项目与空间事实](../../internal/store/store.go#L45) · [跨空间锁](../../internal/domain/crossspace/worker.go#L60) |
 | 用户、租户成员、应用安装 | `users` 是全局账户。成员是账户在租户中的位置及权限事实，安装是应用在租户中的授权实例。相同用户的两个租户成员各自检查可见性。安装的 token scope 和目标项目 grant 共同约束请求。 [主体类型](../../internal/authz/subject.go#L12) · [安装项目准入](../../internal/store/application_project_access.go#L34) |
 | 工作项类型、业务线、项目定义 | 类型描述字段、关联、权限和流程绑定，业务线可以影响创建表单或流转对象。模板是配置复用输入，项目的发布定义是运行中的选择来源，选中后由各项运行态持具体版本。 [定义读取](../../internal/store/project_definition.go#L96) · [业务线选流](../../internal/store/record_creation_cross_project_date_rules.go#L48) |
 | 定义配置版本（Definition Config Revision） | `projects.current_config_revision` 指向发布版本，`project_config_revisions` 保存项目定义历史。草稿版本负责编辑并发，发布版本负责运行期引用。配置发布可选出新快照，存量工作项的固定流程只在相应迁移后改变。 [定义配置](../../internal/store/project_definition.go#L114) · [固定流程读取](../../internal/store/record_node_revision.go#L169) |

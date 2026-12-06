@@ -20,6 +20,8 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/domain/crossspace"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
@@ -156,6 +158,7 @@ func run(args []string) (runErr error) {
 	}
 	txManager := platformdb.NewTxManager(db)
 	identities := identity.NewService(txManager, identity.WithProjectMemberDeactivation(store.ApplyProjectMemberDeactivation))
+	crossSpace := api.NewCrossSpaceService(db)
 	if requiresRuntimeSchema(command) {
 		if err := store.CheckRuntimeSchema(ctx, db); err != nil {
 			if processContext.Err() != nil {
@@ -164,7 +167,7 @@ func run(args []string) (runErr error) {
 			return processFailure{operation: "check_runtime_schema", cause: err}
 		}
 		if shouldObserveEventBacklog(command) {
-			if _, err := tel.RegisterEventBacklogObserver(newStore(db, identities).EventBacklogSnapshot); err != nil {
+			if _, err := tel.RegisterEventBacklogObserver(newStore(db, identities, crossSpace.Hooks()).EventBacklogSnapshot); err != nil {
 				return processFailure{operation: "register_event_backlog_metrics", cause: err}
 			}
 		}
@@ -177,7 +180,7 @@ func run(args []string) (runErr error) {
 	case "seed-demo":
 		return store.SeedDemo(ctx, db)
 	case "search-reindex":
-		indexed, err := newStore(db, identities).ReindexSearch(processContext, reindexProject)
+		indexed, err := newStore(db, identities, crossSpace.Hooks()).ReindexSearch(processContext, reindexProject)
 		if err != nil {
 			return err
 		}
@@ -209,24 +212,24 @@ func run(args []string) (runErr error) {
 	case "deliver-events":
 		return deliverEvents(db, openplatform.NewService(txManager), cfg)
 	case "relay-events":
-		return runEventRelay(processContext, newStore(db, identities), eventConfig)
+		return runEventRelay(processContext, newStore(db, identities, crossSpace.Hooks()), eventConfig)
 	case "project-events":
-		return runEventProjection(processContext, newStore(db, identities), eventConfig)
+		return runEventProjection(processContext, newStore(db, identities, crossSpace.Hooks()), eventConfig)
 	case "rebuild-event-projection":
-		return rebuildEventProjection(processContext, newStore(db, identities), os.Stdout)
+		return rebuildEventProjection(processContext, newStore(db, identities, crossSpace.Hooks()), os.Stdout)
 	case "inspect-event-pipeline":
-		return inspectEventPipeline(ctx, newStore(db, identities), eventConfig, os.Stdout)
+		return inspectEventPipeline(ctx, newStore(db, identities, crossSpace.Hooks()), eventConfig, os.Stdout)
 	case "run-automation":
 		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":
-		repo := newStore(db, identities)
+		repo := newStore(db, identities, crossSpace.Hooks())
 		imports := api.NewImportExportService(txManager, repo)
-		stopWorkers := startWorkflowJobs(processContext, repo, imports)
+		stopWorkers := startWorkflowJobs(processContext, repo, crossSpace, imports)
 		<-processContext.Done()
 		stopWorkers()
 		return nil
 	default:
-		return serve(txManager, identities, cfg)
+		return serve(txManager, identities, crossSpace, cfg)
 	}
 }
 
@@ -237,10 +240,11 @@ func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 		setup.Login, setup.Token, setup.ExpiresAt.Format(time.RFC3339))
 }
 
-func newStore(db *sql.DB, identities *identity.Service, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+3)
+func newStore(db *sql.DB, identities *identity.Service, hooks crossspacekit.Hooks, opts ...store.StoreOption) *store.Store {
+	all := make([]store.StoreOption, 0, len(opts)+4)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
-		store.WithNotificationWriter(notification.Writer()), store.WithSpacePermissionGroupMutations(identities))
+		store.WithNotificationWriter(notification.Writer()), store.WithSpacePermissionGroupMutations(identities),
+		store.WithCrossSpaceHooks(hooks))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -332,7 +336,7 @@ func telemetryConfigFromPlatform(role platformconfig.Role, cfg platformconfig.Te
 	}
 }
 
-func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg platformconfig.Config) error {
+func serve(txManager *platformdb.TxManager, identities *identity.Service, crossSpace *crossspace.Service, cfg platformconfig.Config) error {
 	webhookSigningKey := cfg.Webhook.SigningKey.Bytes()
 	memberLogin, err := loadMemberOIDC(cfg.OIDC, cfg.HTTP.PlainHTTP)
 	if err != nil {
@@ -362,11 +366,12 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg pl
 		Panorama:          panoramaReader,
 		Notifications:     notifications,
 		Automation:        api.AutomationHTTPService(api.NewAutomationService(txManager.DB())),
+		CrossSpace:        api.CrossSpaceHTTPService(crossSpace),
 	}
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
-	repo := newStore(txManager.DB(), identities,
+	repo := newStore(txManager.DB(), identities, crossSpace.Hooks(),
 		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
 	imports := api.NewImportExportService(txManager, repo)
 	apiConfig.ImportExport = imports
@@ -374,7 +379,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg pl
 		return processFailure{operation: "register_api", cause: err}
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopWorkers := startWorkflowJobs(context.Background(), repo, imports)
+		stopWorkers := startWorkflowJobs(context.Background(), repo, crossSpace, imports)
 		defer stopWorkers()
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "process configured", cfg.LogAttrs()...)

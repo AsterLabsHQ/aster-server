@@ -15,7 +15,8 @@ const primaryCrossSpaceViewSource = "primary"
 func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -87,11 +88,11 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	right := store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: firstPeer.ID, TypeID: "bug"}
 	makeRelation := func(name string, from, to store.CrossSpaceRelationEndpoint) store.CrossSpaceRelation {
 		t.Helper()
-		invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, from.SpaceID, store.CreateCrossSpaceRelationInput{
+		invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), from.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: "对端" + name, Source: from, Target: to,
 		})
 		must(t, err)
-		relation, err := repo.AcceptCrossSpaceRelation(ctx, admin, to.SpaceID, invitation.ID, invitation.Revision)
+		relation, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), to.SpaceID, invitation.ID, invitation.Revision)
 		must(t, err)
 		return relation
 	}
@@ -99,7 +100,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	other := makeRelation("验收事项", right, left)
 	link := func(project store.Project, record store.Record, peer store.Project, target store.Record, relationID string) store.CrossSpaceRecordLink {
 		t.Helper()
-		row, err := repo.CreateCrossSpaceRecordLink(ctx, admin, project.ID, record.ID, store.CreateCrossSpaceRecordLinkInput{
+		row, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), project.ID, record.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relationID, TargetProjectID: peer.ID, TargetRecordID: target.ID,
 		})
 		must(t, err)
@@ -117,7 +118,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	}
 	bind := func(project store.Project, revision int64, relationID string) store.ProjectCrossSpaceFieldBindings {
 		t.Helper()
-		result, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		result, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: revision, Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: fieldID, RelationID: relationID}},
 		})
 		must(t, err)
@@ -125,7 +126,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	}
 	query := func(actor store.Principal, project store.Project, record store.Record, requestedView, cursor string) store.CrossSpaceLinkPage {
 		t.Helper()
-		page, err := repo.ListCrossSpaceRecordLinks(ctx, actor, project.ID, record.ID, store.CrossSpaceLinkQueryInput{
+		page, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(actor), project.ID, record.ID, store.CrossSpaceLinkQueryInput{
 			ViewID: requestedView, SourceID: primaryCrossSpaceViewSource, Limit: 1, Cursor: cursor,
 		})
 		must(t, err)
@@ -159,13 +160,13 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 			t.Fatalf("view used source metadata or wrong direction: %+v", row)
 		}
 	}
-	_, err = repo.ListCrossSpaceRecordLinks(ctx, reviewer, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Cursor: start.NextCursor})
+	_, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(reviewer), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Cursor: start.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.ListCrossSpaceRecordLinks(ctx, viewer, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: "same-slot", Cursor: start.NextCursor})
+	_, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(viewer), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: "same-slot", Cursor: start.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.ListCrossSpaceRecordLinks(ctx, viewer, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID})
+	_, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(viewer), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_view_id")
-	_, err = repo.ListCrossSpaceRecordLinks(ctx, viewer, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: restrictedID, SourceID: primaryCrossSpaceViewSource})
+	_, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(viewer), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: restrictedID, SourceID: primaryCrossSpaceViewSource})
 	requireDomainError(t, err, http.StatusNotFound, "record_link_view_not_found")
 	if restricted := query(reviewer, source, anchor, restrictedID, ""); len(restricted.Items) != 1 {
 		t.Fatalf("selected detail form did not expose its configured view: %+v", restricted)
@@ -203,7 +204,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	updatedRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, source.ID, binding.ConfigRevision, updatedRelease.Revision)
 	must(t, err)
-	_, err = repo.ListCrossSpaceRecordLinks(ctx, reviewer, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Cursor: priorConfig})
+	_, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(reviewer), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Cursor: priorConfig})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
 	stale := query(reviewer, source, anchor, viewID, "").NextCursor
@@ -211,7 +212,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		t.Fatal("binding revision fixture has no continuation")
 	}
 	bind(source, binding.Revision, other.ID)
-	_, err = repo.ListCrossSpaceRecordLinks(ctx, reviewer, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Cursor: stale})
+	_, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(reviewer), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Cursor: stale})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	if page := query(reviewer, source, anchor, viewID, ""); len(page.Items) != 1 || page.Items[0].Direction != "inbound" ||
 		page.Items[0].Record.ID != otherPeer.ID {
@@ -222,9 +223,9 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	if relationCursor == "" {
 		t.Fatal("relation revision fixture has no continuation")
 	}
-	_, err = repo.RevokeCrossSpaceRelation(ctx, admin, space.ID, other.ID, other.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), space.ID, other.ID, other.Revision)
 	must(t, err)
-	_, err = repo.ListCrossSpaceRecordLinks(ctx, reviewer, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Cursor: relationCursor})
+	_, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(reviewer), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Cursor: relationCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	if page := query(reviewer, source, anchor, viewID, ""); len(page.Items) != 0 || len(page.Relations) != 0 {
 		t.Fatalf("revoked relation remained visible: %+v", page)

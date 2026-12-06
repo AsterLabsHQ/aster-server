@@ -7,24 +7,27 @@ import (
 
 type workflowJobRepository interface {
 	RunNextCrossProjectNodeStart(context.Context) (bool, error)
-	RunNextCrossSpaceSync(context.Context) (bool, error)
 	RunNextProjectWorkflowUpgrade(context.Context) (bool, error)
 	RunNextWorkItemTypeReuse(context.Context) (bool, error)
 	RunNextRecordNodeIntent(context.Context) (bool, error)
+}
+
+type crossSpaceWorkflowWorker interface {
+	RunNextCrossSpaceSync(context.Context) (bool, error)
 }
 
 type recordImportWorker interface {
 	RunNextRecordImport(context.Context) (bool, error)
 }
 
-func startWorkflowJobs(parent context.Context, jobs workflowJobRepository, imports recordImportWorker) func() {
+func startWorkflowJobs(parent context.Context, jobs workflowJobRepository, crossSpace crossSpaceWorkflowWorker, imports recordImportWorker) func() {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	workers.Go(func() {
 		runProjectRecordWorker(ctx, "cross-project plan reconciliation", jobs.RunNextCrossProjectNodeStart)
 	})
 	workers.Go(func() {
-		runProjectRecordWorker(ctx, "cross-space synchronization", jobs.RunNextCrossSpaceSync)
+		runProjectRecordWorker(ctx, "cross-space synchronization", crossSpace.RunNextCrossSpaceSync)
 	})
 	workers.Go(func() {
 		runProjectRecordWorker(ctx, "project workflow upgrades", jobs.RunNextProjectWorkflowUpgrade)

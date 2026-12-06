@@ -12,7 +12,8 @@ import (
 func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	newProject := func(name string) store.Project {
@@ -40,17 +41,17 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 		Items: []store.BusinessLineDefinition{{ID: "mobile", Name: "移动端", Active: true}},
 	})
 	must(t, err)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "交付版本", ReverseName: "交付需求",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	bind := func(project store.Project, scope *store.CrossSpaceCandidateScope) {
 		t.Helper()
-		_, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		_, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 			Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID, CandidateScope: scope}},
 		})
 		must(t, err)
@@ -100,7 +101,7 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 	readyAnchor := newRecord(source, "Ready edit", `["ios","android"]`, "", "")
 	preview := func(actor store.Principal, input store.CrossSpaceFieldCandidateQueryInput, want ...string) {
 		t.Helper()
-		page, err := repo.CrossSpaceFieldCandidates(ctx, actor, source.ID, "bug", "delivery", input)
+		page, err := crossSpace.CrossSpaceFieldCandidates(ctx, store.CrossSpaceActorForTest(actor), source.ID, "bug", "delivery", input)
 		must(t, err)
 		ids := make([]string, 0, len(page.Items))
 		for _, candidate := range page.Items {
@@ -114,7 +115,7 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 	}
 	link := func(actor store.Principal, from store.Project, record store.Record, to store.Project, peer store.Record) (store.CrossSpaceRecordLink, error) {
 		t.Helper()
-		return repo.CreateCrossSpaceRecordLink(ctx, actor, from.ID, record.ID, store.CreateCrossSpaceRecordLinkInput{
+		return crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(actor), from.ID, record.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: to.ID, TargetRecordID: peer.ID,
 		})
 	}
@@ -165,5 +166,5 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 	if replay.ID != initial.ID {
 		t.Fatalf("historical edge changed after source field was restricted: %+v", replay)
 	}
-	must(t, repo.DeleteCrossSpaceRecordLink(ctx, editor, source.ID, anchor.ID, initial.ID))
+	must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, initial.ID))
 }

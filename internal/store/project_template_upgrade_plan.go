@@ -304,6 +304,7 @@ func replaceTemplateUpgradeViewIDs(contents *projectTemplateContents, ids map[st
 
 func (s *Store) stageTemplateUpgrade(ctx context.Context, actor Principal, templateID string, target int64,
 	selection ProjectTemplateUpgradeSelection, digest string, publish bool) (ProjectTemplateUpgradeEntry, error) {
+	ctx = s.withCrossSpaceHooks(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ProjectTemplateUpgradeEntry{}, err
