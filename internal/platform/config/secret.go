@@ -191,3 +191,25 @@ func redactKeyValueDSN(dsn string) string {
 	}
 	return strings.Join(out, " ")
 }
+
+// RedactEndpoint strips credentials and query strings from an HTTP/OTLP
+// endpoint while retaining scheme, host, and path for diagnostics.
+func RedactEndpoint(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.Contains(trimmed, "://") {
+		return trimmed
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return redactedMarker
+	}
+	if parsed.User != nil {
+		parsed.User = nil
+	}
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed.String()
+}

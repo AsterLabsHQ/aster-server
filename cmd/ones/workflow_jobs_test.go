@@ -2,10 +2,18 @@ package main
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	platformconfig "ones.local/backend/internal/platform/config"
+	"ones.local/backend/internal/platform/telemetry"
 )
 
 func TestWorkflowJobsMode(t *testing.T) {
@@ -84,5 +92,62 @@ func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	stop()
 	if len(jobs.stopped) != 6 {
 		t.Fatal("stop returned before all workflow workers exited")
+	}
+}
+
+func TestProjectRecordWorkerEmitsTelemetryMetricsAndSpans(t *testing.T) {
+	prevTP := otel.GetTracerProvider()
+	prevMP := otel.GetMeterProvider()
+	prevProp := otel.GetTextMapPropagator()
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prevTP)
+		otel.SetMeterProvider(prevMP)
+		otel.SetTextMapPropagator(prevProp)
+	})
+
+	reader := sdkmetric.NewManualReader()
+	recorder := tracetest.NewSpanRecorder()
+	cfg := telemetry.DefaultConfig()
+	cfg.Enabled = true
+	provider, err := telemetry.Init(t.Context(), cfg,
+		telemetry.WithMetricReader(reader),
+		telemetry.WithSpanProcessor(recorder),
+	)
+	if err != nil {
+		t.Fatalf("telemetry.Init failed: %v", err)
+	}
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var calls atomic.Int32
+	runProjectRecordWorker(ctx, "record imports", func(attemptCtx context.Context) (bool, error) {
+		n := calls.Add(1)
+		if n == 1 {
+			return true, nil
+		}
+		cancel()
+		return false, errors.New("transient worker error")
+	})
+
+	if len(recorder.Ended()) < 2 {
+		t.Fatalf("expected at least 2 worker spans, got %d", len(recorder.Ended()))
+	}
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatalf("Collect failed: %v", err)
+	}
+	var sawRuns, sawDuration bool
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			switch m.Name {
+			case "ones.worker.runs":
+				sawRuns = true
+			case "ones.worker.execution.duration":
+				sawDuration = true
+			}
+		}
+	}
+	if !sawRuns || !sawDuration {
+		t.Fatalf("missing workflow worker telemetry metrics: runs=%t duration=%t", sawRuns, sawDuration)
 	}
 }

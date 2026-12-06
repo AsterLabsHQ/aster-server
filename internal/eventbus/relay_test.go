@@ -6,6 +6,12 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 type relayTestQueue struct {
@@ -98,5 +104,78 @@ func TestRelayRetriesBrokerFailureAndUncertainSettlement(t *testing.T) {
 	attempt(nil)
 	if queue.completed != 2 || queue.retried != 1 || !reflect.DeepEqual(received, []Event{event, event, event}) {
 		t.Fatalf("relay altered identity or mishandled settlement: %#v, %#v", queue, received)
+	}
+}
+
+func TestRelayEmitsWorkerSpansAndRetryMetrics(t *testing.T) {
+	prevTP := otel.GetTracerProvider()
+	prevMP := otel.GetMeterProvider()
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prevTP)
+		otel.SetMeterProvider(prevMP)
+	})
+
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+	otel.SetTracerProvider(tp)
+	otel.SetMeterProvider(mp)
+
+	event := Event{
+		EventID: "event-otel-1", TenantID: "tenant", ScopeKind: ProjectScope, ScopeID: "project",
+		Type: "work_item.created", SchemaVersion: 1, Sequence: 1,
+		OccurredAt: time.Now().UTC().Truncate(time.Microsecond),
+	}
+	queue := &relayTestQueue{lease: &Lease{Event: event, Token: "tok-1", Attempt: 1}}
+	publishErr := errors.New("broker down")
+	var failNext bool
+	failNext = true
+	publish := relayTestPublisher(func(ctx context.Context, _ Event) error {
+		if failNext {
+			return publishErr
+		}
+		return nil
+	})
+
+	if worked, err := relayNext(t.Context(), queue, publish); !worked || !errors.Is(err, publishErr) {
+		t.Fatalf("expected publish error on first attempt, got worked=%t err=%v", worked, err)
+	}
+	failNext = false
+	if worked, err := relayNext(t.Context(), queue, publish); !worked || err != nil {
+		t.Fatalf("expected success on second attempt, got worked=%t err=%v", worked, err)
+	}
+
+	if len(recorder.Ended()) != 2 {
+		t.Fatalf("expected 2 relay spans, got %d", len(recorder.Ended()))
+	}
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatalf("Collect failed: %v", err)
+	}
+	var sawRuns, sawDuration, sawRetries bool
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			switch m.Name {
+			case "ones.worker.runs":
+				sawRuns = true
+			case "ones.worker.execution.duration":
+				sawDuration = true
+			case "ones.worker.retries":
+				sum := m.Data.(metricdata.Sum[int64])
+				for _, dp := range sum.DataPoints {
+					if dp.Value >= 1 {
+						sawRetries = true
+					}
+				}
+			}
+		}
+	}
+	if !sawRuns || !sawDuration || !sawRetries {
+		t.Fatalf("missing expected relay worker metrics: runs=%t duration=%t retries=%t", sawRuns, sawDuration, sawRetries)
 	}
 }
