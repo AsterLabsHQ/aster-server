@@ -17,6 +17,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -70,7 +71,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	projects := make([]store.CrossRecordProjectQuery, 0, projectCount+1)
+	projects := make([]queryworkitem.CrossRecordProjectQuery, 0, projectCount+1)
 	records := make([]string, 0, projectCount)
 	for i := range projectCount + 1 {
 		project, err := createDefinedProject(ctx, repo, admin, store.CreateProjectInput{
@@ -91,9 +92,9 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create work item for project %d: %v", i+1, err)
 		}
-		projects = append(projects, store.CrossRecordProjectQuery{ProjectID: project.ID,
-			Query:         store.RecordQueryInput{TypeIDs: []string{typeID}, FieldIDs: &[]string{rankFieldID}},
-			FieldMappings: []store.CrossProjectRecordFieldMapping{{FieldKey: sharedRank, ProjectFieldKey: "priority-scale"}},
+		projects = append(projects, queryworkitem.CrossRecordProjectQuery{ProjectID: project.ID,
+			Query:         queryworkitem.RecordQueryInput{TypeIDs: []string{typeID}, FieldIDs: &[]string{rankFieldID}},
+			FieldMappings: []queryworkitem.CrossProjectRecordFieldMapping{{FieldKey: sharedRank, ProjectFieldKey: "priority-scale"}},
 		})
 		if i == projectCount {
 			continue
@@ -108,7 +109,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	}
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeTimeout))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: platform}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: platform, WorkItemQuery: api.NewWorkItemQueryReader(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -120,25 +121,25 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 		url.Values{"grant_type": {"client_credentials"}, "scope": {domain.ApplicationScopeWorkItemsRead}}, http.StatusOK)
 	appAuth := "Bearer " + applicationToken.AccessToken
 
-	query := store.CrossProjectRecordQueryInput{
+	query := queryworkitem.CrossProjectRecordQueryInput{
 		Projects: projects[:projectCount], Limit: 100,
-		Shared: &store.CrossProjectRecordSharedCriteria{
+		Shared: &queryworkitem.CrossProjectRecordSharedCriteria{
 			Search: "发布容量验收",
-			Filter: &store.CrossSpaceRelatedViewFilter{FieldKey: sharedRank, FieldKind: "number", Operator: "gte", Value: json.RawMessage(`0`)},
+			Filter: &queryworkitem.PortableFilter{FieldKey: sharedRank, FieldKind: "number", Operator: "gte", Value: json.RawMessage(`0`)},
 		},
-		Sort: &store.CrossProjectRecordSort{FieldKey: sharedRank, FieldKind: "number", Direction: "asc"},
+		Sort: &queryworkitem.CrossProjectRecordSort{FieldKey: sharedRank, FieldKind: "number", Direction: "asc"},
 	}
 	tooMany := query
 	tooMany.Projects = projects
 	h.expectProblem(http.MethodPost, queryPath, memberAuth, tooMany, http.StatusBadRequest, "invalid_json")
 
-	read := func(identity, auth string) store.CrossProjectRecordQueryInput {
+	read := func(identity, auth string) queryworkitem.CrossProjectRecordQueryInput {
 		t.Helper()
 		input := query
 		continuation := query
 		for pageIndex := range 2 {
 			start := time.Now()
-			page := configurationHTTPDecode[store.CrossProjectWorkItemQueryPage](h, http.MethodPost, queryPath, auth, input, http.StatusOK)
+			page := configurationHTTPDecode[queryworkitem.CrossProjectRecordQueryPage](h, http.MethodPost, queryPath, auth, input, http.StatusOK)
 			t.Logf("%s query across %d projects, page %d: %v", identity, projectCount, pageIndex+1, time.Since(start))
 			if len(page.Items) != query.Limit || (page.NextCursor != "") != (pageIndex == 0) ||
 				len(page.ProjectRevisions) != projectCount {
@@ -156,7 +157,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 			}
 			for offset, item := range page.Items {
 				i := pageIndex*query.Limit + offset
-				if item.ID != records[i] || item.ProjectID != query.Projects[i].ProjectID || item.TypeID != typeID || item.CanEdit || !item.Revision.Valid() ||
+				if item.ID != records[i] || item.ProjectID != query.Projects[i].ProjectID || item.TypeID != typeID || item.CanEdit || !item.WorkItemRevision.Valid() ||
 					len(item.Values) != 1 || string(item.Values[rankFieldID]) != strconv.Itoa(i+1) {
 					t.Fatalf("%s row %d did not match its expected project, rank, projection or permissions: %+v", identity, i+1, item)
 				}
@@ -180,7 +181,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	}
 	for _, identity := range []struct {
 		auth         string
-		continuation store.CrossProjectRecordQueryInput
+		continuation queryworkitem.CrossProjectRecordQueryInput
 	}{{memberAuth, memberContinuation}, {appAuth, appContinuation}} {
 		h.expectProblem(http.MethodPost, queryPath, identity.auth, query, http.StatusNotFound, "project_not_found")
 		h.expectProblem(http.MethodPost, queryPath, identity.auth, identity.continuation, http.StatusNotFound, "project_not_found")

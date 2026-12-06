@@ -83,7 +83,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	}
 	query := func(projectID, displayCode string) store.RecordQueryPage {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, actor, projectID, store.RecordQueryInput{DisplayCode: displayCode})
+		page, err := queryRecords(repo, ctx, actor, projectID, store.RecordQueryInput{DisplayCode: displayCode})
 		must(t, err)
 		return page
 	}
@@ -91,7 +91,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	if len(page.Items) != 1 || page.Items[0].ID != afterFailure.ID || page.Items[0].DisplayCode != afterFailure.DisplayCode {
 		t.Fatalf("exact number query returned wrong row: %+v", page)
 	}
-	_, err = repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{DisplayCode: "REQ-04"})
+	_, err = queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{DisplayCode: "REQ-04"})
 	if err == nil {
 		t.Fatal("accepted a display code with a noncanonical decimal number")
 	}

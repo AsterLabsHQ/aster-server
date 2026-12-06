@@ -24,6 +24,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -53,7 +54,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	}
 	adminAuth := authFor(admin.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), CrossSpace: api.CrossSpaceHTTPService(crossSpace)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), CrossSpace: api.CrossSpaceHTTPService(crossSpace), WorkItemQuery: api.NewWorkItemQueryReader(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -560,11 +561,11 @@ func assertWorkItemConfigurationReadOnlySource(h configurationHTTP, db *sql.DB, 
 	}
 }
 
-func workItemConfigurationChoiceQuery(h configurationHTTP, auth string, first, second store.Project, admin bool) store.CrossProjectRecordQueryInput {
+func workItemConfigurationChoiceQuery(h configurationHTTP, auth string, first, second store.Project, admin bool) queryworkitem.CrossProjectRecordQueryInput {
 	h.t.Helper()
-	query := store.CrossProjectRecordQueryInput{Limit: 1,
-		Shared: &store.CrossProjectRecordSharedCriteria{TypeKeys: []string{workItemQueryTypeKey}, Search: "交付验收",
-			Filter: &store.CrossSpaceRelatedViewFilter{FieldKey: workItemQueryChoiceKey, FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"可交付"`)}},
+	query := queryworkitem.CrossProjectRecordQueryInput{Limit: 1,
+		Shared: &queryworkitem.CrossProjectRecordSharedCriteria{TypeKeys: []string{workItemQueryTypeKey}, Search: "交付验收",
+			Filter: &queryworkitem.PortableFilter{FieldKey: workItemQueryChoiceKey, FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"可交付"`)}},
 	}
 	for _, source := range []struct {
 		projectID, typeID, typeName, fieldID, fieldKey, fieldName, optionID, label, roleField string
@@ -599,23 +600,23 @@ func workItemConfigurationChoiceQuery(h configurationHTTP, auth string, first, s
 			option < 0 || field.Options[option].Label != source.label {
 			h.t.Fatalf("record schema did not preserve the native field key and option label: %+v", field)
 		}
-		mapping := store.CrossProjectRecordFieldMapping{FieldKey: workItemQueryChoiceKey, ProjectFieldKey: field.Key,
-			OptionMappings: []store.CrossProjectRecordOptionMapping{{Label: workItemQueryChoiceLabel, ProjectLabel: field.Options[option].Label}}}
+		mapping := queryworkitem.CrossProjectRecordFieldMapping{FieldKey: workItemQueryChoiceKey, ProjectFieldKey: field.Key,
+			OptionMappings: []queryworkitem.CrossProjectRecordOptionMapping{{Label: workItemQueryChoiceLabel, ProjectLabel: field.Options[option].Label}}}
 		if source.projectID == second.ID {
 			mapping.TypeKey = kind.Key
 		}
-		query.Projects = append(query.Projects, store.CrossRecordProjectQuery{ProjectID: source.projectID,
-			TypeMappings:  []store.CrossProjectRecordTypeMapping{{TypeKey: workItemQueryTypeKey, ProjectTypeKey: kind.Key}},
-			FieldMappings: []store.CrossProjectRecordFieldMapping{mapping},
+		query.Projects = append(query.Projects, queryworkitem.CrossRecordProjectQuery{ProjectID: source.projectID,
+			TypeMappings:  []queryworkitem.CrossProjectRecordTypeMapping{{TypeKey: workItemQueryTypeKey, ProjectTypeKey: kind.Key}},
+			FieldMappings: []queryworkitem.CrossProjectRecordFieldMapping{mapping},
 		})
 	}
 	return query
 }
 
 func workItemConfigurationLocalTypeQuery(h configurationHTTP, auth string, first, second store.Project,
-	local, releasePackage, remote store.WorkItemSnapshot) store.CrossProjectRecordQueryInput {
+	local, releasePackage, remote store.WorkItemSnapshot) queryworkitem.CrossProjectRecordQueryInput {
 	h.t.Helper()
-	makeTypeQuery := func(schema store.ProjectRecordSchema, item store.WorkItemSnapshot, fieldID, label, protectedFieldID string) store.CrossProjectRecordTypeQuery {
+	makeTypeQuery := func(schema store.ProjectRecordSchema, item store.WorkItemSnapshot, fieldID, label, protectedFieldID string) queryworkitem.CrossProjectRecordTypeQuery {
 		h.t.Helper()
 		typeIndex := slices.IndexFunc(schema.Types, func(kind store.RecordSchemaType) bool { return kind.ID == item.TypeID })
 		if typeIndex < 0 {
@@ -641,9 +642,9 @@ func workItemConfigurationLocalTypeQuery(h configurationHTTP, auth string, first
 		if err != nil {
 			h.t.Fatal(err)
 		}
-		return store.CrossProjectRecordTypeQuery{TypeID: kind.ID, Query: store.RecordQueryInput{
+		return queryworkitem.CrossProjectRecordTypeQuery{TypeID: kind.ID, Query: queryworkitem.RecordQueryInput{
 			StatusIDs: []string{item.Status},
-			Filter:    &store.RecordQueryFilter{FieldID: field.ID, Operator: "eq", Value: optionValue},
+			Filter:    &queryworkitem.RecordQueryFilter{FieldID: field.ID, Operator: "eq", Value: optionValue},
 			FieldIDs:  &[]string{field.ID, protectedFieldID},
 		}}
 	}
@@ -657,17 +658,17 @@ func workItemConfigurationLocalTypeQuery(h configurationHTTP, auth string, first
 	packageQuery := makeTypeQuery(engineering, releasePackage, releasePackageFieldID, "预生产", groupReviewFieldID)
 	operationsQuery := makeTypeQuery(operations, remote, "state-operations", "发布就绪", "notes-operations").Query
 	operationsQuery.TypeIDs = []string{remote.TypeID}
-	return store.CrossProjectRecordQueryInput{
-		Limit: 1, Shared: &store.CrossProjectRecordSharedCriteria{Search: "验收"},
-		Projects: []store.CrossRecordProjectQuery{
-			{ProjectID: first.ID, TypeQueries: []store.CrossProjectRecordTypeQuery{ticketQuery, packageQuery}},
+	return queryworkitem.CrossProjectRecordQueryInput{
+		Limit: 1, Shared: &queryworkitem.CrossProjectRecordSharedCriteria{Search: "验收"},
+		Projects: []queryworkitem.CrossRecordProjectQuery{
+			{ProjectID: first.ID, TypeQueries: []queryworkitem.CrossProjectRecordTypeQuery{ticketQuery, packageQuery}},
 			{ProjectID: second.ID, Query: operationsQuery},
 		},
 	}
 }
 
-func assertWorkItemConfigurationLocalTypePages(h configurationHTTP, auth string, input store.CrossProjectRecordQueryInput,
-	canEditEngineering bool, local, releasePackage, remote store.WorkItemSnapshot, orderedIDs ...string) store.CrossProjectRecordQueryInput {
+func assertWorkItemConfigurationLocalTypePages(h configurationHTTP, auth string, input queryworkitem.CrossProjectRecordQueryInput,
+	canEditEngineering bool, local, releasePackage, remote store.WorkItemSnapshot, orderedIDs ...string) queryworkitem.CrossProjectRecordQueryInput {
 	h.t.Helper()
 	type expectedRow struct {
 		item      store.WorkItemSnapshot
@@ -693,13 +694,13 @@ func assertWorkItemConfigurationLocalTypePages(h configurationHTTP, auth string,
 	}
 	continuation := input
 	for i, expected := range rows {
-		page := configurationHTTPDecode[store.CrossProjectWorkItemQueryPage](h, http.MethodPost, "/open/v1/records:query", auth, input, http.StatusOK)
+		page := configurationHTTPDecode[queryworkitem.CrossProjectRecordQueryPage](h, http.MethodPost, "/open/v1/records:query", auth, input, http.StatusOK)
 		if len(page.Items) != 1 || len(page.ProjectRevisions) != len(input.Projects) ||
 			(page.NextCursor != "") != (i < len(rows)-1) {
 			h.t.Fatalf("independent type clauses produced an incorrect page %d: %+v", i+1, page)
 		}
 		for _, project := range input.Projects {
-			if !slices.ContainsFunc(page.ProjectRevisions, func(revision store.CrossRecordProjectRevision) bool {
+			if !slices.ContainsFunc(page.ProjectRevisions, func(revision queryworkitem.CrossRecordProjectRevision) bool {
 				return revision.ProjectID == project.ProjectID && revision.ConfigRevision > 0
 			}) {
 				h.t.Fatalf("independent type clauses omitted the project's configuration revision: %+v", page.ProjectRevisions)
@@ -719,15 +720,15 @@ func assertWorkItemConfigurationLocalTypePages(h configurationHTTP, auth string,
 	return continuation
 }
 
-func workItemConfigurationSortTypeQuery(input store.CrossProjectRecordQueryInput, direction string) store.CrossProjectRecordQueryInput {
+func workItemConfigurationSortTypeQuery(input queryworkitem.CrossProjectRecordQueryInput, direction string) queryworkitem.CrossProjectRecordQueryInput {
 	const sharedRankKey = "release-order"
-	input.Sort = &store.CrossProjectRecordSort{FieldKey: sharedRankKey, FieldKind: "number", Direction: direction}
+	input.Sort = &queryworkitem.CrossProjectRecordSort{FieldKey: sharedRankKey, FieldKind: "number", Direction: direction}
 	input.Projects = slices.Clone(input.Projects)
-	input.Projects[0].FieldMappings = []store.CrossProjectRecordFieldMapping{
+	input.Projects[0].FieldMappings = []queryworkitem.CrossProjectRecordFieldMapping{
 		{FieldKey: sharedRankKey, ProjectFieldKey: "priority-engineering", TypeKey: "ticket-engineering"},
 		{FieldKey: sharedRankKey, ProjectFieldKey: releasePackageRankKey, TypeKey: releasePackageTypeID},
 	}
-	input.Projects[1].FieldMappings = []store.CrossProjectRecordFieldMapping{
+	input.Projects[1].FieldMappings = []queryworkitem.CrossProjectRecordFieldMapping{
 		{FieldKey: sharedRankKey, ProjectFieldKey: "priority-operations"},
 	}
 	return input
@@ -737,22 +738,22 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	local, releasePackage, remote store.WorkItemSnapshot, viewPath string, verifyTypedViews func(string, bool), adopt func()) {
 	h.t.Helper()
 	const queryPath = "/open/v1/records:query"
-	projectScope := func(project store.Project, namespace string) store.CrossRecordProjectQuery {
-		return store.CrossRecordProjectQuery{ProjectID: project.ID, Query: store.RecordQueryInput{
+	projectScope := func(project store.Project, namespace string) queryworkitem.CrossRecordProjectQuery {
+		return queryworkitem.CrossRecordProjectQuery{ProjectID: project.ID, Query: queryworkitem.RecordQueryInput{
 			TypeIDs: []string{"ticket-" + namespace}, Search: "交付验收",
-			Filter: &store.RecordQueryFilter{FieldID: "state-" + namespace, Operator: "eq", Value: json.RawMessage(`"done-` + namespace + `"`)},
+			Filter: &queryworkitem.RecordQueryFilter{FieldID: "state-" + namespace, Operator: "eq", Value: json.RawMessage(`"done-` + namespace + `"`)},
 		}}
 	}
-	query := store.CrossProjectRecordQueryInput{Projects: []store.CrossRecordProjectQuery{projectScope(first, "engineering"), projectScope(second, "operations")}, Limit: 1}
-	shared := store.CrossProjectRecordQueryInput{
-		Projects: []store.CrossRecordProjectQuery{{ProjectID: first.ID}, {ProjectID: second.ID}},
+	query := queryworkitem.CrossProjectRecordQueryInput{Projects: []queryworkitem.CrossRecordProjectQuery{projectScope(first, "engineering"), projectScope(second, "operations")}, Limit: 1}
+	shared := queryworkitem.CrossProjectRecordQueryInput{
+		Projects: []queryworkitem.CrossRecordProjectQuery{{ProjectID: first.ID}, {ProjectID: second.ID}},
 		Limit:    1,
-		Shared: &store.CrossProjectRecordSharedCriteria{TypeKeys: []string{"ticket-engineering", "ticket-operations"}, Search: "交付验收",
-			Filter: &store.CrossSpaceRelatedViewFilter{FieldKey: "delivery-state", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"发布就绪"`)}},
+		Shared: &queryworkitem.CrossProjectRecordSharedCriteria{TypeKeys: []string{"ticket-engineering", "ticket-operations"}, Search: "交付验收",
+			Filter: &queryworkitem.PortableFilter{FieldKey: "delivery-state", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"发布就绪"`)}},
 	}
-	withOperationsMapping := func(input store.CrossProjectRecordQueryInput, fieldKey string) store.CrossProjectRecordQueryInput {
+	withOperationsMapping := func(input queryworkitem.CrossProjectRecordQueryInput, fieldKey string) queryworkitem.CrossProjectRecordQueryInput {
 		input.Projects = slices.Clone(input.Projects)
-		input.Projects[1].FieldMappings = []store.CrossProjectRecordFieldMapping{{
+		input.Projects[1].FieldMappings = []queryworkitem.CrossProjectRecordFieldMapping{{
 			FieldKey: "delivery-state", ProjectFieldKey: fieldKey, TypeKey: "ticket-operations",
 		}}
 		return input
@@ -760,11 +761,11 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	mapped := withOperationsMapping(shared, operationsApprovalFieldKey)
 	choiceMapped := workItemConfigurationChoiceQuery(h, memberAuth, first, second, false)
 	workItemConfigurationChoiceQuery(h, adminAuth, first, second, true)
-	readPage := func(identity string, input store.CrossProjectRecordQueryInput) store.CrossProjectWorkItemQueryPage {
+	readPage := func(identity string, input queryworkitem.CrossProjectRecordQueryInput) queryworkitem.CrossProjectRecordQueryPage {
 		h.t.Helper()
-		return configurationHTTPDecode[store.CrossProjectWorkItemQueryPage](h, http.MethodPost, queryPath, identity, input, http.StatusOK)
+		return configurationHTTPDecode[queryworkitem.CrossProjectRecordQueryPage](h, http.MethodPost, queryPath, identity, input, http.StatusOK)
 	}
-	assertRows := func(identity string, query store.CrossProjectRecordQueryInput, canEditFirst bool) store.CrossProjectRecordQueryInput {
+	assertRows := func(identity string, query queryworkitem.CrossProjectRecordQueryInput, canEditFirst bool) queryworkitem.CrossProjectRecordQueryInput {
 		h.t.Helper()
 		start := readPage(identity, query)
 		if len(start.Items) != 1 || len(start.ProjectRevisions) != 2 || start.NextCursor == "" {
@@ -776,7 +777,7 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 		if len(last.Items) != 1 || last.NextCursor != "" {
 			h.t.Fatalf("multi-project continuation did not end after two eligible work items: %+v", last)
 		}
-		rows := map[string]store.CrossProjectWorkItemSnapshot{start.Items[0].ID: start.Items[0], last.Items[0].ID: last.Items[0]}
+		rows := map[string]queryworkitem.CrossProjectRecordQueryItem{start.Items[0].ID: start.Items[0], last.Items[0].ID: last.Items[0]}
 		firstRow, secondRow := rows[local.ID], rows[remote.ID]
 		if firstRow.ProjectID != first.ID || secondRow.ProjectID != second.ID || firstRow.CanEdit != canEditFirst || secondRow.CanEdit ||
 			string(firstRow.Values["state-engineering"]) != `"done-engineering"` || string(secondRow.Values["state-operations"]) != `"done-operations"` ||
@@ -788,23 +789,23 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 		return continued
 	}
 	protectedCriteria := *shared.Shared
-	protectedCriteria.Filter = &store.CrossSpaceRelatedViewFilter{FieldKey: "review-notes", FieldKind: "text", Operator: "is_set"}
+	protectedCriteria.Filter = &queryworkitem.PortableFilter{FieldKey: "review-notes", FieldKind: "text", Operator: "is_set"}
 	protected := shared
 	protected.Shared = &protectedCriteria
 	const reviewAlias = "review-annotation"
 	mappedProtectedCriteria := *shared.Shared
-	mappedProtectedCriteria.Filter = &store.CrossSpaceRelatedViewFilter{FieldKey: reviewAlias, FieldKind: "text", Operator: "is_set"}
+	mappedProtectedCriteria.Filter = &queryworkitem.PortableFilter{FieldKey: reviewAlias, FieldKind: "text", Operator: "is_set"}
 	mappedProtected := shared
 	mappedProtected.Shared = &mappedProtectedCriteria
 	mappedProtected.Projects = slices.Clone(mappedProtected.Projects)
 	for i := range mappedProtected.Projects {
-		mappedProtected.Projects[i].FieldMappings = []store.CrossProjectRecordFieldMapping{{
+		mappedProtected.Projects[i].FieldMappings = []queryworkitem.CrossProjectRecordFieldMapping{{
 			FieldKey: reviewAlias, ProjectFieldKey: "review-notes",
 		}}
 	}
 	assertSharedFieldPrivacy := func(identity string) {
 		h.t.Helper()
-		for _, probe := range []store.CrossProjectRecordQueryInput{protected, mappedProtected} {
+		for _, probe := range []queryworkitem.CrossProjectRecordQueryInput{protected, mappedProtected} {
 			if page := readPage(identity, probe); len(page.Items) != 0 || page.NextCursor != "" {
 				h.t.Fatalf("shared predicate disclosed protected field presence: %+v", page)
 			}
@@ -847,7 +848,7 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	changedTypeQuery := memberTypeContinuation
 	changedTypeQuery.Projects = slices.Clone(changedTypeQuery.Projects)
 	changedTypeQuery.Projects[0].TypeQueries = slices.Clone(changedTypeQuery.Projects[0].TypeQueries)
-	changedTypeQuery.Projects[0].TypeQueries[1].Query.Filter = &store.RecordQueryFilter{
+	changedTypeQuery.Projects[0].TypeQueries[1].Query.Filter = &queryworkitem.RecordQueryFilter{
 		FieldID: releasePackageFieldID, Operator: "eq", Value: json.RawMessage(`"package-waiting"`),
 	}
 	h.expectProblem(http.MethodPost, queryPath, memberAuth, changedTypeQuery, http.StatusBadRequest, "invalid_cursor")
@@ -864,29 +865,29 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	changedChoices := memberChoiceContinuation
 	changedChoices.Projects = slices.Clone(changedChoices.Projects)
 	changedChoices.Projects[1].FieldMappings = slices.Clone(changedChoices.Projects[1].FieldMappings)
-	changedChoices.Projects[1].FieldMappings[0].OptionMappings = []store.CrossProjectRecordOptionMapping{{
+	changedChoices.Projects[1].FieldMappings[0].OptionMappings = []queryworkitem.CrossProjectRecordOptionMapping{{
 		Label: workItemQueryChoiceLabel, ProjectLabel: "暂停上线",
 	}}
 	h.expectProblem(http.MethodPost, queryPath, memberAuth, changedChoices, http.StatusBadRequest, "invalid_cursor")
 	changedChoices.Cursor, changedChoices.Limit = "", 10
-	if page := readPage(memberAuth, changedChoices); len(page.Items) != 2 || !slices.ContainsFunc(page.Items, func(item store.CrossProjectWorkItemSnapshot) bool {
+	if page := readPage(memberAuth, changedChoices); len(page.Items) != 2 || !slices.ContainsFunc(page.Items, func(item queryworkitem.CrossProjectRecordQueryItem) bool {
 		return item.ProjectID == second.ID && item.ID != remote.ID && string(item.Values[operationsRolloutFieldID]) == `"rollout-hold"`
 	}) {
 		h.t.Fatalf("changing only the mapped choice did not select the other operations work item: %+v", page)
 	}
 	changedTypeMapping := memberChoiceContinuation
 	changedTypeMapping.Projects = slices.Clone(changedTypeMapping.Projects)
-	changedTypeMapping.Projects[0].TypeMappings = []store.CrossProjectRecordTypeMapping{{TypeKey: workItemQueryTypeKey, ProjectTypeKey: "feature"}}
+	changedTypeMapping.Projects[0].TypeMappings = []queryworkitem.CrossProjectRecordTypeMapping{{TypeKey: workItemQueryTypeKey, ProjectTypeKey: "feature"}}
 	h.expectProblem(http.MethodPost, queryPath, memberAuth, changedTypeMapping, http.StatusBadRequest, "invalid_cursor")
 	changedTypeMapping.Cursor = ""
 	if page := readPage(memberAuth, changedTypeMapping); len(page.Items) != 1 || page.Items[0].ID != remote.ID || page.NextCursor != "" {
 		h.t.Fatalf("changing the shared type mapping did not exclude the engineering work item: %+v", page)
 	}
-	firstRestriction := store.CrossRecordProjectQuery{ProjectID: first.ID, Query: store.RecordQueryInput{
+	firstRestriction := queryworkitem.CrossRecordProjectQuery{ProjectID: first.ID, Query: queryworkitem.RecordQueryInput{
 		TypeIDs: []string{"ticket-engineering"},
-		Filter:  &store.RecordQueryFilter{FieldID: "state-engineering", Operator: "eq", Value: json.RawMessage(`"later-engineering"`)},
+		Filter:  &queryworkitem.RecordQueryFilter{FieldID: "state-engineering", Operator: "eq", Value: json.RawMessage(`"later-engineering"`)},
 	}}
-	combined := configurationHTTPDecode[store.CrossProjectWorkItemQueryPage](h, http.MethodPost, queryPath, memberAuth, map[string]any{
+	combined := configurationHTTPDecode[queryworkitem.CrossProjectRecordQueryPage](h, http.MethodPost, queryPath, memberAuth, map[string]any{
 		"projects": []any{firstRestriction, map[string]string{"projectId": second.ID}},
 		"shared":   shared.Shared,
 	}, http.StatusOK)
@@ -970,13 +971,13 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 		h.t.Fatalf("cross-space link stayed visible after revoking the target project grant: %+v", appLinks.Items)
 	}
 	h.expectProblem(http.MethodGet, "/open/v1/projects/"+second.ID+"/record-schema", application, nil, http.StatusNotFound, "project_not_found")
-	for _, forbidden := range []store.CrossProjectRecordQueryInput{
+	for _, forbidden := range []queryworkitem.CrossProjectRecordQueryInput{
 		query, appContinuation, shared, appSharedContinuation, mapped, appMappedContinuation, appChoiceMapped, appChoiceContinuation,
 		appTypeQuery, appTypeContinuation, appTypeAsc, appSortContinuation,
 	} {
 		h.expectProblem(http.MethodPost, queryPath, application, forbidden, http.StatusNotFound, "project_not_found")
 	}
-	for _, partialQuery := range []store.CrossProjectRecordQueryInput{query, shared, mapped, appChoiceMapped} {
+	for _, partialQuery := range []queryworkitem.CrossProjectRecordQueryInput{query, shared, mapped, appChoiceMapped} {
 		partialQuery.Projects = partialQuery.Projects[:1]
 		if page := readPage(application, partialQuery); len(page.Items) != 1 || page.Items[0].ID != local.ID ||
 			page.Items[0].Values["notes-engineering"] != nil || page.NextCursor != "" {

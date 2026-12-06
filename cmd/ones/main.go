@@ -34,6 +34,7 @@ import (
 	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -350,6 +351,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	scheduleReader := queryschedule.NewService(txManager)
 	searchReader := querysearch.NewService(txManager)
 	panoramaReader := querypanorama.NewService(txManager)
+	workItemQueryReader := queryworkitem.NewService(txManager)
 	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader)
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
@@ -362,6 +364,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		Schedule:          scheduleReader,
 		Search:            searchReader,
 		Panorama:          panoramaReader,
+		WorkItemQuery:     workItemQueryReader,
 		Notifications:     notifications,
 		Automation:        api.AutomationHTTPService(api.NewAutomationService(txManager.DB())),
 		CrossSpace:        api.CrossSpaceHTTPService(crossSpace),

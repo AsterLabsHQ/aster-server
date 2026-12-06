@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
@@ -89,13 +90,13 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	wrongKind := create(second, "ops", "ticket", "ACL probe mismatched field kind", "ready", map[string]json.RawMessage{"flag-ops": json.RawMessage(`7`)}, false)
 	create(second, "ops", "ticket", "ACL probe mismatched empty", "later", nil, false)
 	create(second, "ops", "note", "ACL probe missing field", "later", nil, false)
-	query := func(actor store.Principal, input store.CrossProjectRecordQueryInput) store.CrossProjectRecordQueryPage {
+	query := func(actor store.Principal, input workitemqueryfixture.CrossProjectRecordQueryInput) workitemqueryfixture.CrossProjectRecordQueryPage {
 		t.Helper()
-		page, err := repo.QueryRecordsAcrossProjects(ctx, actor, input)
+		page, err := queryRecordsAcrossProjects(repo, ctx, actor, input)
 		must(t, err)
 		return page
 	}
-	assertIDs := func(page store.CrossProjectRecordQueryPage, want ...string) {
+	assertIDs := func(page workitemqueryfixture.CrossProjectRecordQueryPage, want ...string) {
 		t.Helper()
 		ids := make([]string, 0, len(page.Items))
 		for _, row := range page.Items {
@@ -107,20 +108,20 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected merged IDs or continuation: got %v, want %v, cursor %q", ids, want, page.NextCursor)
 		}
 	}
-	stage := &store.CrossSpaceRelatedViewFilter{FieldKey: "stage", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"发布就绪"`)}
-	input := store.CrossProjectRecordQueryInput{Limit: 1, Projects: []store.CrossRecordProjectQuery{
-		{ProjectID: first.ID, Query: store.RecordQueryInput{TypeIDs: []string{"ticket-eng"}, Search: " frontend ", Filter: &store.RecordQueryFilter{
+	stage := &workitemqueryfixture.PortableFilter{FieldKey: "stage", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"发布就绪"`)}
+	input := workitemqueryfixture.CrossProjectRecordQueryInput{Limit: 1, Projects: []workitemqueryfixture.CrossRecordProjectQuery{
+		{ProjectID: first.ID, Query: workitemqueryfixture.RecordQueryInput{TypeIDs: []string{"ticket-eng"}, Search: " frontend ", Filter: &workitemqueryfixture.RecordQueryFilter{
 			FieldID: "score-eng", Operator: "gte", Value: json.RawMessage(`5`),
 		}}},
-		{ProjectID: second.ID, Query: store.RecordQueryInput{Search: "deployment"}},
-	}, Shared: &store.CrossProjectRecordSharedCriteria{TypeKeys: []string{"unused", "ticket"}, Search: " Ship ", Filter: stage}}
+		{ProjectID: second.ID, Query: workitemqueryfixture.RecordQueryInput{Search: "deployment"}},
+	}, Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{TypeKeys: []string{"unused", "ticket"}, Search: " Ship ", Filter: stage}}
 	start := query(member, input)
 	if len(start.Items) != 1 || start.Items[0].ID != b.ID || start.NextCursor == "" || start.Items[0].CanEdit {
 		t.Fatalf("first page did not apply shared and project-local criteria in order: %+v", start)
 	}
 	resume := input
 	resume.Cursor = start.NextCursor
-	resume.Shared = &store.CrossProjectRecordSharedCriteria{TypeKeys: []string{"ticket", "unused"}, Search: "Ship", Filter: stage}
+	resume.Shared = &workitemqueryfixture.CrossProjectRecordSharedCriteria{TypeKeys: []string{"ticket", "unused"}, Search: "Ship", Filter: stage}
 	last := query(member, resume)
 	assertIDs(last, a.ID)
 	if !last.Items[0].CanEdit || string(last.Items[0].Values["score-eng"]) != `"8"` ||
@@ -128,36 +129,36 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 		t.Fatalf("normalized shared query mutated input or lost the formula project projection: %+v", last)
 	}
 	changed := resume
-	changed.Shared = &store.CrossProjectRecordSharedCriteria{TypeKeys: []string{"ticket"}, Search: "Refine", Filter: stage}
-	_, err := repo.QueryRecordsAcrossProjects(ctx, member, changed)
+	changed.Shared = &workitemqueryfixture.CrossProjectRecordSharedCriteria{TypeKeys: []string{"ticket"}, Search: "Refine", Filter: stage}
+	_, err := queryRecordsAcrossProjects(repo, ctx, member, changed)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	for _, bad := range []store.CrossProjectRecordSharedCriteria{
+	for _, bad := range []workitemqueryfixture.CrossProjectRecordSharedCriteria{
 		{}, {Search: "   "}, {Search: strings.Repeat("查", 201)}, {TypeKeys: []string{"duplicate", "duplicate"}},
 	} {
 		invalidInput := input
 		invalidInput.Shared = &bad
-		_, err := repo.QueryRecordsAcrossProjects(ctx, member, invalidInput)
+		_, err := queryRecordsAcrossProjects(repo, ctx, member, invalidInput)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 	}
 
-	queryACL := func(actor store.Principal, filter *store.CrossSpaceRelatedViewFilter) store.CrossProjectRecordQueryPage {
+	queryACL := func(actor store.Principal, filter *workitemqueryfixture.PortableFilter) workitemqueryfixture.CrossProjectRecordQueryPage {
 		t.Helper()
-		return query(actor, store.CrossProjectRecordQueryInput{Projects: []store.CrossRecordProjectQuery{{ProjectID: first.ID}, {ProjectID: second.ID}},
-			Shared: &store.CrossProjectRecordSharedCriteria{Search: "ACL probe", Filter: filter}})
+		return query(actor, workitemqueryfixture.CrossProjectRecordQueryInput{Projects: []workitemqueryfixture.CrossRecordProjectQuery{{ProjectID: first.ID}, {ProjectID: second.ID}},
+			Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{Search: "ACL probe", Filter: filter}})
 	}
-	isEmpty := store.CrossSpaceRelatedViewFilter{FieldKey: "flag", FieldKind: "text", Operator: "is_empty"}
-	unequal := store.CrossSpaceRelatedViewFilter{FieldKey: "flag", FieldKind: "text", Operator: "ne", Value: json.RawMessage(`"irrelevant"`)}
+	isEmpty := workitemqueryfixture.PortableFilter{FieldKey: "flag", FieldKind: "text", Operator: "is_empty"}
+	unequal := workitemqueryfixture.PortableFilter{FieldKey: "flag", FieldKind: "text", Operator: "ne", Value: json.RawMessage(`"irrelevant"`)}
 	assertIDs(queryACL(member, &isEmpty), empty.ID)
 	assertIDs(queryACL(member, &unequal), present.ID)
 	assertIDs(queryACL(admin, &unequal), present.ID, hidden.ID)
-	assertIDs(queryACL(member, &store.CrossSpaceRelatedViewFilter{Any: []store.CrossSpaceRelatedViewFilter{isEmpty, *stage}}), empty.ID, wrongKind.ID)
+	assertIDs(queryACL(member, &workitemqueryfixture.PortableFilter{Any: []workitemqueryfixture.PortableFilter{isEmpty, *stage}}), empty.ID, wrongKind.ID)
 
 	installation := installLinkTestApplication(t, repo, admin, first, "共享查询应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, second.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, installation, nil)
 	assertIDs(queryACL(app, &isEmpty))
-	_, err = repo.QueryRecordsAcrossProjects(ctx, app, resume)
+	_, err = queryRecordsAcrossProjects(repo, ctx, app, resume)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	appFirst := query(app, input)
 	if len(appFirst.Items) != 1 || appFirst.Items[0].ID != b.ID || appFirst.NextCursor == "" {
@@ -167,7 +168,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	appResume.Cursor = appFirst.NextCursor
 	assertIDs(query(app, appResume), a.ID)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, second.ID))
-	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appResume)
+	_, err = queryRecordsAcrossProjects(repo, ctx, app, appResume)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
 	draft, err := definitionFixtureDraft(ctx, repo, admin, second.SpaceID)
@@ -178,7 +179,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, second.ID, secondConfig.Revision, release.Revision)
 	must(t, err)
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, resume)
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, resume)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	assertIDs(query(member, input), a.ID)
 }

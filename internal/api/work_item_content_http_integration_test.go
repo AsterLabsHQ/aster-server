@@ -16,6 +16,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -58,7 +59,7 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), WorkItemQuery: api.NewWorkItemQueryReader(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -320,22 +321,22 @@ func assertContentProductionRelatedView(h configurationHTTP, admin, artist strin
 func assertContentProductionCrossProjectQuery(h configurationHTTP, admin, artist string, first, second store.Project, local, remote store.WorkItemSnapshot) {
 	h.t.Helper()
 	const queryPath = "/open/v1/records:query"
-	query := store.CrossProjectRecordQueryInput{
-		Limit: 1, Shared: &store.CrossProjectRecordSharedCriteria{TypeKeys: []string{contentTaskType}, Search: "制作验收",
-			Filter: &store.CrossSpaceRelatedViewFilter{FieldKey: contentStageKey, FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"建模"`)},
+	query := queryworkitem.CrossProjectRecordQueryInput{
+		Limit: 1, Shared: &queryworkitem.CrossProjectRecordSharedCriteria{TypeKeys: []string{contentTaskType}, Search: "制作验收",
+			Filter: &queryworkitem.PortableFilter{FieldKey: contentStageKey, FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"建模"`)},
 		},
 	}
 	for _, project := range []store.Project{first, second} {
-		query.Projects = append(query.Projects, store.CrossRecordProjectQuery{ProjectID: project.ID,
-			Query: store.RecordQueryInput{FieldIDs: &[]string{contentStageID, contentNoteID}}})
+		query.Projects = append(query.Projects, queryworkitem.CrossRecordProjectQuery{ProjectID: project.ID,
+			Query: queryworkitem.RecordQueryInput{FieldIDs: &[]string{contentStageID, contentNoteID}}})
 	}
-	read := func(auth string, editor bool) store.CrossProjectRecordQueryInput {
+	read := func(auth string, editor bool) queryworkitem.CrossProjectRecordQueryInput {
 		h.t.Helper()
 		input := query
 		continuation := query
 		expected := []struct{ recordID, projectID string }{{remote.ID, second.ID}, {local.ID, first.ID}}
 		for i, want := range expected {
-			page := configurationHTTPDecode[store.CrossProjectWorkItemQueryPage](h, http.MethodPost, queryPath, auth, input, http.StatusOK)
+			page := configurationHTTPDecode[queryworkitem.CrossProjectRecordQueryPage](h, http.MethodPost, queryPath, auth, input, http.StatusOK)
 			if len(page.Items) != 1 || len(page.ProjectRevisions) != 2 || (page.NextCursor != "") != (i == 0) {
 				h.t.Fatalf("unexpected production query page %d: %+v", i+1, page)
 			}
@@ -367,7 +368,7 @@ func assertContentProductionCrossProjectQuery(h configurationHTTP, admin, artist
 	app := "Bearer " + token.AccessToken
 	continuation := read(app, false)
 	h.request(http.MethodDelete, grants+second.ID, admin, nil, http.StatusNoContent)
-	for _, input := range []store.CrossProjectRecordQueryInput{query, continuation} {
+	for _, input := range []queryworkitem.CrossProjectRecordQueryInput{query, continuation} {
 		h.expectProblem(http.MethodPost, queryPath, app, input, http.StatusNotFound, "project_not_found")
 	}
 }

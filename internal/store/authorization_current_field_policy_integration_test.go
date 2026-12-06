@@ -102,7 +102,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			page, err := repo.QueryRecords(ctx, test.actor, project.ID, store.RecordQueryInput{
+			page, err := queryRecords(repo, ctx, test.actor, project.ID, store.RecordQueryInput{
 				TypeIDs: []string{"bug"}, FieldIDs: &fieldIDs,
 			})
 			must(t, err)

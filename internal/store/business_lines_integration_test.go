@@ -127,7 +127,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 		t.Fatalf("record detail did not project the assigned line: %+v", read)
 	}
 	query := func(line string, limit int, cursor string) (store.RecordQueryPage, error) {
-		return repo.QueryRecords(ctx, app, project.ID, store.RecordQueryInput{BusinessLineID: line, Limit: limit, Cursor: cursor})
+		return queryRecords(repo, ctx, app, project.ID, store.RecordQueryInput{BusinessLineID: line, Limit: limit, Cursor: cursor})
 	}
 	filtered, err := query("execution", 1, "")
 	must(t, err)

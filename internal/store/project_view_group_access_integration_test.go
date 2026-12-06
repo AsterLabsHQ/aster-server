@@ -124,9 +124,9 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		_, err = viewsReader.View(ctx, actor, project.ID, view.ID)
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 		query := store.RecordQueryInput{ViewID: view.ID}
-		_, err = repo.QueryRecords(ctx, actor, project.ID, query)
+		_, err = queryRecords(repo, ctx, actor, project.ID, query)
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-		_, err = repo.ExportRecords(ctx, actor, project.ID, store.RecordExportInput{Query: &query})
+		_, err = exportRecords(repo, ctx, actor, project.ID, recordExportInput{Query: &query})
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	}
 	assertHidden(outsider)
@@ -156,7 +156,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	updated, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, operation)
 	must(t, err)
 	fields := []string{"private-note"}
-	page, err := repo.QueryRecords(ctx, collaborator, project.ID, store.RecordQueryInput{ViewID: view.ID, FieldIDs: &fields})
+	page, err := queryRecords(repo, ctx, collaborator, project.ID, store.RecordQueryInput{ViewID: view.ID, FieldIDs: &fields})
 	must(t, err)
 	if len(page.Items) != 2 || slices.ContainsFunc(page.Items, func(item store.RecordQueryItem) bool { return item.ID == hidden.ID }) {
 		t.Fatalf("group grant changed underlying work item visibility: %+v", page.Items)
@@ -167,13 +167,13 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		}
 	}
 	query := store.RecordQueryInput{ViewID: view.ID}
-	export := store.RecordExportInput{Query: &query, Columns: []string{"__title", "private-note"}}
-	readerCSV, err := repo.ExportRecords(ctx, reader, project.ID, export)
+	export := recordExportInput{Query: &query, Columns: []string{"__title", "private-note"}}
+	readerCSV, err := exportRecords(repo, ctx, reader, project.ID, export)
 	must(t, err)
 	if readerCSV.Count != 1 || !strings.Contains(string(readerCSV.CSV), "评审备注保密") {
 		t.Fatalf("viewer export lost underlying field access: %s", readerCSV.CSV)
 	}
-	collaboratorCSV, err := repo.ExportRecords(ctx, collaborator, project.ID, export)
+	collaboratorCSV, err := exportRecords(repo, ctx, collaborator, project.ID, export)
 	must(t, err)
 	if collaboratorCSV.Count != 2 || strings.Contains(string(collaboratorCSV.CSV), "评审备注保密") {
 		t.Fatalf("collaborator export elevated underlying field access: %s", collaboratorCSV.CSV)

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
 type authorizationReadStatement struct {
@@ -106,7 +107,7 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 			return err
 		}},
 		{"list", "WITH selected AS MATERIALIZED", func() error {
-			_, err := repo.QueryRecords(ctx, actor, project, store.RecordQueryInput{Limit: 10})
+			_, err := queryRecords(repo, ctx, actor, project, store.RecordQueryInput{Limit: 10})
 			return err
 		}},
 		{"plan", "WITH RECURSIVE plan_tree", func() error {
@@ -114,7 +115,7 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 			return err
 		}},
 		{"multi_source", "SELECT r.id, r.created_at FROM records r WHERE ", func() error {
-			_, err := repo.QueryRecordsAcrossProjects(ctx, actor, store.CrossProjectRecordQueryInput{Limit: 10, Projects: []store.CrossRecordProjectQuery{
+			_, err := queryRecordsAcrossProjects(repo, ctx, actor, workitemqueryfixture.CrossProjectRecordQueryInput{Limit: 10, Projects: []workitemqueryfixture.CrossRecordProjectQuery{
 				{ProjectID: project}, {ProjectID: other.ID},
 			}})
 			return err

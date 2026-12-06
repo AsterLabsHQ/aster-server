@@ -81,7 +81,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		if found != expected {
 			t.Fatalf("saved view visibility for %s = %v, want %v", member.MemberID, found, expected)
 		}
-		page, err := repo.QueryRecords(ctx, member, project.ID, store.RecordQueryInput{ViewID: shotView.ID})
+		page, err := queryRecords(repo, ctx, member, project.ID, store.RecordQueryInput{ViewID: shotView.ID})
 		if !expected {
 			requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 			return
@@ -207,19 +207,19 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 			t.Fatalf("unexpected catalog authorization for %s: %+v", member.MemberID, catalog)
 		}
 	}
-	page, err := repo.QueryRecords(ctx, chen, project.ID, store.RecordQueryInput{})
+	page, err := queryRecords(repo, ctx, chen, project.ID, store.RecordQueryInput{})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != asset.ID || string(page.Items[0].Values["budget"]) != "20" {
 		t.Fatalf("record query did not apply both group boundaries: %+v", page.Items)
 	}
 	filter := store.RecordQueryInput{TypeIDs: []string{"asset"},
 		Filter: &store.RecordQueryFilter{FieldID: "budget", Operator: "eq", Value: json.RawMessage("20")}}
-	page, err = repo.QueryRecords(ctx, lin, project.ID, filter)
+	page, err = queryRecords(repo, ctx, lin, project.ID, filter)
 	must(t, err)
 	if len(page.Items) != 0 {
 		t.Fatal("field filter used a value hidden from the caller")
 	}
-	page, err = repo.QueryRecords(ctx, chen, project.ID, filter)
+	page, err = queryRecords(repo, ctx, chen, project.ID, filter)
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != asset.ID {
 		t.Fatal("permitted field filter lost the matching record")

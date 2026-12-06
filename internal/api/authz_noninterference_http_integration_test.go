@@ -21,6 +21,7 @@ import (
 	domain "ones.local/backend/internal/domain/openplatform"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	querysearch "ones.local/backend/internal/query/search"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -86,7 +87,8 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	if err := api.Register(handler, repo, api.Config{
 		Identity: identity, OpenPlatform: platform, Views: api.NewViewsReader(db),
-		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), Panorama: api.NewPanoramaReader(db),
+		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db),
+		Panorama: api.NewPanoramaReader(db), WorkItemQuery: api.NewWorkItemQueryReader(db),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +267,7 @@ func TestAuthorizationWorkItemHTTPNoninterferenceOnPostgres(t *testing.T) {
 		{"record schema", world.get(world.reader, projectPath+"/record-schema"), 1},
 		{"record list pagination", recordList(world.reader), 2},
 		{"record csv export", world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
-			return projectPath + "/records:export", store.RecordExportInput{Columns: []string{"__id", "__title", "notes-world"}}
+			return projectPath + "/records:export", queryworkitem.RecordExportInput{Columns: []string{"__id", "__title", "notes-world"}}
 		}), 1},
 		{"record recycle bin pagination", world.query(http.MethodGet, world.reader, "nextCursor", func(cursor string) (string, any) {
 			query := url.Values{"limit": {"1"}}

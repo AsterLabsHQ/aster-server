@@ -33,7 +33,7 @@ func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 	}
 	assertFilter := func(want bool, ids ...string) {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{HasNewWorkflowVersion: &want})
+		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{HasNewWorkflowVersion: &want})
 		must(t, err)
 		if len(page.Items) != len(ids) {
 			t.Fatalf("workflow version filter %t returned %d items, want %d", want, len(page.Items), len(ids))

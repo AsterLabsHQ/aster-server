@@ -343,10 +343,6 @@ func scanRecordQueryRow(row scanner) (recordQueryRow, error) {
 	return scanRecordQueryProjection(row, false)
 }
 
-func scanProjectRecordQueryRow(row scanner) (recordQueryRow, error) {
-	return scanRecordQueryProjection(row, true)
-}
-
 func scanRecordQueryProjection(row scanner, includeProjectMetadata bool) (recordQueryRow, error) {
 	var result recordQueryRow
 	var values, readable, assignees []byte

@@ -154,6 +154,39 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/query/views (imports) -> internal/query/schedule: same-layer L4 dependency is not registered",
 		},
 		{
+			name: "workitem query production code imports legacy store",
+			files: map[string]string{
+				"internal/query/workitem/service.go": "package workitem\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":            "package store\n",
+			},
+			reject: "internal/query/workitem (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "workitem query external test imports legacy store",
+			files: map[string]string{
+				"internal/query/workitem/service.go":      "package workitem\n",
+				"internal/query/workitem/service_test.go": "package workitem_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":                 "package store\n",
+			},
+			reject: "internal/query/workitem (external test imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "workitemquery HTTP adapter imports legacy store",
+			files: map[string]string{
+				"internal/api/workitemquery/handler.go": "package workitemquery\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":               "package store\n",
+			},
+			reject: "internal/api/workitemquery (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "reverse L4 import from views to workitem",
+			files: map[string]string{
+				"internal/query/views/service.go":    "package views\nimport _ \"" + fixtureModule + "/internal/query/workitem\"\n",
+				"internal/query/workitem/service.go": "package workitem\n",
+			},
+			reject: "internal/query/views (imports) -> internal/query/workitem: same-layer L4 dependency is not registered",
+		},
+		{
 			name: "transitive Store import via unclassified wrapper",
 			files: map[string]string{
 				"internal/domain/workitem/item.go": "package workitem\nimport _ \"" + fixtureModule + "/internal/bridge\"\n",

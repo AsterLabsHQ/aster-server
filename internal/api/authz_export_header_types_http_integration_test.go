@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	domainidentity "ones.local/backend/internal/domain/identity"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -89,7 +90,7 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 	}
 	capture := func(t *testing.T, auth string, variant format) ([]testworld.Response, [][]string) {
 		t.Helper()
-		request := store.RecordExportInput{RecordIDs: []string{anchor.ID}, Columns: columns,
+		request := queryworkitem.RecordExportInput{RecordIDs: []string{anchor.ID}, Columns: columns,
 			Format: variant.kind, Importable: variant.importable}
 		query := world.query(http.MethodPost, auth, "", func(string) (string, any) { return project + "/records:export", request })
 		pages := captureAuthzWorld(t, variant.name, query, http.StatusOK, 1)
