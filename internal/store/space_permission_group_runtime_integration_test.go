@@ -79,7 +79,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 		for _, typeID := range []string{"restricted", "conditional"} {
 			row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: "范围测试"}, "")
 			must(t, err)
-			points, err := repo.QueryRecords(ctx, member, project.ID, store.RecordQueryInput{})
+			points, err := queryRecords(repo, ctx, member, project.ID, store.RecordQueryInput{})
 			must(t, err)
 			if found := slices.ContainsFunc(points.Items, func(item store.RecordQueryItem) bool { return item.ID == row.ID }); found != allowed {
 				t.Fatalf("row listed outside effective scope: project=%s type=%s found=%t allowed=%t", project.Name, typeID, found, allowed)

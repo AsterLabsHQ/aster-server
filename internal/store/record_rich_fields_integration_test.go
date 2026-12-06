@@ -205,7 +205,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	must(t, err)
 	search := func(actor store.Principal, filter *store.RecordQueryFilter, viewID string, want ...string) {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"entry"}, Filter: filter, ViewID: viewID})
+		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"entry"}, Filter: filter, ViewID: viewID})
 		must(t, err)
 		ids := make([]string, 0, len(page.Items))
 		for _, record := range page.Items {
@@ -243,7 +243,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	}
 	for _, raw := range []json.RawMessage{richFieldTestValue(t, " 标签"), json.RawMessage(`"\ud800"`), {'"', 0xFF, '"'}} {
 		invalidFilter := store.RecordQueryFilter{FieldID: "labels", Operator: "contains", Value: raw}
-		_, err = repo.QueryRecords(ctx, writer, project.ID, store.RecordQueryInput{TypeIDs: []string{"entry"}, Filter: &invalidFilter})
+		_, err = queryRecords(repo, ctx, writer, project.ID, store.RecordQueryInput{TypeIDs: []string{"entry"}, Filter: &invalidFilter})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_record_filter")
 	}
 	view := func(needle string) string {

@@ -171,6 +171,50 @@ func (s *Service) QueryProjectViewTree(ctx context.Context, caller Caller, proje
 	return page, nil
 }
 
+// LoadRecordQueryViewTx loads and authorizes a saved project view for a
+// work-item read or export query inside an existing read-only transaction.
+// Unlike tree/schedule view queries, saved-view filtering on work-item list and
+// export endpoints requires the member-only project_view.read permission.
+func LoadRecordQueryViewTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	caller Caller,
+	projectID, viewID string,
+	admin bool,
+	includeRevision bool,
+) (SavedView, ProjectViewReadRevision, error) {
+	if viewID == "" {
+		return SavedView{}, "", nil
+	}
+	if tx == nil {
+		return SavedView{}, "", platformdb.ErrNilTransaction
+	}
+	scope, err := projectAuthContext(tx, caller.Subject, projectID, "project_view.read")
+	if err != nil {
+		return SavedView{}, "", err
+	}
+	view, found, err := findAccessibleView(ctx, scope.Transaction(), scope.Subject(), scope.ProjectID(), viewID, admin)
+	if err != nil {
+		return SavedView{}, "", err
+	}
+	if !found {
+		return SavedView{}, "", errs.Concealed("view_not_found", "视图不存在或无法访问")
+	}
+	if !projectViewMayQuery(view, admin) {
+		return SavedView{}, "", errs.Forbidden("project_view_query_forbidden", "当前成员无权执行此视图的查询")
+	}
+	if !includeRevision {
+		return view, "", nil
+	}
+	access := newReadAccess(scope.Transaction(), caller, scope.ProjectID())
+	access.admin = admin
+	revision, err := projectViewReadRevision(ctx, access, view)
+	if err != nil {
+		return SavedView{}, "", err
+	}
+	return view, revision, nil
+}
+
 func projectAuthContext(tx *sql.Tx, subject authz.Subject, projectID, permissionID string) (authz.Context, error) {
 	if subject.Kind() == 0 {
 		return authz.Context{}, errs.Concealed("project_not_found", "项目不存在或无法访问")

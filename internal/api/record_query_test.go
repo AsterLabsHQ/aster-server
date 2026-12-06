@@ -8,18 +8,20 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 )
 
 type recordQueryTestStore struct {
 	Store
-	input   store.RecordQueryInput
+	workitemqueryapi.Reader
+	input   queryworkitem.RecordQueryInput
 	project string
 }
 
-func (s *recordQueryTestStore) QueryRecords(_ context.Context, _ store.Principal, project string, input store.RecordQueryInput) (store.RecordQueryPage, error) {
+func (s *recordQueryTestStore) QueryRecords(_ context.Context, _ queryworkitem.Caller, project string, input queryworkitem.RecordQueryInput) (queryworkitem.RecordQueryPage, error) {
 	s.project, s.input = project, input
-	return store.RecordQueryPage{ConfigRevision: 1, Items: []store.RecordQueryItem{}}, nil
+	return queryworkitem.RecordQueryPage{ConfigRevision: 1, Items: []queryworkitem.RecordQueryItem{}}, nil
 }
 
 func TestRecordQueryTransport(t *testing.T) {

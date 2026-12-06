@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -30,7 +31,7 @@ func TestAuthorizationSavedViewPrivateCriteriaQueryNoninterferenceOnPostgres(t *
 	}
 	requireRecord := func(page testworld.Response, want string) {
 		t.Helper()
-		var result store.WorkItemQueryPage
+		var result queryworkitem.RecordQueryPage
 		if err := json.Unmarshal(page.Body, &result); err != nil || len(result.Items) != 1 || result.Items[0].ID != want {
 			t.Fatalf("expected one record %q, got %s (%v)", want, page.Body, err)
 		}

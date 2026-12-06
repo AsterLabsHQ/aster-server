@@ -17,11 +17,13 @@ import (
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -132,6 +134,25 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		scheduleapi.WithErrorCodeObserver(captureAccessLogErrorCode),
 		scheduleapi.WithFailureLogger(logRequestFailure),
 	)
+	workItemQueryHandler := workitemqueryapi.NewHandler(
+		svc.workItemQuery,
+		workitemqueryapi.WithErrorCodeObserver(captureAccessLogErrorCode),
+		workitemqueryapi.WithFailureLogger(logRequestFailure),
+	)
+	mountWorkItemQuery := func(route workitemqueryapi.Route) authorizationHTTPBinding {
+		return authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+				var caller queryworkitem.Caller
+				if authenticated.credential == authz.CredentialInstallationToken {
+					caller = queryworkitem.InstallationCaller(subject, authenticated.installationTokenDigest)
+				} else {
+					caller = queryworkitem.MemberCaller(subject)
+				}
+				return route.Handler(ctx, caller, authenticated.actor.RequestID)
+			}),
+		}
+	}
 	mountSchedule := func(route scheduleapi.Route) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
 			entry: route.Entry,
@@ -534,11 +555,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare", svc.compareRecordPlanBaselines, workItemsRead),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/plan-baselines:batch-create", svc.batchCreateRecordPlanBaselines),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records", svc.createRecord, workItemsReadWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records", svc.listRecords, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records:query", svc.queryRecords, workItemsRead),
+		mountWorkItemQuery(workItemQueryHandler.ListRecordsRoute()),
+		mountWorkItemQuery(workItemQueryHandler.QueryRecordsRoute()),
 		mountViews(viewsHandler.QueryProjectViewTreeRoute()),
 		mountSchedule(scheduleHandler.QueryProjectViewScheduleRoute()),
-		memberOrInstallation(http.MethodPost, "/open/v1/records:query", svc.queryRecordsAcrossProjects, workItemsRead),
+		mountWorkItemQuery(workItemQueryHandler.QueryRecordsAcrossProjectsRoute()),
 		mountSearch(searchHandler.GlobalSearchRoute()),
 		mountSearch(searchHandler.SuggestSearchRoute()),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-update:preview", svc.previewRecordBatchUpdate, workItemsReadWrite),
@@ -549,7 +570,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-node-action:apply", svc.applyRecordBatchNodeAction),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:preview", svc.previewRecordBatchLifecycle),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:apply", svc.applyRecordBatchLifecycle),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records:export", svc.exportRecords, workItemsRead),
+		mountWorkItemQuery(workItemQueryHandler.ExportRecordsRoute()),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/record-import-template", svc.recordImportTemplate, workItemsWrite),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/record-imports", svc.createRecordImport, workItemsWrite),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/record-imports/{importId}", svc.recordImport, workItemsWrite),

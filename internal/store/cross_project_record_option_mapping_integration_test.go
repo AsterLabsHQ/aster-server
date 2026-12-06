@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
@@ -78,33 +79,33 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 	literal := create(mapped, "literal-b", "literal override", "stage-b", "literal-ready", "checks-b")
 	create(mapped, "literal-b", "no inherited options", "stage-b", "local-ready", "checks-b")
 	private := create(mapped, "restricted-b", "private checks", "stage-b", "local-wait", "checks-b", "local-build", "literal-hold")
-	stageMapping := store.CrossProjectRecordFieldMapping{FieldKey: "stage", ProjectFieldKey: "work-stage", OptionMappings: []store.CrossProjectRecordOptionMapping{
+	stageMapping := workitemqueryfixture.CrossProjectRecordFieldMapping{FieldKey: "stage", ProjectFieldKey: "work-stage", OptionMappings: []workitemqueryfixture.CrossProjectRecordOptionMapping{
 		{Label: "Waiting", ProjectLabel: "搁置"}, {Label: "Ready", ProjectLabel: "可发布"},
 	}}
-	overrideMapping := store.CrossProjectRecordFieldMapping{FieldKey: "stage", ProjectFieldKey: "work-stage", TypeKey: "release-b-key",
-		OptionMappings: []store.CrossProjectRecordOptionMapping{{Label: "Ready", ProjectLabel: "搁置"}}}
-	literalMapping := store.CrossProjectRecordFieldMapping{FieldKey: "stage", ProjectFieldKey: "work-stage", TypeKey: "literal-b-key"}
-	checksMapping := store.CrossProjectRecordFieldMapping{FieldKey: "checks", ProjectFieldKey: "work-checks", OptionMappings: []store.CrossProjectRecordOptionMapping{
+	overrideMapping := workitemqueryfixture.CrossProjectRecordFieldMapping{FieldKey: "stage", ProjectFieldKey: "work-stage", TypeKey: "release-b-key",
+		OptionMappings: []workitemqueryfixture.CrossProjectRecordOptionMapping{{Label: "Ready", ProjectLabel: "搁置"}}}
+	literalMapping := workitemqueryfixture.CrossProjectRecordFieldMapping{FieldKey: "stage", ProjectFieldKey: "work-stage", TypeKey: "literal-b-key"}
+	checksMapping := workitemqueryfixture.CrossProjectRecordFieldMapping{FieldKey: "checks", ProjectFieldKey: "work-checks", OptionMappings: []workitemqueryfixture.CrossProjectRecordOptionMapping{
 		{Label: "Build", ProjectLabel: "开发"},
 	}}
-	filter := func(key, kind, operator, value string) *store.CrossSpaceRelatedViewFilter {
-		node := &store.CrossSpaceRelatedViewFilter{FieldKey: key, FieldKind: kind, Operator: operator}
+	filter := func(key, kind, operator, value string) *workitemqueryfixture.PortableFilter {
+		node := &workitemqueryfixture.PortableFilter{FieldKey: key, FieldKind: kind, Operator: operator}
 		if value != "" {
 			node.Value = json.RawMessage(value)
 		}
 		return node
 	}
-	queryInput := func(condition *store.CrossSpaceRelatedViewFilter, mappings ...store.CrossProjectRecordFieldMapping) store.CrossProjectRecordQueryInput {
-		return store.CrossProjectRecordQueryInput{Projects: []store.CrossRecordProjectQuery{{ProjectID: native.ID}, {ProjectID: mapped.ID, FieldMappings: mappings}},
-			Shared: &store.CrossProjectRecordSharedCriteria{Filter: condition}}
+	queryInput := func(condition *workitemqueryfixture.PortableFilter, mappings ...workitemqueryfixture.CrossProjectRecordFieldMapping) workitemqueryfixture.CrossProjectRecordQueryInput {
+		return workitemqueryfixture.CrossProjectRecordQueryInput{Projects: []workitemqueryfixture.CrossRecordProjectQuery{{ProjectID: native.ID}, {ProjectID: mapped.ID, FieldMappings: mappings}},
+			Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{Filter: condition}}
 	}
-	query := func(actor store.Principal, input store.CrossProjectRecordQueryInput) store.CrossProjectRecordQueryPage {
+	query := func(actor store.Principal, input workitemqueryfixture.CrossProjectRecordQueryInput) workitemqueryfixture.CrossProjectRecordQueryPage {
 		t.Helper()
-		page, err := repo.QueryRecordsAcrossProjects(ctx, actor, input)
+		page, err := queryRecordsAcrossProjects(repo, ctx, actor, input)
 		must(t, err)
 		return page
 	}
-	assertIDs := func(t *testing.T, items []store.CrossProjectRecordQueryItem, want ...string) {
+	assertIDs := func(t *testing.T, items []workitemqueryfixture.CrossProjectRecordQueryItem, want ...string) {
 		t.Helper()
 		ids := make([]string, 0, len(items))
 		for _, item := range items {
@@ -136,13 +137,13 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 	}
 	assertIDs(t, append(head.Items, tail.Items...), nativeRow.ID, mappedRow.ID, release.ID, literal.ID)
 	reordered.OptionMappings[0].ProjectLabel = "Ready"
-	_, err := repo.QueryRecordsAcrossProjects(ctx, member, resume)
+	_, err := queryRecordsAcrossProjects(repo, ctx, member, resume)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
 	choiceChecks := []struct {
 		name      string
-		condition *store.CrossSpaceRelatedViewFilter
-		mapping   store.CrossProjectRecordFieldMapping
+		condition *workitemqueryfixture.PortableFilter
+		mapping   workitemqueryfixture.CrossProjectRecordFieldMapping
 		want      []string
 	}{
 		{"ordered multi-select equals", filter("checks", "multi_select", "eq", `["Build","Hold"]`), checksMapping, []string{nativeRow.ID, mappedRow.ID}},
@@ -152,7 +153,7 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 	}
 	for _, check := range choiceChecks {
 		t.Run(check.name, func(t *testing.T) {
-			page, err := repo.QueryRecordsAcrossProjects(t.Context(), member, queryInput(check.condition, check.mapping))
+			page, err := queryRecordsAcrossProjects(repo, t.Context(), member, queryInput(check.condition, check.mapping))
 			must(t, err)
 			assertIDs(t, page.Items, check.want...)
 		})
@@ -161,29 +162,29 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 		nativeRow.ID, mappedRow.ID, reversed.ID, private.ID)
 
 	missingStage := stageMapping
-	missingStage.OptionMappings = []store.CrossProjectRecordOptionMapping{{Label: "Ready", ProjectLabel: "未配置"}}
+	missingStage.OptionMappings = []workitemqueryfixture.CrossProjectRecordOptionMapping{{Label: "Ready", ProjectLabel: "未配置"}}
 	assertIDs(t, query(member, queryInput(filter("stage", "select", "ne", `"Ready"`), missingStage)).Items)
 	missingChecks := checksMapping
-	missingChecks.OptionMappings = []store.CrossProjectRecordOptionMapping{{Label: "Build", ProjectLabel: "未配置"}}
+	missingChecks.OptionMappings = []workitemqueryfixture.CrossProjectRecordOptionMapping{{Label: "Build", ProjectLabel: "未配置"}}
 	assertIDs(t, query(member, queryInput(filter("checks", "multi_select", "ne", `["Build","Hold"]`), missingChecks)).Items)
 	assertIDs(t, query(member, queryInput(filter("checks", "multi_select", "contains", `"Build"`), missingChecks)).Items, nativeRow.ID)
 
-	for _, invalidOptions := range [][]store.CrossProjectRecordOptionMapping{
+	for _, invalidOptions := range [][]workitemqueryfixture.CrossProjectRecordOptionMapping{
 		{{Label: "Ready", ProjectLabel: "发布"}, {Label: "Ready", ProjectLabel: "搁置"}},
 		{{Label: "Ready", ProjectLabel: "发布"}, {Label: "Waiting", ProjectLabel: "发布"}},
 		{{Label: " Ready", ProjectLabel: "发布"}}, {{Label: "Ready", ProjectLabel: "发布 "}},
 		{{Label: "", ProjectLabel: "发布"}}, {{Label: strings.Repeat("字", 121), ProjectLabel: "发布"}},
-		make([]store.CrossProjectRecordOptionMapping, store.MaxCrossProjectRecordOptionMappings+1),
+		make([]workitemqueryfixture.CrossProjectRecordOptionMapping, workitemqueryfixture.MaxCrossProjectRecordOptionMappings+1),
 	} {
 		bad := stageMapping
 		bad.OptionMappings = invalidOptions
-		_, err := repo.QueryRecordsAcrossProjects(ctx, member, queryInput(ready, bad))
+		_, err := queryRecordsAcrossProjects(repo, ctx, member, queryInput(ready, bad))
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 	}
-	for _, condition := range []*store.CrossSpaceRelatedViewFilter{
+	for _, condition := range []*workitemqueryfixture.PortableFilter{
 		filter("stage", "select", "is_empty", ""), filter("stage", "text", "eq", `"Ready"`),
 	} {
-		_, err := repo.QueryRecordsAcrossProjects(ctx, member, queryInput(condition, stageMapping))
+		_, err := queryRecordsAcrossProjects(repo, ctx, member, queryInput(condition, stageMapping))
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 	}
 }

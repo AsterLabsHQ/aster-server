@@ -72,7 +72,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	}
 	for _, actor := range []store.Principal{owner, app} {
 		assertListed(actor, true)
-		_, err = repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{})
+		_, err = queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{})
 		must(t, err)
 	}
 
@@ -98,7 +98,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	for _, actor := range []store.Principal{owner, app} {
 		assertListed(actor, false)
-		_, err = repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{})
+		_, err = queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 		_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Blocked write"}, "")
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
@@ -140,7 +140,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	}
 	assertListed(owner, true)
 	assertListed(app, true)
-	records, err := repo.QueryRecords(ctx, app, project.ID, store.RecordQueryInput{})
+	records, err := queryRecords(repo, ctx, app, project.ID, store.RecordQueryInput{})
 	must(t, err)
 	if len(records.Items) != 1 || records.Items[0].Title != "Pinned work" {
 		t.Fatalf("project lifecycle did not preserve exactly the prior data: %+v", records.Items)

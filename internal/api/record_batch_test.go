@@ -7,13 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type recordBatchTestStore struct {
 	Store
+	workitemqueryapi.Reader
 	preview, applied store.RecordBatchUpdateInput
-	exported         store.RecordExportInput
+	exported         queryworkitem.RecordExportInput
 }
 
 func (s *recordBatchTestStore) PreviewRecordBatchUpdate(_ context.Context, _ store.Principal, _ string, input store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error) {
@@ -26,9 +29,9 @@ func (s *recordBatchTestStore) ApplyRecordBatchUpdate(_ context.Context, _ store
 	return store.WorkItemBatchResult{ConfigRevision: 2}, nil
 }
 
-func (s *recordBatchTestStore) ExportRecords(_ context.Context, _ store.Principal, _ string, input store.RecordExportInput) (store.RecordExportResult, error) {
+func (s *recordBatchTestStore) ExportRecords(_ context.Context, _ queryworkitem.Caller, _ string, input queryworkitem.RecordExportInput) (queryworkitem.RecordExportResult, error) {
 	s.exported = input
-	return store.RecordExportResult{CSV: []byte("名称\n评审\n"), Count: 1}, nil
+	return queryworkitem.RecordExportResult{CSV: []byte("名称\n评审\n"), Count: 1}, nil
 }
 
 func TestRecordBatchOperationRoutes(t *testing.T) {

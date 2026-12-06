@@ -148,7 +148,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 			}
 			requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		}
-		page, err := repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"asset"}, Limit: 30})
+		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"asset"}, Limit: 30})
 		must(t, err)
 		links, err := repo.ListRecordLinks(ctx, actor, project.ID, shot.ID, store.RecordLinkQueryInput{})
 		must(t, err)

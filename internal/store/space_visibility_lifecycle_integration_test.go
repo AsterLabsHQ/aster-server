@@ -110,7 +110,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	for _, actor := range []store.Principal{owner, app} {
 		assertProject(actor, active.ID, 0)
-		_, err = repo.QueryRecords(ctx, actor, active.ID, store.RecordQueryInput{})
+		_, err = queryRecords(repo, ctx, actor, active.ID, store.RecordQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 		_, err = repo.CreateRecord(ctx, actor, active.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Blocked write"}, "")
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
@@ -138,7 +138,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	if len(bin.Items) != 1 || bin.Items[0].ID != parked.ID || bin.Items[0].Revision != deleted.Revision {
 		t.Fatalf("space restoration changed the independent project lifecycle: %+v", bin)
 	}
-	records, err := repo.QueryRecords(ctx, app, active.ID, store.RecordQueryInput{})
+	records, err := queryRecords(repo, ctx, app, active.ID, store.RecordQueryInput{})
 	must(t, err)
 	if len(records.Items) != 1 || records.Items[0].ID != work.ID || records.Items[0].Revision != work.Revision {
 		t.Fatalf("restored space lost the original work item or revision: %+v", records.Items)

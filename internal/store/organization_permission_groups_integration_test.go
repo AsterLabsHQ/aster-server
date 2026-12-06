@@ -149,7 +149,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	archiveRow := create("field-access", nil)
 	assertAccess := func(actor store.Principal, localAllowed, globalAllowed bool) {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{})
+		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{})
 		must(t, err)
 		for _, row := range []store.Record{restricted, conditional, global} {
 			want := localAllowed

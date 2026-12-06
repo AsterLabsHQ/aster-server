@@ -125,7 +125,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	assertRollupNumber(t, rawRollups, "visible-amount", "9007199254740993.3")
 
 	wanted := []string{"adjusted", "related-count", "related-done", "visible-fallback", "hidden-branch"}
-	page, err := repo.QueryRecords(ctx, member, project.ID, store.RecordQueryInput{TypeIDs: []string{"portfolio"}, FieldIDs: &wanted})
+	page, err := queryRecords(repo, ctx, member, project.ID, store.RecordQueryInput{TypeIDs: []string{"portfolio"}, FieldIDs: &wanted})
 	must(t, err)
 	if len(page.Items) != 2 {
 		t.Fatalf("query did not return both formula roots: %+v", page)
@@ -141,7 +141,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected formula query record: %s", item.ID)
 		}
 	}
-	export, err := repo.ExportRecords(ctx, member, project.ID, store.RecordExportInput{RecordIDs: []string{root.ID}, Columns: wanted})
+	export, err := exportRecords(repo, ctx, member, project.ID, recordExportInput{RecordIDs: []string{root.ID}, Columns: wanted})
 	must(t, err)
 	rows, err := csv.NewReader(strings.NewReader(string(export.CSV))).ReadAll()
 	must(t, err)

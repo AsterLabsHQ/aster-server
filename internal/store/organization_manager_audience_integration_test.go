@@ -263,14 +263,14 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	if item := assertRead(replacement, assigned, true); len(item.Values["memo"]) != 0 {
 		t.Fatal("dynamic row visibility bypassed field permissions")
 	}
-	page, err := repo.QueryRecords(ctx, lead, project.ID, store.RecordQueryInput{})
+	page, err := queryRecords(repo, ctx, lead, project.ID, store.RecordQueryInput{})
 	must(t, err)
 	if slices.ContainsFunc(page.Items, func(item store.RecordQueryItem) bool { return item.ID == assigned.ID || item.ID == reviewed.ID }) {
 		t.Fatal("query retained the transferred employee's work items at the old manager")
 	}
 	_, err = repo.RecordHistory(ctx, lead, project.ID, assigned.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	result, err := repo.ExportRecords(ctx, lead, project.ID, store.RecordExportInput{RecordIDs: []string{assigned.ID}, OmitUnavailable: true})
+	result, err := exportRecords(repo, ctx, lead, project.ID, recordExportInput{RecordIDs: []string{assigned.ID}, OmitUnavailable: true})
 	must(t, err)
 	if result.Count != 0 {
 		t.Fatal("export retained the transferred employee's work item at the old manager")

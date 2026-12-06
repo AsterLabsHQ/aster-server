@@ -22,7 +22,7 @@
 | 通道 | 方向和边界 | 冻结版锚点 |
 |---|---|---|
 | 同步命令编排 | 接入层 → `usecase` → 各域窄命令。编排明确租户、应用或成员权限、事务、锁和保存点。域拥有自己的写表，编排多个域在同一 PG 事务完成需要原子的动作。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/store/record_import_execution.go#L892) · [节点](../../internal/store/record_node_runtime.go#L224) · [写回](../../internal/domain/crossspace/worker.go#L154) |
-| 只读查询投影 | 接入层 → `query` → 登记的只读事实与共享 SQL 谓词。按主体和范围合并数据，排序前裁剪，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索及跨项目查询。 [列表](../../internal/store/record_query.go#L171) · [树形](../../internal/store/record_tree_query.go#L243) · [搜索](../../internal/query/search/records_sql.go) |
+| 只读查询投影 | 接入层 → `query` → 登记的只读事实与共享 SQL 谓词。按主体和范围合并数据，排序前裁剪，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索及跨项目查询。 [列表](../../internal/query/workitem/query_sql.go) · [树形](../../internal/query/views/tree_sql.go) · [搜索](../../internal/query/search/records_sql.go) |
 | 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。先描绘真实原子性，再迁出同步回调；任何受众或排序调整单独验收。 | 当前 `appendEventWithChanges` 在同事务调用多个业务生产器；项目/空间 relay 已有分区序号；补拉与自动化仍依赖项目出箱位置。 [同步回调](../../internal/store/events.go#L142) · [取号](../../internal/store/migrations/0001_baseline.sql#L406) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
 
 拆分后的方向为 L5 接入/组装 → L4 用例与查询 → L3 业务域 → L2 共享授权、事件协议 → L1 技术平台。同层读取依赖登记为单向契约。业务跨域写需要通过域命令，由上层协同事务和事件，不通过直接 SQL 越过写归属。数据库旧触发器与外键按已登记存量保持原子性，Tier C 迁回时逐项对照。 [写归属登记](table-ownership.yaml)

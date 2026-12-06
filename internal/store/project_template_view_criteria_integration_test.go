@@ -127,7 +127,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	top := createAmount("满足新旧阈值", "2.3")
 	checkQuery := func(want ...string) {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, admin, project.ID, store.RecordQueryInput{ViewID: copied.ID})
+		page, err := queryRecords(repo, ctx, admin, project.ID, store.RecordQueryInput{ViewID: copied.ID})
 		must(t, err)
 		got := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -184,7 +184,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		}
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 		must(t, err)
-		page, err := repo.QueryRecords(ctx, member, project.ID, store.RecordQueryInput{ViewID: copied.ID})
+		page, err := queryRecords(repo, ctx, member, project.ID, store.RecordQueryInput{ViewID: copied.ID})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].ID != top {
 			t.Fatalf("the default view did not query by the newly published rollup: %+v", page.Items)
