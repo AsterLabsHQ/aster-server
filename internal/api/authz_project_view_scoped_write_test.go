@@ -72,8 +72,7 @@ func TestAuthorizationSavedViewScopedSettingsWriteOnPostgres(t *testing.T) {
 	}
 
 	world.http.request(http.MethodPut, path, world.reader, edit, http.StatusConflict)
-	raw := authzWorldResult(world.repo.View(world.ctx, world.admin, world.project.ID, created.ID)).require(t)
-	if err := world.repo.DeleteView(world.ctx, world.admin, world.project.ID, created.ID, raw.LifecycleRevision); err != nil {
+	if err := world.repo.DeleteView(world.ctx, world.admin, world.project.ID, created.ID, owner.LifecycleRevision); err != nil {
 		t.Fatal(err)
 	}
 	recycle := authzWorldResult(world.repo.ViewRecycleBin(world.ctx, world.admin, world.project.ID, store.RecordPageQuery{})).require(t)

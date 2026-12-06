@@ -316,4 +316,72 @@ func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
 			t.Fatalf("wanted SQLForbidden rejection for internal/api/planning, got %v", err)
 		}
 	})
+
+	t.Run("rejects SQL execution inside SQLForbidden views HTTP adapter", func(t *testing.T) {
+		root := t.TempDir()
+		for _, file := range []string{"go.mod", "go.sum"} {
+			data, err := os.ReadFile(filepath.Join("..", "..", file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writePackageFixture(t, root, file, string(data))
+		}
+		writePackageFixture(t, root, "internal/api/views/sql_probe.go", `package views
+
+import (
+	"context"
+	"database/sql"
+)
+
+func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
+	return db.QueryRowContext(ctx, "SELECT 1")
+}
+`)
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
+			ImportPath: "ones.local/backend/internal/api/views", SQLMode: SQLForbidden,
+		}}, indexSQLRegistry(frozen))
+		if err == nil || !strings.Contains(err.Error(), "cannot execute SQL directly") {
+			t.Fatalf("wanted SQLForbidden rejection for internal/api/views, got %v", err)
+		}
+	})
+
+	t.Run("rejects SQL writes and opaque SQL inside SQLReadOnly views query package", func(t *testing.T) {
+		root := t.TempDir()
+		for _, file := range []string{"go.mod", "go.sum"} {
+			data, err := os.ReadFile(filepath.Join("..", "..", file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writePackageFixture(t, root, file, string(data))
+		}
+		writePackageFixture(t, root, "internal/query/views/write_probe.go", `package views
+
+import (
+	"context"
+	"database/sql"
+)
+
+func illegalUpdate(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
+	return tx.ExecContext(ctx, "UPDATE project_views SET revision = revision + 1 WHERE id = $1", "v1")
+}
+
+func illegalOpaque(ctx context.Context, tx *sql.Tx, dynamic string) *sql.Row {
+	return tx.QueryRowContext(ctx, dynamic)
+}
+`)
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
+			ImportPath: "ones.local/backend/internal/query/views", SQLMode: SQLReadOnly,
+		}}, indexSQLRegistry(frozen))
+		if err == nil || !strings.Contains(err.Error(), "cannot update owned table project_views") || !strings.Contains(err.Error(), "opaque SQL statement") {
+			t.Fatalf("wanted SQLReadOnly write and opaque SQL rejection for internal/query/views, got %v", err)
+		}
+	})
 }

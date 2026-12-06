@@ -89,7 +89,8 @@ func TestProjectTemplateUpgradeOrdinaryDraftPublicationOnPostgres(t *testing.T) 
 		Revision: edited.Revision, BaseProjectRevision: edited.BaseProjectRevision, PreviewHash: projectPreview.PreviewHash,
 	})
 	must(t, err)
-	savedViews, err := repo.Views(ctx, owner, project.ID)
+	viewsReader := newTestViewsReader(t, db, repo)
+	savedViews, err := viewsReader.Views(ctx, owner, project.ID)
 	must(t, err)
 	if len(savedViews) != 1 || len(config.Modules) != 1 || len(config.Types) != 1 ||
 		config.Types[0].Name != "本地服务工单" || config.Modules[0].Name != "分派队列" ||
@@ -113,7 +114,7 @@ func TestProjectTemplateUpgradeOrdinaryDraftPublicationOnPostgres(t *testing.T) 
 	if !projectPreview.CanPublish {
 		t.Fatalf("second draft should be publishable before view edits: %+v", projectPreview)
 	}
-	savedViews, err = repo.Views(ctx, owner, project.ID)
+	savedViews, err = viewsReader.Views(ctx, owner, project.ID)
 	must(t, err)
 	update := savedViews[0].ViewInput
 	update.Name = "项目自行修改了队列"

@@ -11,7 +11,9 @@ import (
 
 func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	viewsReader := newTestViewsReader(t, db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "上下文和子项分页"})
 	must(t, err)
@@ -102,7 +104,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "tree_view_query_required")
 	query := func(view store.SavedView, input store.RecordTreeQuery) store.RecordTreePage {
 		t.Helper()
-		page, err := repo.QueryProjectViewTree(ctx, admin, project.ID, view.ID, input)
+		page, err := viewsReader.QueryProjectViewTree(ctx, admin, project.ID, view.ID, input)
 		must(t, err)
 		return page
 	}
@@ -155,7 +157,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	if secondChild.NextCursor != "" {
 		t.Fatal("last child page returned another cursor")
 	}
-	if _, err := repo.QueryProjectViewTree(ctx, admin, project.ID, showEmpty.ID, store.RecordTreeQuery{
+	if _, err := viewsReader.QueryProjectViewTree(ctx, admin, project.ID, showEmpty.ID, store.RecordTreeQuery{
 		ParentID: c.ID, ParentLevel: 1, Limit: 1, Cursor: firstChild.NextCursor,
 	}); err == nil {
 		t.Fatal("a parent cursor could be used for a different parent")
@@ -242,7 +244,8 @@ func TestProjectTreeBatchExpansionIsBoundedOnPostgres(t *testing.T) {
 		Tree: &store.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
 	})
 	must(t, err)
-	expanded, err := repo.QueryProjectViewTree(ctx, admin, project.ID, view.ID, store.RecordTreeQuery{ExpandDepth: 2})
+	viewsReader := newTestViewsReader(t, db, repo)
+	expanded, err := viewsReader.QueryProjectViewTree(ctx, admin, project.ID, view.ID, store.RecordTreeQuery{ExpandDepth: 2})
 	must(t, err)
 	if len(expanded.Rows) < 2 || len(expanded.Rows) > 2000 || !expanded.Truncated || expanded.NextCursor != "" {
 		t.Fatalf("invalid capped batch: rows=%d truncated=%t rootCursor=%q", len(expanded.Rows), expanded.Truncated, expanded.NextCursor)
@@ -252,7 +255,7 @@ func TestProjectTreeBatchExpansionIsBoundedOnPostgres(t *testing.T) {
 		t.Fatalf("root lost the unreturned sibling scope: %+v", top)
 	}
 	lastReturned := expanded.Rows[len(expanded.Rows)-1]
-	more, err := repo.QueryProjectViewTree(ctx, admin, project.ID, view.ID, store.RecordTreeQuery{
+	more, err := viewsReader.QueryProjectViewTree(ctx, admin, project.ID, view.ID, store.RecordTreeQuery{
 		ParentID: root.ID, ParentLevel: 1, Limit: 1, Cursor: top.ChildCursor,
 	})
 	must(t, err)

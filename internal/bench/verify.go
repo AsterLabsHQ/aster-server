@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 
+	platformdb "ones.local/backend/internal/platform/db"
+	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
 
@@ -217,5 +219,5 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	if _, err := repo.CountUnreadMemberNotifications(ctx, m.App, "", ""); err == nil {
 		return errors.New("expected app principal to be rejected from CountUnreadMemberNotifications")
 	}
-	return verifyBenchTreeViews(ctx, repo, m)
+	return verifyBenchTreeViews(ctx, repo, queryviews.NewService(platformdb.NewTxManager(db)), m)
 }

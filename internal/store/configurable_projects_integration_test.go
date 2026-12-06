@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -8,7 +9,7 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-func exerciseConfigurableProjects(t *testing.T, repo *store.Store, actor store.Principal) {
+func exerciseConfigurableProjects(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "研发项目 A"})
@@ -73,7 +74,7 @@ func exerciseConfigurableProjects(t *testing.T, repo *store.Store, actor store.P
 	if len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Types) != 3 || len(workspace.Relations) != 1 {
 		t.Fatalf("wrong copied project configuration: %+v", workspace)
 	}
-	copiedViews, err := repo.Views(ctx, actor, projectB.ID)
+	copiedViews, err := newTestViewsReader(t, db, repo).Views(ctx, actor, projectB.ID)
 	must(t, err)
 	if len(copiedViews) != 1 || copiedViews[0].ID == portable.ID || copiedViews[0].Name != portable.Name ||
 		copiedViews[0].Mode != "board" || copiedViews[0].StatusID != "backlog" || copiedViews[0].Stale {

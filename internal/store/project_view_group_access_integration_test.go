@@ -82,7 +82,8 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	invalidInput.Access = &store.ViewAccessSettings{Mode: "restricted", GroupGrants: []store.ViewAccessGroupGrant{{GroupID: wrongScopeGroup.ID, Role: "collaborator"}}}
 	_, err = repo.CreateView(ctx, admin, project.ID, invalidInput)
 	requireStatus(t, err, http.StatusBadRequest)
-	views, err := repo.Views(ctx, admin, project.ID)
+	viewsReader := newTestViewsReader(t, db, repo)
+	views, err := viewsReader.Views(ctx, admin, project.ID)
 	must(t, err)
 	if len(views) != 0 {
 		t.Fatal("invalid group grant left a view in the project")
@@ -105,7 +106,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	assertAccess := func(actor store.Principal, canEdit bool) store.SavedView {
 		t.Helper()
 		assertModule(actor, true)
-		item, err := repo.View(ctx, actor, project.ID, view.ID)
+		item, err := viewsReader.View(ctx, actor, project.ID, view.ID)
 		must(t, err)
 		if item.CanEdit != canEdit || item.CanManageAccess || item.CanDelete || item.Access != nil {
 			t.Fatalf("incorrect permissions for %s: %+v", actor.MemberID, item)
@@ -115,12 +116,12 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	assertHidden := func(actor store.Principal) {
 		t.Helper()
 		assertModule(actor, false)
-		items, err := repo.Views(ctx, actor, project.ID)
+		items, err := viewsReader.Views(ctx, actor, project.ID)
 		must(t, err)
 		if slices.ContainsFunc(items, func(item store.SavedView) bool { return item.ID == view.ID }) {
 			t.Fatalf("group grant exposed a hidden view to %s", actor.MemberID)
 		}
-		_, err = repo.View(ctx, actor, project.ID, view.ID)
+		_, err = viewsReader.View(ctx, actor, project.ID, view.ID)
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 		query := store.RecordQueryInput{ViewID: view.ID}
 		_, err = repo.QueryRecords(ctx, actor, project.ID, query)
@@ -129,7 +130,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	}
 	assertHidden(outsider)
-	_, err = repo.View(ctx, store.Principal{TenantID: admin.TenantID, MemberID: "fang"}, project.ID, view.ID)
+	_, err = viewsReader.View(ctx, store.Principal{TenantID: admin.TenantID, MemberID: "fang"}, project.ID, view.ID)
 	if err == nil {
 		t.Fatal("tenant group granting a view bypassed project membership")
 	}
@@ -141,7 +142,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	updatedInput.Name = "评审小组更新视图名称"
 	updated, err := repo.UpdateView(ctx, collaborator, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: updatedInput, Revision: current.SettingsRevision})
 	must(t, err)
-	if updated.Name != updatedInput.Name || updated.Revision != current.Revision+1 {
+	if updated.Name != updatedInput.Name || updated.Revision != view.Revision+1 || updated.SettingsRevision == current.SettingsRevision {
 		t.Fatalf("view settings were not saved by group collaborator: %+v", updated)
 	}
 	operation := store.FixedViewMembershipInput{Revision: updated.MembershipRevision, AddRecordIDs: []string{addition.ID}}
@@ -149,7 +150,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.UpdateFixedViewMembership(ctx, collaborator, project.ID, view.ID, operation)
 	requireDomainError(t, err, http.StatusForbidden, "fixed_view_add_authority_required")
-	adminView, err := repo.View(ctx, admin, project.ID, view.ID)
+	adminView, err := viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)
 	operation.Revision = adminView.MembershipRevision
 	updated, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, operation)
@@ -182,9 +183,9 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		Access: &store.ViewAccessSettings{Mode: "restricted", GroupGrants: settings.GroupGrants},
 	})
 	must(t, err)
-	_, err = repo.View(ctx, reader, project.ID, typeView.ID)
+	_, err = viewsReader.View(ctx, reader, project.ID, typeView.ID)
 	must(t, err)
-	_, err = repo.View(ctx, collaborator, project.ID, typeView.ID)
+	_, err = viewsReader.View(ctx, collaborator, project.ID, typeView.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 
 	priorClient := store.ViewAccessInput{Revision: updated.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{}}}
@@ -207,8 +208,11 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		_, err = revocation.ExecContext(ctx, `DELETE FROM tenant_permission_group_members
 			WHERE (tenant_id,group_id,member_id)=($1,$2,$3)`, admin.TenantID, team.ID, collaborator.MemberID)
 		must(t, err)
-		unchanged, err := repo.View(ctx, collaborator, project.ID, view.ID)
+		unchanged, err := viewsReader.View(ctx, collaborator, project.ID, view.ID)
 		must(t, err)
+		var beforeRevision int64
+		must(t, db.QueryRowContext(ctx, `SELECT revision FROM project_views WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
+			admin.TenantID, project.ID, view.ID).Scan(&beforeRevision))
 		if !unchanged.CanEdit {
 			t.Fatal("the concurrent revocation has not committed yet")
 		}
@@ -246,10 +250,13 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("view update did not finish after the concurrent revocation")
 		}
-		after, err := repo.View(ctx, collaborator, project.ID, view.ID)
+		after, err := viewsReader.View(ctx, collaborator, project.ID, view.ID)
 		must(t, err)
-		if after.Revision != unchanged.Revision || after.Name != unchanged.Name || after.CanEdit {
-			t.Fatalf("view update survived revocation of its collaborator grant: %+v", after)
+		var persistedRevision int64
+		must(t, db.QueryRowContext(ctx, `SELECT revision FROM project_views WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
+			admin.TenantID, project.ID, view.ID).Scan(&persistedRevision))
+		if persistedRevision != beforeRevision || after.Name != unchanged.Name || after.CanEdit {
+			t.Fatalf("view update survived revocation of its collaborator grant: before=%d after=%d view=%+v", beforeRevision, persistedRevision, after)
 		}
 	})
 	team, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, team.ID, store.UpdateTenantPermissionGroupInput{

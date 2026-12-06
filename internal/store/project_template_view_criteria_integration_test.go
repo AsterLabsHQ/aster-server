@@ -11,7 +11,8 @@ import (
 
 func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "共享视图条件模板空间")
@@ -99,7 +100,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		Name: "从共享视图模板创建", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
-	copiedViews, err := repo.Views(ctx, admin, project.ID)
+	copiedViews, err := newTestViewsReader(t, db, repo).Views(ctx, admin, project.ID)
 	must(t, err)
 	viewIndex := slices.IndexFunc(copiedViews, func(view store.SavedView) bool { return view.Name == portable.Name })
 	if viewIndex < 0 || len(copiedViews) != 3 {

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"net/http"
 	"slices"
@@ -10,8 +12,11 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	contract "ones.local/backend/api"
 	planningapi "ones.local/backend/internal/api/planning"
+	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/webhook"
 )
@@ -255,8 +260,6 @@ type Store interface {
 	MemberCandidates(context.Context, store.Principal, string) ([]store.Member, error)
 	SetProjectMember(context.Context, store.Principal, string, string, string) (store.ProjectMember, error)
 	RemoveProjectMember(context.Context, store.Principal, string, string) error
-	Views(context.Context, store.Principal, string) ([]store.SavedView, error)
-	View(context.Context, store.Principal, string, string) (store.SavedView, error)
 	ProjectViewAccess(context.Context, store.Principal, string, string) (store.ViewAccessInput, error)
 	UpdateProjectViewAccess(context.Context, store.Principal, string, string, store.ViewAccessInput) (store.ViewAccessInput, error)
 	CreateView(context.Context, store.Principal, string, store.ViewInput) (store.SavedView, error)
@@ -276,7 +279,6 @@ type Store interface {
 	UploadWorkItemAttachment(context.Context, store.Principal, string, string, []byte) (store.WorkItemAttachment, error)
 	DownloadWorkItemAttachment(context.Context, store.Principal, string, string, string) (store.WorkItemAttachment, []byte, error)
 	QueryRecords(context.Context, store.Principal, string, store.RecordQueryInput) (store.RecordQueryPage, error)
-	QueryProjectViewTree(context.Context, store.Principal, string, string, store.RecordTreeQuery) (store.RecordTreePage, error)
 	QueryProjectViewSchedule(context.Context, store.Principal, string, string, store.RecordScheduleQuery) (store.RecordSchedulePage, error)
 	QueryRecordsAcrossProjects(context.Context, store.Principal, store.CrossProjectRecordQueryInput) (store.CrossProjectRecordQueryPage, error)
 	GlobalSearch(context.Context, store.Principal, store.GlobalSearchInput) (store.GlobalSearchResult, error)
@@ -422,11 +424,20 @@ type Config struct {
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
+	// Views serves the read-only project views listing, detail, and tree query
+	// routes owned by internal/query/views.
+	Views viewsapi.Reader
+}
+
+// NewViewsReader constructs the read-only views query service backed by db.
+func NewViewsReader(db *sql.DB) viewsapi.Reader {
+	return queryviews.NewService(platformdb.NewTxManager(db))
 }
 
 type service struct {
 	storage          Store
 	holidayCalendars planningapi.HolidayCalendarStore
+	views            viewsapi.Reader
 	secureCookies    bool
 	memberOIDC       MemberOIDC
 	webhookKey       []byte
@@ -441,6 +452,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	svc := service{
 		storage:          storage,
 		holidayCalendars: cfg.HolidayCalendars,
+		views:            cfg.Views,
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
@@ -455,6 +467,15 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 }
 
 func (s service) authorize(entry authz.HTTPEntry, handle authorizationHTTPHandler) kratoshttp.HandlerFunc {
+	return s.authorizeAuthenticated(entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, _ authz.Subject) error {
+		return handle(ctx, authenticated.actor, authenticated.sessionToken)
+	})
+}
+
+func (s service) authorizeAuthenticated(
+	entry authz.HTTPEntry,
+	handle func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error,
+) kratoshttp.HandlerFunc {
 	return func(ctx kratoshttp.Context) error {
 		requestID, err := ensureRequestID(ctx)
 		if err != nil {
@@ -476,8 +497,8 @@ func (s service) authorize(entry authz.HTTPEntry, handle authorizationHTTPHandle
 		if err != nil {
 			return s.storeError(ctx, requestID, err)
 		}
-		actor := authenticated.actor
-		captureAccessLogActor(ctx, actor)
+		authenticated.actor.RequestID = requestID
+		captureAccessLogActor(ctx, authenticated.actor)
 		allowed := entry.AllowsSubject(subject, authenticated.credential)
 		if !allowed && authenticated.credential == authz.CredentialInstallationToken {
 			return writeError(ctx, http.StatusForbidden, "application_operation_forbidden", "this operation requires a member identity")
@@ -492,20 +513,20 @@ func (s service) authorize(entry authz.HTTPEntry, handle authorizationHTTPHandle
 			}
 		}
 		captureAccessLogResources(ctx)
-		actor.RequestID = requestID
 		if !allowed {
 			return writeError(ctx, http.StatusForbidden, "session_required", "sign in with a browser session to manage credentials")
 		}
-		return handle(ctx, actor, authenticated.sessionToken)
+		return handle(ctx, authenticated, subject)
 	}
 }
 
 var errUnauthenticated = errors.New("invalid or missing authentication credential")
 
 type authenticatedHTTPRequest struct {
-	actor        store.Principal
-	credential   authz.CredentialSet
-	sessionToken string
+	actor                   store.Principal
+	credential              authz.CredentialSet
+	sessionToken            string
+	installationTokenDigest [32]byte
 }
 
 func (s service) authenticate(ctx context.Context, request *http.Request) (authenticatedHTTPRequest, error) {
@@ -540,6 +561,7 @@ func (s service) authenticate(ctx context.Context, request *http.Request) (authe
 		authenticated.actor, err = s.storage.ResolveMemberAccessToken(ctx, token)
 	case strings.HasPrefix(token, store.ApplicationTokenPrefix):
 		authenticated.credential = authz.CredentialInstallationToken
+		authenticated.installationTokenDigest = sha256.Sum256([]byte(token))
 		authenticated.actor, err = s.storage.ResolveApplicationToken(ctx, token)
 	default:
 		return authenticatedHTTPRequest{}, errUnauthenticated

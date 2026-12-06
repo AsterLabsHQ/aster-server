@@ -48,9 +48,10 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	if view.Scope != "fixed" || view.Revision != 1 || view.RecordIDs != nil {
 		t.Fatalf("unexpected view create response: %+v", view)
 	}
-	read, err := repo.View(ctx, reader, project.ID, view.ID)
+	viewsReader := newTestViewsReader(t, db, repo)
+	read, err := viewsReader.View(ctx, reader, project.ID, view.ID)
 	must(t, err)
-	views, err := repo.Views(ctx, reader, project.ID)
+	views, err := viewsReader.Views(ctx, reader, project.ID)
 	must(t, err)
 	metadata, err := json.Marshal(views)
 	must(t, err)
@@ -108,7 +109,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	private.RecordIDs = &[]string{first.ID}
 	personal, err := repo.CreateView(ctx, reader, project.ID, private)
 	must(t, err)
-	_, err = repo.View(ctx, admin, project.ID, personal.ID)
+	_, err = viewsReader.View(ctx, admin, project.ID, personal.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, personal.ID, store.FixedViewMembershipInput{Revision: unmatchedFixedViewMembershipRevision, AddRecordIDs: []string{extra.ID}})
 	requireStatus(t, err, http.StatusNotFound)
@@ -139,10 +140,13 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	if _, err := repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, change); err == nil {
 		t.Fatal("fixed membership committed after its outbox event was rejected")
 	}
-	viewAfterFailure, err := repo.View(ctx, admin, project.ID, view.ID)
+	viewAfterFailure, err := viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)
-	if viewAfterFailure.Revision != 1 {
-		t.Fatalf("view revision survived the failed transaction: %+v", viewAfterFailure)
+	var persistedRevision int64
+	must(t, db.QueryRowContext(ctx, `SELECT revision FROM project_views WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
+		admin.TenantID, project.ID, view.ID).Scan(&persistedRevision))
+	if persistedRevision != 1 || viewAfterFailure.SettingsRevision != view.SettingsRevision {
+		t.Fatalf("view revision survived the failed transaction: rev=%d view=%+v", persistedRevision, viewAfterFailure)
 	}
 	assertQuery(reader, query, first.ID, second.ID)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_fixed_view_event_rejected`)

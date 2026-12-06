@@ -6,7 +6,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	planningapi "ones.local/backend/internal/api/planning"
+	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
+	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
 
@@ -74,6 +76,25 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 					return svc.storeError(ctx, actor.RequestID, err)
 				}
 				return route.Handler(ctx, subject, actor.RequestID)
+			}),
+		}
+	}
+	viewsHandler := viewsapi.NewHandler(
+		svc.views,
+		viewsapi.WithErrorCodeObserver(captureAccessLogErrorCode),
+		viewsapi.WithFailureLogger(logRequestFailure),
+	)
+	mountViews := func(route viewsapi.Route) authorizationHTTPBinding {
+		return authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+				var caller queryviews.Caller
+				if authenticated.credential == authz.CredentialInstallationToken {
+					caller = queryviews.InstallationCaller(subject, authenticated.installationTokenDigest)
+				} else {
+					caller = queryviews.MemberCaller(subject)
+				}
+				return route.Handler(ctx, caller, authenticated.actor.RequestID)
 			}),
 		}
 	}
@@ -299,11 +320,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodGet, "/open/v1/projects/{projectId}/member-candidates", svc.memberCandidates),
 		member(http.MethodPut, "/open/v1/projects/{projectId}/members/{memberId}", svc.setProjectMember),
 		member(http.MethodDelete, "/open/v1/projects/{projectId}/members/{memberId}", svc.removeProjectMember),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/views", svc.views),
+		mountViews(viewsHandler.ListViewsRoute()),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/view-recycle-bin", svc.viewRecycleBin),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/view-recycle-bin/{viewId}:restore", svc.restoreViewFromRecycleBin),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/views", svc.createView),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/views/{viewId}", svc.view),
+		mountViews(viewsHandler.GetViewRoute()),
 		member(http.MethodPut, "/open/v1/projects/{projectId}/views/{viewId}", svc.updateView),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/views/{viewId}/access", svc.projectViewAccess),
 		member(http.MethodPut, "/open/v1/projects/{projectId}/views/{viewId}/access", svc.updateProjectViewAccess),
@@ -385,7 +406,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records", svc.createRecord, workItemsReadWrite),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records", svc.listRecords, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records:query", svc.queryRecords, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/views/{viewId}/records:query-tree", svc.queryProjectViewTree, workItemsRead),
+		mountViews(viewsHandler.QueryProjectViewTreeRoute()),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule", svc.queryProjectViewSchedule, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/records:query", svc.queryRecordsAcrossProjects, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/search", svc.globalSearch, workItemsRead, projectsRead),

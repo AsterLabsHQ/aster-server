@@ -58,38 +58,6 @@ type SavedView struct {
 	CanAddFixedMembers bool                          `json:"-"`
 }
 
-func (s *Store) Views(ctx context.Context, actor Principal, projectID string) ([]SavedView, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.read", false)
-	if err != nil {
-		return nil, err
-	}
-	views, err := queryRows(ctx, tx, scanAccessibleView, `SELECT `+accessibleViewColumns+` FROM project_views`+projectViewGrantJoinSQL("$3")+`
-		WHERE project_views.tenant_id = $1 AND project_views.project_id = $2 AND `+savedViewAccessibleSQL("$3", "$4")+`
-		AND `+savedViewTypeVisibleSQL("$3", "$4")+` ORDER BY project_views.visibility, project_views.settings->>'name', project_views.id`,
-		actor.TenantID, projectID, actor.MemberID, role == "admin")
-	if err != nil {
-		return nil, err
-	}
-	if len(views) > 0 {
-		catalog, err := readViewCatalog(ctx, tx, actor.TenantID, projectID, views)
-		if err != nil {
-			return nil, err
-		}
-		projection := newProjectViewSettingsProjection(newRecordAccess(tx, actor, projectID), catalog, role)
-		for i := range views {
-			if err := projection.metadata(ctx, &views[i]); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return views, tx.Commit()
-}
-
 func (s *Store) CreateView(ctx context.Context, actor Principal, projectID string, input ViewInput) (SavedView, error) {
 	if actor.IsApplication() {
 		return SavedView{}, applicationOperationForbidden()

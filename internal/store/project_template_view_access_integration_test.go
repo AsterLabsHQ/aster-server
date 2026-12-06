@@ -12,7 +12,9 @@ import (
 
 func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	viewsReader := newTestViewsReader(t, db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "视图授权模板隔离")
@@ -60,7 +62,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	must(t, err)
 	viewByName := func(projectID, name string) store.SavedView {
 		t.Helper()
-		items, err := repo.Views(ctx, admin, projectID)
+		items, err := viewsReader.Views(ctx, admin, projectID)
 		must(t, err)
 		for _, view := range items {
 			if view.Name == name {
@@ -76,8 +78,10 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	grouped := viewByName(project.ID, groupedName)
 	applyAccess := func(view store.SavedView, settings store.ViewAccessSettings) store.ViewAccessInput {
 		t.Helper()
+		current, err := repo.ProjectViewAccess(ctx, admin, project.ID, view.ID)
+		must(t, err)
 		result, err := repo.UpdateProjectViewAccess(ctx, admin, project.ID, view.ID, store.ViewAccessInput{
-			Revision: view.Revision, ViewAccessSettings: settings,
+			Revision: current.Revision, ViewAccessSettings: settings,
 		})
 		must(t, err)
 		return result
@@ -89,9 +93,9 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	_ = applyAccess(grouped, store.ViewAccessSettings{
 		Mode: "project", Grants: []store.ViewAccessGrant{}, GroupGrants: []store.ViewAccessGroupGrant{groupGrant},
 	})
-	_, err = repo.View(ctx, member, project.ID, restricted.ID)
+	_, err = viewsReader.View(ctx, member, project.ID, restricted.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	groupRights, err := repo.View(ctx, member, project.ID, grouped.ID)
+	groupRights, err := viewsReader.View(ctx, member, project.ID, grouped.ID)
 	must(t, err)
 	if !groupRights.CanEdit || groupRights.CanDelete || groupRights.CanManageAccess {
 		t.Fatalf("project-wide view did not apply its group-only collaboration grant: %+v", groupRights)
