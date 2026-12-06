@@ -16,7 +16,7 @@ func NewTestAutomationStore(db *sql.DB, opts ...StoreOption) *Store {
 
 // AutomationServiceForTest composes the domain alongside an existing Store fixture.
 func AutomationServiceForTest(repo *Store) *automationfixture.Service {
-	return automationfixture.New(repo.db, AutomationCollaborators(), repo.notificationWriter)
+	return automationfixture.New(repo.db, AutomationCollaborators(CrossSpaceServiceForTest(repo).Hooks()), repo.notificationWriter)
 }
 
 // AutomationActorForTest carries the fixture's authenticated actor into the automation service.

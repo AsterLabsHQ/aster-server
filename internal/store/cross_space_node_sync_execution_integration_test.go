@@ -152,7 +152,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	}
 	assertNoWork := func() {
 		t.Helper()
-		worked, err := repo.RunNextCrossSpaceSync(ctx)
+		worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 		must(t, err)
 		if worked {
 			t.Fatalf("unexpected cross-space job: forward=%+v reverse=%+v", runs(target.SpaceID, forward), runs(source.SpaceID, reverse))
@@ -164,7 +164,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		if len(before) == 0 || before[0].Status != "pending" {
 			t.Fatalf("no pending node synchronization before worker: %+v", before)
 		}
-		worked, err := repo.RunNextCrossSpaceSync(ctx)
+		worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 		must(t, err)
 		after := runs(target.SpaceID, forward)
 		if !worked || len(after) != len(before) || after[0].ID != before[0].ID ||
@@ -346,7 +346,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		_, err := db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT deny_node_sync_schedule_test
 			CHECK (actor_cross_space_sync_job_id IS NULL OR event_type <> 'work_item.plan_updated') NOT VALID`)
 		must(t, err)
-		worked, err := repo.RunNextCrossSpaceSync(ctx)
+		worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 		if !worked || err == nil {
 			t.Fatalf("injected schedule audit failure did not reach worker transaction: %v, %v", worked, err)
 		}
@@ -404,7 +404,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		must(t, err)
 		setOwners(source.ID, from.ID, "intake", bob)
 		for range 2 {
-			worked, err := repo.RunNextCrossSpaceSync(ctx)
+			worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 			must(t, err)
 			if !worked {
 				t.Fatal("a linked receiver did not get a job")

@@ -100,24 +100,6 @@ func crossSpaceRelationDefinitionNotFound() error {
 	return missing("cross_space_relation_definition_not_found", "已发布的工作项类型或流程不存在或无法访问")
 }
 
-func lockCrossSpaceDefinitionProjects(ctx context.Context, tx *sql.Tx, tenantID string, endpoints ...CrossSpaceRelationEndpoint) error {
-	ids, spaces := make([]string, 0, len(endpoints)), make([]string, 0, len(endpoints))
-	for _, endpoint := range endpoints {
-		ids, spaces = append(ids, endpoint.ProjectID), append(spaces, endpoint.SpaceID)
-	}
-	locked, err := queryRows(ctx, tx, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	}, `SELECT project.id FROM projects project JOIN unnest($2::text[], $3::text[]) endpoint(id, space_id)
-		ON (project.id, project.space_id) = (endpoint.id, endpoint.space_id)
-		WHERE project.tenant_id = $1 ORDER BY project.id COLLATE "C" FOR UPDATE OF project`, tenantID, ids, spaces)
-	if err == nil && len(locked) != len(ids) {
-		return crossSpaceRelationDefinitionNotFound()
-	}
-	return err
-}
-
 func requireCrossSpaceEndpointProjectAdmin(ctx context.Context, tx *sql.Tx, actor Principal, endpoint CrossSpaceRelationEndpoint) error {
 	_, err := requireConfigAdmin(ctx, tx, actor, endpoint.ProjectID, false)
 	return err

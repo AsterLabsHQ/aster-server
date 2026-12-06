@@ -32,13 +32,6 @@ func crossSpaceBindingCollaborators() crossspacekit.BindingCollaborators {
 		},
 		NormalizeDraftValues: normalizeCrossSpaceCandidateDraftValues,
 		PrepareDraftForm:     prepareCrossSpaceDraftCandidateForm,
-		ListDraftRelations: func(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, source crossspacekit.DraftCandidateSource) ([]crossspacekit.CrossSpaceRelation, error) {
-			return crossSpaceLinkOptionsForAccess(ctx, tx, crossSpacePrincipal(actor), crossSpaceDraftCandidateAnchor(source), true)
-		},
-		QueryDraftCandidates: func(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, query crossspacekit.DraftCandidateQuery) (crossspacekit.CrossSpaceCandidatePage, error) {
-			return crossSpaceCandidateItems(ctx, tx, crossSpacePrincipal(actor), crossSpaceDraftCandidateAnchor(query.Source), query.RelationID,
-				query.Target, query.Search, query.Position, query.Limit, query.Scope, true, "", nil)
-		},
 	}
 }
 

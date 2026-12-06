@@ -4,260 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 )
-
-type crossSpaceFlowWork struct {
-	relation CrossSpaceRelation
-	rule     CrossSpaceFlowRule
-}
-
-func loadAuthorizedCrossSpaceFlow(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob) (crossSpaceFlowWork, string, error) {
-	var work crossSpaceFlowWork
-	relation, err := loadCrossSpaceRelation(ctx, tx, job.TenantID, job.RelationID, false)
-	if crossSpaceSyncDomainStatus(err) == 404 || (err == nil && relation.State != crossSpaceRelationActive) {
-		return work, "relation_unavailable", nil
-	}
-	if err != nil {
-		return work, "", err
-	}
-	states, err := loadCrossSpaceFlowDirections(ctx, tx, job.TenantID, job.RelationID)
-	if err != nil {
-		return work, "", err
-	}
-	state := states[job.Direction]
-	grant, ruleSet := state.Grant, state.Rule
-	if !grant.Enabled || !ruleSet.Enabled || grant.Revision != job.GrantRevision ||
-		ruleSet.Revision != job.RuleRevision || ruleSet.GrantRevision != grant.Revision {
-		return work, "authorization_changed", nil
-	}
-	index := slices.IndexFunc(ruleSet.Rules, func(rule CrossSpaceFlowRule) bool { return rule.ID == job.WorkflowRuleID })
-	if index < 0 {
-		return work, "authorization_changed", nil
-	}
-	rule := ruleSet.Rules[index]
-	if rule.Mode == CrossSpaceFlowPrerequisite && rule.Target.NodeID == "" {
-		return work, "authorization_changed", nil
-	}
-	source, target := crossSpaceSyncEndpoints(relation, job.Direction)
-	sourceCatalog, err := loadCrossSpaceFlowCatalog(ctx, tx, job.TenantID, source)
-	if err != nil {
-		return work, "", err
-	}
-	targetCatalog, err := loadCrossSpaceFlowCatalog(ctx, tx, job.TenantID, target)
-	if err != nil {
-		return work, "", err
-	}
-	if sourceCatalog.revision != job.SourceDefinitionRevision || targetCatalog.revision != job.TargetDefinitionRevision {
-		return work, "definition_changed", nil
-	}
-	if !crossSpaceFlowRuleValid(rule, grant, sourceCatalog, targetCatalog) {
-		return work, "definition_unavailable", nil
-	}
-	return crossSpaceFlowWork{relation: relation, rule: rule}, "", nil
-}
 
 func crossSpaceFlowPinnedDefinition(pinned *recordFlowSnapshot, workflowID string) ProjectWorkflow {
 	if pinned == nil {
 		return ProjectWorkflow{}
 	}
 	return ProjectWorkflow{ID: workflowID, Statuses: pinned.Statuses, Transitions: pinned.Transitions, NodeFlow: pinned.NodeFlow}
-}
-
-// The queue holds both project rows, the spaces, the job, and a shared relation
-// lock. The worker rolls back any guarded failure before retaining a receipt.
-func applyCrossSpaceFlowJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob) (status, code string, err error) {
-	work, code, err := loadAuthorizedCrossSpaceFlow(ctx, tx, job)
-	if err != nil {
-		return "", "", err
-	}
-	if code != "" {
-		return crossSpaceSyncSkipped, code, nil
-	}
-	if work.rule.Target.NodeID != job.TargetNodeID || (job.TargetNodeID == "") != (job.TargetNodeAttempt == 0) {
-		return crossSpaceSyncSkipped, "authorization_changed", nil
-	}
-	linked, err := crossSpaceSyncEdgeExists(ctx, tx, job)
-	if err != nil {
-		return "", "", err
-	}
-	if !linked {
-		return crossSpaceSyncSkipped, "link_unavailable", nil
-	}
-	sourceDefinition, targetDefinition := crossSpaceSyncEndpoints(work.relation, job.Direction)
-	actor := Principal{TenantID: job.TenantID}
-	sourceAccess := newCrossSpaceSyncAccess(tx, actor, job.SourceProjectID, false)
-	source, err := loadCrossSpaceSyncRecord(ctx, sourceAccess, job.SourceRecordID, sourceDefinition, false)
-	if crossSpaceSyncDomainStatus(err) == 404 {
-		return crossSpaceSyncSkipped, "endpoint_unavailable", nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	targetAccess := newCrossSpaceSyncAccess(tx, actor, job.TargetProjectID, true)
-	target, err := loadCrossSpaceSyncRecord(ctx, targetAccess, job.TargetRecordID, targetDefinition, false)
-	if crossSpaceSyncDomainStatus(err) == 404 {
-		return crossSpaceSyncSkipped, "endpoint_unavailable", nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	projectTarget := func(workflow ProjectWorkflow) CrossSpaceFlowWorkflow {
-		if work.rule.Mode == CrossSpaceFlowPrerequisite {
-			return projectCrossSpaceFlowPrerequisiteTarget(workflow)
-		}
-		return projectCrossSpaceFlowWorkflow(workflow, true)
-	}
-	if !crossSpaceFlowRuleSourceAllowed(work.rule, []CrossSpaceFlowWorkflow{projectCrossSpaceFlowWorkflow(source.workflow, false)}) ||
-		!crossSpaceFlowTargetAllowed(work.rule.Target, []CrossSpaceFlowWorkflow{projectTarget(target.workflow)}) {
-		return crossSpaceSyncSkipped, "workflow_not_authorized", nil
-	}
-	_, sourcePin, err := recordWorkflowMigrationOrigin(ctx, tx, job.TenantID, job.SourceProjectID, job.SourceRecordID)
-	if err != nil {
-		return "", "", err
-	}
-	_, targetPin, err := recordWorkflowMigrationOrigin(ctx, tx, job.TenantID, job.TargetProjectID, job.TargetRecordID)
-	if err != nil {
-		return "", "", err
-	}
-	if !crossSpaceFlowRuleSourceAllowed(work.rule, []CrossSpaceFlowWorkflow{
-		projectCrossSpaceFlowWorkflow(crossSpaceFlowPinnedDefinition(sourcePin, source.link.flowKey), false),
-	}) || !crossSpaceFlowTargetAllowed(work.rule.Target, []CrossSpaceFlowWorkflow{
-		projectTarget(crossSpaceFlowPinnedDefinition(targetPin, target.link.flowKey)),
-	}) {
-		return crossSpaceSyncSkipped, "workflow_not_authorized", nil
-	}
-	deliverableWake := work.rule.Mode == CrossSpaceFlowPrerequisite && targetPin != nil && targetPin.NodeFlow != nil &&
-		slices.ContainsFunc(targetPin.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
-			return node.ID == job.TargetNodeID && node.AutoCompleteOnDeliverables
-		})
-	// A prerequisite wake delegates no transition authority. The published
-	// deliverable mode itself permits the system to recheck the exact attempt.
-	if !deliverableWake {
-		action, err := targetAccess.loadRecordActionAccess(ctx, target.link.ID)
-		if err != nil {
-			return "", "", err
-		}
-		allowed, err := action.allows(ctx, targetAccess, Record{ID: target.link.ID}, action.policy.Transition, false)
-		if err != nil {
-			return "", "", err
-		}
-		if !allowed {
-			return crossSpaceSyncSkipped, "target_action_denied", nil
-		}
-	}
-	var matches bool
-	var cause automationCause
-	if job.TargetEventID == "" {
-		matches, cause, err = currentCrossSpaceFlowOrigin(ctx, tx, job, work.rule)
-	} else if work.rule.Mode == CrossSpaceFlowPrerequisite && job.TargetNodeID != "" {
-		matches, cause, err = currentCrossSpaceFlowTargetWake(ctx, tx, job, work.rule.Target)
-	}
-	if err != nil {
-		return "", "", err
-	}
-	if !matches {
-		if job.TargetEventID != "" {
-			return crossSpaceSyncSkipped, "target_node_attempt_changed", nil
-		}
-		return crossSpaceSyncSkipped, "source_process_superseded", nil
-	}
-	if job.TargetNodeID != "" {
-		if deliverableWake {
-			return wakeCrossSpaceDeliverableAutomaticNode(ctx, tx, job, actor)
-		}
-		return completeCrossSpaceFlowTarget(ctx, tx, job, work.rule.Target, target, targetAccess, cause)
-	}
-	return transitionCrossSpaceFlowTarget(ctx, tx, job, work.rule.Target, target, targetAccess, cause)
-}
-
-func wakeCrossSpaceDeliverableAutomaticNode(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, actor Principal) (string, string, error) {
-	var current bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_node_attempts attempt
-		WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id,attempt.attempt)=($1,$2,$3,$4,$5)
-			AND attempt.snapshot->>'state'='active'
-			AND attempt.snapshot->>'archivedByWorkflowMigration' IS DISTINCT FROM 'true'
-			AND NOT EXISTS (SELECT 1 FROM audit_events migrated
-				WHERE (migrated.tenant_id,migrated.project_id,migrated.resource_id)=
-					(attempt.tenant_id,attempt.project_id,attempt.record_id::text)
-					AND migrated.resource_type='work_item' AND migrated.event_type='work_item.workflow_migrated'
-					AND migrated.resource_revision>$6))`, job.TenantID, job.TargetProjectID, job.TargetRecordID,
-		job.TargetNodeID, job.TargetNodeAttempt, job.TargetRevision).Scan(&current)
-	if err != nil {
-		return "", "", err
-	}
-	if !current {
-		return crossSpaceSyncSkipped, "target_node_attempt_changed", nil
-	}
-	// A wake is a hint. Only the current attempt's successful prerequisites
-	// establish the generated completion's provenance.
-	evidence := deliverableCauseEvidence{collectPrerequisiteCauses: true}
-	if _, err := reconcileDeliverableNodesWithCauseEvidence(ctx, tx, actor, job.TargetProjectID, evidence, job.TargetRecordID); err != nil {
-		return "", "", err
-	}
-	var completed bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_node_attempts attempt
-		WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id,attempt.attempt)=($1,$2,$3,$4,$5)
-			AND attempt.snapshot->>'state'='completed')`, job.TenantID, job.TargetProjectID, job.TargetRecordID,
-		job.TargetNodeID, job.TargetNodeAttempt).Scan(&completed)
-	if err != nil {
-		return "", "", err
-	}
-	if completed {
-		return crossSpaceSyncSucceeded, "applied", nil
-	}
-	return crossSpaceSyncSkipped, "unchanged", nil
-}
-
-func completeCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, target CrossSpaceFlowTarget,
-	record crossSpaceSyncRecord, access recordAccess, cause automationCause) (status, code string, err error) {
-	var migrated bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_events
-		WHERE (tenant_id,project_id,resource_id)=($1,$2,$3) AND resource_type='work_item'
-		AND event_type='work_item.workflow_migrated' AND resource_revision>$4)`,
-		job.TenantID, job.TargetProjectID, job.TargetRecordID, job.TargetRevision).Scan(&migrated)
-	if err != nil {
-		return "", "", err
-	}
-	if migrated {
-		return crossSpaceSyncSkipped, "target_node_attempt_changed", nil
-	}
-	command, err := newCrossSpaceNodeCompletion(tx, job, target, record, cause)
-	if err != nil {
-		return "", "", err
-	}
-	completed, err := command.complete(withAutomationCause(ctx, tx, job.TenantID, cause), access)
-	if err == nil {
-		if !completed {
-			return crossSpaceSyncSkipped, "unchanged", nil
-		}
-		return crossSpaceSyncSucceeded, "applied", nil
-	}
-	var domain *Error
-	if !errors.As(err, &domain) {
-		return "", "", err
-	}
-	switch domain.Code {
-	case crossSpaceFlowPrerequisiteUnmetCode:
-		return crossSpaceSyncSkipped, "prerequisite_unmet", nil
-	case "node_attempt_conflict", "node_not_active":
-		return crossSpaceSyncSkipped, "target_node_attempt_changed", nil
-	case "task_predecessors_incomplete", "task_predecessors_incomplete_for_finish",
-		"plan_activity_predecessors_incomplete_for_start", "plan_activity_predecessors_incomplete_for_finish":
-		return crossSpaceSyncSkipped, "target_node_dependency_blocked", nil
-	case reviewIssuesOpenCode:
-		return crossSpaceSyncSkipped, crossSpaceReviewIssuesOpenCode, nil
-	}
-	switch {
-	case domain.Status == 403:
-		return crossSpaceSyncSkipped, "target_action_denied", nil
-	case domain.Status == 404:
-		return crossSpaceSyncSkipped, "endpoint_unavailable", nil
-	case domain.Status >= 400 && domain.Status < 500:
-		return crossSpaceSyncFailed, "target_node_rejected", nil
-	default:
-		return "", "", err
-	}
 }
 
 func crossSpaceAuditAutomationCauseSQL(alias string) string {
@@ -319,40 +72,58 @@ func currentCrossSpaceFlowOrigin(ctx context.Context, tx *sql.Tx, job crossSpace
 		source.WorkflowID, eventType, source.NodeID, allowInternalWake, crossProjectNodeStartActorID, deliverableAutomaticNodeActorID))
 }
 
-func transitionCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, transition CrossSpaceFlowTarget,
-	target crossSpaceSyncRecord, access recordAccess, cause automationCause) (status, code string, err error) {
-	if target.link.Status == transition.ToStatusID {
-		return crossSpaceSyncSkipped, "unchanged", nil
-	}
-	var unchanged bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)
-		AND archived_at IS NULL AND deleted_at IS NULL AND status=$4 AND status_entered_revision <= $5)`,
-		job.TenantID, job.TargetProjectID, job.TargetRecordID, transition.FromStatusID, job.TargetRevision).Scan(&unchanged)
+func currentCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, target CrossSpaceFlowTarget) (bool, automationCause, error) {
+	return scanCrossSpaceAuditAutomationCause(tx.QueryRowContext(ctx, `SELECT `+crossSpaceAuditAutomationCauseSQL("trigger")+` FROM audit_events trigger
+		WHERE (trigger.tenant_id,trigger.project_id,trigger.id)=($1,$2,$3)
+		AND ((trigger.resource_type='work_item'
+			AND trigger.resource_id=$4 AND trigger.resource_revision=$5
+			AND trigger.details->>'workflowId'=$6 AND (trigger.event_type='work_item.workflow_migrated'
+				OR (trigger.event_type='work_item.node_activated'
+					AND (trigger.details->>'nodeId',trigger.details->'attempt')=($7,to_jsonb($8::integer)))))
+		OR (trigger.resource_type='cross_space_link' AND trigger.event_type IN ('work_item.cross_space_linked','work_item.cross_space_unlinked')
+			AND (($9='source_to_target' AND (trigger.details->>'targetProjectId',trigger.details->>'targetRecordId')=($2,$4))
+				OR ($9='target_to_source' AND (trigger.details->>'sourceProjectId',trigger.details->>'sourceRecordId')=($2,$4))))
+		OR (trigger.resource_type='work_item'
+			AND trigger.event_type IN ('work_item.status_changed','work_item.workflow_migrated','work_item.archived','`+recordDeletedEvent+`')
+			AND EXISTS (SELECT 1 FROM record_review_issues receipt
+				JOIN records r ON (r.tenant_id,r.project_id,r.id)=(receipt.tenant_id,receipt.project_id,receipt.source_record_id)
+				JOIN records issue ON (issue.tenant_id,issue.project_id,issue.id)=(receipt.tenant_id,receipt.project_id,receipt.issue_record_id)
+				WHERE (receipt.tenant_id,receipt.project_id,receipt.issue_record_id)
+					=(trigger.tenant_id,trigger.project_id,parse_work_item_uuid(trigger.resource_id))
+				AND receipt.source_record_id::text=$4 AND r.flow_key=$6 AND receipt.gate_node_id=$7
+				AND receipt.gate_from_attempt<=$8 AND `+currentReviewIssueSourceSQL+` AND `+reviewIssueClosedSQL+`)))`,
+		job.TenantID, job.TargetProjectID, job.TargetEventID, job.TargetRecordID, job.TargetRevision,
+		target.WorkflowID, job.TargetNodeID, job.TargetNodeAttempt, job.Direction))
+}
+
+func evaluateCrossSpaceDeliverableWake(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob) (bool, bool, error) {
+	var current bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_node_attempts attempt
+		WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id,attempt.attempt)=($1,$2,$3,$4,$5)
+			AND attempt.snapshot->>'state'='active'
+			AND attempt.snapshot->>'archivedByWorkflowMigration' IS DISTINCT FROM 'true'
+			AND NOT EXISTS (SELECT 1 FROM audit_events migrated
+				WHERE (migrated.tenant_id,migrated.project_id,migrated.resource_id)=
+					(attempt.tenant_id,attempt.project_id,attempt.record_id::text)
+					AND migrated.resource_type='work_item' AND migrated.event_type='work_item.workflow_migrated'
+					AND migrated.resource_revision>$6))`, job.TenantID, job.TargetProjectID, job.TargetRecordID,
+		job.TargetNodeID, job.TargetNodeAttempt, job.TargetRevision).Scan(&current)
 	if err != nil {
-		return "", "", err
+		return false, false, err
 	}
-	if !unchanged {
-		return crossSpaceSyncSkipped, "target_status_changed", nil
+	if !current {
+		return false, false, nil
 	}
-	write, err := newCrossSpaceStatusWrite(tx, job, transition, target, cause)
-	if err != nil {
-		return "", "", err
+	// A wake is a hint. Only the current attempt's successful prerequisites
+	// establish the generated completion's provenance.
+	evidence := deliverableCauseEvidence{collectPrerequisiteCauses: true}
+	if _, err := reconcileDeliverableNodesWithCauseEvidence(ctx, tx, Principal{TenantID: job.TenantID}, job.TargetProjectID, evidence, job.TargetRecordID); err != nil {
+		return false, false, err
 	}
-	if err := write.apply(withAutomationCause(ctx, tx, job.TenantID, cause), access); err != nil {
-		var domain *Error
-		if errors.As(err, &domain) && domain.Code == crossSpaceFlowPrerequisiteUnmetCode {
-			return crossSpaceSyncSkipped, "prerequisite_unmet", nil
-		}
-		switch status := crossSpaceSyncDomainStatus(err); {
-		case status == 403:
-			return crossSpaceSyncSkipped, "target_action_denied", nil
-		case status == 404:
-			return crossSpaceSyncSkipped, "endpoint_unavailable", nil
-		case status >= 400 && status < 500:
-			return crossSpaceSyncFailed, "target_transition_rejected", nil
-		default:
-			return "", "", err
-		}
-	}
-	return crossSpaceSyncSucceeded, "applied", nil
+	var completed bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_node_attempts attempt
+		WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id,attempt.attempt)=($1,$2,$3,$4,$5)
+			AND attempt.snapshot->>'state'='completed')`, job.TenantID, job.TargetProjectID, job.TargetRecordID,
+		job.TargetNodeID, job.TargetNodeAttempt).Scan(&completed)
+	return current, completed, err
 }

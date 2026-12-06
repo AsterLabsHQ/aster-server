@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"slices"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
 type crossSpaceFieldAdoption struct {
@@ -44,7 +46,11 @@ func (scope configScope) persistCrossSpaceFieldAdoption(ctx context.Context, act
 	if plan == nil || !plan.Removed {
 		return nil
 	}
-	return persistCrossSpaceFieldBindings(ctx, scope.tx, actor, scope.project, ProjectCrossSpaceFieldBindings{
+	write := crossspacekit.HooksFrom(ctx).Writer.ReplaceFieldBindings
+	if write == nil {
+		return errMissingCrossSpaceWriter
+	}
+	return write(ctx, scope.tx, crossSpaceActor(actor), scope.project, ProjectCrossSpaceFieldBindings{
 		Revision: plan.PreviousRevision + 1, Bindings: plan.Retained,
 	})
 }

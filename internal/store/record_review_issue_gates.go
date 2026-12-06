@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
 const (
 	reviewIssuesOpenCode           = "review_issues_open"
-	crossSpaceReviewIssuesOpenCode = "target_review_issues_open"
+	crossSpaceReviewIssuesOpenCode = crossspacekit.ReviewIssuesOpenCode
 )
 
 // The source alias is r. An issue keeps its historical origin while a workflow
@@ -73,17 +75,8 @@ func (access recordAccess) reconcileClosedReviewIssues(ctx context.Context, issu
 	return err
 }
 
-func enqueueCrossSpaceFlowOnReviewIssueClosure(ctx context.Context, tx *sql.Tx, event eventEnvelope) error {
-	if event.Resource.Type != "work_item" {
-		return nil
-	}
-	switch event.Type {
-	case "work_item.status_changed", "work_item.workflow_migrated", "work_item.archived", recordDeletedEvent:
-	default:
-		return nil
-	}
-	var sourceID string
-	var node crossSpaceFlowEvent
+func loadCrossSpaceClosedReviewGate(ctx context.Context, tx *sql.Tx, tenantID, projectID, issueRecordID string) (crossspacekit.ReviewGate, error) {
+	var gate crossspacekit.ReviewGate
 	err := tx.QueryRowContext(ctx, `SELECT r.id,r.flow_key,attempt.node_id,attempt.attempt
 		FROM record_review_issues receipt
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(receipt.tenant_id,receipt.project_id,receipt.source_record_id)
@@ -93,28 +86,14 @@ func enqueueCrossSpaceFlowOnReviewIssueClosure(ctx context.Context, tx *sql.Tx, 
 		WHERE (receipt.tenant_id,receipt.project_id,receipt.issue_record_id)=($1,$2,$3)
 			AND r.deleted_at IS NULL AND r.archived_at IS NULL AND `+currentReviewIssueSourceSQL+`
 			AND attempt.attempt>=receipt.gate_from_attempt AND attempt.snapshot->>'state'='active'
-			AND `+reviewIssueClosedSQL, event.TenantID, event.ProjectID, event.Resource.ID).
-		Scan(&sourceID, &node.WorkflowID, &node.NodeID, &node.Attempt)
+			AND `+reviewIssueClosedSQL, tenantID, projectID, issueRecordID).
+		Scan(&gate.RecordID, &gate.WorkflowID, &gate.NodeID, &gate.Attempt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return gate, nil
 	}
 	if err != nil {
-		return err
+		return crossspacekit.ReviewGate{}, err
 	}
-	// An event-driven action retries the original source event. A target wake
-	// only reevaluates prerequisites and never grants a new action.
-	_, err = tx.ExecContext(ctx, `UPDATE cross_space_sync_jobs job
-		SET status='pending',code='',finished_at=NULL,next_attempt_at=clock_timestamp(),updated_at=clock_timestamp()
-		FROM cross_space_flow_directions direction
-		WHERE (job.tenant_id,job.target_project_id,job.target_record_id,job.target_node_id,job.target_node_attempt)
-			=($1,$2,$3,$4,$5) AND job.status='skipped' AND job.code=$6 AND job.source_event_id IS NOT NULL
-			AND (direction.tenant_id,direction.relation_id,direction.direction,direction.rule_revision)
-				=(job.tenant_id,job.relation_id,job.direction,job.rule_revision)
-			AND EXISTS (SELECT 1 FROM jsonb_array_elements(direction.rules) configured(item)
-				WHERE configured.item->>'id'=job.workflow_rule_id AND COALESCE(configured.item->>'mode','')='')`,
-		event.TenantID, event.ProjectID, sourceID, node.NodeID, node.Attempt, crossSpaceReviewIssuesOpenCode)
-	if err != nil {
-		return err
-	}
-	return enqueueCrossSpaceFlowTargetWake(ctx, tx, event.TenantID, event.ProjectID, sourceID, event.EventID, "", node)
+	gate.Present = true
+	return gate, nil
 }

@@ -13,6 +13,13 @@ func CrossSpaceStoreForTest(db *sql.DB, options ...StoreOption) *Store {
 
 // AttachCrossSpaceForTest retains the policies and collaborators of an existing fixture.
 func AttachCrossSpaceForTest(repo *Store) *Store {
-	WithCrossSpaceConfiguration(crossspacefixture.New(repo.db, CrossSpaceCollaborators()))(repo)
+	service := CrossSpaceServiceForTest(repo)
+	WithCrossSpaceConfiguration(service)(repo)
+	WithCrossSpaceHooks(service.Hooks())(repo)
 	return repo
+}
+
+// CrossSpaceServiceForTest runs extracted cross-space commands with the fixture's writers.
+func CrossSpaceServiceForTest(repo *Store) *crossspacefixture.Service {
+	return crossspacefixture.New(repo.db, CrossSpaceCollaborators(repo.notificationWriter))
 }

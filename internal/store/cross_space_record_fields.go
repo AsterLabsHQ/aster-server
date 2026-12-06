@@ -13,55 +13,7 @@ import (
 
 type CrossSpaceFieldValue = crossspacekit.CrossSpaceFieldValue
 
-type CrossSpaceFieldLinkGuard struct {
-	FieldID                                 string `json:"fieldId"`
-	ExpectedConfigRevision                  int64  `json:"expectedConfigRevision"`
-	ExpectedCrossSpaceFieldBindingsRevision int64  `json:"expectedCrossSpaceFieldBindingsRevision"`
-}
-
-func validateCrossSpaceFieldLinkGuard(field CrossSpaceFieldLinkGuard) error {
-	if !configIdentifier.MatchString(field.FieldID) {
-		return invalid("invalid_cross_space_field", "请选择有效的跨空间关联字段")
-	}
-	if field.ExpectedConfigRevision < 1 || field.ExpectedCrossSpaceFieldBindingsRevision < 0 {
-		return invalid("invalid_revision", "请选择有效的项目配置和跨空间关联字段绑定修订号")
-	}
-	return nil
-}
-
-func checkCrossSpaceFieldLinkGuard(ctx context.Context, tx *sql.Tx, actor Principal, record crossSpaceLinkRecord, relationID string, guard CrossSpaceFieldLinkGuard) error {
-	var revision int64
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(current_config_revision, 0)
-		FROM projects WHERE tenant_id = $1 AND id = $2`, actor.TenantID, record.ProjectID).Scan(&revision)
-	if err != nil {
-		return err
-	}
-	if revision != guard.ExpectedConfigRevision {
-		return conflict("stale_config_revision", "项目配置已更新，请刷新工作项详情")
-	}
-	snapshot, err := loadCrossSpaceFieldBindings(ctx, tx, actor.TenantID, record.ProjectID)
-	if err != nil {
-		return err
-	}
-	if snapshot.Revision != guard.ExpectedCrossSpaceFieldBindingsRevision {
-		return conflict("stale_cross_space_field_bindings_revision", "跨空间关联字段绑定已变更，请刷新工作项详情")
-	}
-	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, record.ProjectID, revision)
-	if err != nil {
-		return err
-	}
-	kind, err := configuredProjectType(definition, record.TypeID)
-	if err != nil {
-		return maskCrossSpaceLinkMissing(err)
-	}
-	if crossSpaceFieldRelationIDs(snapshot.Bindings, kind.ID)[guard.FieldID] != relationID ||
-		!slices.ContainsFunc(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) bool {
-			return field.ID == guard.FieldID && field.Applies(crossSpaceFieldDetail, record.flowKey)
-		}) {
-		return crossSpaceLinkUnavailable()
-	}
-	return nil
-}
+type CrossSpaceFieldLinkGuard = crossspacekit.CrossSpaceFieldLinkGuard
 
 func normalizeCrossSpaceFieldValues(projectID string, input map[string][]CrossSpaceFieldValue) (map[string][]CrossSpaceFieldValue, error) {
 	return crossspacekit.NormalizeFieldValues(projectID, input)

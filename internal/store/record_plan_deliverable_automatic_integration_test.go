@@ -457,7 +457,7 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 				t.Helper()
 				closeRecord(source.ID, origin)
 				for i := 0; i < 10; i++ {
-					worked, err := repo.RunNextCrossSpaceSync(ctx)
+					worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 					must(t, err)
 					if !worked {
 						if i == 0 {

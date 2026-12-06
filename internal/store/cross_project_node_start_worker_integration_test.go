@@ -82,7 +82,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 		RelationID: relation.ID, TargetProjectID: receivingProject.ID, TargetRecordID: receivingRecord.ID,
 	})
 	must(t, err)
-	worked, err := repo.RunNextCrossSpaceSync(ctx)
+	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("expected the link addition to check the still-waiting prerequisite")
@@ -122,7 +122,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	if unchanged.Revision != waiting.Revision {
 		t.Fatalf("failed activation changed downstream revision from %d to %d", waiting.Revision, unchanged.Revision)
 	}
-	worked, err = repo.RunNextCrossSpaceSync(ctx)
+	worked, err = store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("rolled-back dependency activation queued a cross-space recheck")
@@ -168,13 +168,13 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	if events != 1 || customerEvents != 1 {
 		t.Fatalf("expected one activation with internal system actor and redacted public actor, got %d internal, %d public", events, customerEvents)
 	}
-	worked, err = repo.RunNextCrossSpaceSync(ctx)
+	worked, err = store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("dependency worker's node activation did not queue a cross-space recheck")
 	}
 	assertReceiver("completed")
-	worked, err = repo.RunNextCrossSpaceSync(ctx)
+	worked, err = store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("applied cross-space recheck left duplicate jobs")

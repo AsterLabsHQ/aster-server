@@ -8,10 +8,12 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/notificationkit"
 )
 
 type Store struct {
+	crossSpaceHooks               crossspacekit.Hooks
 	db                            *sql.DB
 	notificationIntent            notificationIntentReader
 	notificationWriter            notificationkit.Writer

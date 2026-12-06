@@ -7,19 +7,11 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/crossspacekit"
 )
 
-type RecordLinkViewColumn struct {
-	Kind  string               `json:"kind"`
-	Field *RecordLinkViewField `json:"field,omitempty"`
-}
-
-type RecordLinkViewField struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Kind    string   `json:"kind"`
-	Options []Option `json:"options,omitempty"`
-}
+type RecordLinkViewColumn = crossspacekit.RecordLinkViewColumn
+type RecordLinkViewField = crossspacekit.RecordLinkViewField
 
 type recordLinkView struct {
 	formID             string

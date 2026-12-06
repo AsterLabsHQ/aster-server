@@ -76,7 +76,7 @@ func (s *Service) CrossSpaceFieldCandidates(ctx context.Context, actor actor, pr
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	options, err := s.collaborators.Bindings.ListDraftRelations(ctx, tx, actor, anchor)
+	options, err := crossSpaceLinkOptionsForAccess(ctx, tx, actor, draftLinkRecord(anchor), true)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
@@ -86,9 +86,9 @@ func (s *Service) CrossSpaceFieldCandidates(ctx context.Context, actor actor, pr
 	}
 	relation := options[index]
 	target := relation.Source
-	if draftMatchesRelation(anchor, relation.Source) {
+	if draftLinkRecord(anchor).Matches(relation.Source) {
 		target = relation.Target
-	} else if !draftMatchesRelation(anchor, relation.Target) {
+	} else if !draftLinkRecord(anchor).Matches(relation.Target) {
 		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
 	}
 	anchor.DraftPathLinks, err = form.LoadPathLinks(ctx, anchor, bindings, relationID, draftLinks)
@@ -106,19 +106,21 @@ func (s *Service) CrossSpaceFieldCandidates(ctx context.Context, actor actor, pr
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	page, err := s.collaborators.Bindings.QueryDraftCandidates(ctx, tx, actor, crossspacekit.DraftCandidateQuery{
-		Source: anchor, RelationID: relation.ID, Target: target, Search: input.Search,
-		Position: position, Limit: limit, Scope: scope,
-	})
+	page, err := s.crossSpaceCandidateItems(ctx, tx, actor, draftLinkRecord(anchor), relation.ID, target, input.Search, position, limit, scope, true, "", nil)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
 	return page, tx.Commit()
 }
 
-func draftMatchesRelation(source crossspacekit.DraftCandidateSource, endpoint CrossSpaceRelationEndpoint) bool {
-	return source.SpaceID == endpoint.SpaceID && source.ProjectID == endpoint.ProjectID && source.TypeID == endpoint.TypeID &&
-		(len(endpoint.WorkflowIDs) == 0 || slices.Contains(endpoint.WorkflowIDs, source.WorkflowID))
+func draftLinkRecord(source crossspacekit.DraftCandidateSource) crossspacekit.LinkRecord {
+	return crossspacekit.LinkRecord{
+		CrossSpaceRecordEndpoint: crossspacekit.CrossSpaceRecordEndpoint{
+			RecordLinkEndpoint: crossspacekit.RecordLinkEndpoint{TypeID: source.TypeID, Title: source.Title, Status: source.Status},
+			ProjectID:          source.ProjectID, SpaceID: source.SpaceID,
+		},
+		FlowKey: source.WorkflowID, BusinessLineID: source.BusinessLineID, DraftValues: source.DraftValues, DraftPathLinks: source.DraftPathLinks,
+	}
 }
 
 func crossSpacePageLimit(limit int) (int, error) {

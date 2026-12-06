@@ -65,8 +65,6 @@ type BindingCollaborators struct {
 	AppendBindingEvent      func(context.Context, *sql.Tx, Actor, string, int64) error
 	NormalizeDraftValues    func(map[string]json.RawMessage) (map[string]json.RawMessage, bool)
 	PrepareDraftForm        func(context.Context, *sql.Tx, Actor, string, string) (DraftCandidateForm, error)
-	ListDraftRelations      func(context.Context, *sql.Tx, Actor, DraftCandidateSource) ([]CrossSpaceRelation, error)
-	QueryDraftCandidates    func(context.Context, *sql.Tx, Actor, DraftCandidateQuery) (CrossSpaceCandidatePage, error)
 }
 
 type DraftCandidateForm struct {
@@ -115,14 +113,4 @@ func crossSpaceFieldCoveredByEndpoint(workflows []string, field ProjectCrossSpac
 	return len(eligible) > 0 && !slices.ContainsFunc(eligible, func(id string) bool {
 		return !slices.Contains(endpoint.WorkflowIDs, id)
 	})
-}
-
-type DraftCandidateQuery struct {
-	Source     DraftCandidateSource
-	RelationID string
-	Target     CrossSpaceRelationEndpoint
-	Search     string
-	Position   CursorPosition
-	Limit      int
-	Scope      string
 }

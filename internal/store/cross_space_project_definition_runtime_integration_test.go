@@ -97,7 +97,7 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	from, err = repo.UpdateRecord(ctx, owner, source.ID, from.ID, store.UpdateRecordInput{Revision: from.Revision,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(evidence)}})
 	must(t, err)
-	worked, err := repo.RunNextCrossSpaceSync(ctx)
+	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("project-owned source did not enqueue a field sync job")

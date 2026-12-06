@@ -219,7 +219,7 @@ func run(args []string) (runErr error) {
 	case "run-automation":
 		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":
-		stopWorkers := startWorkflowJobs(processContext, newStore(db, identities))
+		stopWorkers := startWorkflowJobs(processContext, newStore(db, identities), api.NewCrossSpaceService(db))
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -236,10 +236,11 @@ func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 }
 
 func newStore(db *sql.DB, identities *identity.Service, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+4)
+	crossSpace := api.NewCrossSpaceService(db)
+	all := make([]store.StoreOption, 0, len(opts)+5)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
 		store.WithNotificationWriter(notification.Writer()), store.WithSpacePermissionGroupMutations(identities),
-		store.WithCrossSpaceConfiguration(api.NewCrossSpaceService(db)))
+		store.WithCrossSpaceConfiguration(crossSpace), store.WithCrossSpaceHooks(crossSpace.Hooks()))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -371,7 +372,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg pl
 		return processFailure{operation: "register_api", cause: err}
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopWorkers := startWorkflowJobs(context.Background(), repo)
+		stopWorkers := startWorkflowJobs(context.Background(), repo, api.NewCrossSpaceService(txManager.DB()))
 		defer stopWorkers()
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "process configured", cfg.LogAttrs()...)

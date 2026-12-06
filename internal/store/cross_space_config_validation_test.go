@@ -14,3 +14,7 @@ func crossSpaceFlowRuleTargetAllowed(rule CrossSpaceFlowRule, catalog crossSpace
 func crossSpaceNodeSyncRuleTarget(rule CrossSpaceNodeSyncRule, grant CrossSpaceNodeSyncGrant, catalog crossSpaceNodeSyncCatalog) (crossSpaceNodeSyncAssignment, bool) {
 	return crossspacekit.CrossSpaceNodeSyncRuleTarget(rule, grant, catalog.value())
 }
+
+func crossSpaceFlowTargetAllowed(target CrossSpaceFlowTarget, workflows []CrossSpaceFlowWorkflow) bool {
+	return crossspacekit.CrossSpaceFlowTargetAllowed(target, workflows)
+}

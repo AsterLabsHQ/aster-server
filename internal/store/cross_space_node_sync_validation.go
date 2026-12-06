@@ -72,11 +72,3 @@ func loadCrossSpaceNodeSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID str
 func (catalog crossSpaceNodeSyncCatalog) value() crossspacekit.NodeSyncCatalog {
 	return crossspacekit.NodeSyncCatalog{Revision: catalog.revision, Nodes: catalog.nodes, ByRef: catalog.byRef}
 }
-
-func crossSpaceNodeSyncGrantCurrent(grant CrossSpaceNodeSyncGrant, catalog crossSpaceNodeSyncCatalog) bool {
-	return crossspacekit.CrossSpaceNodeSyncGrantCurrent(grant, catalog.value())
-}
-
-func crossSpaceNodeSyncRulesAllowed(rules []CrossSpaceNodeSyncRule, grant CrossSpaceNodeSyncGrant, target crossSpaceNodeSyncCatalog) bool {
-	return crossspacekit.CrossSpaceNodeSyncRulesAllowed(rules, grant, target.value())
-}

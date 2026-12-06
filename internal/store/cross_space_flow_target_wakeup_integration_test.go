@@ -118,7 +118,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	drain := func(expected int) {
 		t.Helper()
 		for i := 0; i <= expected; i++ {
-			worked, err := repo.RunNextCrossSpaceSync(ctx)
+			worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 			must(t, err)
 			if worked != (i < expected) {
 				t.Fatalf("worker job %d processed=%v; expected %d jobs", i, worked, expected)
@@ -154,12 +154,12 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	defer originTx.Rollback()
 	_, err = originTx.ExecContext(ctx, `SELECT id FROM projects WHERE (tenant_id,id)=($1,$2) FOR UPDATE`, owner.TenantID, source2.ID)
 	must(t, err)
-	worked, err := repo.RunNextCrossSpaceSync(ctx)
+	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("target arrival lost its wakeup")
 	}
-	worked, err = repo.RunNextCrossSpaceSync(ctx)
+	worked, err = store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("receiver wakeup consumed a candidate while its source project was locked")

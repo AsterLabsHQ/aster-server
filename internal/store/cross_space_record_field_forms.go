@@ -31,10 +31,6 @@ func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, 
 	return s.crossSpaceConfiguration.CrossSpaceFieldCandidates(ctx, crossSpaceActor(actor), projectID, typeID, fieldID, input)
 }
 
-func validCrossSpaceCandidateText(value string) bool {
-	return crossspacekit.ValidCandidateSearch(value)
-}
-
 func normalizeCrossSpaceCandidateDraftValues(values map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
 	if len(values) > 200 {
 		return nil, false

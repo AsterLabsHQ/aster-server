@@ -97,10 +97,6 @@ func crossSpaceFlowRuleSourceAllowed(rule CrossSpaceFlowRule, workflows []CrossS
 	return crossspacekit.CrossSpaceFlowRuleSourceAllowed(rule, workflows)
 }
 
-func crossSpaceFlowTargetAllowed(target CrossSpaceFlowTarget, workflows []CrossSpaceFlowWorkflow) bool {
-	return crossspacekit.CrossSpaceFlowTargetAllowed(target, workflows)
-}
-
 func crossSpaceFlowPrerequisiteTargetAllowed(target CrossSpaceFlowTarget, workflows []CrossSpaceFlowWorkflow) bool {
 	return crossspacekit.CrossSpaceFlowPrerequisiteTargetAllowed(target, workflows)
 }

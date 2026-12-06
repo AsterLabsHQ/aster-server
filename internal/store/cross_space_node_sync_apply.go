@@ -3,136 +3,13 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
-	"reflect"
 	"slices"
+
+	"ones.local/backend/internal/crossspacekit"
 )
-
-type crossSpaceNodeSyncWork struct {
-	relation         CrossSpaceRelation
-	rule             CrossSpaceNodeSyncRule
-	sourceAssignment crossSpaceNodeSyncAssignment
-}
-
-func loadAuthorizedCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob) (crossSpaceNodeSyncWork, string, error) {
-	var work crossSpaceNodeSyncWork
-	relation, err := loadCrossSpaceRelation(ctx, tx, job.TenantID, job.RelationID, false)
-	if crossSpaceSyncDomainStatus(err) == 404 || (err == nil && relation.State != crossSpaceRelationActive) {
-		return work, "relation_unavailable", nil
-	}
-	if err != nil {
-		return work, "", err
-	}
-	states, err := loadCrossSpaceNodeSyncDirections(ctx, tx, job.TenantID, job.RelationID)
-	if err != nil {
-		return work, "", err
-	}
-	state := states[job.Direction]
-	if !state.Grant.Enabled || !state.Rule.Enabled ||
-		state.Grant.Revision != job.GrantRevision || state.Rule.Revision != job.RuleRevision ||
-		state.Rule.GrantRevision != state.Grant.Revision {
-		return work, "authorization_changed", nil
-	}
-	index := slices.IndexFunc(state.Rule.Rules, func(rule CrossSpaceNodeSyncRule) bool { return rule.ID == job.WorkflowRuleID })
-	if index < 0 {
-		return work, "authorization_changed", nil
-	}
-	source, target := crossSpaceSyncEndpoints(relation, job.Direction)
-	sourceCatalog, err := loadCrossSpaceNodeSyncCatalog(ctx, tx, job.TenantID, source)
-	if err != nil {
-		return work, "", err
-	}
-	targetCatalog, err := loadCrossSpaceNodeSyncCatalog(ctx, tx, job.TenantID, target)
-	if err != nil {
-		return work, "", err
-	}
-	if sourceCatalog.revision != job.SourceDefinitionRevision || targetCatalog.revision != job.TargetDefinitionRevision {
-		return work, "definition_changed", nil
-	}
-	if !crossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog) ||
-		!crossSpaceNodeSyncRulesAllowed(state.Rule.Rules, state.Grant, targetCatalog) {
-		return work, "definition_unavailable", nil
-	}
-	rule := state.Rule.Rules[index]
-	work = crossSpaceNodeSyncWork{relation: relation, rule: rule, sourceAssignment: sourceCatalog.byRef[rule.Source].Assignment}
-	return work, "", nil
-}
-
-// The queue holds both project rows and rolls back writes on any nonsuccess result.
-func applyCrossSpaceNodeSyncJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob) (status, code string, err error) {
-	work, code, err := loadAuthorizedCrossSpaceNodeSync(ctx, tx, job)
-	if err != nil {
-		return "", "", err
-	}
-	if code != "" {
-		return crossSpaceSyncSkipped, code, nil
-	}
-	linked, err := crossSpaceSyncEdgeExists(ctx, tx, job)
-	if err != nil {
-		return "", "", err
-	}
-	if !linked {
-		return crossSpaceSyncSkipped, "link_unavailable", nil
-	}
-	sourceDefinition, targetDefinition := crossSpaceSyncEndpoints(work.relation, job.Direction)
-	actor := Principal{TenantID: job.TenantID}
-	sourceAccess := newCrossSpaceSyncAccess(tx, actor, job.SourceProjectID, false)
-	targetAccess := newCrossSpaceSyncAccess(tx, actor, job.TargetProjectID, true)
-	sourceRecord, err := loadCrossSpaceSyncRecord(ctx, sourceAccess, job.SourceRecordID, sourceDefinition, false)
-	if err != nil {
-		return nodeSyncEndpointOutcome(err)
-	}
-	targetRecord, err := loadCrossSpaceSyncRecord(ctx, targetAccess, job.TargetRecordID, targetDefinition, false)
-	if err != nil {
-		return nodeSyncEndpointOutcome(err)
-	}
-	if sourceRecord.link.flowKey != work.rule.Source.WorkflowID || targetRecord.link.flowKey != work.rule.Target.WorkflowID {
-		return crossSpaceSyncSkipped, "workflow_not_authorized", nil
-	}
-	action, err := targetAccess.loadRecordActionAccess(ctx, job.TargetRecordID)
-	if err != nil {
-		return nodeSyncEndpointOutcome(err)
-	}
-	allowed, err := action.allows(ctx, targetAccess, Record{ID: job.TargetRecordID}, action.policy.Update, false)
-	if err != nil {
-		return "", "", err
-	}
-	if !allowed {
-		return crossSpaceSyncSkipped, "target_action_denied", nil
-	}
-	includeSchedule := work.rule.Mode == CrossSpaceNodeSyncAssigneesAndSchedule
-	source, err := captureCrossSpaceNodeSyncSnapshot(ctx, tx, job.TenantID, job.SourceProjectID, job.SourceRecordID, work.rule.Source, "", includeSchedule, false)
-	if err != nil {
-		return nodeSyncEndpointOutcome(err)
-	}
-	target, err := captureCrossSpaceNodeSyncSnapshot(ctx, tx, job.TenantID, job.TargetProjectID, job.TargetRecordID, work.rule.Target, work.rule.TargetRoleID, includeSchedule, true)
-	if err != nil {
-		if crossSpaceSyncDomainStatus(err) == 404 && target.FlowRevision == job.NodeSync.Target.FlowRevision &&
-			(target.Phase != job.NodeSync.Target.Phase || target.Attempt != job.NodeSync.Target.Attempt) {
-			return crossSpaceSyncSkipped, "target_node_attempt_changed", nil
-		}
-		return nodeSyncEndpointOutcome(err)
-	}
-	if !reflect.DeepEqual(source.Assignment, work.sourceAssignment) || !reflect.DeepEqual(target.Assignment, work.rule.TargetAssignment) {
-		return crossSpaceSyncSkipped, "workflow_not_authorized", nil
-	}
-	origin, err := matchesCrossSpaceNodeSyncOrigin(ctx, tx, job, work.rule, source.Assignment)
-	if err != nil {
-		return "", "", err
-	}
-	if !origin {
-		return crossSpaceSyncSkipped, "source_event_unavailable", nil
-	}
-	code, err = crossSpaceNodeSyncChangesSinceEnqueue(ctx, tx, job, work.rule, source, target)
-	if err != nil {
-		return "", "", err
-	}
-	if code != "" {
-		return crossSpaceSyncSkipped, code, nil
-	}
-	return writeCrossSpaceNodeSyncTarget(ctx, targetAccess, job, work.rule, source, target)
-}
 
 func nodeSyncEndpointOutcome(err error) (status, code string, result error) {
 	if crossSpaceSyncDomainStatus(err) == 404 {
@@ -179,32 +56,8 @@ func matchesCrossSpaceNodeSyncOrigin(ctx context.Context, tx *sql.Tx, job crossS
 	return true, nil
 }
 
-func crossSpaceNodeSyncChangesSinceEnqueue(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob,
-	rule CrossSpaceNodeSyncRule, source, target crossSpaceNodeSyncSnapshot) (string, error) {
-	saved := job.NodeSync
-	if source.FlowRevision != saved.Source.FlowRevision || target.FlowRevision != saved.Target.FlowRevision {
-		return "definition_changed", nil
-	}
-	if target.Phase != saved.Target.Phase || target.Attempt != saved.Target.Attempt {
-		return "target_node_attempt_changed", nil
-	}
-	if source.MemberDigest != saved.Source.MemberDigest || source.ScheduleDigest != saved.Source.ScheduleDigest {
-		return "source_node_values_superseded", nil
-	}
-	if target.MemberDigest != saved.Target.MemberDigest || target.ScheduleDigest != saved.Target.ScheduleDigest {
-		return "target_node_values_changed", nil
-	}
-	changed, err := crossSpaceNodeSyncTargetHistoryChanged(ctx, tx, job, rule, saved.Target, target)
-	if changed || err != nil {
-		return "target_node_values_changed", err
-	}
-	return "", nil
-}
-
-// Source digests describe the desired current values. Target history also
-// protects edits that returned to the captured values after enqueueing.
 func crossSpaceNodeSyncTargetHistoryChanged(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob,
-	rule CrossSpaceNodeSyncRule, before, after crossSpaceNodeSyncSnapshot) (bool, error) {
+	rule CrossSpaceNodeSyncRule, before, after crossspacekit.NodeSyncSnapshot) (bool, error) {
 	roles := nodeSyncAssignmentRoleIDs(after.Assignment)
 	if rule.TargetRoleID != "" {
 		roles = []string{rule.TargetRoleID}
@@ -237,15 +90,7 @@ func crossSpaceNodeSyncTargetHistoryChanged(ctx context.Context, tx *sql.Tx, job
 }
 
 func writeCrossSpaceNodeSyncTarget(ctx context.Context, access recordAccess, job crossSpaceSyncJob, rule CrossSpaceNodeSyncRule,
-	source, target crossSpaceNodeSyncSnapshot) (status, code string, err error) {
-	if rule.Mode == CrossSpaceNodeSyncAssigneesAndSchedule && source.Assignment.Milestone != target.Assignment.Milestone {
-		return crossSpaceSyncFailed, "target_node_rejected", nil
-	}
-	membersChanged := !slices.Equal(source.MemberIDs, target.MemberIDs)
-	scheduleChanged := rule.Mode == CrossSpaceNodeSyncAssigneesAndSchedule && !source.Schedule.equal(target.Schedule)
-	if !membersChanged && !scheduleChanged {
-		return crossSpaceSyncSkipped, "unchanged", nil
-	}
+	source, target crossSpaceNodeSyncSnapshot, membersChanged, scheduleChanged bool) (status, code string, err error) {
 	record, err := findRecord(ctx, access.tx, job.TenantID, job.TargetProjectID, job.TargetRecordID)
 	if err != nil {
 		return nodeSyncEndpointOutcome(err)
@@ -442,4 +287,46 @@ func (command crossSpaceNodeAssignmentWrite) applySchedule(ctx context.Context, 
 	return receipt.append(ctx, actor, "work_item.plan_updated",
 		eventResource{Type: "work_item_plan", ID: record.ID, Revision: settings.Revision},
 		map[string]any{"planRevision": settings.Revision, "recordRevision": record.Revision})
+}
+
+func changedCrossSpaceNodeSchedules(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string,
+	revision int64) (map[string]bool, error) {
+	type planPin struct {
+		revision int64
+		nodes    []RecordPlanNodeSchedule
+	}
+	pins, err := queryRows(ctx, tx, func(row scanner) (planPin, error) {
+		var pin planPin
+		var raw []byte
+		if err := row.Scan(&pin.revision, &raw); err != nil {
+			return pin, err
+		}
+		err := json.Unmarshal(raw, &pin.nodes)
+		return pin, err
+	}, `SELECT p.revision, CASE WHEN p.flow_config_revision=r.flow_config_revision AND p.flow_key=r.flow_key
+		THEN p.node_schedules ELSE '[]'::jsonb END
+		FROM record_plan_revisions p JOIN records r
+			ON (r.tenant_id,r.project_id,r.id)=(p.tenant_id,p.project_id,p.record_id)
+		WHERE (p.tenant_id,p.project_id,p.record_id)=($1,$2,$3) AND p.revision<=$4
+		ORDER BY p.revision DESC LIMIT 2`, tenantID, projectID, recordID, revision)
+	if err != nil || len(pins) == 0 || pins[0].revision != revision {
+		return nil, err
+	}
+	var previous []RecordPlanNodeSchedule
+	if len(pins) > 1 {
+		previous = pins[1].nodes
+	}
+	current := pins[0].nodes
+	changed := make(map[string]bool)
+	for _, node := range current {
+		if !node.Schedule.equal(crossSpaceNodeSyncReadSchedule(previous, node.NodeID)) {
+			changed[node.NodeID] = true
+		}
+	}
+	for _, node := range previous {
+		if crossSpaceNodeSyncReadSchedule(current, node.NodeID) == nil {
+			changed[node.NodeID] = true
+		}
+	}
+	return changed, nil
 }

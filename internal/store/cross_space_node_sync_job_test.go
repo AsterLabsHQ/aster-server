@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"testing"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
 func TestCrossSpaceNodeSyncMilestoneScheduleShape(t *testing.T) {
@@ -79,9 +81,9 @@ func TestCrossSpaceNodeSyncAuditAuthority(t *testing.T) {
 
 func TestCrossSpaceNodeSyncJobOmitsRawNodeData(t *testing.T) {
 	estimate := 60
-	snapshot := crossSpaceNodeSyncSnapshot{
+	snapshot := crossspacekit.NodeSyncSnapshot{
 		FlowRevision: 4, Phase: "active", Attempt: 1, MemberDigest: "membership-fingerprint", ScheduleDigest: "schedule-fingerprint", PlanRevision: 7,
-		MemberIDs: []string{"private-member"}, Schedule: &Schedule{EstimateMinutes: &estimate},
+		MemberIDs: []string{"private-member"}, Schedule: &crossspacekit.NodeSyncSchedule{EstimateMinutes: &estimate},
 	}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {

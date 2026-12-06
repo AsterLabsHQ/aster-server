@@ -492,14 +492,14 @@ func TestAutomationCausationFromCrossSpacePrerequisiteOnPostgres(t *testing.T) {
 			if !earlyTargetWake {
 				t.Fatal("fixture must consume the earlier target-arrival wake before the upstream completion wake")
 			}
-			worked, err := f.RunNextCrossSpaceSync(ctx)
+			worked, err := store.CrossSpaceServiceForTest(f.Store).RunNextCrossSpaceSync(ctx)
 			must(t, err)
 			if !worked {
 				t.Fatal("target-arrival wake was not consumed")
 			}
 			f.nodeState(t, target, receiver, causeProofNode, "completed")
 			for range 3 {
-				worked, err := f.RunNextCrossSpaceSync(ctx)
+				worked, err := store.CrossSpaceServiceForTest(f.Store).RunNextCrossSpaceSync(ctx)
 				must(t, err)
 				if !worked {
 					break

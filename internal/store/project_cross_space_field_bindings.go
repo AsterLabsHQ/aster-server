@@ -93,26 +93,3 @@ func publicCrossSpaceCandidateFields(fields map[string]ProjectField, kind Projec
 	}
 	return catalog
 }
-
-func persistCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, result ProjectCrossSpaceFieldBindings) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_cross_space_field_binding_revisions (tenant_id, project_id, revision)
-		VALUES ($1, $2, $3) ON CONFLICT (tenant_id, project_id) DO UPDATE SET revision = excluded.revision`,
-		actor.TenantID, projectID, result.Revision); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM project_cross_space_field_bindings WHERE tenant_id = $1 AND project_id = $2`, actor.TenantID, projectID); err != nil {
-		return err
-	}
-	payload, err := json.Marshal(result.Bindings)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_cross_space_field_bindings (tenant_id, project_id, type_id, field_id, relation_id, candidate_scope)
-		SELECT $1, $2, item->>'typeId', item->>'fieldId', item->>'relationId', item->'candidateScope'
-		FROM jsonb_array_elements($3::jsonb) item`, actor.TenantID, projectID, string(payload)); err != nil {
-		return err
-	}
-	return appendEvent(ctx, tx, actor, projectID, "project.cross_space_field_bindings_updated",
-		eventResource{Type: "project_cross_space_field_bindings", ID: projectID, Revision: result.Revision},
-		map[string]int64{"revision": result.Revision})
-}

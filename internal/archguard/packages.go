@@ -73,6 +73,7 @@ type importEdge struct{ target, kind string }
 type packagePair struct{ source, target string }
 
 var sameLayerEdges = map[packagePair]string{
+	{"internal/crossspacekit", "internal/automationkit"}:   "cross-space work-item commands carry transaction-bound automation causation",
 	{"internal/crossspacekit", "internal/authz"}:           "cross-space context keeps the authorized subject",
 	{"internal/automationkit", "internal/authz"}:           "automation context keeps the authorized subject",
 	{"internal/automationkit", "internal/eventkit"}:        "automation triggers consume the shared event vocabulary",
@@ -94,6 +95,7 @@ var sameLayerEdges = map[packagePair]string{
 }
 
 var buildToolEdges = map[packagePair]string{
+	{"internal/testworld/crossspacefixture", "internal/eventkit"}:              "integration fixtures use the production outbox authorization snapshot statement",
 	{"internal/testworld/crossspacefixture", "internal/domain/crossspace"}:     "integration fixtures exercise cross-space services",
 	{"internal/testworld/crossspacefixture", "internal/crossspacekit"}:         "integration fixtures share cross-space transaction contracts",
 	{"internal/testworld/automationfixture", "internal/domain/automation"}:     "integration fixtures exercise automation services",

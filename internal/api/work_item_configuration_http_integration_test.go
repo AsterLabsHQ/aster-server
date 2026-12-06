@@ -32,7 +32,9 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
 	repo, identity := newIdentityTestRepository(db)
-	store.WithCrossSpaceConfiguration(api.NewCrossSpaceService(db))(repo)
+	crossSpace := api.NewCrossSpaceService(db)
+	store.WithCrossSpaceConfiguration(crossSpace)(repo)
+	store.WithCrossSpaceHooks(crossSpace.Hooks())(repo)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "delivery-acceptance", Name: "软件交付组织", AdminLogin: "delivery-admin", AdminName: "交付管理员",
 	})

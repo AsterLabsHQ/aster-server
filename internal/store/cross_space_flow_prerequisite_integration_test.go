@@ -140,7 +140,7 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 		store.CrossSpaceFlowRulesInput{ExpectedRevision: configured.Rule.Revision, ExpectedGrantRevision: revoked.Grant.Revision})
 	must(t, err)
 	must(t, transition(target.ID, receiver.ID, "closed"))
-	worked, err := repo.RunNextCrossSpaceSync(ctx)
+	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("a manual status prerequisite unexpectedly produced a synchronization job")

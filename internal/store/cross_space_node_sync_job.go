@@ -1,9 +1,16 @@
 package store
 
-type crossSpaceNodeSyncJobData struct {
-	Source crossSpaceNodeSyncSnapshot `json:"source"`
-	Target crossSpaceNodeSyncSnapshot `json:"target"`
-}
+import "ones.local/backend/internal/crossspacekit"
+
+const (
+	crossSpaceSyncSucceeded = "succeeded"
+	crossSpaceSyncSkipped   = "skipped"
+	crossSpaceSyncFailed    = "failed"
+)
+
+type crossSpaceSyncJob = crossspacekit.SyncJob
+
+type crossSpaceNodeSyncJobData = crossspacekit.NodeSyncJobData
 
 // Store fingerprints instead of copying node members or schedule data into jobs.
 type crossSpaceNodeSyncSnapshot struct {

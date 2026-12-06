@@ -7,23 +7,9 @@ type adjustableCrossSpacePeer struct {
 	configRevision int64
 }
 
-func listBoundedCrossSpaceViewCandidates(ctx context.Context, anchor crossSpaceLinkReadAnchor, view crossSpaceResolvedRelatedView,
-	input CrossSpaceCandidateQueryInput, position crossSpaceLinkPosition, limit int, scope string,
+func filterBoundedCrossSpaceViewCandidates(ctx context.Context, anchor crossSpaceLinkReadAnchor, view crossSpaceResolvedRelatedView,
+	input CrossSpaceCandidateQueryInput, window CrossSpaceCandidatePage, limit int, scope string,
 	saved relatedViewCandidateFilter) (CrossSpaceCandidatePage, error) {
-	tx, actor := anchor.access.tx, anchor.access.actor
-	sourceFilter := view.source.CrossSpaceFilter
-	scanLimit := max(limit, relatedViewAdjustableScanLimit)
-	if input.Adjustable {
-		// Target visibility, scope, paths and existing edges stay in the raw
-		// query. Source predicates can be satisfied by a proposed field patch.
-		sourceFilter = nil
-		scanLimit = relatedViewAdjustableScanLimit
-	}
-	window, err := crossSpaceCandidateItems(ctx, tx, actor, anchor.crossSpaceLinkRecord, view.selection.relationID, view.peer,
-		input.Search, position, scanLimit, scope, true, view.selection.direction, sourceFilter)
-	if err != nil {
-		return CrossSpaceCandidatePage{}, err
-	}
 	planned := make([]relatedViewProspectiveCandidate, 0, len(window.Items))
 	rawPositions := make([]int, 0, len(window.Items))
 	projects := make(map[string]adjustableCrossSpacePeer)
@@ -50,6 +36,7 @@ func listBoundedCrossSpaceViewCandidates(ctx context.Context, anchor crossSpaceL
 		}
 	}
 	var matched map[RelatedViewAttachTarget]bool
+	var err error
 	if saved.active() && len(planned) != 0 {
 		matched, err = saved.match(ctx, planned)
 		if err != nil {

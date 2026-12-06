@@ -6,32 +6,14 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/google/uuid"
-
 	"ones.local/backend/internal/crossspacekit"
 )
 
 type CrossSpaceRecordEndpoint = crossspacekit.CrossSpaceRecordEndpoint
 
-type CrossSpaceRecordLink struct {
-	ID              string                   `json:"id"`
-	RelationID      string                   `json:"relationId"`
-	SourceProjectID string                   `json:"sourceProjectId"`
-	SourceRecordID  string                   `json:"sourceRecordId"`
-	TargetProjectID string                   `json:"targetProjectId"`
-	TargetRecordID  string                   `json:"targetRecordId"`
-	Direction       string                   `json:"direction"`
-	Record          CrossSpaceRecordEndpoint `json:"record"`
-}
+type CrossSpaceRecordLink = crossspacekit.CrossSpaceRecordLink
 
-type CreateCrossSpaceRecordLinkInput struct {
-	RelationID      string                      `json:"relationId,omitempty"`
-	TargetProjectID string                      `json:"targetProjectId"`
-	TargetRecordID  string                      `json:"targetRecordId"`
-	Field           *CrossSpaceFieldLinkGuard   `json:"field,omitempty"`
-	View            *CrossSpaceRelatedViewGuard `json:"view,omitempty"`
-	resolvedView    *crossSpaceResolvedRelatedView
-}
+type CreateCrossSpaceRecordLinkInput = crossspacekit.CreateCrossSpaceRecordLinkInput
 
 type crossSpaceLinkRecord struct {
 	CrossSpaceRecordEndpoint
@@ -74,169 +56,6 @@ func maskCrossSpaceLinkMissing(err error) error {
 	return err
 }
 
-func (s *Store) CreateCrossSpaceRecordLink(ctx context.Context, actor Principal, projectID, recordID string, input CreateCrossSpaceRecordLinkInput) (CrossSpaceRecordLink, error) {
-	if !configIdentifier.MatchString(projectID) || !ValidWorkItemID(recordID) ||
-		!configIdentifier.MatchString(input.TargetProjectID) ||
-		!ValidWorkItemID(input.TargetRecordID) || projectID == input.TargetProjectID {
-		return CrossSpaceRecordLink{}, invalid("invalid_cross_space_link", "请选择跨空间关系和目标工作项")
-	}
-	if input.View != nil {
-		if input.RelationID != "" || input.Field != nil {
-			return CrossSpaceRecordLink{}, invalid("invalid_cross_space_link", "关联视图、直接关系和字段保护条件须择一提交")
-		}
-		if err := input.View.Validate(); err != nil {
-			return CrossSpaceRecordLink{}, err
-		}
-	} else if !configIdentifier.MatchString(input.RelationID) {
-		return CrossSpaceRecordLink{}, invalid("invalid_cross_space_link", "请选择跨空间关系和目标工作项")
-	}
-	if input.Field != nil {
-		if err := validateCrossSpaceFieldLinkGuard(*input.Field); err != nil {
-			return CrossSpaceRecordLink{}, err
-		}
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return CrossSpaceRecordLink{}, err
-	}
-	defer tx.Rollback()
-	if err := lockCrossSpaceLinkProjects(ctx, tx, actor, projectID, input.TargetProjectID); err != nil {
-		return CrossSpaceRecordLink{}, err
-	}
-	if input.View != nil {
-		view, err := resolveCrossSpaceLinkWriteView(ctx, tx, actor, projectID, recordID, *input.View)
-		if err != nil {
-			return CrossSpaceRecordLink{}, err
-		}
-		input.RelationID = view.selection.relationID
-		input.resolvedView = &view
-	}
-	link, err := createCrossSpaceRecordLinkInTransaction(ctx, tx, actor, projectID, recordID, input, nil)
-	if err != nil {
-		return CrossSpaceRecordLink{}, err
-	}
-	if input.View != nil {
-		targets := []RelatedViewAttachTarget{{ProjectID: input.TargetProjectID, RecordID: input.TargetRecordID}}
-		if err := requireCrossSpaceRelatedViewWriteFilter(ctx, tx, actor, projectID, recordID, input.View.ViewID, targets); err != nil {
-			return CrossSpaceRecordLink{}, err
-		}
-	}
-	return link, tx.Commit()
-}
-
-func createCrossSpaceRecordLinkInTransaction(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string, input CreateCrossSpaceRecordLinkInput, deferredPaths *[]crossSpacePathCheck) (CrossSpaceRecordLink, error) {
-	freshAnchor := deferredPaths != nil
-	anchor, err := writableCrossSpaceLinkRecord(ctx, tx, actor, projectID, recordID, freshAnchor)
-	if err != nil {
-		return CrossSpaceRecordLink{}, err
-	}
-	counterpart, err := writableCrossSpaceLinkRecord(ctx, tx, actor, input.TargetProjectID, input.TargetRecordID, false)
-	if err != nil {
-		return CrossSpaceRecordLink{}, err
-	}
-	relation, err := loadCrossSpaceRelation(ctx, tx, actor.TenantID, input.RelationID, true)
-	if err != nil {
-		return CrossSpaceRecordLink{}, maskCrossSpaceLinkMissing(err)
-	}
-	if input.View != nil && relation.Revision != input.View.ExpectedRelationRevision {
-		return CrossSpaceRecordLink{}, staleCrossSpaceViewRelation()
-	}
-	if input.Field != nil {
-		if err := checkCrossSpaceFieldLinkGuard(ctx, tx, actor, anchor, relation.ID, *input.Field); err != nil {
-			return CrossSpaceRecordLink{}, err
-		}
-	}
-	if relation.State != crossSpaceRelationActive {
-		return CrossSpaceRecordLink{}, crossSpaceLinkUnavailable()
-	}
-	source, target, direction, err := resolveCrossSpaceLinkEndpoints(anchor, counterpart, relation)
-	if err != nil {
-		return CrossSpaceRecordLink{}, err
-	}
-	if view := input.resolvedView; view != nil {
-		if !counterpart.matches(view.peer) {
-			return CrossSpaceRecordLink{}, crossSpaceLinkUnavailable()
-		}
-		if filter := view.source.CrossSpaceFilter; filter != nil {
-			access, err := loadRecordWriteAccess(ctx, tx, actor, counterpart.ProjectID)
-			if err != nil {
-				return CrossSpaceRecordLink{}, err
-			}
-			if err := requireCrossSpaceRelatedViewFilterMatch(ctx, access, filter, counterpart.ID); err != nil {
-				return CrossSpaceRecordLink{}, err
-			}
-		}
-	}
-	link := CrossSpaceRecordLink{
-		RelationID: relation.ID, SourceProjectID: source.ProjectID, SourceRecordID: source.ID,
-		TargetProjectID: target.ProjectID, TargetRecordID: target.ID, Direction: direction, Record: counterpart.CrossSpaceRecordEndpoint,
-	}
-	var sourceCount, targetCount int
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT id FROM cross_space_record_links
-		WHERE tenant_id = $1 AND relation_id = $2 AND source_project_id = $3 AND source_record_id = $4
-		AND target_project_id = $5 AND target_record_id = $6), ''),
-		(SELECT count(*) FROM cross_space_record_links WHERE tenant_id = $1 AND relation_id = $2
-			AND source_project_id = $3 AND source_record_id = $4),
-		(SELECT count(*) FROM cross_space_record_links WHERE tenant_id = $1 AND relation_id = $2
-			AND target_project_id = $5 AND target_record_id = $6)`,
-		actor.TenantID, relation.ID, source.ProjectID, source.ID, target.ProjectID, target.ID).
-		Scan(&link.ID, &sourceCount, &targetCount); err != nil {
-		return CrossSpaceRecordLink{}, err
-	}
-	if link.ID != "" {
-		return link, nil
-	}
-	// Both project locks are held. Use the currently adopted type flags for new
-	// edges while retaining the existing edge and its retry behavior.
-	if source.typeDisabled || target.typeDisabled {
-		return CrossSpaceRecordLink{}, crossSpaceLinkUnavailable()
-	}
-	if err := requireCrossSpaceCandidateScopes(ctx, tx, actor.TenantID, relation.ID, source, target, false); err != nil {
-		return CrossSpaceRecordLink{}, err
-	}
-	pathCheck := crossSpacePathCheck{relationID: relation.ID, source: source, target: target}
-	if !freshAnchor {
-		if err := pathCheck.require(ctx, tx, actor); err != nil {
-			return CrossSpaceRecordLink{}, err
-		}
-	}
-	if (relation.SourceMax != nil && sourceCount >= *relation.SourceMax) ||
-		(relation.TargetMax != nil && targetCount >= *relation.TargetMax) {
-		if !freshAnchor {
-			return CrossSpaceRecordLink{}, crossSpaceLinkLimit()
-		}
-		hasPath, err := pathCheck.hasScope(ctx, tx, actor.TenantID)
-		if err != nil {
-			return CrossSpaceRecordLink{}, err
-		}
-		if !hasPath {
-			return CrossSpaceRecordLink{}, crossSpaceLinkLimit()
-		}
-		pathCheck.overCapacity = true
-	}
-	if freshAnchor {
-		pathCheck.freshProjectID = projectID
-		*deferredPaths = append(*deferredPaths, pathCheck)
-		if pathCheck.overCapacity {
-			// Check proof alongside the other draft fields before exposing capacity.
-			return link, nil
-		}
-	}
-	link.ID = uuid.NewString()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO cross_space_record_links
-		(tenant_id,id,relation_id,source_space_id,source_project_id,source_type_id,source_record_id,
-		 target_space_id,target_project_id,target_type_id,target_record_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-		actor.TenantID, link.ID, relation.ID, source.SpaceID, source.ProjectID, source.TypeID, source.ID,
-		target.SpaceID, target.ProjectID, target.TypeID, target.ID); err != nil {
-		return CrossSpaceRecordLink{}, err
-	}
-	if err := appendCrossSpaceLinkEvent(ctx, tx, actor, "work_item.cross_space_linked", link); err != nil {
-		return CrossSpaceRecordLink{}, err
-	}
-	return link, nil
-}
-
 func resolveCrossSpaceLinkEndpoints(anchor, counterpart crossSpaceLinkRecord, relation CrossSpaceRelation) (source, target crossSpaceLinkRecord, direction string, err error) {
 	switch {
 	case anchor.matches(relation.Source):
@@ -250,10 +69,6 @@ func resolveCrossSpaceLinkEndpoints(anchor, counterpart crossSpaceLinkRecord, re
 		return source, target, "", invalid("invalid_cross_space_link_endpoint", "工作项类型、定义来源或流程不符合跨空间关系")
 	}
 	return source, target, direction, nil
-}
-
-func crossSpaceLinkLimit() error {
-	return conflict("relation_limit", "此关系的关联数量已达到上限")
 }
 
 func requireCrossSpaceCandidateScopes(ctx context.Context, tx *sql.Tx, tenantID, relationID string, source, target crossSpaceLinkRecord, draftWitness bool) error {
@@ -290,96 +105,6 @@ func crossSpaceCandidateScopesMatch(ctx context.Context, tx *sql.Tx, tenantID, r
 		source.businessLineID, target.Status, target.Title, target.businessLineID, source.Status, source.Title,
 		target.ID, sql.NullString{String: source.ID, Valid: source.ID != ""}, string(source.draftValues), draftWitness, prospectiveProject, string(patch)).Scan(&allowed)
 	return allowed, err
-}
-
-func (s *Store) DeleteCrossSpaceRecordLink(ctx context.Context, actor Principal, projectID, recordID, linkID string) error {
-	return s.deleteCrossSpaceRecordLink(ctx, actor, projectID, recordID, linkID, nil)
-}
-
-func (s *Store) DeleteCrossSpaceFieldRecordLink(ctx context.Context, actor Principal, projectID, recordID, linkID string, field CrossSpaceFieldLinkGuard) error {
-	if err := validateCrossSpaceFieldLinkGuard(field); err != nil {
-		return err
-	}
-	return s.deleteCrossSpaceRecordLink(ctx, actor, projectID, recordID, linkID, &field)
-}
-
-func (s *Store) deleteCrossSpaceRecordLink(ctx context.Context, actor Principal, projectID, recordID, linkID string, field *CrossSpaceFieldLinkGuard) error {
-	if !configIdentifier.MatchString(projectID) || !ValidWorkItemID(recordID) || !configIdentifier.MatchString(linkID) {
-		return invalid("invalid_cross_space_link", "跨空间关联或工作项标识无效")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if automationExecutionForActor(ctx, actor) != nil {
-		return applicationOperationForbidden()
-	}
-	if _, err := projectRevisionForScope(ctx, tx, actor, projectID, ApplicationScopeWorkItemsWrite, false); err != nil {
-		return err
-	}
-	var link CrossSpaceRecordLink
-	link.ID = linkID
-	err = tx.QueryRowContext(ctx, `SELECT link.relation_id, link.source_project_id, link.source_record_id, link.target_project_id, link.target_record_id
-		FROM cross_space_record_links link
-		JOIN cross_space_relations relation ON (relation.tenant_id,relation.id) = (link.tenant_id,link.relation_id)
-		WHERE link.tenant_id = $1 AND link.id = $2 AND relation.state = 'active'
-		AND ((link.source_project_id, link.source_record_id) = ($3,$4) OR (link.target_project_id, link.target_record_id) = ($3,$4))`,
-		actor.TenantID, linkID, projectID, recordID).
-		Scan(&link.RelationID, &link.SourceProjectID, &link.SourceRecordID, &link.TargetProjectID, &link.TargetRecordID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return crossSpaceLinkUnavailable()
-	}
-	if err != nil {
-		return err
-	}
-	for _, endpoint := range [][2]string{{link.SourceProjectID, link.SourceRecordID}, {link.TargetProjectID, link.TargetRecordID}} {
-		access, err := loadRecordAccess(ctx, tx, actor, endpoint[0])
-		if err != nil {
-			return maskCrossSpaceLinkMissing(err)
-		}
-		if err := access.requireRecordVisibility(ctx, endpoint[1], true); err != nil {
-			return maskCrossSpaceLinkMissing(err)
-		}
-	}
-	if err := lockCrossSpaceLinkProjects(ctx, tx, actor, link.SourceProjectID, link.TargetProjectID); err != nil {
-		return maskCrossSpaceLinkMissing(err)
-	}
-	source, err := writableCrossSpaceLinkRecord(ctx, tx, actor, link.SourceProjectID, link.SourceRecordID, false)
-	if err != nil {
-		return maskCrossSpaceLinkMissing(err)
-	}
-	target, err := writableCrossSpaceLinkRecord(ctx, tx, actor, link.TargetProjectID, link.TargetRecordID, false)
-	if err != nil {
-		return maskCrossSpaceLinkMissing(err)
-	}
-	relation, err := loadCrossSpaceRelation(ctx, tx, actor.TenantID, link.RelationID, true)
-	if err != nil {
-		return maskCrossSpaceLinkMissing(err)
-	}
-	if field != nil {
-		anchor := source
-		if anchor.ProjectID != projectID {
-			anchor = target
-		}
-		if err := checkCrossSpaceFieldLinkGuard(ctx, tx, actor, anchor, relation.ID, *field); err != nil {
-			return err
-		}
-	}
-	if relation.State != crossSpaceRelationActive || !source.matches(relation.Source) || !target.matches(relation.Target) {
-		return crossSpaceLinkUnavailable()
-	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM cross_space_record_links WHERE tenant_id = $1 AND id = $2`, actor.TenantID, link.ID)
-	if err != nil {
-		return err
-	}
-	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
-		return err
-	}
-	if err := appendCrossSpaceLinkEvent(ctx, tx, actor, "work_item.cross_space_unlinked", link); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func lockCrossSpaceLinkProjects(ctx context.Context, tx *sql.Tx, actor Principal, projects ...string) error {
@@ -466,13 +191,23 @@ func requireCrossSpaceLinkRecordUpdate(ctx context.Context, access recordAccess,
 	return policy.require(ctx, access, record, policy.policy.Update, access.writing)
 }
 
-func appendCrossSpaceLinkEvent(ctx context.Context, tx *sql.Tx, actor Principal, eventType string, link CrossSpaceRecordLink) error {
-	data := crossSpaceLinkEvent{link.RelationID, link.SourceProjectID, link.SourceRecordID, link.TargetProjectID, link.TargetRecordID}
-	resource := eventResource{Type: "cross_space_link", ID: link.ID}
-	for _, id := range []string{link.SourceProjectID, link.TargetProjectID} {
-		if err := appendEvent(ctx, tx, actor, id, eventType, resource, data); err != nil {
-			return err
-		}
+func (s *Store) CreateCrossSpaceRecordLink(ctx context.Context, actor Principal, projectID, recordID string, input CreateCrossSpaceRecordLinkInput) (CrossSpaceRecordLink, error) {
+	if s.crossSpaceConfiguration == nil {
+		return CrossSpaceRecordLink{}, errMissingCrossSpaceConfiguration
 	}
-	return nil
+	return s.crossSpaceConfiguration.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(actor), projectID, recordID, input)
+}
+
+func (s *Store) DeleteCrossSpaceRecordLink(ctx context.Context, actor Principal, projectID, recordID, linkID string) error {
+	if s.crossSpaceConfiguration == nil {
+		return errMissingCrossSpaceConfiguration
+	}
+	return s.crossSpaceConfiguration.DeleteCrossSpaceRecordLink(ctx, crossSpaceActor(actor), projectID, recordID, linkID)
+}
+
+func (s *Store) DeleteCrossSpaceFieldRecordLink(ctx context.Context, actor Principal, projectID, recordID, linkID string, field CrossSpaceFieldLinkGuard) error {
+	if s.crossSpaceConfiguration == nil {
+		return errMissingCrossSpaceConfiguration
+	}
+	return s.crossSpaceConfiguration.DeleteCrossSpaceFieldRecordLink(ctx, crossSpaceActor(actor), projectID, recordID, linkID, field)
 }

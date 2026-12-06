@@ -14,14 +14,7 @@ type crossSpaceSyncCatalog struct {
 	workflows []CrossSpaceSyncWorkflow
 }
 
-func crossSpaceSyncFieldKind(kind string) bool {
-	switch kind {
-	case "text", "number", "date", "boolean", "url", "percentage", "select", "multi_select":
-		return true
-	default:
-		return false
-	}
-}
+func crossSpaceSyncFieldKind(kind string) bool { return crossspacekit.IsSyncFieldKind(kind) }
 
 func loadCrossSpaceSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID string, endpoint CrossSpaceRelationEndpoint) (crossSpaceSyncCatalog, error) {
 	revision, definition, kind, err := readCrossSpaceEndpointDefinition(ctx, tx, tenantID, endpoint)
@@ -67,12 +60,4 @@ func crossSpaceSyncOptions(options []Option) []CrossSpaceSyncOption {
 
 func (catalog crossSpaceSyncCatalog) value() crossspacekit.SyncCatalog {
 	return crossspacekit.SyncCatalog{Revision: catalog.revision, Fields: catalog.fields, Workflows: catalog.workflows}
-}
-
-func crossSpaceSyncGrantCurrent(grant CrossSpaceSyncGrant, catalog crossSpaceSyncCatalog) bool {
-	return crossspacekit.CrossSpaceSyncGrantCurrent(grant, catalog.value())
-}
-
-func crossSpaceSyncMappingsValid(mappings []CrossSpaceSyncFieldMapping, sourceFields, targetFields []CrossSpaceSyncField) bool {
-	return crossspacekit.CrossSpaceSyncMappingsValid(mappings, sourceFields, targetFields)
 }

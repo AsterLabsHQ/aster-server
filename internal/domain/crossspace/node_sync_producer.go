@@ -1,52 +1,52 @@
-package store
+package crossspace
 
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"reflect"
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/eventkit"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 type crossSpaceNodeSyncTrigger struct {
-	recordRevision int64
-	nodeID         string
-	workflowID     string
-	roleIDs        []string
-	before         *Record
-	planRevision   int64
+	recordRevision   int64
+	nodeID           string
+	workflowID       string
+	roleIDs          []string
+	previousRoles    map[string][]string
+	hasPreviousRoles bool
+	planRevision     int64
 }
 
-func crossSpaceNodeSyncEvent(eventType string, resource eventResource, data any) crossSpaceNodeSyncTrigger {
+func crossSpaceNodeSyncEvent(event crossspacekit.Event) crossSpaceNodeSyncTrigger {
+	resource := event.Resource
 	if resource.Revision < 1 {
 		return crossSpaceNodeSyncTrigger{}
 	}
-	switch eventType {
-	case recordNodeAssigneesChangedEvent:
-		fields, _ := data.(map[string]any)
+	switch event.Type {
+	case eventkit.RecordNodeAssigneesChangedEvent:
+		fields, _ := event.Data.(map[string]any)
 		nodeID, _ := fields["nodeId"].(string)
 		workflowID, _ := fields["workflowId"].(string)
-		if resource.Type == "work_item" && configIdentifier.MatchString(nodeID) && configIdentifier.MatchString(workflowID) {
+		if resource.Type == "work_item" && crossspacekit.ValidIdentifier(nodeID) && crossspacekit.ValidIdentifier(workflowID) {
 			return crossSpaceNodeSyncTrigger{recordRevision: resource.Revision, nodeID: nodeID, workflowID: workflowID}
 		}
-	case recordRolesChangedEvent:
+	case eventkit.RecordRolesChangedEvent:
 		if resource.Type != "work_item" {
 			return crossSpaceNodeSyncTrigger{}
 		}
-		switch fields := data.(type) {
-		case recordRolesChangedData:
-			if len(fields.RoleIDs) > 0 {
-				return crossSpaceNodeSyncTrigger{recordRevision: resource.Revision, roleIDs: fields.RoleIDs, before: fields.before}
-			}
-		case map[string][]string:
-			if len(fields["roleIds"]) > 0 {
-				return crossSpaceNodeSyncTrigger{recordRevision: resource.Revision, roleIDs: fields["roleIds"]}
+		if len(event.ChangedRoleIDs) != 0 {
+			return crossSpaceNodeSyncTrigger{
+				recordRevision: resource.Revision, roleIDs: event.ChangedRoleIDs,
+				previousRoles: event.PreviousRoleAssignments, hasPreviousRoles: event.HasPreviousRoleAssignments,
 			}
 		}
 	case "work_item.plan_updated":
-		fields, _ := data.(map[string]any)
+		fields, _ := event.Data.(map[string]any)
 		revision, _ := fields["recordRevision"].(int64)
 		if resource.Type == "work_item_plan" && revision > 0 {
 			return crossSpaceNodeSyncTrigger{recordRevision: revision, planRevision: resource.Revision}
@@ -63,16 +63,16 @@ type crossSpaceNodeSyncProductionScope struct {
 
 // The caller holds the source project lock through audit, outbox and job
 // insertion. Receiver observations are rechecked under its lock by the worker.
-func enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, event eventEnvelope) error {
+func (s *Service) enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, event crossspacekit.Event) error {
 	actor, tenantID, projectID, resource := event.Actor, event.TenantID, event.ProjectID, event.Resource
 	if actor.Kind == "system" || actor.AutomationRunID != "" || (actor.MemberID == "" && actor.InstallationID == "") {
 		return nil
 	}
-	trigger := crossSpaceNodeSyncEvent(event.Type, resource, event.Data)
+	trigger := crossSpaceNodeSyncEvent(event)
 	if trigger.recordRevision < 1 {
 		return nil
 	}
-	candidates, err := queryRows(ctx, tx, scanCrossSpaceSyncEnqueueCandidate, crossSpaceSyncEdgesSQL+`
+	rows, err := tx.QueryContext(ctx, crossSpaceSyncEdgesSQL+`
 		SELECT `+crossSpaceSyncCandidateColumnsSQL+`, '[]'::jsonb, configured.item->>'id', '', 0 `+crossSpaceSyncCandidateFromSQL+`
 		JOIN cross_space_node_sync_directions rule ON (rule.tenant_id,rule.relation_id,rule.direction)=($1,edge.relation_id,edge.direction)
 		CROSS JOIN LATERAL jsonb_array_elements(rule.rules) configured(item)
@@ -85,12 +85,16 @@ func enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, event eventEnvel
 		AND `+authzsql.RowVisible(authzsql.Table("origin"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted)+`
 		AND `+authzsql.RowVisible(authzsql.Table("receiver"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted),
 		tenantID, projectID, resource.ID, trigger.recordRevision, trigger.nodeID, trigger.planRevision > 0)
+	if err != nil {
+		return err
+	}
+	candidates, err := platformdb.ScanRows(rows, scanCrossSpaceSyncEnqueueCandidate)
 	if err != nil || len(candidates) == 0 {
 		return err
 	}
 	var changedSchedules map[string]bool
 	if trigger.planRevision > 0 {
-		changedSchedules, err = changedCrossSpaceNodeSchedules(ctx, tx, tenantID, projectID, resource.ID, trigger.planRevision)
+		changedSchedules, err = s.collaborators.Worker.ChangedNodeSchedules(ctx, tx, tenantID, projectID, resource.ID, trigger.planRevision)
 		if err != nil || len(changedSchedules) == 0 {
 			return err
 		}
@@ -102,7 +106,7 @@ func enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, event eventEnvel
 		key := directionKey{candidate.RelationID, candidate.Direction}
 		scope, found := scopes[key]
 		if !found {
-			scope, err = loadCrossSpaceNodeSyncProductionScope(ctx, tx, tenantID, candidate)
+			scope, err = s.loadCrossSpaceNodeSyncProductionScope(ctx, tx, tenantID, candidate)
 			if err != nil {
 				return err
 			}
@@ -113,7 +117,7 @@ func enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, event eventEnvel
 			(trigger.planRevision > 0 && !changedSchedules[rule.Source.NodeID]) {
 			continue
 		}
-		snapshots, err := buildCrossSpaceNodeSyncCandidate(ctx, tx, tenantID, projectID, resource.ID, trigger, scope, candidate, rule)
+		snapshots, err := s.buildCrossSpaceNodeSyncCandidate(ctx, tx, tenantID, projectID, resource.ID, trigger, scope, candidate, rule)
 		if err != nil {
 			return err
 		}
@@ -125,7 +129,7 @@ func enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, event eventEnvel
 	return insertCrossSpaceSyncCandidates(ctx, tx, tenantID, event.EventID, projectID, resource.ID, trigger.recordRevision, ready)
 }
 
-func loadCrossSpaceNodeSyncProductionScope(ctx context.Context, tx *sql.Tx, tenantID string,
+func (s *Service) loadCrossSpaceNodeSyncProductionScope(ctx context.Context, tx *sql.Tx, tenantID string,
 	candidate crossSpaceSyncEnqueueCandidate) (crossSpaceNodeSyncProductionScope, error) {
 	var scope crossSpaceNodeSyncProductionScope
 	relation, err := loadCrossSpaceRelation(ctx, tx, tenantID, candidate.RelationID, false)
@@ -145,42 +149,39 @@ func loadCrossSpaceNodeSyncProductionScope(ctx context.Context, tx *sql.Tx, tena
 		return scope, nil
 	}
 	scope.source, scope.target = crossSpaceSyncEndpoints(relation, candidate.Direction)
-	sourceCatalog, err := loadCrossSpaceNodeSyncCatalog(ctx, tx, tenantID, scope.source)
-	if err != nil || sourceCatalog.revision != candidate.SourceDefinitionRevision || !crossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog) {
+	sourceCatalog, err := s.collaborators.Sync.LoadNodeSyncCatalog(ctx, tx, tenantID, scope.source)
+	if err != nil || sourceCatalog.Revision != candidate.SourceDefinitionRevision || !crossspacekit.CrossSpaceNodeSyncGrantCurrent(state.Grant, sourceCatalog) {
 		return scope, err
 	}
-	targetCatalog, err := loadCrossSpaceNodeSyncCatalog(ctx, tx, tenantID, scope.target)
-	if err != nil || targetCatalog.revision != candidate.TargetDefinitionRevision ||
-		!crossSpaceNodeSyncRulesAllowed(state.Rule.Rules, state.Grant, targetCatalog) {
+	targetCatalog, err := s.collaborators.Sync.LoadNodeSyncCatalog(ctx, tx, tenantID, scope.target)
+	if err != nil || targetCatalog.Revision != candidate.TargetDefinitionRevision ||
+		!crossspacekit.CrossSpaceNodeSyncRulesAllowed(state.Rule.Rules, state.Grant, targetCatalog) {
 		return scope, err
 	}
 	scope.grant = state.Grant
-	scope.rules = indexBy(state.Rule.Rules, func(rule CrossSpaceNodeSyncRule) string { return rule.ID })
+	scope.rules = indexDirectionRows(state.Rule.Rules, func(rule CrossSpaceNodeSyncRule) string { return rule.ID })
 	return scope, nil
 }
 
-func buildCrossSpaceNodeSyncCandidate(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string,
+func (s *Service) buildCrossSpaceNodeSyncCandidate(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string,
 	trigger crossSpaceNodeSyncTrigger, scope crossSpaceNodeSyncProductionScope, candidate crossSpaceSyncEnqueueCandidate,
 	rule CrossSpaceNodeSyncRule) (*crossSpaceNodeSyncJobData, error) {
-	actor := Principal{TenantID: tenantID}
-	sourceAccess := newCrossSpaceSyncAccess(tx, actor, projectID, false)
-	source, err := loadCrossSpaceSyncRecord(ctx, sourceAccess, recordID, scope.source, false)
+	source, err := s.collaborators.Worker.LoadSyncRecord(ctx, tx, tenantID, projectID, recordID, scope.source, false, false)
 	if crossSpaceSyncDomainStatus(err) == 404 {
 		return nil, nil
 	}
-	if err != nil || source.link.Revision != trigger.recordRevision {
+	if err != nil || source.Revision != trigger.recordRevision {
 		return nil, err
 	}
-	targetAccess := newCrossSpaceSyncAccess(tx, actor, candidate.TargetProjectID, false)
-	target, err := loadCrossSpaceSyncRecord(ctx, targetAccess, candidate.TargetRecordID, scope.target, false)
+	target, err := s.collaborators.Worker.LoadSyncRecord(ctx, tx, tenantID, candidate.TargetProjectID, candidate.TargetRecordID, scope.target, false, false)
 	if crossSpaceSyncDomainStatus(err) == 404 {
 		return nil, nil
 	}
-	if err != nil || target.link.Revision != candidate.TargetRevision {
+	if err != nil || target.Revision != candidate.TargetRevision {
 		return nil, err
 	}
 	combined := rule.Mode == CrossSpaceNodeSyncAssigneesAndSchedule
-	sourceSnapshot, err := captureCrossSpaceNodeSyncSnapshot(ctx, tx, tenantID, projectID, recordID, rule.Source, "", combined, false)
+	sourceSnapshot, err := s.collaborators.Worker.CaptureNodeSnapshot(ctx, tx, tenantID, projectID, recordID, rule.Source, "", combined, false)
 	if crossSpaceSyncDomainStatus(err) == 404 {
 		return nil, nil
 	}
@@ -190,29 +191,23 @@ func buildCrossSpaceNodeSyncCandidate(ctx context.Context, tx *sql.Tx, tenantID,
 	if trigger.planRevision > 0 && sourceSnapshot.PlanRevision != trigger.planRevision {
 		return nil, nil
 	}
-	if len(trigger.roleIDs) > 0 && !slices.ContainsFunc(sourceSnapshot.Assignment.Roles, func(role crossSpaceNodeSyncAssignmentRole) bool {
+	if len(trigger.roleIDs) > 0 && !slices.ContainsFunc(sourceSnapshot.Assignment.Roles, func(role crossspacekit.CrossSpaceNodeSyncAssignmentRole) bool {
 		return slices.Contains(trigger.roleIDs, role.ID)
 	}) {
 		return nil, nil
 	}
-	if !slices.ContainsFunc(scope.grant.Scopes, func(grant crossSpaceNodeSyncGrantScope) bool {
+	if !slices.ContainsFunc(scope.grant.Scopes, func(grant crossspacekit.CrossSpaceNodeSyncGrantScope) bool {
 		return grant.CrossSpaceNodeSyncNodeRef == rule.Source && reflect.DeepEqual(grant.Assignment, sourceSnapshot.Assignment)
 	}) {
 		return nil, nil
 	}
-	if trigger.before != nil {
-		before, _, err := resolveRecordNodeAssignees(ctx, tx, tenantID, projectID, recordID,
-			trigger.before.RoleAssignments, sourceSnapshot.sourceNode, sourceSnapshot.explicitMembers)
-		if err != nil {
+	if trigger.hasPreviousRoles {
+		matched, err := sourceSnapshot.PreviousMembersMatch(ctx, trigger.previousRoles)
+		if err != nil || matched {
 			return nil, err
 		}
-		if len(before) == len(sourceSnapshot.MemberIDs) && !slices.ContainsFunc(sourceSnapshot.MemberIDs, func(memberID string) bool {
-			return !before[memberID]
-		}) {
-			return nil, nil
-		}
 	}
-	targetSnapshot, err := captureCrossSpaceNodeSyncSnapshot(ctx, tx, tenantID, candidate.TargetProjectID,
+	targetSnapshot, err := s.collaborators.Worker.CaptureNodeSnapshot(ctx, tx, tenantID, candidate.TargetProjectID,
 		candidate.TargetRecordID, rule.Target, rule.TargetRoleID, combined, true)
 	if crossSpaceSyncDomainStatus(err) == 404 {
 		return nil, nil
@@ -230,47 +225,5 @@ func buildCrossSpaceNodeSyncCandidate(ctx context.Context, tx *sql.Tx, tenantID,
 	if err != nil || !current {
 		return nil, err
 	}
-	return &crossSpaceNodeSyncJobData{Source: sourceSnapshot, Target: targetSnapshot}, nil
-}
-
-func changedCrossSpaceNodeSchedules(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string,
-	revision int64) (map[string]bool, error) {
-	type planPin struct {
-		revision int64
-		nodes    []RecordPlanNodeSchedule
-	}
-	pins, err := queryRows(ctx, tx, func(row scanner) (planPin, error) {
-		var pin planPin
-		var raw []byte
-		if err := row.Scan(&pin.revision, &raw); err != nil {
-			return pin, err
-		}
-		err := json.Unmarshal(raw, &pin.nodes)
-		return pin, err
-	}, `SELECT p.revision, CASE WHEN p.flow_config_revision=r.flow_config_revision AND p.flow_key=r.flow_key
-		THEN p.node_schedules ELSE '[]'::jsonb END
-		FROM record_plan_revisions p JOIN records r
-			ON (r.tenant_id,r.project_id,r.id)=(p.tenant_id,p.project_id,p.record_id)
-		WHERE (p.tenant_id,p.project_id,p.record_id)=($1,$2,$3) AND p.revision<=$4
-		ORDER BY p.revision DESC LIMIT 2`, tenantID, projectID, recordID, revision)
-	if err != nil || len(pins) == 0 || pins[0].revision != revision {
-		return nil, err
-	}
-	var previous []RecordPlanNodeSchedule
-	if len(pins) > 1 {
-		previous = pins[1].nodes
-	}
-	current := pins[0].nodes
-	changed := make(map[string]bool)
-	for _, node := range current {
-		if !node.Schedule.equal(crossSpaceNodeSyncReadSchedule(previous, node.NodeID)) {
-			changed[node.NodeID] = true
-		}
-	}
-	for _, node := range previous {
-		if crossSpaceNodeSyncReadSchedule(current, node.NodeID) == nil {
-			changed[node.NodeID] = true
-		}
-	}
-	return changed, nil
+	return &crossSpaceNodeSyncJobData{Source: sourceSnapshot.NodeSyncSnapshot, Target: targetSnapshot.NodeSyncSnapshot}, nil
 }

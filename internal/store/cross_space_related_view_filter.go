@@ -166,17 +166,6 @@ func relatedMultiSelectLabelsQuery(field, stored string) string {
 			AND jsonb_typeof(selected.value) = 'string' AND portable_option.id = (selected.value #>> '{}')`
 }
 
-func crossSpaceRelatedViewFilterClause(filter *CrossSpaceRelatedViewFilter, member string, args *[]any) (string, error) {
-	predicate, err := crossSpaceRelatedViewFilterPredicate(filter, func(value any) string {
-		*args = append(*args, value)
-		return "$" + strconv.Itoa(len(*args))
-	}, member, "project.admin")
-	if err != nil || predicate == "" {
-		return "", err
-	}
-	return " AND " + predicate, nil
-}
-
 func crossSpaceRelatedViewReadScope(source ProjectDetailRelatedViewSource, member string, bind func(any) string) (string, error) {
 	filter, err := crossSpaceRelatedViewFilterPredicate(source.CrossSpaceFilter, bind, member, "project.admin")
 	if err != nil {

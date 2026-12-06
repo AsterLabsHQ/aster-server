@@ -2,18 +2,9 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-
-	"ones.local/backend/internal/authzsql"
 )
-
-// All expressions are fixed SQL fragments chosen by the query, not caller data.
-type crossSpacePathEndpointSQL struct {
-	project, record, space, kind, workflow, draft, fresh string
-}
 
 func crossSpaceDraftPathLinks(ctx context.Context, access recordAccess, anchor crossSpaceLinkRecord, kind ProjectWorkItemType,
 	bindings map[string]string, queriedRelation string, values map[string][]CrossSpaceFieldValue) ([]byte, error) {
@@ -110,81 +101,7 @@ func checkCrossSpaceDraftPathWitness(ctx context.Context, access recordAccess, a
 	return requireCrossSpaceCandidateScopes(ctx, tx, actor.TenantID, relationID, anchor, peer, true)
 }
 
-func (endpoint crossSpacePathEndpointSQL) mediators(tenant, relation string) string {
-	return fmt.Sprintf(`cross_space_candidate_path_mediators(%s, %s, %s, %s, %s, %s, %s, %s, %s)`,
-		tenant, relation, endpoint.project, endpoint.record, endpoint.space, endpoint.kind,
-		endpoint.workflow, endpoint.draft, endpoint.fresh)
-}
-
-func crossSpaceSharedPathSQL(scope, relation, tenant, member, canRead string, source, target crossSpacePathEndpointSQL) string {
-	path := scope + "->'sharedPath'"
-	sourceHop := "(" + path + "->>'sourceRelationId')"
-	targetHop := "(" + path + "->>'targetRelationId')"
-	return fmt.Sprintf(`(NOT COALESCE(%[1]s ? 'sharedPath', false) OR (
-		(%[2]s) AND %[3]s <> %[4]s AND %[3]s <> %[5]s AND %[4]s <> %[5]s
-		AND EXISTS (
-			SELECT 1 FROM %[6]s source_hop
-			JOIN LATERAL %[7]s target_hop USING (mediator_project_id, mediator_record_id)
-			JOIN accessible_projects mediator_grant ON mediator_grant.id = source_hop.mediator_project_id
-			JOIN records mediator ON (mediator.tenant_id, mediator.project_id, mediator.id) =
-				(%[8]s, source_hop.mediator_project_id, source_hop.mediator_record_id)
-			WHERE %[9]s
-		)
-	))`, scope, canRead, relation, sourceHop, targetHop, source.mediators(tenant, sourceHop), target.mediators(tenant, targetHop), tenant,
-		authzsql.RowVisible(authzsql.Table("mediator"), authzsql.Ref(member), authzsql.Ref("mediator_grant.admin"), authzsql.NotDeleted))
-}
-
 type crossSpacePathCheck struct {
 	relationID     string
 	source, target crossSpaceLinkRecord
-	freshProjectID string
-	overCapacity   bool
-}
-
-func (check crossSpacePathCheck) hasScope(ctx context.Context, tx *sql.Tx, tenantID string) (bool, error) {
-	var exists bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM project_cross_space_field_bindings binding
-		WHERE binding.tenant_id = $1 AND binding.relation_id = $2 AND binding.candidate_scope ? 'sharedPath'
-		AND ((binding.project_id, binding.type_id) = ($3, $4) OR (binding.project_id, binding.type_id) = ($5, $6))
-	)`, tenantID, check.relationID, check.source.ProjectID, check.source.TypeID, check.target.ProjectID, check.target.TypeID).Scan(&exists)
-	return exists, err
-}
-
-func (check crossSpacePathCheck) require(ctx context.Context, tx *sql.Tx, actor Principal) error {
-	canRead := true
-	if actor.IsApplication() {
-		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
-			var domain *Error
-			if !errors.As(err, &domain) || domain.Code != "insufficient_scope" {
-				return err
-			}
-			canRead = false
-		}
-	}
-	projects, identity, member := crossSpaceAccessibleProjects(actor)
-	source := crossSpacePathEndpointSQL{
-		project: "$4", record: "$5", space: "$6", kind: "$7", workflow: "$8", draft: "NULL::jsonb", fresh: "$14 = $4",
-	}
-	target := crossSpacePathEndpointSQL{
-		project: "$9", record: "$10", space: "$11", kind: "$12", workflow: "$13", draft: "NULL::jsonb", fresh: "$14 = $9",
-	}
-	var allowed bool
-	err := tx.QueryRowContext(ctx, `WITH `+projects+` SELECT NOT EXISTS (
-		SELECT 1 FROM project_cross_space_field_bindings binding
-		WHERE binding.tenant_id = $1 AND binding.relation_id = $3 AND binding.candidate_scope ? 'sharedPath'
-		AND ((binding.project_id, binding.type_id) = ($4, $7) OR (binding.project_id, binding.type_id) = ($9, $12))
-		AND NOT CASE WHEN binding.project_id = $4 THEN `+
-		crossSpaceSharedPathSQL("binding.candidate_scope", "$3", "$1", member, "$15::boolean", source, target)+` ELSE `+
-		crossSpaceSharedPathSQL("binding.candidate_scope", "$3", "$1", member, "$15::boolean", target, source)+` END)`,
-		actor.TenantID, identity, check.relationID, check.source.ProjectID, sql.NullString{String: check.source.ID, Valid: check.source.ID != ""}, check.source.SpaceID,
-		check.source.TypeID, check.source.flowKey, check.target.ProjectID, sql.NullString{String: check.target.ID, Valid: check.target.ID != ""},
-		check.target.SpaceID, check.target.TypeID, check.target.flowKey, check.freshProjectID, canRead).Scan(&allowed)
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		return crossSpaceLinkUnavailable()
-	}
-	return nil
 }

@@ -108,7 +108,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		Revision: from.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	must(t, err)
-	worked, err := repo.RunNextCrossSpaceSync(ctx)
+	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	runs, err := repo.ListCrossSpaceSyncRuns(ctx, owner, target.SpaceID, relation.ID, direction, store.RecordPageQuery{})
 	must(t, err)
@@ -138,7 +138,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	if validAudits != 2 || redactedAudits != 2 || updates != 1 {
 		t.Fatalf("expected two scoped, redacted refill events and one update, got %d, %d, %d", validAudits, redactedAudits, updates)
 	}
-	worked, err = repo.RunNextCrossSpaceSync(ctx)
+	worked, err = store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("a derived refill enqueued another cross-space sync")
@@ -252,7 +252,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	consume := func(want bool) {
 		t.Helper()
-		worked, err := repo.RunNextCrossSpaceSync(ctx)
+		worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 		must(t, err)
 		if worked != want {
 			t.Fatalf("sync worker ran = %v, want %v", worked, want)

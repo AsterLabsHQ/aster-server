@@ -55,7 +55,7 @@ func TestCrossSpaceStatusCannotArchiveTargetOnPostgres(t *testing.T) {
 	closed := "closed"
 	_, err = repo.UpdateRecord(ctx, owner, source.ID, from.ID, store.UpdateRecordInput{Revision: from.Revision, Status: &closed})
 	must(t, err)
-	worked, err := repo.RunNextCrossSpaceSync(ctx)
+	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("expected a pending cross-space transition job")

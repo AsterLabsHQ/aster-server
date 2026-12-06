@@ -102,7 +102,7 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 	}
 	consume := func(expected bool) {
 		t.Helper()
-		worked, err := repo.RunNextCrossSpaceSync(ctx)
+		worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 		must(t, err)
 		if worked != expected {
 			t.Fatalf("cross-space worker processed a job=%t, expected %t", worked, expected)

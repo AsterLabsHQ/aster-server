@@ -74,7 +74,7 @@ func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	jobs := observedWorkflowJobs{started: make(chan string, 6), stopped: make(chan string, 6)}
-	stop := startWorkflowJobs(ctx, jobs)
+	stop := startWorkflowJobs(ctx, jobs, jobs)
 	defer stop()
 	started := map[string]bool{}
 	for range 6 {
