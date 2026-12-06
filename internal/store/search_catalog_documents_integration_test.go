@@ -51,9 +51,9 @@ func TestCatalogSearchDocumentsTrackTitlesAndLifecycleOnPostgres(t *testing.T) {
 	if _, err := repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: blocked, Revision: view.SettingsRevision}); err == nil {
 		t.Fatal("view rename committed after the search title write failed")
 	}
-	current, err := repo.View(ctx, admin, project.ID, view.ID)
+	current, err := newTestViewsReader(t, db, repo).View(ctx, admin, project.ID, view.ID)
 	must(t, err)
-	if current.Name != view.Name || current.Revision != view.Revision {
+	if current.Name != view.Name || current.SettingsRevision != view.SettingsRevision {
 		t.Fatalf("index failure left a partially updated view: %+v", current)
 	}
 	assertTitle(project.ID, "view", view.ID, view.Name)

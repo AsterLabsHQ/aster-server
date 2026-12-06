@@ -149,7 +149,7 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 	must(t, err)
 	workspace, err := repo.Workspace(ctx, admin, blank.ID)
 	must(t, err)
-	views, err := repo.Views(ctx, admin, blank.ID)
+	views, err := newTestViewsReader(t, db, repo).Views(ctx, admin, blank.ID)
 	must(t, err)
 	taskTemplates, err := repo.TaskTemplates(ctx, admin, blank.ID)
 	must(t, err)

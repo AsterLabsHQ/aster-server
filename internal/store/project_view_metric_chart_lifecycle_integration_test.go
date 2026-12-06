@@ -13,7 +13,8 @@ import (
 
 func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "树视图图表可用性")
 	must(t, err)
@@ -52,7 +53,7 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 	if !converted.CanQuery {
 		t.Fatalf("the view should still support its native tree query: %+v", converted)
 	}
-	_, err = repo.QueryProjectViewTree(ctx, admin, project.ID, view.ID, store.RecordTreeQuery{})
+	_, err = newTestViewsReader(t, db, repo).QueryProjectViewTree(ctx, admin, project.ID, view.ID, store.RecordTreeQuery{})
 	must(t, err)
 	listed, err := repo.ProjectViewMetricCharts(ctx, admin, project.ID, view.ID)
 	must(t, err)

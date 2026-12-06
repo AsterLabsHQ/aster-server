@@ -261,7 +261,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 			len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID {
 			t.Fatalf("clone did not use its isolated scope/version: %+v", workspace)
 		}
-		views, err := repo.Views(ctx, owner, clone.project.ID)
+		views, err := newTestViewsReader(t, db, repo).Views(ctx, owner, clone.project.ID)
 		must(t, err)
 		if len(views) != 1 || views[0].ID == clone.originalView || views[0].ID != workspace.Modules[0].DefaultViewID {
 			t.Fatalf("a release lost or reused a project-local view: %+v", views)

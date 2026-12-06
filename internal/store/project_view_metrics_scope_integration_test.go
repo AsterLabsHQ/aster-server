@@ -12,7 +12,8 @@ import (
 
 func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	finance := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
@@ -105,9 +106,9 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		Filter:             &store.RecordQueryFilter{FieldID: "formula-eligible", Operator: "eq", Value: json.RawMessage("true")},
 	})
 	must(t, err)
-	reloaded, err := repo.View(ctx, reader, project.ID, view.ID)
+	reloaded, err := newTestViewsReader(t, db, repo).View(ctx, reader, project.ID, view.ID)
 	must(t, err)
-	if reloaded.Mode != "metrics" || reloaded.Revision != view.Revision {
+	if reloaded.Mode != "metrics" || !store.ValidProjectViewSettingsRevision(reloaded.SettingsRevision) {
 		t.Fatalf("metrics mode did not persist: %+v", reloaded)
 	}
 	input := store.MetricChartInput{Name: "交付金额", Display: store.MetricChartDisplay{Type: "table"},

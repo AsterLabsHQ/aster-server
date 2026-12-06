@@ -27,7 +27,10 @@ type (
 	WebhookJob                        = openplatform.WebhookJob
 )
 
-const ApplicationScopeEventsManage = openplatform.ApplicationScopeEventsManage
+const (
+	ApplicationScopeEventsManage = openplatform.ApplicationScopeEventsManage
+	ApplicationTokenPrefix       = openplatform.ApplicationTokenPrefix
+)
 
 func New(conn *sql.DB) *Service {
 	return openplatform.NewService(platformdb.NewTxManager(conn))

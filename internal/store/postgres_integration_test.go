@@ -167,7 +167,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, "ALTER TABLE event_outbox DROP CONSTRAINT test_reject_create")
 	must(t, err)
 	t.Run("no-code software template and pinned workflow", func(t *testing.T) {
-		exerciseConfigurableProjects(t, repo, actor)
+		exerciseConfigurableProjects(t, db, repo, actor)
 	})
 	t.Run("content template and relation constraint", func(t *testing.T) {
 		exerciseContentTemplate(t, repo, actor)
@@ -246,7 +246,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 		exerciseTenantPermissionGroupActions(t, db, repo, actor)
 	})
 	t.Run("tenant group data gates cover records fields filters and customer events", func(t *testing.T) {
-		exerciseGroupDataAccess(t, repo, actor)
+		exerciseGroupDataAccess(t, db, repo, actor)
 	})
 	t.Run("project permission preview follows live grants without writes", func(t *testing.T) {
 		exerciseProjectPermissionPreview(t, db, repo, actor)

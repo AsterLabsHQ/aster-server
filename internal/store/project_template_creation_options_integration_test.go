@@ -70,7 +70,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 			len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID {
 			t.Fatalf("template cloned business state or lost its definitions: %+v", workspace)
 		}
-		savedViews, err := repo.Views(ctx, owner, project.ID)
+		savedViews, err := newTestViewsReader(t, db, repo).Views(ctx, owner, project.ID)
 		must(t, err)
 		if (len(config.Modules) == 1) != modules || (len(config.TaskTemplates) == 1) != packs || (len(savedViews) == 1) != views ||
 			len(config.Modules) > 1 || len(config.TaskTemplates) > 1 || len(savedViews) > 1 {

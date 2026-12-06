@@ -78,6 +78,7 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/bench", "internal/api"}:            "benchmark composition exercises the HTTP adapter",
 	{"internal/api", "internal/api/planning"}:     "HTTP composition root mounts the planning adapter",
 	{"internal/api", "internal/api/openplatform"}: "HTTP composition root mounts the OpenPlatform adapter",
+	{"internal/api", "internal/api/views"}:        "HTTP composition root mounts the views read adapter",
 }
 
 var buildToolEdges = map[packagePair]string{

@@ -151,7 +151,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 		!reflect.DeepEqual(cloneConfig.TaskTemplates, sourceConfig.TaskTemplates) {
 		t.Fatalf("clone lost source snapshot or followed source's later changes: %+v", cloneConfig)
 	}
-	views, err := repo.Views(ctx, cloner, clone.ID)
+	views, err := newTestViewsReader(t, db, repo).Views(ctx, cloner, clone.ID)
 	must(t, err)
 	if len(views) != 1 || views[0].ID == portable.ID || views[0].ID != cloneConfig.Modules[0].DefaultViewID ||
 		views[0].StatusID != portable.StatusID || !reflect.DeepEqual(views[0].Columns, &columns) || views[0].Stale || views[0].AssigneeID != "" {

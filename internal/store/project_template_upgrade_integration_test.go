@@ -186,7 +186,8 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 		Name: "有自定义共享视图的项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
-	inherited, err := repo.Views(ctx, owner, project.ID)
+	viewsReader := newTestViewsReader(t, db, repo)
+	inherited, err := viewsReader.Views(ctx, owner, project.ID)
 	must(t, err)
 	getInherited := func(name string) store.SavedView {
 		t.Helper()
@@ -251,19 +252,21 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	for _, expected := range []store.SavedView{local, customized} {
-		actual, err := repo.View(ctx, owner, project.ID, expected.ID)
+		actual, err := viewsReader.View(ctx, owner, project.ID, expected.ID)
 		must(t, err)
-		if !reflect.DeepEqual(actual.ViewInput, expected.ViewInput) {
-			t.Fatalf("upgrade changed the retained view %s: got %+v, want %+v", expected.ID, actual.ViewInput, expected.ViewInput)
+		expectedInput := expected.ViewInput
+		expectedInput.Revision = 0
+		if !reflect.DeepEqual(actual.ViewInput, expectedInput) || actual.SettingsRevision != expected.SettingsRevision {
+			t.Fatalf("upgrade changed the retained view %s: got %+v, want %+v", expected.ID, actual.ViewInput, expectedInput)
 		}
 	}
-	_, err = repo.View(ctx, owner, project.ID, obsolete.ID)
+	_, err = viewsReader.View(ctx, owner, project.ID, obsolete.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", obsolete.ID, "")
 	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", customized.ID, customized.Name)
 	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", local.ID, local.Name)
 	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", renamed.ID, replacement.Name)
-	inherited, err = repo.Views(ctx, owner, project.ID)
+	inherited, err = viewsReader.Views(ctx, owner, project.ID)
 	must(t, err)
 	added := getInherited(addition.Name)
 	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", added.ID, added.Name)

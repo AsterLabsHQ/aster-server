@@ -35,19 +35,20 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 		Name: "只看我自己", Visibility: "private", Mode: "list", Columns: &titleOnly, AssigneeID: viewer.MemberID,
 	})
 	must(t, err)
-	viewerViews, err := repo.Views(ctx, viewer, project.ID)
+	viewsReader := newTestViewsReader(t, db, repo)
+	viewerViews, err := viewsReader.Views(ctx, viewer, project.ID)
 	must(t, err)
 	if len(viewerViews) != 2 || viewerViews[0].ID != personal.ID || !viewerViews[0].CanEdit ||
 		viewerViews[0].Columns == nil || len(*viewerViews[0].Columns) != 0 ||
 		viewerViews[1].ID != shared.ID || viewerViews[1].CanEdit {
 		t.Fatalf("unexpected viewer projection: %+v", viewerViews)
 	}
-	adminViews, err := repo.Views(ctx, admin, project.ID)
+	adminViews, err := viewsReader.Views(ctx, admin, project.ID)
 	must(t, err)
 	if len(adminViews) != 1 || adminViews[0].ID != shared.ID {
 		t.Fatalf("private view leaked to project admin: %+v", adminViews)
 	}
-	_, err = repo.Views(ctx, store.Principal{TenantID: "another-tenant", MemberID: viewer.MemberID}, project.ID)
+	_, err = viewsReader.Views(ctx, store.Principal{TenantID: "another-tenant", MemberID: viewer.MemberID}, project.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.UpdateView(ctx, admin, project.ID, personal.ID, store.ProjectViewEditInput{ViewInput: personal.ViewInput, Revision: personal.SettingsRevision})
 	requireStatus(t, err, http.StatusNotFound)
@@ -106,7 +107,7 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 		}
 	})
 	must(t, err)
-	adminViews, err = repo.Views(ctx, admin, project.ID)
+	adminViews, err = viewsReader.Views(ctx, admin, project.ID)
 	must(t, err)
 	if adminViews[0].Stale {
 		t.Fatal("the historical workflow status stopped resolving")
@@ -133,7 +134,7 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	})
 	// A definition change may not break a shared view that the current definition supports.
 	requireDomainError(t, err, http.StatusConflict, "project_view_incompatible_with_definition")
-	adminViews, err = repo.Views(ctx, admin, project.ID)
+	adminViews, err = viewsReader.Views(ctx, admin, project.ID)
 	must(t, err)
 	if adminViews[0].Stale {
 		t.Fatal("a rejected definition change marked the view stale")
@@ -141,7 +142,7 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.LifecycleRevision))
 	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.LifecycleRevision))
 	must(t, repo.DeleteView(ctx, viewer, project.ID, personal.ID, personal.LifecycleRevision))
-	viewerViews, err = repo.Views(ctx, viewer, project.ID)
+	viewerViews, err = viewsReader.Views(ctx, viewer, project.ID)
 	must(t, err)
 	if len(viewerViews) != 0 {
 		t.Fatalf("deleted views still appear: %+v", viewerViews)
@@ -159,7 +160,9 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 
 func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	viewsReader := newTestViewsReader(t, db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	outside := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
@@ -200,13 +203,13 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 	must(t, err)
 	assertVisibility := func(actor store.Principal, expected bool) {
 		t.Helper()
-		views, err := repo.Views(ctx, actor, project.ID)
+		views, err := viewsReader.Views(ctx, actor, project.ID)
 		must(t, err)
 		if slices.ContainsFunc(views, func(item store.SavedView) bool { return item.ID == view.ID }) != expected ||
 			!slices.ContainsFunc(views, func(item store.SavedView) bool { return item.ID == untyped.ID }) {
 			t.Fatalf("unexpected views for %s: %+v", actor.MemberID, views)
 		}
-		detail, err := repo.View(ctx, actor, project.ID, view.ID)
+		detail, err := viewsReader.View(ctx, actor, project.ID, view.ID)
 		if expected {
 			must(t, err)
 			if actor == admin && (!detail.Stale || !detail.CanEdit) {
@@ -221,7 +224,7 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 	// Adoption permits already-stale views to remain so unrelated changes can
 	// proceed. Removing an assignee is a normal way for a view to become stale.
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, formerAssignee.MemberID))
-	stale, err := repo.View(ctx, reader, project.ID, view.ID)
+	stale, err := viewsReader.View(ctx, reader, project.ID, view.ID)
 	must(t, err)
 	if !stale.Stale {
 		t.Fatalf("removed assignee did not make the view stale: %+v", stale)

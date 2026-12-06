@@ -10,6 +10,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/api/openplatform"
+	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
@@ -221,7 +222,8 @@ func TestConflictAndOpenAPI(t *testing.T) {
 func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *kratoshttp.Server {
 	t.Helper()
 	server := kratoshttp.NewServer(options...)
-	if err := Register(server, fixtureMemberStore{Store: data}, Config{OpenPlatform: testOpenPlatform(data)}); err != nil {
+	viewsReader, _ := data.(viewsapi.Reader)
+	if err := Register(server, fixtureMemberStore{Store: data}, Config{OpenPlatform: testOpenPlatform(data), Views: viewsReader}); err != nil {
 		t.Fatal(err)
 	}
 	return server

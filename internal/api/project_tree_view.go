@@ -3,33 +3,11 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 	"unicode/utf8"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/store"
 )
-
-func (s service) queryProjectViewTree(ctx kratoshttp.Context, actor store.Principal) error {
-	if ctx.Request().URL.RawQuery != "" {
-		return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply tree query options in the request body")
-	}
-	vars := ctx.Vars()
-	projectID, viewID := vars.Get("projectId"), vars.Get("viewId")
-	if !validIdentifier(projectID) || !validIdentifier(viewID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "supply valid projectId and viewId")
-	}
-	input, ok := readJSONWithValidator[store.RecordTreeQuery](ctx, maxJSONBody, validateRecordTreeQueryJSON)
-	if !ok {
-		return nil
-	}
-	page, err := s.storage.QueryProjectViewTree(ctx, actor, projectID, viewID, input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, recordTreeResponse(page))
-}
 
 type recordTreePageResponse struct {
 	store.RecordTreePage
@@ -50,10 +28,6 @@ func recordTreeResponse(page store.RecordTreePage) recordTreePageResponse {
 			Record: store.WorkItemQuerySnapshot{RecordQueryItem: item, Revision: item.WorkItemRevision}})
 	}
 	return recordTreePageResponse{RecordTreePage: page, Rows: rows}
-}
-
-func validateRecordTreeQueryJSON(raw []byte) error {
-	return validateRecordTreeQueryOptions(raw, nil)
 }
 
 func validateRecordTreeQueryOptions(raw []byte, extra func(string, json.RawMessage) (bool, error)) error {
