@@ -459,7 +459,7 @@ type workflowNode struct {
 	Restricted       bool     `json:"restricted,omitempty"`
 	AssigneeMode     string   `json:"assigneeMode,omitempty"`
 	RoleIDs          []string `json:"roleIds,omitempty"`
-	ScheduleMode     string   `json:"scheduleMode,omitempty"`
+	ScheduleMode     string   `json:"defaultScheduleMode,omitempty"`
 	TrackUnscheduled bool     `json:"trackUnscheduled,omitempty"`
 	Milestone        bool     `json:"milestone,omitempty"`
 }
