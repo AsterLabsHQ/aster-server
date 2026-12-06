@@ -100,7 +100,7 @@ func bindImportExportProjectAccess(access recordAccess) importexportkit.ProjectA
 	return importexportkit.ProjectAccess{
 		Admin: access.admin,
 		CheckCreatable: func(ctx context.Context, typeID string) error {
-			_, _, err := access.loadCreatableRecordType(ctx, typeID, false)
+			_, _, err := access.loadCreatableRecordType(ctx, typeID, access.writing)
 			return err
 		},
 		Definition: func(ctx context.Context, revision int64, typeID string) (importexportkit.Definition, error) {

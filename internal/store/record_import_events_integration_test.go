@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/importexportfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
@@ -16,6 +17,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
@@ -71,21 +73,21 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 		"导入条目B,normal",
 		",normal",
 	}, "\n") + "\n"
-	sess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	sess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "bug",
-		FileFormat: store.RecordImportFormatCSV,
+		FileFormat: importexportfixture.RecordImportFormatCSV,
 		FileName:   "events.csv",
 		Content:    strings.NewReader(csvBody),
 	})
 	must(t, err)
-	preview, err := repo.PreviewRecordImport(ctx, admin, project.ID, sess.ID)
+	preview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, sess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    preview.PreviewHash,
 		IdempotencyKey: "apply-events-1",
 	})
 	must(t, err)
-	drainRecordImports(t, ctx, repo, 10)
+	drainRecordImports(t, ctx, importer, 10)
 
 	// 2. Manual CreateRecord must NOT carry origin or importId.
 	manual, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
@@ -97,21 +99,21 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 
 	// 3. Private type import: audit summary + notification created, customer_visible must be false.
 	privCSV := "__title\n名称\n私密导入条目\n"
-	privSess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	privSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "secret_bug",
-		FileFormat: store.RecordImportFormatCSV,
+		FileFormat: importexportfixture.RecordImportFormatCSV,
 		FileName:   "private.csv",
 		Content:    strings.NewReader(privCSV),
 	})
 	must(t, err)
-	privPreview, err := repo.PreviewRecordImport(ctx, admin, project.ID, privSess.ID)
+	privPreview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, privSess.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, privSess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, privSess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    privPreview.PreviewHash,
 		IdempotencyKey: "apply-private-events-1",
 	})
 	must(t, err)
-	drainRecordImports(t, ctx, repo, 10)
+	drainRecordImports(t, ctx, importer, 10)
 
 	// Verify audit_events: 2 imported work_item.created with origin="import"&importId,
 	// 1 manual work_item.created without origin/importId, and 1 summary record_import event.
@@ -140,7 +142,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 		admin.TenantID, project.ID, sess.ID).Scan(&summaryDetails))
 	var summary map[string]any
 	must(t, json.Unmarshal(summaryDetails, &summary))
-	if summary["importId"] != sess.ID || summary["typeId"] != "bug" || summary["status"] != store.RecordImportStatusPartiallySucceeded ||
+	if summary["importId"] != sess.ID || summary["typeId"] != "bug" || summary["status"] != importexportfixture.RecordImportStatusPartiallySucceeded ||
 		summary["totalRows"] != float64(3) || summary["createdRows"] != float64(2) ||
 		summary["failedRows"] != float64(1) || summary["skippedRows"] != float64(0) {
 		t.Fatalf("unexpected import summary audit details: %+v", summary)
@@ -200,7 +202,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 			raw, err := json.Marshal(ev.Data)
 			must(t, err)
 			must(t, json.Unmarshal(raw, &got))
-			if got.ImportID != sess.ID || got.TypeID != "bug" || got.Status != store.RecordImportStatusPartiallySucceeded ||
+			if got.ImportID != sess.ID || got.TypeID != "bug" || got.Status != importexportfixture.RecordImportStatusPartiallySucceeded ||
 				got.TotalRows != 3 || got.CreatedRows != 2 || got.FailedRows != 1 || got.SkippedRows != 0 {
 				t.Fatalf("unexpected import_completed event data: %+v", got)
 			}
@@ -217,6 +219,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.NewTestAutomationStore(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
@@ -303,21 +306,21 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 
 	// Import 2 bugs.
 	csvBody := "__title,priority\n名称,优先级\n导入自动化1,urgent\n导入自动化2,normal\n"
-	sess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	sess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "bug",
-		FileFormat: store.RecordImportFormatCSV,
+		FileFormat: importexportfixture.RecordImportFormatCSV,
 		FileName:   "auto.csv",
 		Content:    strings.NewReader(csvBody),
 	})
 	must(t, err)
-	preview, err := repo.PreviewRecordImport(ctx, admin, project.ID, sess.ID)
+	preview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, sess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    preview.PreviewHash,
 		IdempotencyKey: "apply-auto-1",
 	})
 	must(t, err)
-	drainRecordImports(t, ctx, repo, 10)
+	drainRecordImports(t, ctx, importer, 10)
 
 	for range 20 {
 		worked, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
@@ -379,6 +382,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo, notifications := store.NewTestNotificationStore(t, db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -409,21 +413,21 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 		"通知测试B,normal," + assignee.MemberID,
 		",normal," + assignee.MemberID,
 	}, "\n") + "\n"
-	partialSess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	partialSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "bug",
-		FileFormat: store.RecordImportFormatCSV,
+		FileFormat: importexportfixture.RecordImportFormatCSV,
 		FileName:   "partial-notify.csv",
 		Content:    strings.NewReader(csvPartial),
 	})
 	must(t, err)
-	partialPreview, err := repo.PreviewRecordImport(ctx, admin, project.ID, partialSess.ID)
+	partialPreview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, partialSess.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, partialSess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, partialSess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    partialPreview.PreviewHash,
 		IdempotencyKey: "apply-notify-partial",
 	})
 	must(t, err)
-	drainRecordImports(t, ctx, repo, 10)
+	drainRecordImports(t, ctx, importer, 10)
 
 	assigneeInbox, err := notifications.MemberNotifications(ctx, openPlatformSubject(assignee), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
@@ -442,7 +446,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	notice := adminInbox.Items[0]
 	wantErrURL := "/open/v1/projects/" + project.ID + "/record-imports/" + partialSess.ID + "/errors"
 	if notice.Kind != "record_import_completed" || notice.ImportID != partialSess.ID ||
-		notice.Status != store.RecordImportStatusPartiallySucceeded ||
+		notice.Status != importexportfixture.RecordImportStatusPartiallySucceeded ||
 		notice.EventType != "work_item.import_completed" ||
 		notice.ProjectID != project.ID || notice.Actionable || notice.TriggerActor != nil {
 		t.Fatalf("unexpected notification header: %+v", notice)
@@ -471,50 +475,50 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	// 2. Clean 100% succeeded import initiated by assignee -> notification omits ErrorReportURL;
 	//    removing assignee from project hides their notification.
 	csvOK := "__title,priority\n名称,优先级\n全部成功1,urgent\n全部成功2,normal\n"
-	okSess, err := repo.CreateRecordImport(ctx, assignee, project.ID, store.CreateRecordImportInput{
+	okSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, assignee), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "bug",
-		FileFormat: store.RecordImportFormatCSV,
+		FileFormat: importexportfixture.RecordImportFormatCSV,
 		FileName:   "ok-notify.csv",
 		Content:    strings.NewReader(csvOK),
 	})
 	must(t, err)
-	okPreview, err := repo.PreviewRecordImport(ctx, assignee, project.ID, okSess.ID)
+	okPreview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, assignee), project.ID, okSess.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, assignee, project.ID, okSess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, assignee), project.ID, okSess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    okPreview.PreviewHash,
 		IdempotencyKey: "apply-notify-ok",
 	})
 	must(t, err)
-	drainRecordImports(t, ctx, repo, 10)
+	drainRecordImports(t, ctx, importer, 10)
 
 	assigneeInbox, err = notifications.MemberNotifications(ctx, openPlatformSubject(assignee), notificationfixture.MemberNotificationQuery{
 		Kind: "record_import_completed",
 	})
 	must(t, err)
-	if len(assigneeInbox.Items) != 1 || assigneeInbox.Items[0].Status != store.RecordImportStatusSucceeded ||
+	if len(assigneeInbox.Items) != 1 || assigneeInbox.Items[0].Status != importexportfixture.RecordImportStatusSucceeded ||
 		assigneeInbox.Items[0].Content == nil || assigneeInbox.Items[0].Content.Title != "工作项批量导入完成" ||
 		assigneeInbox.Items[0].Content.ErrorReportURL != "" {
 		t.Fatalf("expected clean succeeded notification without errorReportUrl, got %+v", assigneeInbox)
 	}
 
 	// 3. Canceled queued import emits work_item.import_completed + canceled notification.
-	cancelSess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+	cancelSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
 		TypeID:     "bug",
-		FileFormat: store.RecordImportFormatCSV,
+		FileFormat: importexportfixture.RecordImportFormatCSV,
 		FileName:   "cancel-notify.csv",
 		Content:    strings.NewReader(csvOK),
 	})
 	must(t, err)
-	cancelPreview, err := repo.PreviewRecordImport(ctx, admin, project.ID, cancelSess.ID)
+	cancelPreview, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, cancelSess.ID)
 	must(t, err)
-	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, cancelSess.ID, store.ApplyRecordImportInput{
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, cancelSess.ID, importexportfixture.ApplyRecordImportInput{
 		PreviewHash:    cancelPreview.PreviewHash,
 		IdempotencyKey: "apply-notify-cancel",
 	})
 	must(t, err)
-	canceled, err := repo.CancelRecordImport(ctx, admin, project.ID, cancelSess.ID)
+	canceled, err := importer.CancelRecordImport(ctx, importExportActorForTest(t, admin), project.ID, cancelSess.ID)
 	must(t, err)
-	if canceled.Status != store.RecordImportStatusCanceled || canceled.SkippedRows != 2 {
+	if canceled.Status != importexportfixture.RecordImportStatusCanceled || canceled.SkippedRows != 2 {
 		t.Fatalf("unexpected canceled session: %+v", canceled)
 	}
 	adminInbox, err = notifications.MemberNotifications(ctx, openPlatformSubject(admin), notificationfixture.MemberNotificationQuery{
@@ -523,7 +527,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	})
 	must(t, err)
 	if len(adminInbox.Items) != 1 || adminInbox.Items[0].ImportID != cancelSess.ID ||
-		adminInbox.Items[0].Status != store.RecordImportStatusCanceled ||
+		adminInbox.Items[0].Status != importexportfixture.RecordImportStatusCanceled ||
 		adminInbox.Items[0].Content == nil || adminInbox.Items[0].Content.Title != "工作项批量导入已取消" ||
 		adminInbox.Items[0].Content.ErrorReportURL == "" {
 		t.Fatalf("expected canceled notification with errorReportUrl, got %+v", adminInbox)

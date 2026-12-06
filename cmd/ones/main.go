@@ -218,7 +218,9 @@ func run(args []string) (runErr error) {
 	case "run-automation":
 		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":
-		stopWorkers := startWorkflowJobs(processContext, newStore(db, identities))
+		repo := newStore(db, identities)
+		imports := api.NewImportExportService(txManager, repo)
+		stopWorkers := startWorkflowJobs(processContext, repo, imports)
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -367,7 +369,8 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg pl
 		return processFailure{operation: "register_api", cause: err}
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopWorkers := startWorkflowJobs(context.Background(), repo)
+		imports := api.NewImportExportService(txManager, repo)
+		stopWorkers := startWorkflowJobs(context.Background(), repo, imports)
 		defer stopWorkers()
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "process configured", cfg.LogAttrs()...)

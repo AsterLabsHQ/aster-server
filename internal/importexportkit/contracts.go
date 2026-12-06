@@ -179,6 +179,7 @@ type CellRules struct {
 // Collaborators delegates project and identity facts to their owning contexts.
 type Collaborators struct {
 	CellRules                 CellRules
+	Execution                 ExecutionCollaborators
 	RejectAutomationExecution func(context.Context, Actor) error
 	AuthorizeRecordForm       func(context.Context, *sql.Tx, Actor, string) (int64, error)
 	LoadAccess                func(context.Context, *sql.Tx, Actor, string) (ProjectAccess, error)
