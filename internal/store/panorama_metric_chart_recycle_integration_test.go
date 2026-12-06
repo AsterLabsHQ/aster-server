@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
@@ -83,16 +84,16 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	if page := bin(editor, view.ID, store.RecordPageQuery{}); page.Items == nil || len(page.Items) != 0 {
 		t.Fatalf("live charts appeared in recycle bin: %+v", page)
 	}
-	var lastReadRevision store.PanoramaReadRevision
+	var lastReadRevision metricsfixture.PanoramaReadRevision
 	assertQuery := func(chartRevision int64) {
 		t.Helper()
-		metrics, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, first.ID)
+		metrics, err := queryPanoramaMetricChart(repo, ctx, reader, view.ID, first.ID)
 		must(t, err)
 		lastReadRevision = metrics.ViewRevision
-		if !store.ValidPanoramaReadRevision(metrics.ViewRevision) || metrics.ChartRevision != chartRevision || len(metrics.Buckets) != 1 || metrics.Buckets[0].RowCount != 1 {
+		if !metricsfixture.ValidPanoramaReadRevision(metrics.ViewRevision) || metrics.ChartRevision != chartRevision || len(metrics.Buckets) != 1 || metrics.Buckets[0].RowCount != 1 {
 			t.Fatalf("stored chart lost its effect or revision: %+v", metrics)
 		}
-		page, err := repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, first.ID, store.PanoramaMetricDrilldownInput{
+		page, err := drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, first.ID, metricsfixture.PanoramaMetricDrilldownInput{
 			ViewRevision: metrics.ViewRevision, ChartRevision: chartRevision, MeasureID: "count", Keys: []*string{},
 		})
 		must(t, err)
@@ -106,7 +107,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	}
 	_, err = repo.PanoramaMetricChart(ctx, editor, otherView.ID, first.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
-	_, err = repo.QueryPanoramaMetricChart(ctx, editor, otherView.ID, first.ID)
+	_, err = queryPanoramaMetricChart(repo, ctx, editor, otherView.ID, first.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
 	requireDomainError(t, repo.DeletePanoramaMetricChart(ctx, editor, otherView.ID, first.ID, first.Revision), http.StatusNotFound, "metric_chart_not_found")
 	assertMetricChartStorageScope(t, db, owner.TenantID, foreign.TenantID, otherView.ID, first)
@@ -168,9 +169,9 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_chart_revision")
 	_, err = repo.PanoramaMetricChart(ctx, reader, view.ID, first.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
-	_, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, first.ID)
+	_, err = queryPanoramaMetricChart(repo, ctx, reader, view.ID, first.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, first.ID, store.PanoramaMetricDrilldownInput{
+	_, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, first.ID, metricsfixture.PanoramaMetricDrilldownInput{
 		ViewRevision: lastReadRevision, ChartRevision: first.Revision, MeasureID: "count", Keys: []*string{},
 	})
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")

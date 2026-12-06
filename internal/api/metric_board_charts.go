@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"regexp"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/store"
@@ -97,52 +96,6 @@ func (s service) restoreMetricBoardChartFromRecycleBin(ctx kratoshttp.Context, a
 		return s.storeError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, entry)
-}
-
-func (s service) queryMetricBoardChart(ctx kratoshttp.Context, actor store.Principal) error {
-	if !validateSavedMetricChartQueryRequest(ctx) {
-		return nil
-	}
-	vars := ctx.Vars()
-	result, err := s.storage.QueryMetricBoardChart(ctx, actor, vars.Get("boardId"), vars.Get("chartId"))
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
-
-func (s service) drilldownMetricBoardChart(ctx kratoshttp.Context, actor store.Principal) error {
-	if ctx.Request().URL.RawQuery != "" {
-		return writeError(ctx, http.StatusBadRequest, "invalid_query", "send drilldown parameters in the JSON body")
-	}
-	input, ok := readJSONWithValidator[store.MetricBoardChartDrilldownInput](ctx, maxRecordValueJSONBody, validateMetricBoardDrilldownJSON)
-	if !ok {
-		return nil
-	}
-	vars := ctx.Vars()
-	result, err := s.storage.DrilldownMetricBoardChart(ctx, actor, vars.Get("boardId"), vars.Get("chartId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
-
-var metricBoardSourceRevisionPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`)
-
-func validateMetricBoardDrilldownJSON(raw []byte) error {
-	if err := validateMetricDrilldownJSON(raw, "boardRevision", true, "sourceRevision"); err != nil {
-		return err
-	}
-	var input struct {
-		SourceRevision string `json:"sourceRevision"`
-	}
-	if err := json.Unmarshal(raw, &input); err != nil {
-		return err
-	}
-	if !metricBoardSourceRevisionPattern.MatchString(input.SourceRevision) {
-		return errors.New("supply the source revision returned by the metric board chart query")
-	}
-	return nil
 }
 
 func readMetricBoardChartInput(ctx kratoshttp.Context, update bool) (store.MetricBoardChartInput, bool) {

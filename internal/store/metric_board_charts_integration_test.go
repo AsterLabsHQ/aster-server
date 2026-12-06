@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
@@ -51,7 +52,7 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 	if unchanged.Revision != changed.Revision {
 		t.Fatalf("same JSONB value advanced the chart revision: %+v", unchanged)
 	}
-	result, err := repo.QueryMetricBoardChart(ctx, admin, board.ID, chart.ID)
+	result, err := queryMetricBoardChart(repo, ctx, admin, board.ID, chart.ID)
 	must(t, err)
 	if changed.Revision != chart.Revision+1 || result.ChartRevision != changed.Revision || result.BoardRevision != board.Revision {
 		t.Fatalf("layout is not on the chart revision: %+v %+v", changed, result)
@@ -154,23 +155,23 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	must(t, err)
 	_, err = repo.CreateMetricBoardChart(ctx, admin, spaceBoard.ID, boardInput)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
-	boardResult, err := repo.QueryMetricBoardChart(ctx, app, projectBoard.ID, boardChart.ID)
+	boardResult, err := queryMetricBoardChart(repo, ctx, app, projectBoard.ID, boardChart.ID)
 	must(t, err)
 	if !boardResult.PermissionFiltered || len(boardResult.Buckets) != 1 || boardResult.Buckets[0].RowCount != 2 {
 		t.Fatalf("project board did not respect panorama source authorization: %+v", boardResult)
 	}
-	result, err := repo.QueryPanoramaMetricChart(ctx, app, view.ID, chart.ID)
+	result, err := queryPanoramaMetricChart(repo, ctx, app, view.ID, chart.ID)
 	must(t, err)
 	if !result.PermissionFiltered || len(result.Buckets) != 1 || result.Buckets[0].RowCount != 2 {
 		t.Fatalf("application aggregates escaped public row scope: %+v", result)
 	}
-	memberResult, err := repo.QueryPanoramaMetricChart(ctx, admin, view.ID, chart.ID)
+	memberResult, err := queryPanoramaMetricChart(repo, ctx, admin, view.ID, chart.ID)
 	must(t, err)
 	if memberResult.PermissionFiltered || len(memberResult.Buckets) != 1 || memberResult.Buckets[0].RowCount != 3 {
 		t.Fatalf("member lost valid panorama data: %+v", memberResult)
 	}
-	drill := store.PanoramaMetricDrilldownInput{Keys: []*string{}, MeasureID: "count", ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision}
-	page, err := repo.DrilldownPanoramaMetricChart(ctx, app, view.ID, chart.ID, drill)
+	drill := metricsfixture.PanoramaMetricDrilldownInput{Keys: []*string{}, MeasureID: "count", ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision}
+	page, err := drilldownPanoramaMetricChart(repo, ctx, app, view.ID, chart.ID, drill)
 	must(t, err)
 	if len(page.Items) != 2 || !page.PermissionFiltered {
 		t.Fatalf("application drilldown did not match the aggregate: %+v", page)
@@ -187,13 +188,13 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
 		must(t, err)
 	}
-	viewerBoard, err := repo.QueryMetricBoardChart(ctx, viewer, projectBoard.ID, boardChart.ID)
+	viewerBoard, err := queryMetricBoardChart(repo, ctx, viewer, projectBoard.ID, boardChart.ID)
 	must(t, err)
-	viewerRequest := store.MetricBoardChartDrilldownInput{
+	viewerRequest := metricsfixture.MetricBoardChartDrilldownInput{
 		Keys: []*string{}, MeasureID: "count", Limit: 1, BoardRevision: viewerBoard.BoardRevision,
 		ChartRevision: viewerBoard.ChartRevision, SourceRevision: viewerBoard.SourceRevision,
 	}
-	viewerFirst, err := repo.DrilldownMetricBoardChart(ctx, viewer, projectBoard.ID, boardChart.ID, viewerRequest)
+	viewerFirst, err := drilldownMetricBoardChart(repo, ctx, viewer, projectBoard.ID, boardChart.ID, viewerRequest)
 	must(t, err)
 	if len(viewerFirst.Items) != 1 || viewerFirst.NextCursor == "" {
 		t.Fatalf("member could not paginate the authorized sources: %+v", viewerFirst)
@@ -208,7 +209,7 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 		Chart: snapshotRef, ChartRevision: snapshotChart.Revision,
 	})
 	must(t, err)
-	beforeCapture, err := repo.MetricChartSnapshot(ctx, app, captured.ID)
+	beforeCapture, err := metricChartSnapshot(repo, ctx, app, captured.ID)
 	must(t, err)
 	if !beforeCapture.Available || beforeCapture.Result == nil {
 		t.Fatalf("app could not read the authorized public snapshot: %+v", beforeCapture)
@@ -224,56 +225,56 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	_, err = repo.UpdatePanoramaView(ctx, admin, view.ID, store.PanoramaViewEditInput{Revision: view.Revision, Sources: &nextSources})
 	must(t, err)
 
-	liveMember, err := repo.QueryPanoramaMetricChart(ctx, admin, view.ID, chart.ID)
+	liveMember, err := queryPanoramaMetricChart(repo, ctx, admin, view.ID, chart.ID)
 	must(t, err)
 	if len(liveMember.Buckets) != 1 || liveMember.Buckets[0].RowCount != 4 {
 		t.Fatalf("member chart did not use the visible donor: %+v", liveMember)
 	}
-	viewerAfter, err := repo.QueryMetricBoardChart(ctx, viewer, projectBoard.ID, boardChart.ID)
+	viewerAfter, err := queryMetricBoardChart(repo, ctx, viewer, projectBoard.ID, boardChart.ID)
 	must(t, err)
 	if !reflect.DeepEqual(viewerBoard, viewerAfter) {
 		t.Fatalf("hidden donor changed the member's board chart: before=%+v after=%+v", viewerBoard, viewerAfter)
 	}
 	viewerRequest.Cursor = viewerFirst.NextCursor
-	viewerNext, err := repo.DrilldownMetricBoardChart(ctx, viewer, projectBoard.ID, boardChart.ID, viewerRequest)
+	viewerNext, err := drilldownMetricBoardChart(repo, ctx, viewer, projectBoard.ID, boardChart.ID, viewerRequest)
 	must(t, err)
 	if len(viewerNext.Items) != 1 || viewerNext.Items[0].Record.ID == viewerFirst.Items[0].Record.ID {
 		t.Fatalf("hidden donor invalidated the member's board cursor: %+v", viewerNext)
 	}
 
-	appResult, err := repo.QueryPanoramaMetricChart(ctx, app, view.ID, chart.ID)
+	appResult, err := queryPanoramaMetricChart(repo, ctx, app, view.ID, chart.ID)
 	must(t, err)
 	if !reflect.DeepEqual(result, appResult) {
 		t.Fatalf("hidden donor changed the published chart: before=%+v after=%+v", result, appResult)
 	}
-	appBoard, err := repo.QueryMetricBoardChart(ctx, app, projectBoard.ID, boardChart.ID)
+	appBoard, err := queryMetricBoardChart(repo, ctx, app, projectBoard.ID, boardChart.ID)
 	must(t, err)
 	if !reflect.DeepEqual(boardResult, appBoard) {
 		t.Fatalf("hidden donor changed the published board chart: before=%+v after=%+v", boardResult, appBoard)
 	}
-	appCapture, err := repo.MetricChartSnapshot(ctx, app, captured.ID)
+	appCapture, err := metricChartSnapshot(repo, ctx, app, captured.ID)
 	must(t, err)
 	if !reflect.DeepEqual(beforeCapture, appCapture) {
 		t.Fatalf("hidden donor changed the public snapshot proof: before=%+v after=%+v", beforeCapture, appCapture)
 	}
-	appDrilldown, err := repo.DrilldownPanoramaMetricChart(ctx, app, view.ID, chart.ID, drill)
+	appDrilldown, err := drilldownPanoramaMetricChart(repo, ctx, app, view.ID, chart.ID, drill)
 	must(t, err)
 	if !reflect.DeepEqual(page, appDrilldown) {
 		t.Fatalf("hidden donor invalidated published chart drilldown: before=%+v after=%+v", page, appDrilldown)
 	}
 
-	_, err = repo.QueryPanoramaMetrics(ctx, app, view.ID, input.Query)
+	_, err = queryPanoramaMetrics(repo, ctx, app, view.ID, input.Query)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	mixed := app
 	mixed.MemberID = admin.MemberID
-	_, err = repo.QueryPanoramaMetricChart(ctx, mixed, view.ID, chart.ID)
+	_, err = queryPanoramaMetricChart(repo, ctx, mixed, view.ID, chart.ID)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	_, err = repo.PanoramaView(ctx, app, view.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, projectB.ID))
-	_, err = repo.MetricChartSnapshot(ctx, app, captured.ID)
+	_, err = metricChartSnapshot(repo, ctx, app, captured.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, app, view.ID, chart.ID, drill)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, app, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	blocked, err := repo.MetricBoardChart(ctx, app, projectBoard.ID, boardChart.ID)
 	must(t, err)

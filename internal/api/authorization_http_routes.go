@@ -10,6 +10,7 @@ import (
 	automationapi "ones.local/backend/internal/api/automation"
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
 	identityapi "ones.local/backend/internal/api/identity"
+	metricsapi "ones.local/backend/internal/api/metrics"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	panoramaapi "ones.local/backend/internal/api/panorama"
@@ -20,6 +21,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
+	querymetrics "ones.local/backend/internal/query/metrics"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
@@ -156,6 +158,25 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				return route.Handler(ctx, subject, authenticated.actor.RequestID)
+			}),
+		}
+	}
+	metricsHandler := metricsapi.NewHandler(
+		svc.metrics,
+		metricsapi.WithErrorCodeObserver(captureAccessLogErrorCode),
+		metricsapi.WithFailureLogger(logRequestFailure),
+	)
+	mountMetrics := func(route metricsapi.Route) authorizationHTTPBinding {
+		return authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+				var caller querymetrics.Caller
+				if authenticated.credential == authz.CredentialInstallationToken {
+					caller = querymetrics.InstallationCaller(subject, authenticated.installationTokenDigest)
+				} else {
+					caller = querymetrics.MemberCaller(subject)
+				}
+				return route.Handler(ctx, caller, authenticated.actor.RequestID)
 			}),
 		}
 	}
@@ -327,12 +348,12 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodDelete, "/open/v1/panorama-views/{viewId}", svc.deletePanoramaView),
 		member(http.MethodPatch, "/open/v1/panorama-views/{viewId}/records", svc.updatePanoramaViewMembership),
 		mountPanorama(panoramaHandler.QueryPanoramaViewRoute()),
-		member(http.MethodPost, "/open/v1/panorama-views/{viewId}/metrics:query", svc.queryPanoramaMetrics),
+		mountMetrics(metricsHandler.QueryPanoramaMetricsRoute()),
 		mountPanorama(panoramaHandler.QueryPanoramaWorkloadTimelineRoute()),
 		member(http.MethodPut, "/open/v1/panorama-views/{viewId}/workload-pin", svc.pinPanoramaWorkloadView),
 		member(http.MethodDelete, "/open/v1/panorama-views/{viewId}/workload-pin", svc.unpinPanoramaWorkloadView),
 		member(http.MethodPut, "/open/v1/panorama-views/{viewId}/workload-navigation", svc.setPanoramaWorkloadNavigation),
-		member(http.MethodPost, "/open/v1/panorama-views/{viewId}/metrics:drilldown", svc.drilldownPanoramaMetrics),
+		mountMetrics(metricsHandler.DrilldownPanoramaMetricsRoute()),
 		memberOrInstallation(http.MethodGet, "/open/v1/panorama-views/{viewId}/charts", svc.panoramaMetricCharts, workItemsRead),
 		member(http.MethodPost, "/open/v1/panorama-views/{viewId}/charts", svc.createPanoramaMetricChart),
 		member(http.MethodGet, "/open/v1/panorama-views/{viewId}/charts/recycle-bin", svc.panoramaMetricChartRecycleBin),
@@ -340,8 +361,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPut, "/open/v1/panorama-views/{viewId}/charts/{chartId}", svc.updatePanoramaMetricChart),
 		member(http.MethodDelete, "/open/v1/panorama-views/{viewId}/charts/{chartId}", svc.deletePanoramaMetricChart),
 		member(http.MethodPost, "/open/v1/panorama-views/{viewId}/charts/{chartId}:restore", svc.restorePanoramaMetricChartFromRecycleBin),
-		memberOrInstallation(http.MethodPost, "/open/v1/panorama-views/{viewId}/charts/{chartId}:query", svc.queryPanoramaMetricChart, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown", svc.drilldownPanoramaMetricChart, workItemsRead),
+		mountMetrics(metricsHandler.QueryPanoramaMetricChartRoute()),
+		mountMetrics(metricsHandler.DrilldownPanoramaMetricChartRoute()),
 		member(http.MethodGet, "/open/v1/spaces", svc.spaces),
 		member(http.MethodPost, "/open/v1/spaces", svc.createSpace),
 		member(http.MethodGet, "/open/v1/spaces/recycle-bin", svc.spaceRecycleBin),
@@ -467,8 +488,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPut, "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}", svc.updateProjectViewMetricChart),
 		member(http.MethodDelete, "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}", svc.deleteProjectViewMetricChart),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:restore", svc.restoreProjectViewMetricChartFromRecycleBin),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:query", svc.queryProjectViewMetricChart, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:drilldown", svc.drilldownProjectViewMetricChart, workItemsRead),
+		mountMetrics(metricsHandler.QueryProjectViewMetricChartRoute()),
+		mountMetrics(metricsHandler.DrilldownProjectViewMetricChartRoute()),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/metric-boards", svc.metricBoards, workItemsRead),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/metric-boards", svc.createMetricBoard),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/metric-boards/recycle-bin", svc.metricBoardRecycleBin),
@@ -488,12 +509,12 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPut, "/open/v1/metric-boards/{boardId}/charts/{chartId}", svc.updateMetricBoardChart),
 		member(http.MethodDelete, "/open/v1/metric-boards/{boardId}/charts/{chartId}", svc.deleteMetricBoardChart),
 		member(http.MethodPost, "/open/v1/metric-boards/{boardId}/charts/{chartId}:restore", svc.restoreMetricBoardChartFromRecycleBin),
-		memberOrInstallation(http.MethodPost, "/open/v1/metric-boards/{boardId}/charts/{chartId}:query", svc.queryMetricBoardChart, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/metric-boards/{boardId}/charts/{chartId}:drilldown", svc.drilldownMetricBoardChart, workItemsRead),
+		mountMetrics(metricsHandler.QueryMetricBoardChartRoute()),
+		mountMetrics(metricsHandler.DrilldownMetricBoardChartRoute()),
 		member(http.MethodPost, "/open/v1/metric-chart-snapshots:refresh", svc.refreshMetricChartSnapshot),
-		memberOrInstallation(http.MethodPost, "/open/v1/metric-chart-snapshots:history", svc.metricChartSnapshotHistory, workItemsRead),
-		memberOrInstallation(http.MethodGet, "/open/v1/metric-chart-snapshots/{snapshotId}", svc.metricChartSnapshot, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/metric-charts:export", svc.exportMetricChartCSV, workItemsRead),
+		mountMetrics(metricsHandler.MetricChartSnapshotHistoryRoute()),
+		mountMetrics(metricsHandler.MetricChartSnapshotRoute()),
+		mountMetrics(metricsHandler.ExportMetricChartCSVRoute()),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/task-templates", svc.taskTemplates, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:apply", svc.applyTaskTemplate, workItemsWrite),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:preview-schedule", svc.previewTaskTemplateSchedule, workItemsWrite),
@@ -575,9 +596,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodGet, "/open/v1/projects/{projectId}/record-recycle-bin", svc.recordRecycleBin),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore", svc.restoreRecordFromRecycleBin),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/detail-form", svc.recordDetailForm, workItemsRead),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/charts", svc.recordDetailMetricCharts, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:query", svc.queryRecordDetailMetricChart, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:drilldown", svc.drilldownRecordDetailMetricChart, workItemsRead),
+		mountMetrics(metricsHandler.RecordDetailMetricChartsRoute()),
+		mountMetrics(metricsHandler.QueryRecordDetailMetricChartRoute()),
+		mountMetrics(metricsHandler.DrilldownRecordDetailMetricChartRoute()),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/rollups", svc.recordRollups, workItemsRead),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/node-flow", svc.recordNodeFlow),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:act", svc.actOnRecordNode),

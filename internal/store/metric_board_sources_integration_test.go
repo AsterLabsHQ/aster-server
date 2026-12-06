@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
@@ -118,9 +119,9 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, other.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
-	verify := func(actor store.Principal, chart store.MetricBoardChart, expectedTotal string, want ...string) store.MetricBoardChartDrilldownInput {
+	verify := func(actor store.Principal, chart store.MetricBoardChart, expectedTotal string, want ...string) metricsfixture.MetricBoardChartDrilldownInput {
 		t.Helper()
-		result, err := repo.QueryMetricBoardChart(ctx, actor, board.ID, chart.ID)
+		result, err := queryMetricBoardChart(repo, ctx, actor, board.ID, chart.ID)
 		must(t, err)
 		if len(result.Buckets) != 1 || result.Buckets[0].RowCount != int64(len(want)) || !result.PermissionFiltered {
 			t.Fatalf("chart candidates did not intersect board conditions: %+v want %v", result, want)
@@ -128,12 +129,12 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 		if expectedTotal != "" && (result.Buckets[0].Values["total"] == nil || *result.Buckets[0].Values["total"] != expectedTotal) {
 			t.Fatalf("chart total did not reflect filtered records: %+v want %s", result, expectedTotal)
 		}
-		input := store.MetricBoardChartDrilldownInput{Keys: []*string{}, MeasureID: count.ID, BoardRevision: result.BoardRevision,
+		input := metricsfixture.MetricBoardChartDrilldownInput{Keys: []*string{}, MeasureID: count.ID, BoardRevision: result.BoardRevision,
 			ChartRevision: result.ChartRevision, SourceRevision: result.SourceRevision, Limit: 1}
 		var ids []string
-		var next store.MetricBoardChartDrilldownInput
+		var next metricsfixture.MetricBoardChartDrilldownInput
 		for i := range len(want) + 1 {
-			page, err := repo.DrilldownMetricBoardChart(ctx, actor, board.ID, chart.ID, input)
+			page, err := drilldownMetricBoardChart(repo, ctx, actor, board.ID, chart.ID, input)
 			must(t, err)
 			if !page.PermissionFiltered {
 				t.Fatalf("drilldown omitted permission filtering flag: %+v", page)
@@ -159,21 +160,21 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	continuation := verify(reader, viewChart, "30", first.ID, second.ID)
 	verify(reader, nodeChart, "", first.ID, second.ID, lowAmount.ID)
 	verify(app, crossChart, "100", first.ID, second.ID, outsidePins.ID, remote.ID)
-	_, err = repo.DrilldownMetricBoardChart(ctx, app, board.ID, viewChart.ID, continuation)
+	_, err = drilldownMetricBoardChart(repo, ctx, app, board.ID, viewChart.ID, continuation)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_board_source")
-	appAggregate, err := repo.QueryMetricBoardChart(ctx, app, board.ID, viewChart.ID)
+	appAggregate, err := queryMetricBoardChart(repo, ctx, app, board.ID, viewChart.ID)
 	must(t, err)
 	foreignCursor := continuation
 	foreignCursor.SourceRevision = appAggregate.SourceRevision
-	_, err = repo.DrilldownMetricBoardChart(ctx, app, board.ID, viewChart.ID, foreignCursor)
+	_, err = drilldownMetricBoardChart(repo, ctx, app, board.ID, viewChart.ID, foreignCursor)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	viewInput.Name, viewInput.RecordIDs = "重命名关联视图", nil
 	_, err = repo.UpdateView(ctx, admin, home.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
 	must(t, err)
-	_, err = repo.DrilldownMetricBoardChart(ctx, reader, board.ID, viewChart.ID, continuation)
+	_, err = drilldownMetricBoardChart(repo, ctx, reader, board.ID, viewChart.ID, continuation)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_board_source")
 	continuation.Cursor = ""
-	_, err = repo.DrilldownMetricBoardChart(ctx, reader, board.ID, viewChart.ID, continuation)
+	_, err = drilldownMetricBoardChart(repo, ctx, reader, board.ID, viewChart.ID, continuation)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_board_source")
 	filters.WorkItemTypes = []store.MetricBoardTypeFilter{{ProjectID: home.ID, TypeID: "delivery"}}
 	board, err = repo.UpdateMetricBoard(ctx, admin, board.ID, store.MetricBoardInput{Name: board.Name, Filters: filters, Revision: board.Revision})
@@ -188,7 +189,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 		viewIndex < 0 || !charts[viewIndex].Available {
 		t.Fatalf("revoked source affected other charts or leaked its configuration: %+v", charts)
 	}
-	_, err = repo.QueryMetricBoardChart(ctx, app, board.ID, crossChart.ID)
+	_, err = queryMetricBoardChart(repo, ctx, app, board.ID, crossChart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	verify(app, viewChart, "30", first.ID, second.ID)
 

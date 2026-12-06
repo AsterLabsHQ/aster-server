@@ -76,58 +76,6 @@ func (s *Store) PanoramaMetricChart(ctx context.Context, actor Principal, viewID
 	return chart, tx.Commit()
 }
 
-func (s *Store) QueryPanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string) (PanoramaMetricResult, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return PanoramaMetricResult{}, err
-	}
-	defer tx.Rollback()
-	view, err := findPanoramaMetricReadView(ctx, tx, actor, viewID)
-	if err != nil {
-		return PanoramaMetricResult{}, err
-	}
-	chart, err := findMetricChart(ctx, tx, actor.TenantID, panoramaMetricChartOwner(view.ID), chartID)
-	if err != nil {
-		return PanoramaMetricResult{}, err
-	}
-	result, err := evaluatePanoramaMetricChart(ctx, tx, s.regionalHolidays, actor, view, chart)
-	if err != nil {
-		return PanoramaMetricResult{}, err
-	}
-	return result, tx.Commit()
-}
-
-func evaluatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, view PanoramaView, chart MetricChart) (PanoramaMetricResult, error) {
-	view, err := panoramaSavedMetricReadScope(ctx, tx, actor, view, chart)
-	if err != nil {
-		return PanoramaMetricResult{}, err
-	}
-	if chart.UpdateMode == metricChartSnapshotMode {
-		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartPanoramaViewOwner, ViewID: view.ID, ChartID: chart.ID})
-		if err != nil {
-			return PanoramaMetricResult{}, err
-		}
-		revision, err := panoramaSnapshotReadRevision(actor, view.ID, chart, snapshot)
-		if err != nil {
-			return PanoramaMetricResult{}, err
-		}
-		return snapshotMetricResult(snapshot, revision, chart.Revision), nil
-	}
-	display, err := normalizeMetricChartDisplay(*chart.Display, *chart.Query)
-	if err != nil {
-		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
-	}
-	result, err := queryPanoramaMetrics(ctx, tx, holidays, actor, view, chart.ID, chart.Revision, *chart.Query)
-	if err != nil {
-		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
-	}
-	if err := applyMetricChartDisplay(display, &result); err != nil {
-		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
-	}
-	result.ChartRevision = chart.Revision
-	return result, nil
-}
-
 const applicationPanoramaMetricVisibilitySQL = `v.deleted_at IS NULL AND v.visibility='shared' AND v.access_mode='space'`
 
 // The host gate is independent of any chart's published source configuration.

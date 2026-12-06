@@ -9,7 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
-	"ones.local/backend/internal/store"
+	querymetrics "ones.local/backend/internal/query/metrics"
 )
 
 func TestMetricChartDisplayTransport(t *testing.T) {
@@ -52,9 +52,9 @@ func TestMetricChartDisplayTransport(t *testing.T) {
 		t.Fatalf("chart display was not preserved: %s", created.Body)
 	}
 	project, count := "release-project", "9007199254740993"
-	data.pivot = &store.MetricChartPivotResult{
+	data.pivot = &querymetrics.MetricChartPivotResult{
 		Rows: [][]*string{{nil}}, Columns: [][]*string{{&project}},
-		Cells: []store.MetricChartPivotCell{{Row: 0, Column: 0, RowCount: 1, Values: map[string]*string{"count": &count}}},
+		Cells: []querymetrics.MetricChartPivotCell{{Row: 0, Column: 0, RowCount: 1, Values: map[string]*string{"count": &count}}},
 	}
 	result := sendPanoramaMetricRequest(t, server, http.MethodPost, chart+":query", "", testToken, http.StatusOK)
 	if body := result.Body.String(); !strings.Contains(body, `"pivot":{"rows":[[null]],"columns":[["release-project"]],"cells":[{"row":0,"column":0,"rowCount":1,"values":{"count":"9007199254740993"}}]}`) ||

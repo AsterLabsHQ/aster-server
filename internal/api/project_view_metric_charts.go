@@ -98,28 +98,3 @@ func (s service) restoreProjectViewMetricChartFromRecycleBin(ctx kratoshttp.Cont
 	}
 	return ctx.JSON(http.StatusOK, entry)
 }
-
-func (s service) queryProjectViewMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
-	if !validateSavedMetricChartQueryRequest(ctx) {
-		return nil
-	}
-	vars := ctx.Vars()
-	result, err := s.storage.QueryProjectViewMetricChart(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), vars.Get("chartId"))
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
-
-func (s service) drilldownProjectViewMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readProjectViewMetricDrilldown(ctx)
-	if !ok {
-		return nil
-	}
-	vars := ctx.Vars()
-	result, err := s.storage.DrilldownProjectViewMetricChart(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), vars.Get("chartId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}

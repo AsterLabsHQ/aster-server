@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 
 	"ones.local/backend/internal/domain/notification"
 	platformdb "ones.local/backend/internal/platform/db"
+	querymetrics "ones.local/backend/internal/query/metrics"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
@@ -165,8 +167,20 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	if len(m.PanoramaChartIDs) == 0 {
 		return errors.New("expected at least 1 panorama metric chart")
 	}
+	metricsSvc := querymetrics.NewService(txMgr)
+	restrictedMetricsCaller := querymetrics.MemberCaller(restrictedSubject)
+	adminSubject, err := m.Admin.AuthorizationSubject()
+	if err != nil {
+		return fmt.Errorf("verify admin identity: %w", err)
+	}
+	adminMetricsCaller := querymetrics.MemberCaller(adminSubject)
+	appSubject, err := m.App.AuthorizationSubject()
+	if err != nil {
+		return fmt.Errorf("verify app identity: %w", err)
+	}
+	appMetricsCaller := querymetrics.InstallationCaller(appSubject, sha256.Sum256([]byte(BenchAppAccessToken)))
 	for _, cid := range m.PanoramaChartIDs {
-		panMetric, err := repo.QueryPanoramaMetricChart(ctx, m.RestrictedMember, m.PanoramaViewID, cid)
+		panMetric, err := metricsSvc.QueryPanoramaMetricChart(ctx, restrictedMetricsCaller, m.PanoramaViewID, cid)
 		if err != nil {
 			return fmt.Errorf("verify panorama metric chart %s: %w", cid, err)
 		}
@@ -180,7 +194,7 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 		return errors.New("expected at least 1 project view metric chart")
 	}
 	for _, cid := range m.ProjectViewChartIDs {
-		pvRes, err := repo.QueryProjectViewMetricChart(ctx, m.App, m.LargestProjectID, m.ProjectViewID, cid)
+		pvRes, err := metricsSvc.QueryProjectViewMetricChart(ctx, appMetricsCaller, m.LargestProjectID, m.ProjectViewID, cid)
 		if err != nil {
 			return fmt.Errorf("verify app project view metric chart %s: %w", cid, err)
 		}
@@ -192,7 +206,7 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("expected 10 metric board charts, got %d", len(m.MetricBoardChartIDs))
 	}
 	for _, cid := range m.MetricBoardChartIDs {
-		if _, err := repo.QueryMetricBoardChart(ctx, m.Admin, m.MetricBoardID, cid); err != nil {
+		if _, err := metricsSvc.QueryMetricBoardChart(ctx, adminMetricsCaller, m.MetricBoardID, cid); err != nil {
 			return fmt.Errorf("verify metric board chart %s: %w", cid, err)
 		}
 	}

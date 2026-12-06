@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
@@ -66,7 +67,7 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 		query.Measures = append(query.Measures, store.PanoramaMetricMeasure{ID: "count-" + strconv.Itoa(i), Operation: "count", Filter: filter(mappedRank, i*5)})
 	}
 	started := time.Now()
-	metric, err := repo.QueryPanoramaMetrics(ctx, owner, view.ID, query)
+	metric, err := queryPanoramaMetrics(repo, ctx, owner, view.ID, query)
 	must(t, err)
 	t.Logf("conditional aggregate completed in %s", time.Since(started))
 	if len(metric.Buckets) != 1 || metric.Buckets[0].RowCount != 2 {
@@ -87,10 +88,10 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 	}
 	assertBound("conditional aggregate", trace.metric.Load())
 
-	drill := store.PanoramaMetricDrilldownInput{Query: &query, ViewRevision: metric.ViewRevision, MeasureID: query.Measures[0].ID, Keys: []*string{}, Limit: 1}
+	drill := metricsfixture.PanoramaMetricDrilldownInput{Query: metricsQueryInput(query), ViewRevision: metric.ViewRevision, MeasureID: query.Measures[0].ID, Keys: []*string{}, Limit: 1}
 	for i := len(matching) - 1; i >= 0; i-- {
 		started := time.Now()
-		page, err := repo.DrilldownPanoramaMetrics(ctx, owner, view.ID, drill)
+		page, err := drilldownPanoramaMetrics(repo, ctx, owner, view.ID, drill)
 		must(t, err)
 		t.Logf("conditional drilldown page %d completed in %s", len(matching)-i, time.Since(started))
 		if len(page.Items) != 1 || page.Items[0].Record.ID != matching[i] || page.Items[0].Contribution != "1" || (page.NextCursor != "") != (i != 0) {

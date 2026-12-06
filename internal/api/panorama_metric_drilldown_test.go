@@ -7,16 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	querymetrics "ones.local/backend/internal/query/metrics"
+	querypanorama "ones.local/backend/internal/query/panorama"
 )
 
 type panoramaMetricDrilldownHTTPStore struct {
 	panoramaMetricsHTTPStore
-	input *store.PanoramaMetricDrilldownInput
+	input *querymetrics.PanoramaMetricDrilldownInput
 }
 
-func (s *panoramaMetricDrilldownHTTPStore) QueryPanoramaMetrics(ctx context.Context, actor store.Principal, viewID string, input store.PanoramaMetricQueryInput) (store.PanoramaMetricResult, error) {
-	result, err := s.panoramaMetricsHTTPStore.QueryPanoramaMetrics(ctx, actor, viewID, input)
+func (s *panoramaMetricDrilldownHTTPStore) QueryPanoramaMetrics(ctx context.Context, caller querymetrics.Caller, viewID string, input querymetrics.PanoramaMetricQueryInput) (querymetrics.PanoramaMetricResult, error) {
+	result, err := s.panoramaMetricsHTTPStore.QueryPanoramaMetrics(ctx, caller, viewID, input)
 	if len(input.Dimensions) != 0 {
 		project := "project-a"
 		result.Buckets[0].Keys = []*string{nil, &project}
@@ -24,14 +26,27 @@ func (s *panoramaMetricDrilldownHTTPStore) QueryPanoramaMetrics(ctx context.Cont
 	return result, err
 }
 
-func (s *panoramaMetricDrilldownHTTPStore) DrilldownPanoramaMetrics(_ context.Context, actor store.Principal, viewID string, input store.PanoramaMetricDrilldownInput) (store.PanoramaMetricDrilldownPage, error) {
-	s.actor, s.viewID, s.chartID, s.input = actor, viewID, "", &input
+func (s *panoramaMetricDrilldownHTTPStore) DrilldownPanoramaMetrics(_ context.Context, caller querymetrics.Caller, viewID string, input querymetrics.PanoramaMetricDrilldownInput) (querymetrics.PanoramaMetricDrilldownPage, error) {
+	s.actor, s.viewID, s.chartID, s.input = metricsCallerPrincipal(caller), viewID, "", &input
 	return sampleMetricDrilldown(input, input.Query)
 }
 
-func (s *panoramaMetricDrilldownHTTPStore) DrilldownPanoramaMetricChart(_ context.Context, actor store.Principal, viewID, chartID string, input store.PanoramaMetricDrilldownInput) (store.PanoramaMetricDrilldownPage, error) {
+func (s *panoramaMetricDrilldownHTTPStore) DrilldownPanoramaMetricChart(_ context.Context, caller querymetrics.Caller, viewID, chartID string, input querymetrics.PanoramaMetricDrilldownInput) (querymetrics.PanoramaMetricDrilldownPage, error) {
+	actor := metricsCallerPrincipal(caller)
 	s.actor, s.viewID, s.chartID, s.input = actor, viewID, chartID, &input
-	page, err := sampleMetricDrilldown(input, s.chart.Query)
+	var query *querymetrics.PanoramaMetricQueryInput
+	if s.chart.Query != nil {
+		q := querymetrics.PanoramaMetricQueryInput{
+			Object:                s.chart.Query.Object,
+			IncludeDirectSubtasks: s.chart.Query.IncludeDirectSubtasks,
+		}
+		if s.chart.Query.DateRange != nil {
+			dr := querymetrics.PanoramaMetricDateRange{StartDate: s.chart.Query.DateRange.StartDate, EndDate: s.chart.Query.DateRange.EndDate}
+			q.DateRange = &dr
+		}
+		query = &q
+	}
+	page, err := sampleMetricDrilldown(input, query)
 	if err == nil && actor.IsApplication() {
 		for i := range page.Items {
 			page.Items[i].ProjectID, page.Items[i].Project = page.Items[i].Project.ID, nil
@@ -41,15 +56,15 @@ func (s *panoramaMetricDrilldownHTTPStore) DrilldownPanoramaMetricChart(_ contex
 	return page, err
 }
 
-func sampleMetricDrilldown(input store.PanoramaMetricDrilldownInput, query *store.PanoramaMetricQueryInput) (store.PanoramaMetricDrilldownPage, error) {
+func sampleMetricDrilldown(input querymetrics.PanoramaMetricDrilldownInput, query *querymetrics.PanoramaMetricQueryInput) (querymetrics.PanoramaMetricDrilldownPage, error) {
 	if input.Cursor == "stale" {
-		return store.PanoramaMetricDrilldownPage{}, &store.Error{Code: "stale_query_cursor", Status: http.StatusConflict}
+		return querymetrics.PanoramaMetricDrilldownPage{}, errs.Conflict("stale_query_cursor", "")
 	}
 	if input.ChartRevision > 0 && input.ChartRevision != 5 {
-		return store.PanoramaMetricDrilldownPage{}, &store.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
+		return querymetrics.PanoramaMetricDrilldownPage{}, errs.Conflict("stale_metric_chart_revision", "")
 	}
-	item := store.PanoramaMetricDrilldownItem{
-		PanoramaViewItem: store.PanoramaViewItem{Project: &store.Project{ID: "project-a"}, TypeName: "Issue"},
+	item := querymetrics.PanoramaMetricDrilldownItem{
+		PanoramaViewItem: querymetrics.PanoramaViewItem{Project: &querypanorama.Project{ID: "project-a"}, TypeName: "Issue"},
 		Contribution:     "9007199254740993.01",
 	}
 	if input.MeasureID == "ratio" {
@@ -63,7 +78,7 @@ func sampleMetricDrilldown(input store.PanoramaMetricDrilldownInput, query *stor
 			allocated := "0"
 			item.Record.ID = "parent-record"
 			item.Contribution = "0"
-			item.Object = &store.PanoramaMetricObjectItem{
+			item.Object = &querymetrics.PanoramaMetricObjectItem{
 				Kind: "node", ID: "review-node", ParentRecordID: "parent-record", Name: "Review", Status: "active", EstimatedMinutes: &minutes, AllocatedMinutes: &allocated,
 			}
 			if query.DateRange != nil {
@@ -74,14 +89,14 @@ func sampleMetricDrilldown(input store.PanoramaMetricDrilldownInput, query *stor
 		case "subtask":
 			item.Record.ID = "child-record"
 			item.Contribution = "1"
-			item.Object = &store.PanoramaMetricObjectItem{
+			item.Object = &querymetrics.PanoramaMetricObjectItem{
 				Kind: "subtask", ID: "child-record", ParentRecordID: "parent-record", Name: "Delivery task", Status: "in_review",
 			}
 		case "node_contributor", "subtask_contributor":
 			actual, entries := int64(75), int64(2)
 			item.Record.ID = "parent-record"
 			item.Contribution = "1"
-			item.Object = &store.PanoramaMetricObjectItem{
+			item.Object = &querymetrics.PanoramaMetricObjectItem{
 				Kind: query.Object, ID: "review-node", ParentRecordID: "parent-record", Name: "Review", Status: "active",
 				MemberID: "former-assignee", ActualMinutes: &actual, EntryCount: &entries,
 			}
@@ -100,7 +115,7 @@ func sampleMetricDrilldown(input store.PanoramaMetricDrilldownInput, query *stor
 				estimated, allocated, due, memberID = 180, "90", "2026-01-09", "teammate"
 			}
 			item.Record.ID, item.Contribution = "parent-record", allocated
-			item.Object = &store.PanoramaMetricObjectItem{
+			item.Object = &querymetrics.PanoramaMetricObjectItem{
 				Kind: query.Object, ID: "review-node", ParentRecordID: "parent-record", Name: "Review", Status: "active",
 				MemberID: memberID, EstimatedMinutes: &estimated, AllocatedMinutes: &allocated,
 				PlannedStartDate: "2026-01-05", PlannedDueDate: due,
@@ -111,7 +126,7 @@ func sampleMetricDrilldown(input store.PanoramaMetricDrilldownInput, query *stor
 				estimated, allocated, memberID = 70, "35", "teammate"
 			}
 			item.Record.ID, item.Contribution = "parent-record", allocated
-			item.Object = &store.PanoramaMetricObjectItem{
+			item.Object = &querymetrics.PanoramaMetricObjectItem{
 				Kind: query.Object, ID: item.Record.ID, ParentRecordID: item.Record.ID, Name: "Version", Status: "active",
 				MemberID: memberID, EstimatedMinutes: &estimated, AllocatedMinutes: &allocated,
 				PlannedStartDate: "2026-01-05", PlannedDueDate: "2026-01-06",
@@ -133,9 +148,9 @@ func sampleMetricDrilldown(input store.PanoramaMetricDrilldownInput, query *stor
 		item.Object.ActualMinutes = &actual
 		item.Contribution = strconv.FormatInt(actual, 10)
 	}
-	return store.PanoramaMetricDrilldownPage{
+	return querymetrics.PanoramaMetricDrilldownPage{
 		ViewRevision: input.ViewRevision, ChartRevision: input.ChartRevision, NextCursor: "continue",
-		Items: []store.PanoramaMetricDrilldownItem{item},
+		Items: []querymetrics.PanoramaMetricDrilldownItem{item},
 	}, nil
 }
 

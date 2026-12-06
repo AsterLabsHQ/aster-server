@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 
+	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -32,28 +33,28 @@ func TestAuthorizationPanoramaMetricsHiddenDonorNoninterferenceOnPostgres(t *tes
 		Sort: "title_asc", Sources: []store.PanoramaViewSource{visibleDonor},
 	})).require(t)
 	path := "/open/v1/panorama-views/" + view.ID
-	metric := store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}
+	metric := querymetrics.PanoramaMetricQueryInput{Measures: []querymetrics.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}
 	aggregateQuery := func(auth string) testworld.Query {
 		return world.query(http.MethodPost, auth, "", func(string) (string, any) {
 			return path + "/metrics:query", metric
 		})
 	}
-	drilldownQuery := func(auth string, revision store.PanoramaReadRevision) testworld.Query {
+	drilldownQuery := func(auth string, revision querymetrics.PanoramaReadRevision) testworld.Query {
 		return world.query(http.MethodPost, auth, "nextCursor", func(cursor string) (string, any) {
-			return path + "/metrics:drilldown", store.PanoramaMetricDrilldownInput{
+			return path + "/metrics:drilldown", querymetrics.PanoramaMetricDrilldownInput{
 				Query: &metric, Keys: []*string{}, MeasureID: "count", ViewRevision: revision,
 				Limit: 1, Cursor: cursor,
 			}
 		})
 	}
-	checkAggregate := func(label, auth string, want int64) ([]testworld.Response, store.PanoramaReadRevision) {
+	checkAggregate := func(label, auth string, want int64) ([]testworld.Response, querymetrics.PanoramaReadRevision) {
 		t.Helper()
 		pages := captureAuthzWorld(t, label, aggregateQuery(auth), http.StatusOK, 1)
-		var result store.PanoramaMetricResult
+		var result querymetrics.PanoramaMetricResult
 		if err := json.Unmarshal(pages[0].Body, &result); err != nil {
 			t.Fatalf("%s: decode metric result: %v", label, err)
 		}
-		if !store.ValidPanoramaReadRevision(result.ViewRevision) || len(result.Buckets) != 1 || result.Buckets[0].RowCount != want {
+		if !querymetrics.ValidPanoramaReadRevision(result.ViewRevision) || len(result.Buckets) != 1 || result.Buckets[0].RowCount != want {
 			t.Fatalf("%s: want a read revision and one bucket of %d rows, got %s", label, want, pages[0].Body)
 		}
 		count := result.Buckets[0].Values["count"]
@@ -62,12 +63,12 @@ func TestAuthorizationPanoramaMetricsHiddenDonorNoninterferenceOnPostgres(t *tes
 		}
 		return pages, result.ViewRevision
 	}
-	checkDrilldown := func(label, auth string, revision store.PanoramaReadRevision, want ...string) ([]testworld.Response, string) {
+	checkDrilldown := func(label, auth string, revision querymetrics.PanoramaReadRevision, want ...string) ([]testworld.Response, string) {
 		t.Helper()
 		pages := captureAuthzWorld(t, label, drilldownQuery(auth, revision), http.StatusOK, len(want))
 		var firstCursor string
 		for i, page := range pages {
-			var result store.PanoramaMetricDrilldownPage
+			var result querymetrics.PanoramaMetricDrilldownPage
 			if err := json.Unmarshal(page.Body, &result); err != nil {
 				t.Fatalf("%s page %d: decode drilldown: %v", label, i+1, err)
 			}

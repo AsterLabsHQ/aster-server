@@ -25,6 +25,7 @@ import (
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
+	querymetrics "ones.local/backend/internal/query/metrics"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
@@ -119,6 +120,17 @@ func (id benchIdentity) viewsCaller() (queryviews.Caller, error) {
 	return queryviews.MemberCaller(subject), nil
 }
 
+func (id benchIdentity) metricsCaller() (querymetrics.Caller, error) {
+	subject, err := id.principal.AuthorizationSubject()
+	if err != nil {
+		return querymetrics.Caller{}, err
+	}
+	if id.isApp {
+		return querymetrics.InstallationCaller(subject, sha256.Sum256([]byte(id.token))), nil
+	}
+	return querymetrics.MemberCaller(subject), nil
+}
+
 type readScenarioDef struct {
 	name        string
 	label       string
@@ -132,10 +144,11 @@ type readScenarioDef struct {
 	runViews         func(ctx context.Context, views *queryviews.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runSchedule      func(ctx context.Context, schedule *queryschedule.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runPanorama      func(ctx context.Context, panorama *querypanorama.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
+	runMetrics       func(ctx context.Context, metrics *querymetrics.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runNotifications func(ctx context.Context, notifications *notification.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 }
 
-func (sc readScenarioDef) execute(ctx context.Context, repo *store.Store, views *queryviews.Service, schedule *queryschedule.Service, panorama *querypanorama.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity) ([]time.Duration, int, error) {
+func (sc readScenarioDef) execute(ctx context.Context, repo *store.Store, views *queryviews.Service, schedule *queryschedule.Service, panorama *querypanorama.Service, metricsSvc *querymetrics.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity) ([]time.Duration, int, error) {
 	if sc.runSchedule != nil {
 		return sc.runSchedule(ctx, schedule, id)
 	}
@@ -144,6 +157,9 @@ func (sc readScenarioDef) execute(ctx context.Context, repo *store.Store, views 
 	}
 	if sc.runPanorama != nil {
 		return sc.runPanorama(ctx, panorama, id)
+	}
+	if sc.runMetrics != nil {
+		return sc.runMetrics(ctx, metricsSvc, id)
 	}
 	if sc.runNotifications != nil {
 		return sc.runNotifications(ctx, notifications, id)
@@ -225,6 +241,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	viewsSvc := queryviews.NewService(tx)
 	scheduleSvc := queryschedule.NewService(tx)
 	panoramaSvc := querypanorama.NewService(tx)
+	metricsSvc := querymetrics.NewService(tx)
 	notifications := newBenchNotificationService(db)
 	identities := []benchIdentity{
 		{name: "admin", principal: manifest.Admin, token: BenchAdminToken},
@@ -266,6 +283,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			Schedule:         scheduleSvc,
 			Search:           searchSvc,
 			Panorama:         panoramaSvc,
+			Metrics:          metricsSvc,
 			Notifications:    notifications,
 			Automation:       api.AutomationHTTPService(api.NewAutomationService(db)),
 			CrossSpace:       api.CrossSpaceHTTPService(api.NewCrossSpaceService(db)),
@@ -285,6 +303,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		tracedViews         *queryviews.Service
 		tracedSchedule      *queryschedule.Service
 		tracedPanorama      *querypanorama.Service
+		tracedMetrics       *querymetrics.Service
 		tracedNotifications *notification.Service
 		tracer              *sqlCaptureTracer
 	)
@@ -298,6 +317,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			tracedViews = queryviews.NewService(tracedTx)
 			tracedSchedule = queryschedule.NewService(tracedTx)
 			tracedPanorama = querypanorama.NewService(tracedTx)
+			tracedMetrics = querymetrics.NewService(tracedTx)
 			tracedNotifications = newBenchNotificationService(tracedDB)
 		}
 	}
@@ -316,7 +336,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 				// Confirm member-only endpoint actually rejects app principal as expected.
 				note := "member-only endpoint (N/A for app)"
 				if sc.transport == "store" {
-					if _, _, err := sc.execute(ctx, repo, viewsSvc, scheduleSvc, panoramaSvc, notifications, httpClient, baseURL, id); err == nil {
+					if _, _, err := sc.execute(ctx, repo, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id); err == nil {
 						note = "UNEXPECTED: app principal was allowed on member-only endpoint"
 					}
 				}
@@ -329,12 +349,12 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 				continue
 			}
 
-			res := executeScenarioIdentity(ctx, sc, repo, viewsSvc, scheduleSvc, panoramaSvc, notifications, httpClient, baseURL, id, opts)
+			res := executeScenarioIdentity(ctx, sc, repo, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id, opts)
 
 			// Trace out of band so collecting SQL and executing EXPLAIN do not affect the measured latency.
 			if opts.ExplainSlow && sc.transport == "store" && (!res.Passed || sc.explainHierarchy) && res.Errors == 0 && tracedRepo != nil && tracer != nil {
 				tracer.reset(true)
-				_, _, traceErr := sc.execute(ctx, tracedRepo, tracedViews, tracedSchedule, tracedPanorama, tracedNotifications, nil, "", id)
+				_, _, traceErr := sc.execute(ctx, tracedRepo, tracedViews, tracedSchedule, tracedPanorama, tracedMetrics, tracedNotifications, nil, "", id)
 				captured := tracer.snapshot()
 				tracer.reset(false)
 				if traceErr == nil {
@@ -363,10 +383,10 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	}, nil
 }
 
-func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *store.Store, viewsSvc *queryviews.Service, scheduleSvc *queryschedule.Service, panoramaSvc *querypanorama.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity, opts ReadBenchOptions) IdentityResult {
+func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *store.Store, viewsSvc *queryviews.Service, scheduleSvc *queryschedule.Service, panoramaSvc *querypanorama.Service, metricsSvc *querymetrics.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity, opts ReadBenchOptions) IdentityResult {
 	// 1 warm-up call to prime caches / prepared statements (bounded to 60s).
 	warmCtx, warmCancel := context.WithTimeout(ctx, 60*time.Second)
-	_, _, warmErr := sc.execute(warmCtx, repo, viewsSvc, scheduleSvc, panoramaSvc, notifications, httpClient, baseURL, id)
+	_, _, warmErr := sc.execute(warmCtx, repo, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id)
 	warmCancel()
 	if warmErr != nil {
 		return IdentityResult{
@@ -390,7 +410,7 @@ func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, repo *stor
 			break
 		}
 		iterCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		samples, rows, err := sc.execute(iterCtx, repo, viewsSvc, scheduleSvc, panoramaSvc, notifications, httpClient, baseURL, id)
+		samples, rows, err := sc.execute(iterCtx, repo, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id)
 		cancel()
 		iters++
 		if err != nil {
@@ -573,14 +593,18 @@ func buildReadScenarios(m Manifest, p10Query store.RecordQueryInput, p10Cursors 
 			transport:   "store",
 			targetP95Ms: 1500,
 			memberOnly:  true,
-			run: func(ctx context.Context, repo *store.Store, _ *http.Client, _ string, id benchIdentity) ([]time.Duration, int, error) {
+			runMetrics: func(ctx context.Context, metricsSvc *querymetrics.Service, id benchIdentity) ([]time.Duration, int, error) {
+				caller, err := id.metricsCaller()
+				if err != nil {
+					return nil, 0, err
+				}
 				t0 := time.Now()
-				res, err := repo.QueryPanoramaMetrics(ctx, id.principal, m.PanoramaViewID, store.PanoramaMetricQueryInput{
-					Dimensions: []store.PanoramaMetricDimension{
+				res, err := metricsSvc.QueryPanoramaMetrics(ctx, caller, m.PanoramaViewID, querymetrics.PanoramaMetricQueryInput{
+					Dimensions: []querymetrics.PanoramaMetricDimension{
 						{Kind: "column", ColumnID: "col_category"},
 						{Kind: "column", ColumnID: "col_priority"},
 					},
-					Measures: []store.PanoramaMetricMeasure{
+					Measures: []querymetrics.PanoramaMetricMeasure{
 						{ID: "total", Operation: "count"},
 						{ID: "sum_score", Operation: "sum", ColumnID: "col_score"},
 					},
@@ -593,12 +617,16 @@ func buildReadScenarios(m Manifest, p10Query store.RecordQueryInput, p10Cursors 
 			label:       fmt.Sprintf("项目视图图表查询（%d 张图表，单图口径）", len(m.ProjectViewChartIDs)),
 			transport:   "store",
 			targetP95Ms: 500,
-			run: func(ctx context.Context, repo *store.Store, _ *http.Client, _ string, id benchIdentity) ([]time.Duration, int, error) {
+			runMetrics: func(ctx context.Context, metricsSvc *querymetrics.Service, id benchIdentity) ([]time.Duration, int, error) {
+				caller, err := id.metricsCaller()
+				if err != nil {
+					return nil, 0, err
+				}
 				durs := make([]time.Duration, 0, len(m.ProjectViewChartIDs))
 				rows := 0
 				for _, cid := range m.ProjectViewChartIDs {
 					t0 := time.Now()
-					res, err := repo.QueryProjectViewMetricChart(ctx, id.principal, m.LargestProjectID, m.ProjectViewID, cid)
+					res, err := metricsSvc.QueryProjectViewMetricChart(ctx, caller, m.LargestProjectID, m.ProjectViewID, cid)
 					durs = append(durs, time.Since(t0))
 					if err != nil {
 						return nil, 0, err
@@ -613,12 +641,16 @@ func buildReadScenarios(m Manifest, p10Query store.RecordQueryInput, p10Cursors 
 			label:       fmt.Sprintf("度量看板查询（%d 张图表，单图口径）", len(m.MetricBoardChartIDs)),
 			transport:   "store",
 			targetP95Ms: 500,
-			run: func(ctx context.Context, repo *store.Store, _ *http.Client, _ string, id benchIdentity) ([]time.Duration, int, error) {
+			runMetrics: func(ctx context.Context, metricsSvc *querymetrics.Service, id benchIdentity) ([]time.Duration, int, error) {
+				caller, err := id.metricsCaller()
+				if err != nil {
+					return nil, 0, err
+				}
 				durs := make([]time.Duration, 0, len(m.MetricBoardChartIDs))
 				rows := 0
 				for _, cid := range m.MetricBoardChartIDs {
 					t0 := time.Now()
-					res, err := repo.QueryMetricBoardChart(ctx, id.principal, m.MetricBoardID, cid)
+					res, err := metricsSvc.QueryMetricBoardChart(ctx, caller, m.MetricBoardID, cid)
 					durs = append(durs, time.Since(t0))
 					if err != nil {
 						return nil, 0, err

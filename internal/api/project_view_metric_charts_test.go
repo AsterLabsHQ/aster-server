@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
 )
 
@@ -24,7 +25,7 @@ type projectViewChartsHTTPStore struct {
 	entry     store.MetricChartRecycleBinEntry
 	revision  int64
 	pageQuery store.RecordPageQuery
-	drilldown store.ProjectViewMetricDrilldownInput
+	drilldown querymetrics.ProjectViewMetricDrilldownInput
 	readError error
 }
 
@@ -79,19 +80,19 @@ func (s *projectViewChartsHTTPStore) RestoreProjectViewMetricChartFromRecycleBin
 	return s.entry, nil
 }
 
-func (s *projectViewChartsHTTPStore) QueryProjectViewMetricChart(ctx context.Context, actor store.Principal, projectID, viewID, chartID string) (store.ProjectViewMetricResult, error) {
-	s.captureProjectChart(actor, projectID, viewID, chartID)
-	result, err := s.QueryPanoramaMetricChart(ctx, actor, viewID, chartID)
-	return store.ProjectViewMetricResult{ViewRevision: projectViewChartTestReadRevision, ChartRevision: result.ChartRevision,
+func (s *projectViewChartsHTTPStore) QueryProjectViewMetricChart(ctx context.Context, caller querymetrics.Caller, projectID, viewID, chartID string) (querymetrics.ProjectViewMetricResult, error) {
+	s.captureProjectChart(metricsCallerPrincipal(caller), projectID, viewID, chartID)
+	result, err := s.QueryPanoramaMetricChart(ctx, caller, viewID, chartID)
+	return querymetrics.ProjectViewMetricResult{ViewRevision: projectViewChartTestReadRevision, ChartRevision: result.ChartRevision,
 		Snapshot: result.Snapshot, Buckets: result.Buckets, Pivot: result.Pivot, PermissionFiltered: true}, err
 }
 
-func (s *projectViewChartsHTTPStore) DrilldownProjectViewMetricChart(_ context.Context, actor store.Principal, projectID, viewID, chartID string,
-	input store.ProjectViewMetricDrilldownInput,
-) (store.ProjectViewMetricDrilldownPage, error) {
-	s.captureProjectChart(actor, projectID, viewID, chartID)
+func (s *projectViewChartsHTTPStore) DrilldownProjectViewMetricChart(_ context.Context, caller querymetrics.Caller, projectID, viewID, chartID string,
+	input querymetrics.ProjectViewMetricDrilldownInput,
+) (querymetrics.ProjectViewMetricDrilldownPage, error) {
+	s.captureProjectChart(metricsCallerPrincipal(caller), projectID, viewID, chartID)
 	s.drilldown = input
-	return store.ProjectViewMetricDrilldownPage{Items: []store.PanoramaMetricDrilldownItem{}, ViewRevision: input.ViewRevision,
+	return querymetrics.ProjectViewMetricDrilldownPage{Items: []querymetrics.PanoramaMetricDrilldownItem{}, ViewRevision: input.ViewRevision,
 		ChartRevision: input.ChartRevision, PermissionFiltered: true}, nil
 }
 

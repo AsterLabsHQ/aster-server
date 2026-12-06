@@ -78,29 +78,6 @@ type PanoramaMetricBucket struct {
 	Values   map[string]*string `json:"values"`
 }
 
-func (s *Store) QueryPanoramaMetrics(ctx context.Context, actor Principal, viewID string, input PanoramaMetricQueryInput) (PanoramaMetricResult, error) {
-	if actor.IsApplication() {
-		return PanoramaMetricResult{}, applicationOperationForbidden()
-	}
-	if !configIdentifier.MatchString(viewID) {
-		return PanoramaMetricResult{}, invalid("invalid_panorama_view", "请提供有效的全景视图标识")
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return PanoramaMetricResult{}, err
-	}
-	defer tx.Rollback()
-	view, err := findPanoramaView(ctx, tx, actor, viewID)
-	if err != nil {
-		return PanoramaMetricResult{}, err
-	}
-	result, err := queryPanoramaMetrics(ctx, tx, s.regionalHolidays, actor, view, "", 0, input)
-	if err != nil {
-		return PanoramaMetricResult{}, err
-	}
-	return result, tx.Commit()
-}
-
 func normalizePanoramaMetricQuery(input PanoramaMetricQueryInput) (PanoramaMetricQueryInput, error) {
 	input, err := normalizePanoramaMetricQueryShape(input)
 	if err != nil {
@@ -527,20 +504,6 @@ func (plan panoramaMetricPlan) loadAuthorizedObjects(ctx context.Context, tx *sq
 		return loadPanoramaMetricActualTime(ctx, tx, actor, plan.sources, rows, plan.input.ActualDateRange, byContributor)
 	}
 	return rows, nil
-}
-
-func queryPanoramaMetrics(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, view PanoramaView, chartID string, chartRevision int64,
-	input PanoramaMetricQueryInput,
-) (PanoramaMetricResult, error) {
-	plan, err := preparePanoramaMetrics(ctx, tx, holidays, actor, view, input, false)
-	if err != nil {
-		return PanoramaMetricResult{}, err
-	}
-	revision, _, err := panoramaMetricReadRevision(ctx, tx, actor, view, chartID, chartRevision, plan)
-	if err != nil {
-		return PanoramaMetricResult{}, err
-	}
-	return queryPreparedPanoramaMetrics(ctx, tx, actor, revision, plan)
 }
 
 func queryPreparedPanoramaMetrics[V metricViewRevision](ctx context.Context, tx *sql.Tx, actor Principal,

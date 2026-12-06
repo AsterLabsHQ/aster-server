@@ -10,6 +10,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
+	"ones.local/backend/internal/platform/errs"
+	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
 )
 
@@ -25,7 +27,7 @@ type metricBoardHTTPStore struct {
 	boardID       string
 	boardInput    store.MetricBoardInput
 	boardChart    store.MetricBoardChartInput
-	drilldown     store.MetricBoardChartDrilldownInput
+	drilldown     querymetrics.MetricBoardChartDrilldownInput
 	boardRevision int64
 	calls         int
 }
@@ -82,22 +84,22 @@ func (s *metricBoardHTTPStore) CreateMetricBoardChart(_ context.Context, actor s
 		Query: &input.Query, Display: &input.Display}, Source: &input.Source, Layout: input.Layout}, nil
 }
 
-func (s *metricBoardHTTPStore) QueryMetricBoardChart(_ context.Context, actor store.Principal, boardID, chartID string) (store.MetricBoardChartResult, error) {
-	s.captureBoardRequest(actor, boardID, chartID)
-	return store.MetricBoardChartResult{BoardRevision: 4, ChartRevision: 1, SourceRevision: testMetricBoardSourceRevision, PermissionFiltered: true,
+func (s *metricBoardHTTPStore) QueryMetricBoardChart(_ context.Context, caller querymetrics.Caller, boardID, chartID string) (querymetrics.MetricBoardChartResult, error) {
+	s.captureBoardRequest(metricsCallerPrincipal(caller), boardID, chartID)
+	return querymetrics.MetricBoardChartResult{BoardRevision: 4, ChartRevision: 1, SourceRevision: testMetricBoardSourceRevision, PermissionFiltered: true,
 		Buckets: samplePanoramaMetricResult().Buckets}, nil
 }
 
-func (s *metricBoardHTTPStore) DrilldownMetricBoardChart(_ context.Context, actor store.Principal, boardID, chartID string,
-	input store.MetricBoardChartDrilldownInput,
-) (store.MetricBoardChartDrilldownPage, error) {
-	s.captureBoardRequest(actor, boardID, chartID)
+func (s *metricBoardHTTPStore) DrilldownMetricBoardChart(_ context.Context, caller querymetrics.Caller, boardID, chartID string,
+	input querymetrics.MetricBoardChartDrilldownInput,
+) (querymetrics.MetricBoardChartDrilldownPage, error) {
+	s.captureBoardRequest(metricsCallerPrincipal(caller), boardID, chartID)
 	s.drilldown = input
 	if input.SourceRevision != testMetricBoardSourceRevision {
-		return store.MetricBoardChartDrilldownPage{}, &store.Error{Code: "stale_metric_board_source", Status: http.StatusConflict}
+		return querymetrics.MetricBoardChartDrilldownPage{}, errs.Conflict("stale_metric_board_source", "")
 	}
-	return store.MetricBoardChartDrilldownPage{BoardRevision: input.BoardRevision, ChartRevision: input.ChartRevision,
-		SourceRevision: input.SourceRevision, Items: []store.PanoramaMetricDrilldownItem{}, PermissionFiltered: true}, nil
+	return querymetrics.MetricBoardChartDrilldownPage{BoardRevision: input.BoardRevision, ChartRevision: input.ChartRevision,
+		SourceRevision: input.SourceRevision, Items: []querymetrics.PanoramaMetricDrilldownItem{}, PermissionFiltered: true}, nil
 }
 
 func TestMetricBoardRoutesAndStrictBodies(t *testing.T) {

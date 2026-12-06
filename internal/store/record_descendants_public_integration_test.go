@@ -67,7 +67,7 @@ func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 	}
 	assertAvailable := func(id string, expected bool) {
 		t.Helper()
-		item, err := repo.MetricChartSnapshot(ctx, admin, id)
+		item, err := metricChartSnapshot(repo, ctx, admin, id)
 		must(t, err)
 		if item.Available != expected || (item.Result != nil) != expected {
 			t.Fatalf("availability = %t, result = %+v, want %t", item.Available, item.Result, expected)

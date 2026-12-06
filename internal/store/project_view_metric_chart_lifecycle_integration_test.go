@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
@@ -31,7 +32,7 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
 	chart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, input)
 	must(t, err)
-	before, err := repo.QueryProjectViewMetricChart(ctx, admin, project.ID, view.ID, chart.ID)
+	before, err := queryProjectViewMetricChart(repo, ctx, admin, project.ID, view.ID, chart.ID)
 	must(t, err)
 	snapshotInput := input
 	snapshotInput.Name, snapshotInput.UpdateMode = "工作项快照", "snapshot"
@@ -42,7 +43,7 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 	boardChart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, store.MetricBoardChartInput{MetricChartInput: input,
 		Source: store.MetricBoardChartSource{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID}})
 	must(t, err)
-	_, err = repo.QueryMetricBoardChart(ctx, admin, board.ID, boardChart.ID)
+	_, err = queryMetricBoardChart(repo, ctx, admin, board.ID, boardChart.ID)
 	must(t, err)
 
 	update := viewInput
@@ -64,16 +65,16 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 		if item.Available || item.Query != nil || item.Display != nil {
 			t.Fatalf("unsupported tree chart still advertises a flat query: %+v", item)
 		}
-		_, err = repo.QueryProjectViewMetricChart(ctx, admin, project.ID, view.ID, item.ID)
+		_, err = queryProjectViewMetricChart(repo, ctx, admin, project.ID, view.ID, item.ID)
 		requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	}
-	_, err = repo.DrilldownProjectViewMetricChart(ctx, admin, project.ID, view.ID, chart.ID, store.ProjectViewMetricDrilldownInput{
+	_, err = drilldownProjectViewMetricChart(repo, ctx, admin, project.ID, view.ID, chart.ID, metricsfixture.ProjectViewMetricDrilldownInput{
 		MeasureID: "count", Keys: []*string{}, ViewRevision: before.ViewRevision, ChartRevision: chart.Revision,
 	})
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	_, err = repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
-	_, err = repo.QueryMetricBoardChart(ctx, admin, board.ID, boardChart.ID)
+	_, err = queryMetricBoardChart(repo, ctx, admin, board.ID, boardChart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	metadata, err := repo.MetricBoardChart(ctx, admin, board.ID, boardChart.ID)
 	must(t, err)
@@ -87,9 +88,9 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput,
 		Revision: converted.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
-	_, err = repo.QueryProjectViewMetricChart(ctx, admin, project.ID, view.ID, chart.ID)
+	_, err = queryProjectViewMetricChart(repo, ctx, admin, project.ID, view.ID, chart.ID)
 	must(t, err)
-	_, err = repo.QueryMetricBoardChart(ctx, admin, board.ID, boardChart.ID)
+	_, err = queryMetricBoardChart(repo, ctx, admin, board.ID, boardChart.ID)
 	must(t, err)
 }
 
@@ -207,7 +208,7 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	if len(page.Items) != 1 || page.Items[0].Owner != owner || page.Items[0].Revision != updated.Revision+1 || page.Items[0].DeletedByMemberID != collaborator.MemberID {
 		t.Fatalf("invalid chart recycle entry: %+v", page)
 	}
-	_, err = repo.QueryProjectViewMetricChart(ctx, app, project.ID, shared.ID, chart.ID)
+	_, err = queryProjectViewMetricChart(repo, ctx, app, project.ID, shared.ID, chart.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
 	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.LifecycleRevision))
 	_, err = repo.RestoreProjectViewMetricChartFromRecycleBin(ctx, collaborator, project.ID, shared.ID, chart.ID, updated.Revision+1)

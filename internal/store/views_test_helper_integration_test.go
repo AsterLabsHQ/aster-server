@@ -70,6 +70,7 @@ func (r testViewsReader) do(ctx context.Context, actor store.Principal, method, 
 		Views:        api.NewViewsReader(r.db),
 		Schedule:     api.NewScheduleReader(r.db),
 		Panorama:     api.NewPanoramaReader(r.db),
+		Metrics:      api.NewMetricsReader(r.db),
 	}); err != nil {
 		return nil, err
 	}

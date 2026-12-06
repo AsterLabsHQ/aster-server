@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/identityfixture"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
@@ -132,7 +133,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	}
 	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "团队实时计划", Query: query})
 	must(t, err)
-	assertBucket := func(result store.PanoramaMetricResult, projectID, memberID string, rows int64, total string) {
+	assertBucket := func(result metricsfixture.PanoramaMetricResult, projectID, memberID string, rows int64, total string) {
 		t.Helper()
 		for _, bucket := range result.Buckets {
 			if len(bucket.Keys) == 2 && bucket.Keys[0] != nil && bucket.Keys[1] != nil && *bucket.Keys[0] == projectID && *bucket.Keys[1] == memberID {
@@ -144,9 +145,9 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 		}
 		t.Fatalf("missing team bucket for %s/%s: %+v", projectID, memberID, result)
 	}
-	queryChart := func(actor store.Principal) store.PanoramaMetricResult {
+	queryChart := func(actor store.Principal) metricsfixture.PanoramaMetricResult {
 		t.Helper()
-		value, err := repo.QueryPanoramaMetricChart(ctx, actor, view.ID, chart.ID)
+		value, err := queryPanoramaMetricChart(repo, ctx, actor, view.ID, chart.ID)
 		must(t, err)
 		return value
 	}
@@ -161,7 +162,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	}
 	nodes := query
 	nodes.Object, nodes.IncludeDirectSubtasks = "node_team_workload", false
-	nodeResult, err := repo.QueryPanoramaMetrics(ctx, analyst, view.ID, nodes)
+	nodeResult, err := queryPanoramaMetrics(repo, ctx, analyst, view.ID, nodes)
 	must(t, err)
 	if len(nodeResult.Buckets) != 1 {
 		t.Fatalf("node result did not honor team scope: %+v", nodeResult)
@@ -169,7 +170,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	assertBucket(nodeResult, local.ID, first.MemberID, 1, "60")
 	union := query
 	union.TeamIDs = []string{otherTeam.ID, team.ID}
-	result, err = repo.QueryPanoramaMetrics(ctx, analyst, view.ID, union)
+	result, err = queryPanoramaMetrics(repo, ctx, analyst, view.ID, union)
 	must(t, err)
 	if len(result.Buckets) != 3 {
 		t.Fatalf("team union should use each team's own space scope: %+v", result)
@@ -177,7 +178,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	assertBucket(result, local.ID, second.MemberID, 2, "90")
 	private := query
 	private.TeamIDs = []string{privateTeam.ID}
-	_, err = repo.QueryPanoramaMetrics(ctx, analyst, view.ID, private)
+	_, err = queryPanoramaMetrics(repo, ctx, analyst, view.ID, private)
 	requireDomainError(t, err, http.StatusNotFound, "planning_team_unavailable")
 	privateChart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "私有团队图表", Query: private})
 	must(t, err)
@@ -186,11 +187,11 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	if projected.Available || projected.Query != nil {
 		t.Fatalf("shared chart exposed an unavailable team definition: %+v", projected)
 	}
-	_, err = repo.QueryPanoramaMetricChart(ctx, analyst, view.ID, privateChart.ID)
+	_, err = queryPanoramaMetricChart(repo, ctx, analyst, view.ID, privateChart.ID)
 	requireDomainError(t, err, http.StatusNotFound, "planning_team_unavailable")
-	drill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision,
+	drill := metricsfixture.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision,
 		Keys: []*string{&local.ID, &first.MemberID}, MeasureID: "planned", Limit: 1}
-	page, err := repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
+	page, err := drilldownPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID, drill)
 	must(t, err)
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("team chart missing its first drilldown cursor: %+v", page)
@@ -206,7 +207,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	assertBucket(result, local.ID, first.MemberID, 2, "90")
 	assertBucket(result, linked.ID, second.MemberID, 1, "35")
 	drill.Cursor = page.NextCursor
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	detail, err := repo.PlanningTeam(ctx, admin, team.ID)
 	must(t, err)
@@ -224,7 +225,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.UpdatePlanningTeam(ctx, admin, team.ID, update)
 	requireDomainError(t, err, http.StatusConflict, "stale_planning_team_revision")
-	_, err = repo.QueryPanoramaMetricChart(ctx, analyst, view.ID, chart.ID)
+	_, err = queryPanoramaMetricChart(repo, ctx, analyst, view.ID, chart.ID)
 	requireDomainError(t, err, http.StatusNotFound, "planning_team_unavailable")
 	var historyEvents int
 	err = db.QueryRowContext(ctx, `SELECT count(*) FROM tenant_planning_team_events WHERE tenant_id=$1 AND team_id=$2::text::uuid`, admin.TenantID, team.ID).Scan(&historyEvents)

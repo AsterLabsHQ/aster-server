@@ -12,10 +12,6 @@ import (
 
 const metricChartSnapshotsPath = "/open/v1/metric-chart-snapshots"
 
-type metricChartReferenceInput struct {
-	Chart store.MetricChartRef `json:"chart"`
-}
-
 func (s service) refreshMetricChartSnapshot(ctx kratoshttp.Context, actor store.Principal) error {
 	if ctx.Request().URL.RawQuery != "" {
 		return writeError(ctx, http.StatusBadRequest, "invalid_query", "send the chart and revision in the JSON body")
@@ -32,37 +28,6 @@ func (s service) refreshMetricChartSnapshot(ctx kratoshttp.Context, actor store.
 	}
 	ctx.Response().Header().Set("Location", metricChartSnapshotsPath+"/"+url.PathEscape(snapshot.ID))
 	return ctx.JSON(http.StatusCreated, snapshot)
-}
-
-func (s service) metricChartSnapshotHistory(ctx kratoshttp.Context, actor store.Principal) error {
-	if ctx.Request().URL.RawQuery != "" {
-		return writeError(ctx, http.StatusBadRequest, "invalid_query", "send the chart in the JSON body")
-	}
-	input, ok := readJSONWithValidator[metricChartReferenceInput](ctx, maxJSONBody, func(raw []byte) error {
-		return validateMetricChartReferenceInputJSON(raw, false)
-	})
-	if !ok {
-		return nil
-	}
-	items, err := s.storage.MetricChartSnapshotHistory(ctx, actor, input.Chart)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	if items == nil {
-		items = []store.MetricChartSnapshot{}
-	}
-	return ctx.JSON(http.StatusOK, itemList[store.MetricChartSnapshot]{Items: items})
-}
-
-func (s service) metricChartSnapshot(ctx kratoshttp.Context, actor store.Principal) error {
-	if ctx.Request().URL.RawQuery != "" {
-		return writeError(ctx, http.StatusBadRequest, "invalid_query", "snapshot reads do not accept query parameters")
-	}
-	snapshot, err := s.storage.MetricChartSnapshot(ctx, actor, ctx.Vars().Get("snapshotId"))
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, snapshot)
 }
 
 func validateMetricChartReferenceInputJSON(raw []byte, requireRevision bool) error {

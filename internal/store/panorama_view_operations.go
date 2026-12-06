@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -276,109 +275,10 @@ func panoramaScalarText(key, kind string) string {
 	return key + "::text"
 }
 
-func panoramaOperationOrder(order recordQueryOrder, operations PanoramaViewOperations) string {
-	var keys []string
-	if operations.GroupColumnID != "" {
-		keys = append(keys, "group_key ASC NULLS LAST")
-	}
-	if operations.SortColumnID != "" {
-		direction := "ASC"
-		if operations.SortDirection == "desc" {
-			direction = "DESC"
-		}
-		keys = append(keys, "sort_key "+direction+" NULLS LAST")
-	}
-	keys = append(keys, "base_key "+order.direction,
-		`project_id COLLATE "C" `+order.direction, `id `+order.direction)
-	return strings.Join(keys, ", ")
-}
-
-func panoramaAfterAnchor(query *recordQueryStatement, order recordQueryOrder, operations PanoramaViewOperations,
-	groupColumn, sortColumn panoramaOperationColumn, anchor panoramaQueryRow, projectID string) string {
-	base := query.bindPositionKey(panoramaAnchorPosition(anchor, order), order)
-	project := query.bind(projectID) + `::text COLLATE "C"`
-	id := query.bind(anchor.ID) + `::uuid`
-	tie := `(project_id COLLATE "C", id) ` + order.comparison + " (" + project + ", " + id + ")"
-	predicate := "(base_key " + order.comparison + " " + base + " OR (base_key = " + base + " AND " + tie + "))"
-	if operations.SortColumnID != "" {
-		comparison := ">"
-		if operations.SortDirection == "desc" {
-			comparison = "<"
-		}
-		predicate = panoramaAfterNullable(query.bind, "sort_key", sortColumn, anchor.sortValue, comparison, predicate)
-	}
-	if operations.GroupColumnID != "" {
-		predicate = panoramaAfterNullable(query.bind, "group_key", groupColumn, anchor.groupValue, ">", predicate)
-	}
-	return predicate
-}
-
-func panoramaAnchorPosition(anchor panoramaQueryRow, order recordQueryOrder) recordQueryPosition {
-	if order.title {
-		return recordQueryPosition{Title: &anchor.titleKey}
-	}
-	return recordQueryPosition{At: &anchor.CreatedAt}
-}
-
 func panoramaAfterNullable(bind func(any) string, key string, column panoramaOperationColumn, value *string, comparison, next string) string {
 	if value == nil {
 		return "(" + key + " IS NULL AND " + next + ")"
 	}
 	operand := "(" + column.operand(bind, *value) + ")"
 	return "(" + key + " IS NULL OR " + key + " " + comparison + " " + operand + " OR (" + key + " = " + operand + " AND " + next + "))"
-}
-
-type panoramaOperationRowScanner struct {
-	scanner
-	result *panoramaQueryRow
-}
-
-func (row panoramaOperationRowScanner) Scan(dest ...any) error {
-	return row.scanner.Scan(append(dest, &row.result.source, &row.result.groupValue, &row.result.sortValue)...)
-}
-
-func scanPanoramaOperationRow(row scanner) (panoramaQueryRow, error) {
-	var result panoramaQueryRow
-	record, err := scanRecordQueryRow(panoramaOperationRowScanner{scanner: row, result: &result})
-	result.recordQueryRow = record
-	return result, err
-}
-
-func lookupPanoramaOperationAnchor(ctx context.Context, tx *sql.Tx, candidates string, args []any, cursor panoramaViewCursor,
-	groupKey, sortKey string) (panoramaQueryRow, error) {
-	query := &recordQueryStatement{args: args}
-	project, id := query.bind(cursor.ProjectID), query.bind(cursor.ID)
-	var anchor panoramaQueryRow
-	err := tx.QueryRowContext(ctx, candidates+" SELECT id, created_at, title_key, "+groupKey+", "+sortKey+
-		" FROM candidates WHERE project_id = "+project+" AND id = "+id, query.args...).
-		Scan(&anchor.ID, &anchor.CreatedAt, &anchor.titleKey, &anchor.groupValue, &anchor.sortValue)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && panoramaAnchorChecksum(anchor) != cursor.Anchor {
-		return panoramaQueryRow{}, conflict("stale_query_cursor", "分页位置已变更，请从首屏重新加载")
-	}
-	return anchor, err
-}
-
-func panoramaAnchorChecksum(row panoramaQueryRow) string {
-	// Bind only a digest to the cursor. Text keys can be too long for a cursor,
-	// and each continued query must reauthorize the anchor before reading them.
-	raw, _ := json.Marshal([]any{row.CreatedAt.UTC(), row.titleKey, row.groupValue, row.sortValue})
-	return recordQueryChecksum(raw)
-}
-
-func encodePanoramaOperationCursor(scope, state string, row panoramaQueryRow, projectID string) (string, error) {
-	return encodePanoramaCursor(panoramaViewCursor{
-		Version: panoramaAnchorCursorVersion, Scope: scope, State: state, ProjectID: projectID, ID: row.ID,
-		Anchor: panoramaAnchorChecksum(row),
-	})
-}
-
-func decodePanoramaOperationCursor(raw, scope, state string, recordAnchor bool) (panoramaViewCursor, error) {
-	cursor, err := readPanoramaViewCursor(raw, scope, state, panoramaAnchorCursorVersion)
-	if err != nil || raw == "" {
-		return cursor, err
-	}
-	if (recordAnchor && !ValidWorkItemID(cursor.ID)) || cursor.At != nil || cursor.Title != nil || len(cursor.Anchor) != len(recordQueryChecksum(nil)) {
-		return panoramaViewCursor{}, invalid("invalid_cursor", "全景视图分页标识无效或不属于此查询")
-	}
-	return cursor, nil
 }

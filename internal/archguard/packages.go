@@ -89,7 +89,10 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/api", "internal/api/search"}:                "HTTP composition root mounts the search read adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/schedule"}:       "HTTP composition root mounts the schedule read adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/panorama"}:       "HTTP composition root mounts the panorama read adapter",
+	{httpAdapterRoot, httpAdapterRoot + "/metrics"}:        "HTTP composition root mounts the metrics read adapter",
 	{"internal/query/schedule", "internal/query/views"}:    "schedule view reuses read-only tree view projection",
+	{"internal/query/metrics", "internal/query/views"}:     "metrics query reuses read-only project view projection and criteria",
+	{"internal/query/metrics", "internal/query/panorama"}:  "metrics query reuses read-only panorama projection types",
 	{"internal/api", "internal/api/crossspace"}:            "HTTP composition root mounts the cross-space adapter",
 	{"internal/api", "internal/api/automation"}:            "HTTP composition root mounts the automation adapter",
 	{"internal/api", "internal/api/notification"}:          "HTTP composition root mounts the notification adapter",
@@ -117,6 +120,10 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/panoramafixture", "internal/query/panorama"}:          "integration fixtures exercise the panorama query service",
 	{"internal/testworld/panoramafixture", "internal/platform/db"}:             "integration fixtures use the panorama transaction manager",
 	{"internal/testworld/panoramafixture", "internal/authz"}:                   "integration fixtures construct panorama query subjects",
+	{"internal/testworld/metricsfixture", "internal/query/metrics"}:            "integration fixtures exercise the metrics query service",
+	{"internal/testworld/metricsfixture", "internal/platform/db"}:              "integration fixtures use the metrics transaction manager",
+	{"internal/testworld/metricsfixture", "internal/authz"}:                    "integration fixtures construct metrics query callers",
+	{"internal/testworld/metricsfixture", "internal/notificationkit"}:          "integration fixtures share metric chart reference types",
 	{"cmd/permission-docs", "internal/api"}:                                    "permission docs enumerate current routes",
 	{"cmd/archmap", "internal/archmap"}:                                        "architecture inventory entry point",
 	{"internal/archguard", "internal/archmap"}:                                 "architecture gate reuses the SQL parser",
@@ -214,7 +221,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case legacyStorePath:
 		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
-	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture":
+	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/metricsfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true

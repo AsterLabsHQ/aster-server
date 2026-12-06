@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"time"
@@ -28,35 +27,6 @@ type MetricBoardChart struct {
 type metricBoardChartSettings struct {
 	Source MetricBoardChartSource `json:"source"`
 	Layout json.RawMessage        `json:"layout,omitempty"`
-}
-
-type MetricBoardChartResult struct {
-	Snapshot           *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
-	BoardRevision      int64                       `json:"boardRevision"`
-	ChartRevision      int64                       `json:"chartRevision"`
-	SourceRevision     string                      `json:"sourceRevision"`
-	Buckets            []PanoramaMetricBucket      `json:"buckets"`
-	Pivot              *MetricChartPivotResult     `json:"pivot,omitempty"`
-	PermissionFiltered bool                        `json:"permissionFiltered,omitempty"`
-}
-
-type MetricBoardChartDrilldownInput struct {
-	Keys           []*string `json:"keys"`
-	MeasureID      string    `json:"measureId"`
-	BoardRevision  int64     `json:"boardRevision"`
-	ChartRevision  int64     `json:"chartRevision"`
-	SourceRevision string    `json:"sourceRevision"`
-	Limit          int       `json:"limit,omitempty"`
-	Cursor         string    `json:"cursor,omitempty"`
-}
-
-type MetricBoardChartDrilldownPage struct {
-	Items              []PanoramaMetricDrilldownItem `json:"items"`
-	BoardRevision      int64                         `json:"boardRevision"`
-	ChartRevision      int64                         `json:"chartRevision"`
-	SourceRevision     string                        `json:"sourceRevision"`
-	NextCursor         string                        `json:"nextCursor,omitempty"`
-	PermissionFiltered bool                          `json:"permissionFiltered,omitempty"`
 }
 
 func (s *Store) MetricBoardCharts(ctx context.Context, actor Principal, boardID string) ([]MetricBoardChart, error) {
@@ -98,124 +68,6 @@ func (s *Store) MetricBoardChart(ctx context.Context, actor Principal, boardID, 
 		return MetricBoardChart{}, err
 	}
 	return result, tx.Commit()
-}
-
-func (s *Store) QueryMetricBoardChart(ctx context.Context, actor Principal, boardID, chartID string) (MetricBoardChartResult, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return MetricBoardChartResult{}, err
-	}
-	defer tx.Rollback()
-	board, chart, err := findMetricBoardChart(ctx, tx, actor, boardID, chartID)
-	if err != nil {
-		return MetricBoardChartResult{}, err
-	}
-	result, err := evaluateMetricBoardChart(ctx, tx, s.regionalHolidays, actor, board, chart)
-	if err != nil {
-		return MetricBoardChartResult{}, err
-	}
-	return result, tx.Commit()
-}
-
-func evaluateMetricBoardChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, board MetricBoard, chart MetricChart) (MetricBoardChartResult, error) {
-	if chart.UpdateMode == metricChartSnapshotMode {
-		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartBoardOwner, BoardID: board.ID, ChartID: chart.ID})
-		if err != nil {
-			return MetricBoardChartResult{}, err
-		}
-		return MetricBoardChartResult{BoardRevision: board.Revision, ChartRevision: chart.Revision,
-			SourceRevision: recordQueryChecksum([]byte(snapshot.ID)), Buckets: snapshot.Result.Buckets,
-			Pivot: snapshot.Result.Pivot, Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}, nil
-	}
-	plan, display, err := prepareSavedMetricBoardChart(ctx, tx, holidays, actor, board, chart, true)
-	if err != nil {
-		return MetricBoardChartResult{}, err
-	}
-	result, err := queryPreparedPanoramaMetrics(ctx, tx, actor, board.Revision, plan)
-	if err != nil {
-		return MetricBoardChartResult{}, metricBoardChartQueryError(err)
-	}
-	if err := applyMetricChartDisplay(display, &result); err != nil {
-		return MetricBoardChartResult{}, metricBoardChartQueryError(err)
-	}
-	sourceRevision, err := metricBoardChartSourceRevision(ctx, tx, actor, board, chart, plan)
-	if err != nil {
-		return MetricBoardChartResult{}, err
-	}
-	return MetricBoardChartResult{BoardRevision: board.Revision, ChartRevision: chart.Revision, Buckets: result.Buckets,
-		SourceRevision: sourceRevision, Pivot: result.Pivot, PermissionFiltered: result.PermissionFiltered}, nil
-}
-
-func (s *Store) DrilldownMetricBoardChart(ctx context.Context, actor Principal, boardID, chartID string,
-	input MetricBoardChartDrilldownInput,
-) (MetricBoardChartDrilldownPage, error) {
-	if len(input.SourceRevision) != 43 {
-		return MetricBoardChartDrilldownPage{}, invalidPanoramaMetricDrilldown("请提供图表查询返回的数据源版本")
-	}
-	if decoded, err := base64.RawURLEncoding.Strict().DecodeString(input.SourceRevision); err != nil || len(decoded) != 32 {
-		return MetricBoardChartDrilldownPage{}, invalidPanoramaMetricDrilldown("请提供图表查询返回的数据源版本")
-	}
-	drilldown := metricDrilldownInput[int64]{Keys: input.Keys, MeasureID: input.MeasureID, ViewRevision: input.BoardRevision,
-		ChartRevision: input.ChartRevision, Limit: input.Limit, Cursor: input.Cursor}
-	if err := normalizeNumericMetricDrilldown(&drilldown, boardID, true); err != nil {
-		return MetricBoardChartDrilldownPage{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return MetricBoardChartDrilldownPage{}, err
-	}
-	defer tx.Rollback()
-	board, chart, err := findMetricBoardChart(ctx, tx, actor, boardID, chartID)
-	if err != nil {
-		return MetricBoardChartDrilldownPage{}, err
-	}
-	if board.Revision != input.BoardRevision {
-		return MetricBoardChartDrilldownPage{}, staleMetricBoardRevision()
-	}
-	if chart.Revision != input.ChartRevision {
-		return MetricBoardChartDrilldownPage{}, staleMetricChartRevision()
-	}
-	if chart.UpdateMode == metricChartSnapshotMode {
-		return MetricBoardChartDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
-	}
-	plan, _, err := prepareSavedMetricBoardChart(ctx, tx, s.regionalHolidays, actor, board, chart, true)
-	if err != nil {
-		return MetricBoardChartDrilldownPage{}, err
-	}
-	sourceRevision, err := metricBoardChartSourceRevision(ctx, tx, actor, board, chart, plan)
-	if err != nil {
-		return MetricBoardChartDrilldownPage{}, err
-	}
-	if sourceRevision != input.SourceRevision {
-		return MetricBoardChartDrilldownPage{}, conflict("stale_metric_board_source", "图表数据源已变更，请重新查询图表")
-	}
-	scope := metricBoardChartDrilldownView(board)
-	page, err := queryNumericMetricDrilldown(ctx, tx, actor, scope, chart.ID, plan, drilldown)
-	if err != nil {
-		return MetricBoardChartDrilldownPage{}, metricBoardChartQueryError(err)
-	}
-	return MetricBoardChartDrilldownPage{Items: page.Items, BoardRevision: board.Revision, ChartRevision: chart.Revision,
-		SourceRevision: sourceRevision, NextCursor: page.NextCursor, PermissionFiltered: page.PermissionFiltered}, tx.Commit()
-}
-
-func metricBoardChartDrilldownView(board MetricBoard) numericMetricDrilldownHost {
-	return numericMetricDrilldownHost{ID: board.ID, Revision: board.Revision, Sort: recordQueryCreatedDesc}
-}
-
-func metricBoardChartSourceRevision(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, chart MetricChart,
-	plan panoramaMetricPlan,
-) (string, error) {
-	view := metricBoardChartDrilldownView(board)
-	state, _, err := metricDrilldownSourceState(ctx, tx, actor, view.Revision, view.Sort, plan)
-	if err != nil {
-		return "", err
-	}
-	parts, err := json.Marshal([]any{"metric_board_source", actor.TenantID, actor.MemberID, actor.AppID,
-		actor.InstallationID, board.ID, board.Revision, chart.ID, chart.Revision, state})
-	if err != nil {
-		return "", err
-	}
-	return recordQueryChecksum(parts), nil
 }
 
 func findMetricBoardChart(ctx context.Context, tx *sql.Tx, actor Principal, boardID, chartID string) (MetricBoard, MetricChart, error) {

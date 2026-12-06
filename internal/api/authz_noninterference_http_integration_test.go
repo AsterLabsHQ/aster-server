@@ -87,6 +87,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	if err := api.Register(handler, repo, api.Config{
 		Identity: identity, OpenPlatform: platform, Views: api.NewViewsReader(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), Panorama: api.NewPanoramaReader(db),
+		Metrics: api.NewMetricsReader(db),
 	}); err != nil {
 		t.Fatal(err)
 	}

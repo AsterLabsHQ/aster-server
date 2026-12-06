@@ -3,8 +3,6 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -15,18 +13,6 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/store"
 )
-
-func (s service) queryPanoramaMetrics(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.PanoramaMetricQueryInput](ctx, maxRecordValueJSONBody, validatePanoramaMetricQueryJSON)
-	if !ok {
-		return nil
-	}
-	result, err := s.storage.QueryPanoramaMetrics(ctx, actor, ctx.Vars().Get("viewId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
 
 func (s service) panoramaMetricCharts(ctx kratoshttp.Context, actor store.Principal) error {
 	items, err := s.storage.PanoramaMetricCharts(ctx, actor, ctx.Vars().Get("viewId"))
@@ -116,18 +102,6 @@ func (s service) restorePanoramaMetricChartFromRecycleBin(ctx kratoshttp.Context
 	return ctx.JSON(http.StatusOK, entry)
 }
 
-func (s service) queryPanoramaMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
-	if !validateSavedMetricChartQueryRequest(ctx) {
-		return nil
-	}
-	vars := ctx.Vars()
-	result, err := s.storage.QueryPanoramaMetricChart(ctx, actor, vars.Get("viewId"), vars.Get("chartId"))
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
-}
-
 func readMetricChartInput(ctx kratoshttp.Context, update bool) (store.MetricChartInput, bool) {
 	input, ok := readJSONWithValidator[store.MetricChartInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
 		return validateMetricChartJSON(raw, update)
@@ -155,37 +129,6 @@ func readMetricDeleteRevision(ctx kratoshttp.Context, resource string) (int64, b
 		return 0, false
 	}
 	return revision, true
-}
-
-func validateSavedMetricChartQueryRequest(ctx kratoshttp.Context) bool {
-	request := ctx.Request()
-	if request.URL.RawQuery != "" {
-		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "saved metric chart queries take no query parameters")
-		return false
-	}
-	if request.Body == nil || request.Body == http.NoBody {
-		return true
-	}
-	reader := limitRequestBody(ctx, maxJSONBody)
-	defer reader.Close()
-	body, err := io.ReadAll(reader)
-	if err != nil {
-		writeJSONError(ctx, err)
-		return false
-	}
-	if len(body) == 0 {
-		return true
-	}
-	contentType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	if err != nil || contentType != "application/json" {
-		_ = writeError(ctx, http.StatusUnsupportedMediaType, "unsupported_media_type", "send an application/json body")
-		return false
-	}
-	if err := validateObjectProperties(body); err != nil {
-		writeJSONError(ctx, err)
-		return false
-	}
-	return true
 }
 
 func validateMetricChartJSON(raw []byte, update bool, additionalProperties ...string) error {

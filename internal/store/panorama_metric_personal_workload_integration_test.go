@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
 func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
@@ -94,7 +95,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	}
 	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "按节点和任务日期分摊", Query: query})
 	must(t, err)
-	assertBucket := func(result store.PanoramaMetricResult, memberID string, count int64, total, window string) {
+	assertBucket := func(result metricsfixture.PanoramaMetricResult, memberID string, count int64, total, window string) {
 		t.Helper()
 		if len(result.Buckets) != 1 || result.Buckets[0].RowCount != count || len(result.Buckets[0].Keys) != 1 ||
 			result.Buckets[0].Keys[0] == nil || *result.Buckets[0].Keys[0] != memberID {
@@ -110,31 +111,31 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	}
 	assertChart := func(actor store.Principal, count int64, total, window string) {
 		t.Helper()
-		result, err := repo.QueryPanoramaMetricChart(ctx, actor, view.ID, chart.ID)
+		result, err := queryPanoramaMetricChart(repo, ctx, actor, view.ID, chart.ID)
 		must(t, err)
 		assertBucket(result, actor.MemberID, count, total, window)
 	}
 	assertChart(first, 3, "430", "196")
 	assertChart(second, 3, "502", "51")
 	assertChart(participant, 1, "20", "20")
-	result, err := repo.QueryPanoramaMetricChart(ctx, admin, view.ID, chart.ID)
+	result, err := queryPanoramaMetricChart(repo, ctx, admin, view.ID, chart.ID)
 	must(t, err)
 	if len(result.Buckets) != 0 {
 		t.Fatalf("an unrelated administrator saw another member's workloads: %+v", result)
 	}
 	withoutWindow := query
 	withoutWindow.DateRange = nil
-	result, err = repo.QueryPanoramaMetrics(ctx, first, view.ID, withoutWindow)
+	result, err = queryPanoramaMetrics(repo, ctx, first, view.ID, withoutWindow)
 	must(t, err)
 	assertBucket(result, first.MemberID, 3, "430", "430")
 	legacy := query
 	legacy.Object = "node_personal_plan"
-	result, err = repo.QueryPanoramaMetrics(ctx, first, view.ID, legacy)
+	result, err = queryPanoramaMetrics(repo, ctx, first, view.ID, legacy)
 	must(t, err)
 	assertBucket(result, first.MemberID, 2, "380", "152")
-	drill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, first, view.ID, chart.ID), ChartRevision: chart.Revision,
+	drill := metricsfixture.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, first, view.ID, chart.ID), ChartRevision: chart.Revision,
 		Keys: []*string{&first.MemberID}, MeasureID: "window", Limit: 1}
-	page, err := repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
+	page, err := drilldownPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID, drill)
 	must(t, err)
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("missing workload drilldown or pagination: %+v", page)
@@ -151,7 +152,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	updated, err := repo.UpdateRecord(ctx, admin, project.ID, buildTask.ID, store.UpdateRecordInput{Revision: buildTask.Revision, Schedule: &moved})
 	must(t, err)
 	assertChart(first, 3, "430", "196")
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
+	_, err = drilldownPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, buildTask.ID, store.UpdateRecordInput{
 		Revision: updated.Revision, Schedule: &store.Schedule{EstimateMinutes: minutes(80)},
@@ -159,7 +160,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	must(t, err)
 	assertChart(first, 3, "430", "68")
 	drill.Cursor, drill.MeasureID, drill.Limit = "", "count", 10
-	page, err = repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
+	page, err = drilldownPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID, drill)
 	must(t, err)
 	if len(page.Items) != 3 || page.Items[0].Object == nil || page.Items[0].Object.ID != "build" || page.Items[0].Object.AllocatedMinutes != nil {
 		t.Fatalf("missing task dates must keep the row and leave its allocated minutes empty: %+v", page)
