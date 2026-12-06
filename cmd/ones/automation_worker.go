@@ -10,6 +10,7 @@ import (
 	"time"
 
 	platformconfig "ones.local/backend/internal/platform/config"
+	"ones.local/backend/internal/platform/telemetry"
 	"ones.local/backend/internal/store"
 )
 
@@ -51,13 +52,26 @@ func runAutomation(data *store.Store, workerCfg platformconfig.WorkerConfig) err
 			if ctx.Err() != nil {
 				break
 			}
+			workerName := "automation." + queue.name
 			attempt, cancel := context.WithTimeout(ctx, attemptTimeout)
-			advanced, err := queue.run(attempt)
+			start := time.Now()
+			attemptCtx, span := telemetry.StartWorkerSpan(attempt, workerName)
+			advanced, err := queue.run(attemptCtx)
+			elapsed := time.Since(start)
+			outcome := telemetry.NormalizeWorkerOutcome(advanced, err)
+			telemetry.FinishWorkerSpan(span, outcome, err)
+			telemetry.RecordWorkerRun(attemptCtx, workerName, elapsed, outcome)
 			cancel()
 			progressed = progressed || advanced
 			failed = failed || err != nil
 			if err != nil && ctx.Err() == nil {
-				slog.Error("automation queue failed", "queue", queue.name, "error_type", fmt.Sprintf("%T", err))
+				telemetry.RecordWorkerRetry(attemptCtx, workerName, outcome)
+				attrs := []slog.Attr{
+					slog.String("queue", queue.name),
+					slog.String("error_type", fmt.Sprintf("%T", err)),
+				}
+				attrs = append(attrs, telemetry.TraceLogAttrs(attemptCtx)...)
+				slog.LogAttrs(attemptCtx, slog.LevelError, "automation queue failed", attrs...)
 			}
 		}
 		if progressed && !failed {

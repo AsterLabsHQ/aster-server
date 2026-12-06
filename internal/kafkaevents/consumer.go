@@ -8,12 +8,18 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	"ones.local/backend/internal/eventbus"
 )
@@ -24,6 +30,44 @@ const (
 	commitTimeout = 8 * time.Second
 	maxEventBytes = 16 << 10
 )
+
+var projectionDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}
+
+type projectionMetricSet struct {
+	mp       metric.MeterProvider
+	duration metric.Float64Histogram
+	runs     metric.Int64Counter
+	retries  metric.Int64Counter
+}
+
+var cachedProjectionMetrics atomic.Pointer[projectionMetricSet]
+
+func currentProjectionMetrics() *projectionMetricSet {
+	mp := otel.GetMeterProvider()
+	if cached := cachedProjectionMetrics.Load(); cached != nil && cached.mp == mp {
+		return cached
+	}
+	meter := mp.Meter(kafkaInstrumentationScope)
+	duration, _ := meter.Float64Histogram(
+		"ones.worker.execution.duration",
+		metric.WithDescription("Background worker execution duration in seconds by worker and outcome."),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(projectionDurationBuckets...),
+	)
+	runs, _ := meter.Int64Counter(
+		"ones.worker.runs",
+		metric.WithDescription("Total background worker execution attempts by worker and outcome."),
+		metric.WithUnit("{run}"),
+	)
+	retries, _ := meter.Int64Counter(
+		"ones.worker.retries",
+		metric.WithDescription("Total background worker retries/failures scheduled for retry by worker and reason."),
+		metric.WithUnit("{retry}"),
+	)
+	next := &projectionMetricSet{mp: mp, duration: duration, runs: runs, retries: retries}
+	cachedProjectionMetrics.Store(next)
+	return next
+}
 
 type Projector interface {
 	CheckBrokerOffsets(context.Context, eventbus.BrokerSource, map[int32]int64) error
@@ -175,26 +219,94 @@ func (consumer *Consumer) checkAssignment(ctx context.Context, offsets map[strin
 
 func logProjectionFailure(ctx context.Context, record *kgo.Record, stage string, err error) {
 	if ctx.Err() == nil {
-		slog.ErrorContext(ctx, "event projection failed", "event", "event.projection_failed", "stage", stage,
-			"topic", record.Topic, "partition", record.Partition, "offset", record.Offset,
-			"error_type", fmt.Sprintf("%T", err))
+		attrs := []slog.Attr{
+			slog.String("event", "event.projection_failed"),
+			slog.String("stage", stage),
+			slog.String("topic", record.Topic),
+			slog.Int("partition", int(record.Partition)),
+			slog.Int64("offset", record.Offset),
+			slog.String("error_type", fmt.Sprintf("%T", err)),
+		}
+		if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+			attrs = append(attrs, slog.String("trace_id", sc.TraceID().String()), slog.String("span_id", sc.SpanID().String()))
+		}
+		slog.LogAttrs(ctx, slog.LevelError, "event projection failed", attrs...)
 	}
 }
 
-func projectRecord(ctx context.Context, projector Projector, source eventbus.BrokerSource, record *kgo.Record) error {
+func projectRecord(ctx context.Context, projector Projector, source eventbus.BrokerSource, record *kgo.Record) (projectErr error) {
+	start := time.Now()
+	parentCtx := extractRecordTraceContext(ctx, record)
+	spanCtx, span := otel.GetTracerProvider().Tracer(kafkaInstrumentationScope).Start(parentCtx, "kafka.consume",
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(
+			attribute.String("messaging.system", "kafka"),
+			attribute.String("messaging.destination.name", record.Topic),
+			attribute.String("messaging.operation.type", "process"),
+			attribute.Int("messaging.kafka.destination.partition", int(record.Partition)),
+			attribute.Int64("messaging.kafka.message.offset", record.Offset),
+		),
+	)
+	outcome := "ok"
+	defer func() {
+		elapsed := time.Since(start)
+		span.SetAttributes(attribute.String("outcome", outcome))
+		if projectErr != nil {
+			span.RecordError(projectErr)
+			span.SetStatus(codes.Error, outcome)
+		}
+		span.End()
+
+		metrics := currentProjectionMetrics()
+		opt := metric.WithAttributes(
+			attribute.String("worker", "event_projection"),
+			attribute.String("outcome", outcome),
+		)
+		if metrics.runs != nil {
+			metrics.runs.Add(spanCtx, 1, opt)
+		}
+		if metrics.duration != nil {
+			metrics.duration.Record(spanCtx, elapsed.Seconds(), opt)
+		}
+		if projectErr != nil && metrics.retries != nil {
+			metrics.retries.Add(spanCtx, 1, metric.WithAttributes(
+				attribute.String("worker", "event_projection"),
+				attribute.String("reason", "store"),
+			))
+		}
+	}()
+
 	if record.Topic != source.Topic {
+		outcome = "error"
 		return errors.New("Kafka record does not match the projection topic")
 	}
 	event, reason := decodeRecord(record)
-	reason, err := projector.ApplyBrokerRecord(ctx, eventbus.BrokerRecord{
+	if event.EventID != "" {
+		span.SetAttributes(
+			attribute.String("messaging.message.id", event.EventID),
+			attribute.String("ones.event.type", event.Type),
+		)
+	}
+	reason, err := projector.ApplyBrokerRecord(spanCtx, eventbus.BrokerRecord{
 		Source: source, Partition: record.Partition, Offset: record.Offset, Event: event, QuarantineReason: reason,
 	})
 	if err != nil {
+		outcome = "error"
 		return err
 	}
 	if reason != "" {
-		slog.WarnContext(ctx, "event quarantined", "event", "event.quarantined", "topic", record.Topic,
-			"partition", record.Partition, "offset", record.Offset, "reason", reason)
+		outcome = "quarantined"
+		attrs := []slog.Attr{
+			slog.String("event", "event.quarantined"),
+			slog.String("topic", record.Topic),
+			slog.Int("partition", int(record.Partition)),
+			slog.Int64("offset", record.Offset),
+			slog.String("reason", reason),
+		}
+		if sc := trace.SpanContextFromContext(spanCtx); sc.IsValid() {
+			attrs = append(attrs, slog.String("trace_id", sc.TraceID().String()), slog.String("span_id", sc.SpanID().String()))
+		}
+		slog.LogAttrs(spanCtx, slog.LevelWarn, "event quarantined", attrs...)
 	}
 	return nil
 }

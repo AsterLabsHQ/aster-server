@@ -3,12 +3,20 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestPostgresErrorClassifiers(t *testing.T) {
@@ -81,5 +89,110 @@ func TestNormalizeRetryPolicyAndBackoff(t *testing.T) {
 	cancel()
 	if !errors.Is(sleepWithContext(ctx, time.Minute), context.Canceled) {
 		t.Fatal("sleepWithContext did not honor canceled context")
+	}
+}
+
+var registerDBTelemetryStubOnce sync.Once
+
+type dbTelemetryStubDriver struct{}
+type dbTelemetryStubConn struct{}
+type dbTelemetryStubTx struct{}
+
+func (dbTelemetryStubDriver) Open(string) (driver.Conn, error) { return dbTelemetryStubConn{}, nil }
+func (dbTelemetryStubConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("not implemented")
+}
+func (dbTelemetryStubConn) Close() error              { return nil }
+func (dbTelemetryStubConn) Begin() (driver.Tx, error) { return dbTelemetryStubTx{}, nil }
+func (dbTelemetryStubConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	return dbTelemetryStubTx{}, nil
+}
+func (dbTelemetryStubTx) Commit() error   { return nil }
+func (dbTelemetryStubTx) Rollback() error { return nil }
+
+func openDBTelemetryStub(t *testing.T) *sql.DB {
+	t.Helper()
+	registerDBTelemetryStubOnce.Do(func() {
+		sql.Register("ones_db_telemetry_stub", dbTelemetryStubDriver{})
+	})
+	conn, err := sql.Open("ones_db_telemetry_stub", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+func TestTxManagerEmitsTracingDurationAndSlowOpMetrics(t *testing.T) {
+	prevTP := otel.GetTracerProvider()
+	prevMP := otel.GetMeterProvider()
+	prevThreshold := DefaultSlowTxThreshold()
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prevTP)
+		otel.SetMeterProvider(prevMP)
+		SetDefaultSlowTxThreshold(prevThreshold)
+	})
+
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+
+	otel.SetMeterProvider(mp)
+	otel.SetTracerProvider(tp)
+
+	conn := openDBTelemetryStub(t)
+	mgr := NewTxManager(conn, WithSlowTxThreshold(1*time.Millisecond))
+
+	parentCtx, parentSpan := tp.Tracer("test").Start(t.Context(), "parent.request")
+	if err := mgr.ReadOnly(parentCtx, func(*sql.Tx) error {
+		time.Sleep(5 * time.Millisecond)
+		return nil
+	}); err != nil {
+		t.Fatalf("ReadOnly failed: %v", err)
+	}
+	wantErr := errors.New("boom")
+	if err := mgr.ReadWrite(parentCtx, func(*sql.Tx) error {
+		return wantErr
+	}); !errors.Is(err, wantErr) {
+		t.Fatalf("ReadWrite err = %v, want %v", err, wantErr)
+	}
+	parentSpan.End()
+
+	spans := recorder.Ended()
+	if len(spans) != 3 {
+		t.Fatalf("expected 3 spans (2 db.tx + parent), got %d", len(spans))
+	}
+	if spans[0].Name() != "db.tx" || spans[0].Parent().SpanID() != parentSpan.SpanContext().SpanID() {
+		t.Fatalf("first db.tx span did not inherit parent trace context: name=%q parent=%s", spans[0].Name(), spans[0].Parent().SpanID())
+	}
+	if spans[1].Name() != "db.tx" || spans[1].Status().Code != codes.Error {
+		t.Fatalf("failed db.tx span missing error status: %+v", spans[1].Status())
+	}
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatalf("Collect failed: %v", err)
+	}
+	var sawDuration, sawSlow bool
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			switch m.Name {
+			case "ones.db.tx.duration":
+				sawDuration = true
+			case "ones.db.slow_operations":
+				sum := m.Data.(metricdata.Sum[int64])
+				for _, dp := range sum.DataPoints {
+					if dp.Value >= 1 {
+						sawSlow = true
+					}
+				}
+			}
+		}
+	}
+	if !sawDuration || !sawSlow {
+		t.Fatalf("missing expected DB metrics: duration=%t slow=%t", sawDuration, sawSlow)
 	}
 }

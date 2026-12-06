@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -140,16 +142,69 @@ type MigrateConfig struct {
 	Timeout time.Duration
 }
 
+// TelemetryConfig holds optional OpenTelemetry tracing, metrics, and slow-operation settings.
+type TelemetryConfig struct {
+	Enabled             bool
+	ServiceName         string
+	OTLPEndpoint        string
+	OTLPTracesEndpoint  string
+	OTLPMetricsEndpoint string
+	Headers             SecretString
+	Insecure            bool
+	MetricInterval      time.Duration
+	SampleRatio         float64
+	SlowQueryThreshold  time.Duration
+}
+
+// EffectiveTracesEndpoint returns the configured traces endpoint or falls back to the base OTLP endpoint.
+func (t TelemetryConfig) EffectiveTracesEndpoint() string {
+	if t.OTLPTracesEndpoint != "" {
+		return t.OTLPTracesEndpoint
+	}
+	return t.OTLPEndpoint
+}
+
+// EffectiveMetricsEndpoint returns the configured metrics endpoint or falls back to the base OTLP endpoint.
+func (t TelemetryConfig) EffectiveMetricsEndpoint() string {
+	if t.OTLPMetricsEndpoint != "" {
+		return t.OTLPMetricsEndpoint
+	}
+	return t.OTLPEndpoint
+}
+
+// RedactedTracesEndpoint returns a credential-free diagnostic endpoint for traces.
+func (t TelemetryConfig) RedactedTracesEndpoint() string {
+	return RedactEndpoint(t.EffectiveTracesEndpoint())
+}
+
+// RedactedMetricsEndpoint returns a credential-free diagnostic endpoint for metrics.
+func (t TelemetryConfig) RedactedMetricsEndpoint() string {
+	return RedactEndpoint(t.EffectiveMetricsEndpoint())
+}
+
+// DefaultTelemetryConfig returns safe-by-default telemetry settings (disabled / noop).
+func DefaultTelemetryConfig() TelemetryConfig {
+	return TelemetryConfig{
+		Enabled:            false,
+		ServiceName:        "ones",
+		Insecure:           false,
+		MetricInterval:     30 * time.Second,
+		SampleRatio:        1.0,
+		SlowQueryThreshold: 200 * time.Millisecond,
+	}
+}
+
 // Config is the validated, role-scoped configuration tree.
 type Config struct {
-	Role     Role
-	Database DatabaseConfig
-	HTTP     HTTPConfig
-	Serve    ServeConfig
-	Webhook  WebhookConfig
-	OIDC     OIDCConfig
-	Worker   WorkerConfig
-	Migrate  MigrateConfig
+	Role      Role
+	Database  DatabaseConfig
+	HTTP      HTTPConfig
+	Serve     ServeConfig
+	Webhook   WebhookConfig
+	OIDC      OIDCConfig
+	Worker    WorkerConfig
+	Migrate   MigrateConfig
+	Telemetry TelemetryConfig
 }
 
 // DefaultDatabaseConfig returns the tuned PostgreSQL pool defaults for role.
@@ -194,8 +249,9 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	}
 
 	cfg := Config{
-		Role:     role,
-		Database: DefaultDatabaseConfig(role),
+		Role:      role,
+		Database:  DefaultDatabaseConfig(role),
+		Telemetry: DefaultTelemetryConfig(),
 	}
 	var issues []Issue
 	addIssue := func(envVar, message string) {
@@ -216,6 +272,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	}
 
 	loadDatabaseConfig(&cfg.Database, getenv, addIssue)
+	loadTelemetryConfig(&cfg.Telemetry, getenv, addIssue)
 
 	if len(issues) > 0 {
 		return Config{}, &ValidationError{Role: role, Issues: issues}
@@ -233,6 +290,14 @@ func (c Config) LogAttrs() []slog.Attr {
 		slog.Duration("db_conn_max_lifetime", c.Database.ConnMaxLifetime),
 		slog.Duration("db_conn_max_idle_time", c.Database.ConnMaxIdleTime),
 		slog.Duration("db_connect_timeout", c.Database.ConnectTimeout),
+		slog.Bool("otel_enabled", c.Telemetry.Enabled),
+		slog.String("otel_service_name", c.Telemetry.ServiceName),
+		slog.Bool("otel_traces_configured", c.Telemetry.EffectiveTracesEndpoint() != ""),
+		slog.Bool("otel_metrics_configured", c.Telemetry.EffectiveMetricsEndpoint() != ""),
+		slog.Bool("otel_headers_configured", !c.Telemetry.Headers.IsEmpty()),
+		slog.Duration("otel_metric_interval", c.Telemetry.MetricInterval),
+		slog.Float64("otel_sample_ratio", c.Telemetry.SampleRatio),
+		slog.Duration("db_slow_query_threshold", c.Telemetry.SlowQueryThreshold),
 	}
 	switch c.Role {
 	case RoleServe:
@@ -490,6 +555,146 @@ func loadDatabaseConfig(dbCfg *DatabaseConfig, getenv func(string) string, addIs
 			dbCfg.ConnectTimeout = d
 		}
 	}
+}
+
+func loadTelemetryConfig(tel *TelemetryConfig, getenv func(string) string, addIssue func(string, string)) {
+	if raw := strings.TrimSpace(getenv("ONES_OTEL_ENABLED")); raw != "" {
+		enabled, ok := parseConfigBool(raw)
+		if !ok {
+			addIssue("ONES_OTEL_ENABLED", "ONES_OTEL_ENABLED must be true, false, 1, or 0")
+		} else {
+			tel.Enabled = enabled
+		}
+	}
+
+	if raw := strings.TrimSpace(getenv("ONES_OTEL_SERVICE_NAME")); raw != "" {
+		if len(raw) > 128 || hasControlRune(raw) {
+			addIssue("ONES_OTEL_SERVICE_NAME", "ONES_OTEL_SERVICE_NAME must be a non-empty printable service name up to 128 bytes")
+		} else {
+			tel.ServiceName = raw
+		}
+	}
+
+	for _, entry := range []struct {
+		envVar string
+		target *string
+	}{
+		{"ONES_OTEL_EXPORTER_OTLP_ENDPOINT", &tel.OTLPEndpoint},
+		{"ONES_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", &tel.OTLPTracesEndpoint},
+		{"ONES_OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", &tel.OTLPMetricsEndpoint},
+	} {
+		raw := strings.TrimSpace(getenv(entry.envVar))
+		if raw == "" {
+			continue
+		}
+		if !validOTLPEndpoint(raw) {
+			addIssue(entry.envVar, entry.envVar+" must be a valid http/https URL or host:port")
+		} else {
+			*entry.target = raw
+		}
+	}
+
+	if raw := strings.TrimSpace(getenv("ONES_OTEL_EXPORTER_OTLP_HEADERS")); raw != "" {
+		if !validOTLPHeaders(raw) {
+			addIssue("ONES_OTEL_EXPORTER_OTLP_HEADERS", "ONES_OTEL_EXPORTER_OTLP_HEADERS must be comma-separated key=value header pairs")
+		} else {
+			tel.Headers = NewSecretString(raw)
+		}
+	}
+
+	if raw := strings.TrimSpace(getenv("ONES_OTEL_INSECURE")); raw != "" {
+		insecure, ok := parseConfigBool(raw)
+		if !ok {
+			addIssue("ONES_OTEL_INSECURE", "ONES_OTEL_INSECURE must be true, false, 1, or 0")
+		} else {
+			tel.Insecure = insecure
+		}
+	}
+
+	if raw := strings.TrimSpace(getenv("ONES_OTEL_METRIC_INTERVAL")); raw != "" {
+		interval, err := time.ParseDuration(raw)
+		if err != nil || interval <= 0 {
+			addIssue("ONES_OTEL_METRIC_INTERVAL", "ONES_OTEL_METRIC_INTERVAL must be a positive Go duration")
+		} else {
+			tel.MetricInterval = interval
+		}
+	}
+
+	if raw := strings.TrimSpace(getenv("ONES_OTEL_SAMPLE_RATIO")); raw != "" {
+		ratio, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 || ratio > 1 {
+			addIssue("ONES_OTEL_SAMPLE_RATIO", "ONES_OTEL_SAMPLE_RATIO must be a number between 0 and 1")
+		} else {
+			tel.SampleRatio = ratio
+		}
+	}
+
+	if raw := strings.TrimSpace(getenv("ONES_DB_SLOW_QUERY_THRESHOLD")); raw != "" {
+		threshold, err := time.ParseDuration(raw)
+		if err != nil || threshold < 0 {
+			addIssue("ONES_DB_SLOW_QUERY_THRESHOLD", "ONES_DB_SLOW_QUERY_THRESHOLD must be a non-negative Go duration")
+		} else {
+			tel.SlowQueryThreshold = threshold
+		}
+	}
+}
+
+func parseConfigBool(raw string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true":
+		return true, true
+	case "0", "false":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func hasControlRune(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func validOTLPEndpoint(raw string) bool {
+	if hasControlRune(raw) {
+		return false
+	}
+	if strings.Contains(raw, "://") {
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Host == "" {
+			return false
+		}
+		scheme := strings.ToLower(parsed.Scheme)
+		return scheme == "http" || scheme == "https"
+	}
+	host, port, err := net.SplitHostPort(raw)
+	return err == nil && host != "" && port != ""
+}
+
+func validOTLPHeaders(raw string) bool {
+	if hasControlRune(raw) {
+		return false
+	}
+	pairs := strings.Split(raw, ",")
+	count := 0
+	for _, pair := range pairs {
+		trimmed := strings.TrimSpace(pair)
+		if trimmed == "" {
+			continue
+		}
+		key, val, ok := strings.Cut(trimmed, "=")
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		if !ok || key == "" || val == "" || strings.ContainsAny(key, " \t") {
+			return false
+		}
+		count++
+	}
+	return count > 0
 }
 
 func isKnownRole(role Role) bool {

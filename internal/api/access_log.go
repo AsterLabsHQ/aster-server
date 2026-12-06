@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-kratos/kratos/v3/transport"
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/platform/telemetry"
 	"ones.local/backend/internal/store"
 )
 
@@ -39,13 +40,20 @@ func AccessLogFilter(logger *slog.Logger) kratoshttp.FilterFunc {
 			response.Header().Set("X-Request-ID", state.requestID)
 			writer := &accessLogResponseWriter{ResponseWriter: response}
 			ctx := context.WithValue(request.Context(), requestAccessLogKey{}, state)
+			ctx, span := telemetry.StartHTTPServerSpan(ctx, request, state.requestID)
+			if traceID := telemetry.TraceIDFromContext(ctx); traceID != "" {
+				response.Header().Set("X-Trace-ID", traceID)
+			}
 			defer func() {
-				abort := state.handlePanic(writer, recover())
+				abort := state.handlePanic(ctx, writer, recover())
 				status := writer.status
 				if status == 0 && !abort {
 					status = http.StatusOK
 				}
-				state.log(ctx, logger, request.Method, status, time.Since(start))
+				elapsed := time.Since(start)
+				telemetry.FinishHTTPServerSpan(span, state.route, request.Method, status, state.errorCode)
+				telemetry.RecordHTTPRequest(ctx, state.route, request.Method, status, state.errorCode, elapsed)
+				state.log(ctx, logger, request.Method, status, elapsed)
 				if abort {
 					// net/http closes partial responses without logging the original panic value.
 					panic(http.ErrAbortHandler)
@@ -56,7 +64,7 @@ func AccessLogFilter(logger *slog.Logger) kratoshttp.FilterFunc {
 	}
 }
 
-func (state *requestAccessLog) handlePanic(writer *accessLogResponseWriter, value any) bool {
+func (state *requestAccessLog) handlePanic(ctx context.Context, writer *accessLogResponseWriter, value any) bool {
 	if value == nil {
 		return false
 	}
@@ -71,6 +79,9 @@ func (state *requestAccessLog) handlePanic(writer *accessLogResponseWriter, valu
 	headers := writer.Header()
 	clear(headers)
 	headers.Set("X-Request-ID", state.requestID)
+	if traceID := telemetry.TraceIDFromContext(ctx); traceID != "" {
+		headers.Set("X-Trace-ID", traceID)
+	}
 	headers.Set("Content-Type", "application/json")
 	headers.Set("Cache-Control", "no-store")
 	writer.WriteHeader(http.StatusInternalServerError)
@@ -90,6 +101,9 @@ func (state *requestAccessLog) log(ctx context.Context, logger *slog.Logger, met
 	}
 	if state.requestID != "" {
 		attrs = append(attrs, slog.String("request_id", state.requestID))
+	}
+	if traceAttrs := telemetry.TraceLogAttrs(ctx); len(traceAttrs) != 0 {
+		attrs = append(attrs, traceAttrs...)
 	}
 	if state.errorCode != "" {
 		attrs = append(attrs, slog.String("error_code", state.errorCode))
@@ -195,7 +209,12 @@ func logRequestFailure(ctx context.Context, message, requestID string, err error
 		state.errorType = errorType
 		return
 	}
-	slog.ErrorContext(ctx, message, "request_id", requestID, "error_type", errorType)
+	attrs := []slog.Attr{
+		slog.String("request_id", requestID),
+		slog.String("error_type", errorType),
+	}
+	attrs = append(attrs, telemetry.TraceLogAttrs(ctx)...)
+	slog.LogAttrs(ctx, slog.LevelError, message, attrs...)
 }
 
 type accessLogResponseWriter struct {

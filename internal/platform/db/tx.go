@@ -4,7 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync/atomic"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -13,7 +20,63 @@ const (
 	sqlCreateSavepoint   = "SAVEPOINT ones_tx_savepoint"
 	sqlRollbackSavepoint = "ROLLBACK TO SAVEPOINT ones_tx_savepoint"
 	sqlReleaseSavepoint  = "RELEASE SAVEPOINT ones_tx_savepoint"
+
+	dbInstrumentationScope = "ones.local/backend/internal/platform/db"
+	initialSlowTxThreshold = 200 * time.Millisecond
 )
+
+var (
+	txDurationBuckets = []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
+
+	defaultSlowTxThresholdNanos atomic.Int64
+	cachedTxMetrics             atomic.Pointer[txMetricSet]
+)
+
+func init() {
+	defaultSlowTxThresholdNanos.Store(int64(initialSlowTxThreshold))
+}
+
+// SetDefaultSlowTxThreshold sets the process-wide default threshold for
+// flagging slow database transactions. A value <= 0 disables slow-tx marking.
+func SetDefaultSlowTxThreshold(threshold time.Duration) {
+	if threshold < 0 {
+		threshold = 0
+	}
+	defaultSlowTxThresholdNanos.Store(int64(threshold))
+}
+
+// DefaultSlowTxThreshold returns the active default slow-transaction threshold.
+func DefaultSlowTxThreshold() time.Duration {
+	return time.Duration(defaultSlowTxThresholdNanos.Load())
+}
+
+type txMetricSet struct {
+	mp       metric.MeterProvider
+	duration metric.Float64Histogram
+	slowOps  metric.Int64Counter
+}
+
+func currentTxMetrics() *txMetricSet {
+	mp := otel.GetMeterProvider()
+	if cached := cachedTxMetrics.Load(); cached != nil && cached.mp == mp {
+		return cached
+	}
+	meter := mp.Meter(dbInstrumentationScope)
+	duration, _ := meter.Float64Histogram(
+		"ones.db.tx.duration",
+		metric.WithDescription("Database transaction duration in seconds partitioned by mode and outcome."),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(txDurationBuckets...),
+	)
+	slowOps, _ := meter.Int64Counter(
+		"ones.db.slow_operations",
+		metric.WithDescription("Count of slow database operations exceeding the configured threshold."),
+		metric.WithUnit("{operation}"),
+	)
+	next := &txMetricSet{mp: mp, duration: duration, slowOps: slowOps}
+	cachedTxMetrics.Store(next)
+	return next
+}
 
 var (
 	// ErrNilDB indicates a TxManager was constructed or invoked without a *sql.DB.
@@ -45,14 +108,44 @@ func DefaultRetryPolicy() RetryPolicy {
 	}
 }
 
+// TxManagerOption configures optional TxManager behavior.
+type TxManagerOption func(*TxManager)
+
+// WithSlowTxThreshold overrides the process-wide slow-transaction threshold for
+// this TxManager. Zero disables slow-transaction counting on this manager.
+func WithSlowTxThreshold(threshold time.Duration) TxManagerOption {
+	return func(m *TxManager) {
+		if threshold < 0 {
+			threshold = 0
+		}
+		m.slowThreshold = threshold
+		m.hasSlowThreshold = true
+	}
+}
+
 // TxManager coordinates PostgreSQL transactions, snapshots, and retries.
 type TxManager struct {
-	db *sql.DB
+	db               *sql.DB
+	slowThreshold    time.Duration
+	hasSlowThreshold bool
 }
 
 // NewTxManager constructs a TxManager bound to conn.
-func NewTxManager(conn *sql.DB) *TxManager {
-	return &TxManager{db: conn}
+func NewTxManager(conn *sql.DB, opts ...TxManagerOption) *TxManager {
+	mgr := &TxManager{db: conn}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(mgr)
+		}
+	}
+	return mgr
+}
+
+func (m *TxManager) effectiveSlowThreshold() time.Duration {
+	if m != nil && m.hasSlowThreshold {
+		return m.slowThreshold
+	}
+	return DefaultSlowTxThreshold()
 }
 
 // DB exposes the underlying *sql.DB for health checks and composition roots.
@@ -96,21 +189,71 @@ func (m *TxManager) ReadWrite(ctx context.Context, fn func(tx *sql.Tx) error) er
 
 // WithTx executes fn inside a transaction configured with opts, rolling back on
 // any error or panic and committing when fn returns nil.
-func (m *TxManager) WithTx(ctx context.Context, opts *sql.TxOptions, fn func(tx *sql.Tx) error) error {
+func (m *TxManager) WithTx(ctx context.Context, opts *sql.TxOptions, fn func(tx *sql.Tx) error) (txErr error) {
 	if m == nil || m.db == nil {
 		return ErrNilDB
 	}
-	tx, err := m.db.BeginTx(ctx, opts)
+	mode := "read_write"
+	if opts != nil && opts.ReadOnly {
+		mode = "read_only"
+	}
+	start := time.Now()
+	tracer := otel.GetTracerProvider().Tracer(dbInstrumentationScope)
+	spanCtx, span := tracer.Start(ctx, "db.tx",
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(
+			attribute.String("db.system.name", "postgresql"),
+			attribute.String("db.operation.name", "tx"),
+			attribute.String("ones.db.tx.mode", mode),
+		),
+	)
+	panicked := true
+	defer func() {
+		elapsed := time.Since(start)
+		outcome := "ok"
+		if panicked || txErr != nil {
+			outcome = "error"
+			if txErr != nil {
+				span.RecordError(txErr)
+				span.SetStatus(codes.Error, "tx_failed")
+			} else {
+				span.SetStatus(codes.Error, "tx_panic")
+			}
+		}
+		metrics := currentTxMetrics()
+		if metrics.duration != nil {
+			metrics.duration.Record(spanCtx, elapsed.Seconds(), metric.WithAttributes(
+				attribute.String("mode", mode),
+				attribute.String("outcome", outcome),
+			))
+		}
+		if threshold := m.effectiveSlowThreshold(); threshold > 0 && elapsed >= threshold {
+			span.SetAttributes(attribute.Bool("ones.db.slow", true))
+			if metrics.slowOps != nil {
+				metrics.slowOps.Add(spanCtx, 1, metric.WithAttributes(
+					attribute.String("operation", "tx"),
+					attribute.String("mode", mode),
+				))
+			}
+		}
+		span.End()
+	}()
+
+	tx, err := m.db.BeginTx(spanCtx, opts)
 	if err != nil {
+		panicked = false
 		return err
 	}
 	defer func() {
 		_ = tx.Rollback()
 	}()
 	if err := fn(tx); err != nil {
+		panicked = false
 		return err
 	}
-	return tx.Commit()
+	err = tx.Commit()
+	panicked = false
+	return err
 }
 
 // WithRetry executes WithTx with bounded exponential backoff retries for errors
@@ -134,6 +277,7 @@ func (m *TxManager) WithRetry(ctx context.Context, opts *sql.TxOptions, policy R
 		if attempt == normalized.MaxAttempts || !normalized.ShouldRetry(err) {
 			return err
 		}
+		trace.SpanFromContext(ctx).AddEvent("db.tx.retry", trace.WithAttributes(attribute.Int("attempt", attempt)))
 		if err := normalized.Sleep(ctx, delay); err != nil {
 			return err
 		}

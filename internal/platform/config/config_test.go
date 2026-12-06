@@ -271,3 +271,88 @@ func TestRoleForCommandCoverage(t *testing.T) {
 		t.Fatal("RoleForCommand accepted unknown command")
 	}
 }
+
+func TestTelemetryConfigDefaultsOverridesAndRedaction(t *testing.T) {
+	dsn := "postgres://ones:unit-fixture-pass@127.0.0.1:5432/ones_test?sslmode=disable"
+
+	// Default configuration must be disabled / safe noop.
+	defCfg, err := Load(RoleServe, envFromMap(map[string]string{"ONES_DATABASE_URL": dsn}))
+	if err != nil {
+		t.Fatalf("Load default failed: %v", err)
+	}
+	if defCfg.Telemetry.Enabled || defCfg.Telemetry.ServiceName != "ones" ||
+		defCfg.Telemetry.MetricInterval != 30*time.Second || defCfg.Telemetry.SampleRatio != 1.0 ||
+		defCfg.Telemetry.SlowQueryThreshold != 200*time.Millisecond {
+		t.Fatalf("unexpected default telemetry config: %+v", defCfg.Telemetry)
+	}
+
+	headerSecret := "bearer-otel-fixture-header-val"
+	urlSecret := "otel-url-fixture-pass"
+	cfg, err := Load(RoleServe, envFromMap(map[string]string{
+		"ONES_DATABASE_URL":                        dsn,
+		"ONES_OTEL_ENABLED":                        "true",
+		"ONES_OTEL_SERVICE_NAME":                   "ones-api",
+		"ONES_OTEL_EXPORTER_OTLP_ENDPOINT":         "http://otel:" + urlSecret + "@127.0.0.1:4318?token=" + urlSecret,
+		"ONES_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":  "http://127.0.0.1:4318/v1/traces",
+		"ONES_OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://otel:" + urlSecret + "@127.0.0.1:4318/v1/metrics?api_key=" + urlSecret,
+		"ONES_OTEL_EXPORTER_OTLP_HEADERS":          "authorization=" + headerSecret,
+		"ONES_OTEL_INSECURE":                       "1",
+		"ONES_OTEL_METRIC_INTERVAL":                "15s",
+		"ONES_OTEL_SAMPLE_RATIO":                   "0.25",
+		"ONES_DB_SLOW_QUERY_THRESHOLD":             "150ms",
+	}))
+	if err != nil {
+		t.Fatalf("Load telemetry overrides failed: %v", err)
+	}
+	if !cfg.Telemetry.Enabled || cfg.Telemetry.ServiceName != "ones-api" || !cfg.Telemetry.Insecure ||
+		cfg.Telemetry.MetricInterval != 15*time.Second || cfg.Telemetry.SampleRatio != 0.25 ||
+		cfg.Telemetry.SlowQueryThreshold != 150*time.Millisecond {
+		t.Fatalf("unexpected telemetry overrides: %+v", cfg.Telemetry)
+	}
+	if got := cfg.Telemetry.RedactedMetricsEndpoint(); got != "http://127.0.0.1:4318/v1/metrics" {
+		t.Fatalf("RedactedMetricsEndpoint = %q, want http://127.0.0.1:4318/v1/metrics", got)
+	}
+
+	var logBuf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logBuf, nil)).LogAttrs(t.Context(), slog.LevelInfo, "startup", cfg.LogAttrs()...)
+	jsonBytes, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	for _, out := range []string{logBuf.String(), string(jsonBytes), fmt.Sprintf("%+v %#v", cfg.Telemetry, cfg.Telemetry)} {
+		if strings.Contains(out, headerSecret) {
+			t.Fatalf("telemetry header secret leaked in output: %s", out)
+		}
+	}
+	if strings.Contains(logBuf.String(), urlSecret) {
+		t.Fatalf("telemetry URL secret leaked in LogAttrs: %s", logBuf.String())
+	}
+
+	// Invalid telemetry settings must be rejected without echoing secrets.
+	badHeaderSecret := "invalid-header-secret-without-equals"
+	for _, tc := range []struct {
+		envVar string
+		value  string
+	}{
+		{"ONES_OTEL_ENABLED", "maybe"},
+		{"ONES_OTEL_INSECURE", "yes"},
+		{"ONES_OTEL_EXPORTER_OTLP_ENDPOINT", "ftp://collector:4318"},
+		{"ONES_OTEL_EXPORTER_OTLP_HEADERS", badHeaderSecret},
+		{"ONES_OTEL_METRIC_INTERVAL", "0s"},
+		{"ONES_OTEL_SAMPLE_RATIO", "1.5"},
+		{"ONES_OTEL_SAMPLE_RATIO", "NaN"},
+		{"ONES_DB_SLOW_QUERY_THRESHOLD", "-5ms"},
+	} {
+		_, err := Load(RoleServe, envFromMap(map[string]string{
+			"ONES_DATABASE_URL": dsn,
+			tc.envVar:           tc.value,
+		}))
+		var valErr *ValidationError
+		if !errors.As(err, &valErr) || !strings.Contains(err.Error(), tc.envVar) {
+			t.Errorf("%s=%q expected ValidationError mentioning %s, got %v", tc.envVar, tc.value, tc.envVar, err)
+		}
+		if tc.envVar == "ONES_OTEL_EXPORTER_OTLP_HEADERS" && strings.Contains(err.Error(), badHeaderSecret) {
+			t.Errorf("validation error echoed raw header secret: %v", err)
+		}
+	}
+}
