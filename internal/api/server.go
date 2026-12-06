@@ -404,7 +404,7 @@ type Config struct {
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
-	OpenPlatform openplatformapi.Service
+	OpenPlatform     openplatformapi.Service
 	// Views serves the read-only project views listing, detail, and tree query
 	// routes owned by internal/query/views.
 	Views viewsapi.Reader
