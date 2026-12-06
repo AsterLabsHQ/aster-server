@@ -413,7 +413,8 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	editor2 := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -469,15 +470,15 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Active cross-space relation + field binding.
-	csRel, err := repo.CreateCrossSpaceRelation(ctx, admin, space.ID, store.CreateCrossSpaceRelationInput{
+	csRel, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), space.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "来源",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: peerProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
-	csRel, err = repo.AcceptCrossSpaceRelation(ctx, admin, peerSpace.ID, csRel.ID, csRel.Revision)
+	csRel, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), peerSpace.ID, csRel.ID, csRel.Revision)
 	must(t, err)
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: csRel.ID}},
 	})
 	must(t, err)

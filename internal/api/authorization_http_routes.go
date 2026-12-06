@@ -8,6 +8,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	automationapi "ones.local/backend/internal/api/automation"
+	crossspaceapi "ones.local/backend/internal/api/crossspace"
 	identityapi "ones.local/backend/internal/api/identity"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
@@ -241,6 +242,21 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		raw(http.MethodGet, "/open/v1/openapi.yaml", authz.CredentialAnonymous, serveOpenAPI),
 		{entry: oauthEntry, handler: oauthHandler},
 	}
+	crossSpaceHandler := newCrossSpaceHTTPHandler(svc.crossSpace)
+	mountCrossSpace := func(routes []crossspaceapi.Route) {
+		for _, route := range routes {
+			bindings = append(bindings, authorizationHTTPBinding{
+				entry: route.Entry,
+				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+					credentialContext, err := crossSpaceAuthenticatedContext(ctx, authenticated.actor, subject)
+					if err != nil {
+						return svc.storeError(ctx, authenticated.actor.RequestID, err)
+					}
+					return route.Handler(credentialContext, subject, authenticated.actor.RequestID)
+				}),
+			})
+		}
+	}
 	for _, route := range identityHandler.Routes() {
 		handler := route.Raw
 		if handler == nil {
@@ -368,20 +384,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodDelete, "/open/v1/spaces/{spaceId}/members/{memberId}", svc.removeSpaceMember),
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/audit", svc.spaceAudit),
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/audit/{eventId}", svc.spaceAuditEvent),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/cross-space-relations", svc.crossSpaceRelations),
-		member(http.MethodPost, "/open/v1/spaces/{spaceId}/cross-space-relations", svc.createCrossSpaceRelation),
-		member(http.MethodPost, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:accept", svc.acceptCrossSpaceRelation),
-		member(http.MethodPost, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:revoke", svc.revokeCrossSpaceRelation),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync", svc.listCrossSpaceSync),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/runs", svc.listCrossSpaceSyncRuns),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/flows", svc.listCrossSpaceFlows),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/flow-grant", svc.setCrossSpaceFlowGrant),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/flow-rules", svc.setCrossSpaceFlowRules),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/nodes", svc.listCrossSpaceNodeSync),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/node-grant", svc.setCrossSpaceNodeSyncGrant),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/node-rules", svc.setCrossSpaceNodeSyncRules),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/grant", svc.setCrossSpaceSyncGrant),
-		member(http.MethodPut, "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/rule", svc.setCrossSpaceSyncRule),
+	)
+	mountCrossSpace(crossSpaceHandler.SpaceRoutes())
+	bindings = append(bindings,
 		memberOrInstallation(http.MethodGet, "/open/v1/projects", svc.projects, projectsRead),
 		member(http.MethodPost, "/open/v1/projects", svc.createProject),
 		member(http.MethodGet, "/open/v1/projects/recycle-bin", svc.projectRecycleBin),
@@ -411,12 +416,14 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/incoming-work-item-type-reuses", svc.incomingWorkItemTypeReuses),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/role-default-bindings", svc.projectRoleDefaultBindings),
 		member(http.MethodPut, "/open/v1/projects/{projectId}/role-default-bindings", svc.replaceProjectRoleDefaultBindings),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/cross-space-field-bindings", svc.projectCrossSpaceFieldBindings),
-		member(http.MethodPut, "/open/v1/projects/{projectId}/cross-space-field-bindings", svc.replaceProjectCrossSpaceFieldBindings),
+	)
+	mountCrossSpace(crossSpaceHandler.FieldBindingRoutes())
+	bindings = append(bindings,
 		member(http.MethodGet, "/open/v1/projects/{projectId}/cross-project-date-rule-bindings", svc.projectCrossProjectDateRuleBindings),
 		member(http.MethodPut, "/open/v1/projects/{projectId}/cross-project-date-rule-bindings", svc.replaceProjectCrossProjectDateRuleBindings),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates", svc.crossSpaceFieldCandidates, workItemsReadWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates", svc.previewCrossSpaceFieldCandidates, workItemsReadWrite),
+	)
+	mountCrossSpace(crossSpaceHandler.FieldCandidateRoutes())
+	bindings = append(bindings,
 		member(http.MethodGet, "/open/v1/projects/{projectId}/template-capture-preview", svc.previewProjectTemplateCapture),
 		member(http.MethodGet, "/open/v1/templates", svc.templates),
 		member(http.MethodPost, "/open/v1/templates", svc.createTemplate),
@@ -558,11 +565,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/record-types/{typeId}/create-form", svc.createRecordForm, workItemsWrite),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/records/archived", svc.archivedRecords),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}", svc.record, workItemsRead),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/cross-space-links", svc.listCrossSpaceRecordLinks, workItemsRead),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-create-options", svc.listCrossSpaceRelatedViewCreateOptions, workItemsReadWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/cross-space-links", svc.createCrossSpaceRecordLink, workItemsWrite),
-		memberOrInstallation(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}/cross-space-links/{linkId}", svc.deleteCrossSpaceRecordLink, workItemsWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/cross-space-link-candidates", svc.listCrossSpaceLinkCandidates, workItemsRead),
+	)
+	mountCrossSpace(crossSpaceHandler.RecordRoutes())
+	bindings = append(bindings,
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/attachments", svc.uploadWorkItemAttachment, workItemsWrite),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}", svc.downloadWorkItemAttachment, workItemsRead),
 		memberOrInstallation(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}", svc.updateRecord, workItemsReadWrite),

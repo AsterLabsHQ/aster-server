@@ -1,4 +1,4 @@
-package store
+package crossspacekit
 
 import (
 	"fmt"
@@ -22,15 +22,15 @@ func TestNormalizeCrossSpaceCandidateScope(t *testing.T) {
 			{BusinessLineID: "video", TitleContains: "Video"},
 		},
 	}
-	got, err := normalizeCrossSpaceCandidateScope(input)
+	got, err := NormalizeCandidateScope(input)
 	if err != nil || !reflect.DeepEqual(got, want) || input.ExcludeStatuses[0] != " retired " || input.ByBusinessLine[0].BusinessLineID != " video " {
 		t.Fatalf("normalize returned %+v, err=%v, input=%+v", got, err, input)
 	}
-	cleared, err := normalizeCrossSpaceCandidateScope(&CrossSpaceCandidateScope{ExcludeStatuses: []string{}, TitleContains: " "})
-	if err != nil || cleared == nil || !cleared.empty() {
+	cleared, err := NormalizeCandidateScope(&CrossSpaceCandidateScope{ExcludeStatuses: []string{}, TitleContains: " "})
+	if err != nil || cleared == nil || !cleared.Empty() {
 		t.Fatalf("an explicit empty scope must survive normalization until binding merge: %+v, %v", cleared, err)
 	}
-	if got, err := normalizeCrossSpaceCandidateScope(nil); got != nil || err != nil {
+	if got, err := NormalizeCandidateScope(nil); got != nil || err != nil {
 		t.Fatalf("an omitted scope must retain its omission: %+v, %v", got, err)
 	}
 
@@ -57,7 +57,7 @@ func TestNormalizeCrossSpaceCandidateScope(t *testing.T) {
 	}
 	for name, input := range tests {
 		t.Run(name, func(t *testing.T) {
-			if _, err := normalizeCrossSpaceCandidateScope(&input); err == nil {
+			if _, err := NormalizeCandidateScope(&input); err == nil {
 				t.Fatal("invalid scope was accepted")
 			}
 		})
@@ -73,8 +73,8 @@ func TestNormalizeCrossSpaceCandidateFieldConditions(t *testing.T) {
 		FieldConditions: []CrossSpaceCandidateFieldCondition{text, selection, single},
 		ByBusinessLine:  []CrossSpaceCandidateBusinessLineRule{{BusinessLineID: "mobile", FieldConditions: []CrossSpaceCandidateFieldCondition{selection}}},
 	}
-	got, err := normalizeCrossSpaceCandidateScope(input)
-	if err != nil || got.empty() || !reflect.DeepEqual(got.FieldConditions, []CrossSpaceCandidateFieldCondition{selection, single, text}) ||
+	got, err := NormalizeCandidateScope(input)
+	if err != nil || got.Empty() || !reflect.DeepEqual(got.FieldConditions, []CrossSpaceCandidateFieldCondition{selection, single, text}) ||
 		!reflect.DeepEqual(got.ByBusinessLine, input.ByBusinessLine) || input.FieldConditions[0] != text {
 		t.Fatalf("normalize returned %+v, err=%v, input=%+v", got, err, input)
 	}
@@ -111,8 +111,8 @@ func TestNormalizeCrossSpaceCandidateSourceRules(t *testing.T) {
 			ExcludeStatuses: []string{" retired ", "closed"}, FieldConditions: []CrossSpaceCandidateFieldCondition{track, client}},
 		{ID: "filtered", When: []CrossSpaceCandidateFieldCondition{client}, FieldConditions: []CrossSpaceCandidateFieldCondition{track}},
 	}
-	got, err := normalizeCrossSpaceCandidateScope(&CrossSpaceCandidateScope{BySourceField: input})
-	if err != nil || got.empty() || !reflect.DeepEqual(got.BySourceField, []CrossSpaceCandidateSourceFieldRule{
+	got, err := NormalizeCandidateScope(&CrossSpaceCandidateScope{BySourceField: input})
+	if err != nil || got.Empty() || !reflect.DeepEqual(got.BySourceField, []CrossSpaceCandidateSourceFieldRule{
 		input[1], {ID: "release", When: []CrossSpaceCandidateFieldCondition{client, track}, TitleContains: "iOS",
 			ExcludeStatuses: []string{"closed", "retired"}, FieldConditions: []CrossSpaceCandidateFieldCondition{client, track}},
 	}) || input[0].When[0] != track || input[0].TitleContains != " iOS " {
@@ -128,7 +128,7 @@ func TestNormalizeCrossSpaceCandidateSourceRules(t *testing.T) {
 			TitleContains: "iOS"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := normalizeCrossSpaceCandidateScope(&CrossSpaceCandidateScope{BySourceField: input}); err == nil {
+			if _, err := NormalizeCandidateScope(&CrossSpaceCandidateScope{BySourceField: input}); err == nil {
 				t.Fatal("invalid source rule was accepted")
 			}
 		})

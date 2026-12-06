@@ -3,6 +3,8 @@ package store
 import (
 	"database/sql"
 	"testing"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
 func TestCrossSpaceNodeAssignmentWriteOwnsItsCheckedRosterAndSchedule(t *testing.T) {
@@ -13,7 +15,7 @@ func TestCrossSpaceNodeAssignmentWriteOwnsItsCheckedRosterAndSchedule(t *testing
 		SourceEventID: "event", WorkflowRuleID: "rule",
 		SourceProjectID: "source", SourceRecordID: "sender", SourceRevision: 3,
 		TargetProjectID: "target", TargetRecordID: "receiver", TargetRevision: 4,
-		NodeSync: &crossSpaceNodeSyncJobData{Target: crossSpaceNodeSyncSnapshot{FlowRevision: 7, Phase: nodeActive, Attempt: 3}},
+		NodeSync: &crossSpaceNodeSyncJobData{Target: crossspacekit.NodeSyncSnapshot{FlowRevision: 7, Phase: nodeActive, Attempt: 3}},
 	}
 	rule := CrossSpaceNodeSyncRule{ID: "rule", Mode: CrossSpaceNodeSyncAssigneesAndSchedule,
 		Target: CrossSpaceNodeSyncNodeRef{WorkflowID: "flow", NodeID: "build"}}

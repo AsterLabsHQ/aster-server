@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,24 +13,12 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/eventkit"
 )
 
-type eventResource struct {
-	Type     string `json:"type"`
-	ID       string `json:"id"`
-	Revision int64  `json:"revision,omitempty"`
-}
-
-type eventActor struct {
-	Kind                string `json:"kind"`
-	MemberID            string `json:"memberId,omitempty"`
-	AppID               string `json:"applicationId,omitempty"`
-	InstallationID      string `json:"installationId,omitempty"`
-	AutomationRunID     string `json:"automationRunId,omitempty"`
-	CrossSpaceSyncJobID string `json:"crossSpaceSyncJobId,omitempty"`
-	WorkItemTypeReuseID string `json:"workItemTypeReuseId,omitempty"`
-}
+type eventResource = crossspacekit.EventResource
+type eventActor = crossspacekit.EventActor
 
 func principalEventActor(principal Principal) eventActor {
 	if principal.IsApplication() {
@@ -40,17 +27,7 @@ func principalEventActor(principal Principal) eventActor {
 	return eventActor{Kind: "member", MemberID: principal.MemberID}
 }
 
-type eventEnvelope struct {
-	EventID       string        `json:"event_id"`
-	Type          string        `json:"type"`
-	SchemaVersion int           `json:"schema_version"`
-	OccurredAt    time.Time     `json:"occurred_at"`
-	TenantID      string        `json:"tenant_id"`
-	ProjectID     string        `json:"project_id"`
-	Actor         eventActor    `json:"actor"`
-	Resource      eventResource `json:"resource"`
-	Data          any           `json:"data"`
-}
+type eventEnvelope = crossspacekit.Event
 
 func recordResource(record Record) eventResource {
 	return eventResource{Type: "work_item", ID: record.ID, Revision: record.Revision}
@@ -175,59 +152,20 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 	if err := appendRecordImportCompletedNotification(ctx, tx, event); err != nil {
 		return err
 	}
-	if err := enqueueCrossSpaceFlowOnReviewIssueClosure(ctx, tx, event); err != nil {
-		return err
-	}
-	switch eventType {
-	case recordNodeAssigneesChangedEvent, recordRolesChangedEvent, "work_item.plan_updated":
-		if err := enqueueCrossSpaceNodeSync(ctx, tx, event); err != nil {
-			return err
-		}
-	}
-	if publicPayload != nil && eventkit.IsCrossSpaceLinkEvent(eventType) {
-		// The link command holds both project locks through outbox and grant snapshot insertion.
-		_, err = tx.ExecContext(ctx, `SELECT capture_cross_space_event_authorizations($1, $2,
-			$3::jsonb #>> '{data,sourceProjectId}', $3::jsonb #>> '{data,targetProjectId}')`,
-			event.TenantID, event.EventID, string(publicPayload))
-		if err != nil {
-			return err
-		}
-	}
-	if eventkit.IsCrossSpaceLinkEvent(eventType) {
-		return enqueueCrossSpaceFlowOnLinkChange(ctx, tx, principal.TenantID, projectID, event.EventID, data)
-	}
-	if eventType == "work_item.node_activated" {
-		if err := enqueueCrossSpaceFlowOnArrival(ctx, tx, principal.TenantID, projectID, event.EventID, resource, data); err != nil {
-			return err
-		}
-	}
-	if eventType == "work_item.workflow_migrated" {
-		return enqueueCrossSpaceFlowTargetWake(ctx, tx, principal.TenantID, projectID, resource.ID, event.EventID, "", crossSpaceFlowEvent{})
-	}
-	if publicPayload != nil && eventType == "work_item.updated" && event.Actor.CrossSpaceSyncJobID == "" && event.Actor.AutomationRunID == "" {
-		var audience struct {
-			Data struct {
-				FieldIDs []string `json:"fieldIds"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(publicPayload, &audience); err != nil {
-			return err
-		}
-		fieldIDs := make([]string, 0, len(changes))
-		for _, change := range changes {
-			if change.Field == "value" && slices.Contains(audience.Data.FieldIDs, change.FieldID) {
-				fieldIDs = append(fieldIDs, change.FieldID)
+	if hook := crossspacekit.HooksFrom(ctx).OnProjectEvent; hook != nil {
+		if event.Type == recordRolesChangedEvent {
+			data := roleChangeEventData(event.Data)
+			event.ChangedRoleIDs = data.RoleIDs
+			if data.before != nil {
+				event.HasPreviousRoleAssignments = true
+				event.PreviousRoleAssignments = data.before.RoleAssignments
 			}
 		}
-		if len(fieldIDs) != 0 {
-			return enqueueCrossSpaceSync(ctx, tx, event.TenantID, projectID, resource.ID, event.EventID, resource.Revision, fieldIDs)
+		fields := make([]crossspacekit.EventFieldChange, 0, len(changes))
+		for _, change := range changes {
+			fields = append(fields, crossspacekit.EventFieldChange{Field: change.Field, FieldID: change.FieldID})
 		}
-	}
-	if publicPayload != nil {
-		switch eventType {
-		case "work_item.status_changed", "work_item.node_activated", "work_item.node_completed":
-			return enqueueCrossSpaceFlow(ctx, tx, event)
-		}
+		return hook(ctx, tx, event, publicPayload, fields)
 	}
 	return nil
 }

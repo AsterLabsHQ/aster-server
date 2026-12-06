@@ -10,7 +10,8 @@ import (
 func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	const graph, automatic, review = "review-flow", "auto-check", "review"
@@ -41,18 +42,18 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 	initial, intermediate, verification, final := project("人工来源"), project("状态接收"), project("自动检查"), project("后续复核")
 	configure := func(source, target store.Project, sourceFlow string, targetFlows []string, rules ...store.CrossSpaceFlowRule) store.CrossSpaceRelation {
 		t.Helper()
-		relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: "审批流转", ReverseName: "审批来源",
 			Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{sourceFlow}},
 			Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: targetFlows},
 		})
 		must(t, err)
-		relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+		relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 		must(t, err)
-		grant, err := repo.SetCrossSpaceFlowGrant(ctx, owner, source.SpaceID, relation.ID, direction,
+		grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, direction,
 			store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{sourceFlow}})
 		must(t, err)
-		_, err = repo.SetCrossSpaceFlowRules(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+		_, err = crossSpace.SetCrossSpaceFlowRules(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
 			Enabled: true, ExpectedGrantRevision: grant.Grant.Revision, Rules: rules,
 		})
 		must(t, err)
@@ -78,7 +79,7 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 	}
 	link := func(relation store.CrossSpaceRelation, source store.Project, item store.Record, target store.Project, receiver store.Record) {
 		t.Helper()
-		_, err := repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, item.ID, store.CreateCrossSpaceRecordLinkInput{
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, item.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: receiver.ID,
 		})
 		must(t, err)
@@ -102,7 +103,7 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 	}
 	consume := func(expected bool) {
 		t.Helper()
-		worked, err := repo.RunNextCrossSpaceSync(ctx)
+		worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 		must(t, err)
 		if worked != expected {
 			t.Fatalf("cross-space worker processed a job=%t, expected %t", worked, expected)

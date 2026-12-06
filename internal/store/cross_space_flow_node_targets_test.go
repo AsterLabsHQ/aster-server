@@ -124,7 +124,7 @@ func TestCrossSpaceFlowAutomaticNodeChoicesAndRules(t *testing.T) {
 		t.Fatal("exact eligible node target validation failed")
 	}
 	if !crossSpaceFlowTargetAllowed(CrossSpaceFlowTarget{WorkflowID: "status", FromStatusID: "open", ToStatusID: "done"},
-		[]CrossSpaceFlowWorkflow{{ID: "status", Transitions: []WorkflowTransition{{From: "open", To: "done"}}}}) {
+		[]CrossSpaceFlowWorkflow{{ID: "status", Transitions: []CrossSpaceFlowTransition{{From: "open", To: "done"}}}}) {
 		t.Fatal("valid status targets were lost")
 	}
 }

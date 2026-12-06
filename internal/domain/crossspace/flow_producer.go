@@ -1,4 +1,4 @@
-package store
+package crossspace
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/crossspacekit"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 type crossSpaceFlowEvent struct {
@@ -39,16 +41,16 @@ func crossSpaceFlowEventKind(eventType string) string {
 
 func (event crossSpaceFlowEvent) validFor(kind string) bool {
 	if kind == CrossSpaceFlowStatusTransition {
-		return configIdentifier.MatchString(event.PreviousStatus) && configIdentifier.MatchString(event.Status) &&
+		return crossspacekit.ValidIdentifier(event.PreviousStatus) && crossspacekit.ValidIdentifier(event.Status) &&
 			event.PreviousStatus != event.Status
 	}
-	return configIdentifier.MatchString(event.WorkflowID) && configIdentifier.MatchString(event.NodeID) && event.Attempt > 0
+	return crossspacekit.ValidIdentifier(event.WorkflowID) && crossspacekit.ValidIdentifier(event.NodeID) && event.Attempt > 0
 }
 
 // The event caller holds the source project lock and has stored an audit and
 // a public outbox projection. Capture rules and receiver baselines together;
 // the receiver project is deliberately left unlocked in the source command.
-func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, envelope eventEnvelope) error {
+func (s *Service) enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, envelope crossspacekit.Event) error {
 	kind := crossSpaceFlowEventKind(envelope.Type)
 	actor, tenantID, projectID, resource := envelope.Actor, envelope.TenantID, envelope.ProjectID, envelope.Resource
 	// Internal progress can wake prerequisite checks for an active node. It must
@@ -69,7 +71,7 @@ func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, envelope eventEnvelo
 	if !event.validFor(kind) {
 		return nil
 	}
-	candidates, err := queryRows(ctx, tx, scanCrossSpaceSyncEnqueueCandidate, crossSpaceSyncEdgesSQL+`
+	rows, err := tx.QueryContext(ctx, crossSpaceSyncEdgesSQL+`
 		SELECT `+crossSpaceSyncCandidateColumnsSQL+`, '[]'::jsonb, configured.item->>'id',
 			COALESCE(configured.item#>>'{target,nodeId}',''), COALESCE(receiver_attempt.attempt,0) `+crossSpaceSyncCandidateFromSQL+`
 		JOIN cross_space_flow_directions rule ON (rule.tenant_id,rule.relation_id,rule.direction)=($1,edge.relation_id,edge.direction)
@@ -96,11 +98,15 @@ func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, envelope eventEnvelo
 		AND `+authzsql.RowVisible(authzsql.Table("origin"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted)+`
 		AND `+authzsql.RowVisible(authzsql.Table("receiver"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted), tenantID, projectID, resource.ID,
 		resource.Revision, kind, CrossSpaceFlowStatusTransition, event.PreviousStatus, event.Status, event.WorkflowID, event.NodeID, internalOrigin)
+	if err != nil {
+		return err
+	}
+	candidates, err := platformdb.ScanRows(rows, scanCrossSpaceSyncEnqueueCandidate)
 	if err != nil || len(candidates) == 0 {
 		return err
 	}
-	_, pinned, err := recordWorkflowMigrationOrigin(ctx, tx, tenantID, projectID, resource.ID)
-	if err != nil || pinned == nil {
+	pinned, err := s.collaborators.Worker.LoadPinnedWorkflow(ctx, tx, tenantID, projectID, resource.ID, event.WorkflowID, event.NodeID)
+	if err != nil || !pinned.Present {
 		return err
 	}
 	type ruleKey struct{ relationID, direction, ruleID string }
@@ -113,14 +119,15 @@ func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, envelope eventEnvelo
 			job := crossSpaceSyncJob{TenantID: tenantID, RelationID: candidate.RelationID, Direction: candidate.Direction,
 				WorkflowRuleID: candidate.WorkflowRuleID, GrantRevision: candidate.GrantRevision, RuleRevision: candidate.RuleRevision,
 				SourceDefinitionRevision: candidate.SourceDefinitionRevision, TargetDefinitionRevision: candidate.TargetDefinitionRevision}
-			work, code, err := loadAuthorizedCrossSpaceFlow(ctx, tx, job)
+			work, code, err := s.loadAuthorizedCrossSpaceFlow(ctx, tx, job)
 			if err != nil {
 				return err
 			}
 			if code == "" {
 				source := work.rule.Source
-				workflow := projectCrossSpaceFlowWorkflow(crossSpaceFlowPinnedDefinition(pinned, source.WorkflowID), false)
-				allowed = crossSpaceFlowRuleSourceAllowed(work.rule, []CrossSpaceFlowWorkflow{workflow})
+				workflow := pinned.Source
+				workflow.ID = source.WorkflowID
+				allowed = crossspacekit.CrossSpaceFlowRuleSourceAllowed(work.rule, []CrossSpaceFlowWorkflow{workflow})
 			}
 			eligible[key] = allowed
 		}

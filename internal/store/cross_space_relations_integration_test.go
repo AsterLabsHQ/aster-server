@@ -16,7 +16,8 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := newIdentityStoreForTest(db)
+	repo := store.AttachCrossSpaceForTest(newIdentityStoreForTest(db))
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	sourceAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	targetAdmin := store.Principal{TenantID: sourceAdmin.TenantID, MemberID: "zhou"}
 	source, err := repo.CreateSpace(ctx, sourceAdmin, "需求空间")
@@ -63,7 +64,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: sourceProject.ID, TypeID: "requirement"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.ID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
 	}
-	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
+	_, err = crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
 	group, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(sourceAdmin), sourceAdmin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{"chen", sourceAdmin.MemberID},
@@ -71,33 +72,33 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	must(t, err)
 	wrongFlow := input
 	wrongFlow.Target.WorkflowIDs = []string{"unknown"}
-	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, wrongFlow)
+	_, err = crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, wrongFlow)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
 	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id,name) VALUES ('outside-relation-tenant','另一组织');
 		INSERT INTO spaces (tenant_id,id,name) VALUES ('outside-relation-tenant','outside-relation-space','另一空间')`)
 	must(t, err)
 	foreign := input
 	foreign.Target.SpaceID = "outside-relation-space"
-	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, foreign)
+	_, err = crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, foreign)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 
-	relation, err := repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, input)
 	must(t, err)
 	if relation.State != "pending" || relation.Revision != 1 || relation.Name != "交付缺陷" ||
 		!slices.Equal(relation.Target.WorkflowIDs, []string{"hotfix", "regular"}) {
 		t.Fatalf("incorrect proposed relation: %+v", relation)
 	}
-	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
+	_, err = crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "duplicate_cross_space_relation")
-	_, err = repo.CrossSpaceRelations(ctx, sourceAdmin, target.ID)
+	_, err = crossSpace.CrossSpaceRelations(ctx, store.CrossSpaceActorForTest(sourceAdmin), target.ID)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.AcceptCrossSpaceRelation(ctx, sourceAdmin, source.ID, relation.ID, relation.Revision)
+	_, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, relation.ID, relation.Revision)
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_relation_target_required")
-	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, relation.Revision)
+	_, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, relation.ID, relation.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	_, err = repo.SetSpaceMember(ctx, sourceAdmin, source.ID, targetAdmin.MemberID, "member")
 	must(t, err)
-	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, relation.Revision)
+	_, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, relation.ID, relation.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
 	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(sourceAdmin), sourceAdmin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{"chen", sourceAdmin.MemberID, targetAdmin.MemberID},
@@ -106,32 +107,32 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_cross_space_accept
 		CHECK (event_type <> 'project.cross_space_relation_accepted') NOT VALID`)
 	must(t, err)
-	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, relation.Revision)
+	_, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, relation.ID, relation.Revision)
 	var enqueueError *pgconn.PgError
 	if !errors.As(err, &enqueueError) || enqueueError.ConstraintName != "reject_cross_space_accept" {
 		t.Fatalf("unexpected acceptance failure: %v", err)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_cross_space_accept`)
 	must(t, err)
-	relations, err := repo.CrossSpaceRelations(ctx, targetAdmin, target.ID)
+	relations, err := crossSpace.CrossSpaceRelations(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID)
 	must(t, err)
 	if len(relations) != 1 || relations[0].Revision != relation.Revision || relations[0].State != "pending" {
 		t.Fatalf("failed event changed relationship: %+v", relations)
 	}
-	active, err := repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, relation.Revision)
+	active, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, relation.ID, relation.Revision)
 	must(t, err)
 	if active.State != "active" || active.Revision != 2 {
 		t.Fatalf("incorrect accepted relation: %+v", active)
 	}
 	must(t, repo.RemoveSpaceMember(ctx, targetAdmin, target.ID, sourceAdmin.MemberID))
-	_, err = repo.RevokeCrossSpaceRelation(ctx, sourceAdmin, source.ID, relation.ID, relation.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, relation.ID, relation.Revision)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_relation_revision")
-	revoked, err := repo.RevokeCrossSpaceRelation(ctx, sourceAdmin, source.ID, relation.ID, active.Revision)
+	revoked, err := crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sourceAdmin), source.ID, relation.ID, active.Revision)
 	must(t, err)
 	if revoked.State != "revoked" || revoked.Revision != 3 {
 		t.Fatalf("incorrect revoked relation: %+v", revoked)
 	}
-	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, revoked.Revision)
+	_, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(targetAdmin), target.ID, relation.ID, revoked.Revision)
 	requireDomainError(t, err, http.StatusConflict, "invalid_cross_space_relation_state")
 	for _, side := range []string{sourceProject.ID, targetProject.ID} {
 		var events, audits int

@@ -23,6 +23,9 @@ func memberAPIWithConfig(t *testing.T, repo *store.Store, actor store.Principal,
 	if config.Automation == nil {
 		config.Automation = api.AutomationHTTPService(store.AutomationServiceForTest(repo))
 	}
+	if config.CrossSpace == nil {
+		config.CrossSpace = api.CrossSpaceHTTPService(store.CrossSpaceServiceForTest(repo))
+	}
 	server := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	identity := identityServiceForTest(repo)
 	if config.Identity == nil {

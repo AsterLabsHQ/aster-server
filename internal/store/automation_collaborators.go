@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/crossspacekit"
 )
 
 func principalFromAutomationActor(actor automationkit.Actor) Principal {
@@ -15,7 +16,7 @@ func principalFromAutomationActor(actor automationkit.Actor) Principal {
 }
 
 // AutomationCollaborators shares live policy checks and work-item reads with automation.
-func AutomationCollaborators() automationkit.Collaborators {
+func AutomationCollaborators(crossSpace crossspacekit.Hooks) automationkit.Collaborators {
 	return automationkit.Collaborators{
 		AuthorizeConfiguration:         authorizeAutomationConfigurationTx,
 		LoadProjectTemplates:           loadAutomationTemplatesTx,
@@ -27,7 +28,7 @@ func AutomationCollaborators() automationkit.Collaborators {
 		LockProjectNotificationChannel: lockAutomationProjectNotificationChannelTx,
 		AppendRuleEvent:                appendAutomationRuleEventTx,
 		Preview:                        automationPreviewCollaborators(),
-		Worker:                         automationWorkerCollaborators(),
+		Worker:                         automationWorkerCollaborators(crossSpace),
 	}
 }
 

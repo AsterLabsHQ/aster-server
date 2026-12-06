@@ -7,105 +7,16 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
-type CrossSpaceFieldValue struct {
-	ProjectID string `json:"projectId"`
-	RecordID  string `json:"recordId"`
-}
+type CrossSpaceFieldValue = crossspacekit.CrossSpaceFieldValue
 
-type CrossSpaceFieldLinkGuard struct {
-	FieldID                                 string `json:"fieldId"`
-	ExpectedConfigRevision                  int64  `json:"expectedConfigRevision"`
-	ExpectedCrossSpaceFieldBindingsRevision int64  `json:"expectedCrossSpaceFieldBindingsRevision"`
-}
-
-func validateCrossSpaceFieldLinkGuard(field CrossSpaceFieldLinkGuard) error {
-	if !configIdentifier.MatchString(field.FieldID) {
-		return invalid("invalid_cross_space_field", "请选择有效的跨空间关联字段")
-	}
-	if field.ExpectedConfigRevision < 1 || field.ExpectedCrossSpaceFieldBindingsRevision < 0 {
-		return invalid("invalid_revision", "请选择有效的项目配置和跨空间关联字段绑定修订号")
-	}
-	return nil
-}
-
-func checkCrossSpaceFieldLinkGuard(ctx context.Context, tx *sql.Tx, actor Principal, record crossSpaceLinkRecord, relationID string, guard CrossSpaceFieldLinkGuard) error {
-	var revision int64
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(current_config_revision, 0)
-		FROM projects WHERE tenant_id = $1 AND id = $2`, actor.TenantID, record.ProjectID).Scan(&revision)
-	if err != nil {
-		return err
-	}
-	if revision != guard.ExpectedConfigRevision {
-		return conflict("stale_config_revision", "项目配置已更新，请刷新工作项详情")
-	}
-	snapshot, err := loadCrossSpaceFieldBindings(ctx, tx, actor.TenantID, record.ProjectID)
-	if err != nil {
-		return err
-	}
-	if snapshot.Revision != guard.ExpectedCrossSpaceFieldBindingsRevision {
-		return conflict("stale_cross_space_field_bindings_revision", "跨空间关联字段绑定已变更，请刷新工作项详情")
-	}
-	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, record.ProjectID, revision)
-	if err != nil {
-		return err
-	}
-	kind, err := configuredProjectType(definition, record.TypeID)
-	if err != nil {
-		return maskCrossSpaceLinkMissing(err)
-	}
-	if crossSpaceFieldRelationIDs(snapshot.Bindings, kind.ID)[guard.FieldID] != relationID ||
-		!slices.ContainsFunc(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) bool {
-			return field.ID == guard.FieldID && field.applies(crossSpaceFieldDetail, record.flowKey)
-		}) {
-		return crossSpaceLinkUnavailable()
-	}
-	return nil
-}
-
-const maxCreateCrossSpaceFieldValues = 40
+type CrossSpaceFieldLinkGuard = crossspacekit.CrossSpaceFieldLinkGuard
 
 func normalizeCrossSpaceFieldValues(projectID string, input map[string][]CrossSpaceFieldValue) (map[string][]CrossSpaceFieldValue, error) {
-	if len(input) == 0 {
-		return nil, nil
-	}
-	if len(input) > maxCreateCrossSpaceFieldValues {
-		return nil, invalidCrossSpaceFieldValues()
-	}
-	result := make(map[string][]CrossSpaceFieldValue, len(input))
-	count := 0
-	for fieldID, values := range input {
-		count += len(values)
-		if !configIdentifier.MatchString(fieldID) || values == nil || count > maxCreateCrossSpaceFieldValues {
-			return nil, invalidCrossSpaceFieldValues()
-		}
-		if len(values) == 0 {
-			continue
-		}
-		values = slices.Clone(values)
-		slices.SortFunc(values, func(a, b CrossSpaceFieldValue) int {
-			if comparison := strings.Compare(a.ProjectID, b.ProjectID); comparison != 0 {
-				return comparison
-			}
-			return strings.Compare(a.RecordID, b.RecordID)
-		})
-		for i, value := range values {
-			if !configIdentifier.MatchString(value.ProjectID) || !ValidWorkItemID(value.RecordID) ||
-				value.ProjectID == projectID || (i > 0 && value == values[i-1]) {
-				return nil, invalidCrossSpaceFieldValues()
-			}
-		}
-		result[fieldID] = values
-	}
-	if len(result) == 0 {
-		return nil, nil
-	}
-	return result, nil
-}
-
-func invalidCrossSpaceFieldValues() error {
-	return invalid("invalid_cross_space_field_values", "跨空间关联字段最多接受 40 个有效且不重复的目标工作项")
+	return crossspacekit.NormalizeFieldValues(projectID, input)
 }
 
 func (s *Store) writeRecordWithCrossSpaceProjects(ctx context.Context, actor Principal, projectID string,
@@ -266,12 +177,12 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 	fields := indexBy(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) string { return field.ID })
 	bindings := crossSpaceFieldRelationIDs(snapshot.Bindings, kind.ID)
 	for id := range values {
-		if field, ok := fields[id]; !ok || !field.applies("create", workflowID) {
+		if field, ok := fields[id]; !ok || !field.Applies("create", workflowID) {
 			return nil, invalid("invalid_cross_space_field", "跨空间关联字段未在当前创建表单或工作流中启用")
 		}
 	}
 	for _, field := range kind.CrossSpaceFields {
-		if !field.applies("create", workflowID) {
+		if !field.Applies("create", workflowID) {
 			continue
 		}
 		targets := values[field.ID]
@@ -301,8 +212,8 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 			links = append(links, CreateCrossSpaceRecordLinkInput{RelationID: relationID, TargetProjectID: target.ProjectID, TargetRecordID: target.RecordID})
 		}
 	}
-	if len(links) > maxCreateCrossSpaceFieldValues {
-		return nil, invalidCrossSpaceFieldValues()
+	if len(links) > crossspacekit.MaxCreateFieldValues {
+		return nil, crossspacekit.InvalidFieldValues()
 	}
 	// Separate installations can touch more than one of the same bilateral
 	// relations even when their project sets are disjoint.
@@ -312,16 +223,10 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 
 func hasRequiredCrossSpaceField(kind ProjectWorkItemType, workflowID string) bool {
 	return slices.ContainsFunc(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) bool {
-		return field.RequiredOnCreate && field.applies("create", workflowID)
+		return field.RequiredOnCreate && field.Applies("create", workflowID)
 	})
 }
 
 func crossSpaceFieldRelationIDs(bindings []ProjectCrossSpaceFieldBinding, typeID string) map[string]string {
-	result := make(map[string]string)
-	for _, binding := range bindings {
-		if binding.TypeID == typeID {
-			result[binding.FieldID] = binding.RelationID
-		}
-	}
-	return result
+	return crossspacekit.FieldRelationIDs(bindings, typeID)
 }

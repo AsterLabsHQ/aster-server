@@ -7,18 +7,22 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/store"
 )
 
 type recordRelatedViewAttachTestStore struct {
 	applicationHTTPTestStore
-	local   store.RecordLinkViewAttachGuard
-	cross   store.CrossSpaceRelatedViewGuard
-	ids     []string
-	targets []store.RelatedViewAttachTarget
-	err     error
-	preview bool
-	hash    string
+	crossSpaceTestService
+	local      store.RecordLinkViewAttachGuard
+	cross      store.CrossSpaceRelatedViewGuard
+	crossActor crossspacekit.Actor
+	ids        []string
+	targets    []store.RelatedViewAttachTarget
+	err        error
+	preview    bool
+	hash       string
 }
 
 func (s *recordRelatedViewAttachTestStore) PreviewLocalRelatedViewAttach(_ context.Context, actor store.Principal, project, record string,
@@ -44,9 +48,10 @@ func (s *recordRelatedViewAttachTestStore) BatchCreateRecordLinksFromView(_ cont
 	return links, s.err
 }
 
-func (s *recordRelatedViewAttachTestStore) BatchCreateCrossSpaceLinksFromView(_ context.Context, actor store.Principal, project, record string,
+func (s *recordRelatedViewAttachTestStore) BatchCreateCrossSpaceLinksFromView(ctx context.Context, subject authz.Subject, requestID string, project, record string,
 	guard store.CrossSpaceRelatedViewGuard, targets []store.RelatedViewAttachTarget) ([]store.CrossSpaceRecordLink, error) {
-	s.actor, s.project, s.record, s.cross, s.targets = actor, project, record, guard, targets
+	s.crossActor = crossSpaceHTTPActor(ctx, subject, requestID)
+	s.project, s.record, s.cross, s.targets = project, record, guard, targets
 	return []store.CrossSpaceRecordLink{{RelationID: "release", ID: "cross-1"}, {RelationID: "release", ID: "cross-2"}}, s.err
 }
 
@@ -94,8 +99,13 @@ func TestRecordRelatedViewAttachRoute(t *testing.T) {
 	crossBatch := requestBody(cross, strings.Replace(target, `"project"`, `"peer-1"`, 1)+
 		`,{"projectId":"peer-2","recordId":"`+secondID+`"}`)
 	response = serveBusinessLineRequest(server, http.MethodPost, path, oauthTestAccessToken, crossBatch)
+	bearer, err := data.ResolveApplicationToken(t.Context(), oauthTestAccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || len(result.Items) != 2 ||
 		result.Items[0].ProjectID != "peer-1" || result.Items[1].ProjectID != "peer-2" || result.Items[1].LinkID != "cross-2" ||
+		data.crossActor.InstallationID != "installation" || data.crossActor.TokenDigest != bearer.TokenDigest() || data.crossActor.RequestID == "" ||
 		len(data.targets) != 2 || data.cross.ViewID != "detail" || data.cross.SourceID != "selected" || data.cross.ExpectedRelationRevision != 5 {
 		t.Fatalf("cross-space attachments lost order, scope or guard: %+v / %d %s", data, response.Code, response.Body)
 	}

@@ -36,6 +36,7 @@ func (s *Store) UpdateRecordPlanDateRules(ctx context.Context, actor Principal, 
 	if err != nil {
 		return UpdateRecordPlanDateRulesResult{}, err
 	}
+	ctx = s.withCrossSpaceHooks(ctx)
 	var result UpdateRecordPlanDateRulesResult
 	err = s.writeCompleteProject(ctx, actor, projectID, completePlanSettingsAuthorityRequired(), func(access recordAccess, _ int64) error {
 		tx := access.tx

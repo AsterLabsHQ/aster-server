@@ -1,4 +1,4 @@
-package store
+package crossspace
 
 import (
 	"context"
@@ -6,18 +6,11 @@ import (
 	"encoding/json"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/crossspacekit"
 )
 
-type crossSpaceLinkEvent struct {
-	RelationID      string `json:"relationId"`
-	SourceProjectID string `json:"sourceProjectId"`
-	SourceRecordID  string `json:"sourceRecordId"`
-	TargetProjectID string `json:"targetProjectId"`
-	TargetRecordID  string `json:"targetRecordId"`
-}
-
 func enqueueCrossSpaceFlowOnArrival(ctx context.Context, tx *sql.Tx, tenantID, projectID, eventID string,
-	resource eventResource, data any) error {
+	resource crossspacekit.EventResource, data any) error {
 	if resource.Type != "work_item" || resource.Revision < 1 {
 		return nil
 	}
@@ -36,7 +29,7 @@ func enqueueCrossSpaceFlowOnArrival(ctx context.Context, tx *sql.Tx, tenantID, p
 }
 
 func enqueueCrossSpaceFlowOnLinkChange(ctx context.Context, tx *sql.Tx, tenantID, projectID, eventID string, data any) error {
-	event, ok := data.(crossSpaceLinkEvent)
+	event, ok := data.(crossspacekit.LinkEvent)
 	if !ok {
 		return nil
 	}
@@ -109,34 +102,10 @@ func enqueueCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, tenantID, 
 		AND ($7='' OR (receiver.flow_key,receiver_attempt.current_node_id,receiver_attempt.attempt)=($6,$7,$8))
 		AND epoch.source_revision > 0 AND epoch.target_revision > 0
 		AND `+crossSpaceFlowAutomaticTargetSQL+`
-		AND `+authzsql.RowVisible(authzsql.Table("origin"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted)+`
-		AND `+authzsql.RowVisible(authzsql.Table("receiver"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted)+`
+		AND (TRUE AND `+authzsql.RowVisible(authzsql.Table("origin"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted)+`)
+		AND (TRUE AND `+authzsql.RowVisible(authzsql.Table("receiver"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted)+`)
 	ON CONFLICT (tenant_id,target_event_id,edge_id,direction,workflow_rule_id,target_node_id,target_node_attempt)
 		WHERE target_event_id IS NOT NULL DO NOTHING`, tenantID, projectID, recordID, eventID, side,
 		activation.WorkflowID, activation.NodeID, activation.Attempt)
 	return err
-}
-
-func currentCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, target CrossSpaceFlowTarget) (bool, automationCause, error) {
-	return scanCrossSpaceAuditAutomationCause(tx.QueryRowContext(ctx, `SELECT `+crossSpaceAuditAutomationCauseSQL("trigger")+` FROM audit_events trigger
-		WHERE (trigger.tenant_id,trigger.project_id,trigger.id)=($1,$2,$3)
-		AND ((trigger.resource_type='work_item'
-			AND trigger.resource_id=$4 AND trigger.resource_revision=$5
-			AND trigger.details->>'workflowId'=$6 AND (trigger.event_type='work_item.workflow_migrated'
-				OR (trigger.event_type='work_item.node_activated'
-					AND (trigger.details->>'nodeId',trigger.details->'attempt')=($7,to_jsonb($8::integer)))))
-		OR (trigger.resource_type='cross_space_link' AND trigger.event_type IN ('work_item.cross_space_linked','work_item.cross_space_unlinked')
-			AND (($9='source_to_target' AND (trigger.details->>'targetProjectId',trigger.details->>'targetRecordId')=($2,$4))
-				OR ($9='target_to_source' AND (trigger.details->>'sourceProjectId',trigger.details->>'sourceRecordId')=($2,$4))))
-		OR (trigger.resource_type='work_item'
-			AND trigger.event_type IN ('work_item.status_changed','work_item.workflow_migrated','work_item.archived','`+recordDeletedEvent+`')
-			AND EXISTS (SELECT 1 FROM record_review_issues receipt
-				JOIN records r ON (r.tenant_id,r.project_id,r.id)=(receipt.tenant_id,receipt.project_id,receipt.source_record_id)
-				JOIN records issue ON (issue.tenant_id,issue.project_id,issue.id)=(receipt.tenant_id,receipt.project_id,receipt.issue_record_id)
-				WHERE (receipt.tenant_id,receipt.project_id,receipt.issue_record_id)
-					=(trigger.tenant_id,trigger.project_id,parse_work_item_uuid(trigger.resource_id))
-				AND receipt.source_record_id::text=$4 AND r.flow_key=$6 AND receipt.gate_node_id=$7
-				AND receipt.gate_from_attempt<=$8 AND `+currentReviewIssueSourceSQL+` AND `+reviewIssueClosedSQL+`)))`,
-		job.TenantID, job.TargetProjectID, job.TargetEventID, job.TargetRecordID, job.TargetRevision,
-		target.WorkflowID, job.TargetNodeID, job.TargetNodeAttempt, job.Direction))
 }

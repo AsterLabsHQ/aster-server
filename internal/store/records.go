@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/crossspacekit"
 )
 
 const createRecordOperation = "create_record"
@@ -566,33 +567,21 @@ func finishRecordWithInitialLinks(ctx context.Context, access recordAccess, crea
 		return err
 	}
 	tx, principal, projectID := access.tx, access.actor, access.projectID
-	var deferredPaths []crossSpacePathCheck
-	for _, link := range creation.crossSpaceLinks {
-		if attachment := creation.crossSpaceViewAttachment; attachment != nil && link.RelationID == attachment.link.RelationID {
-			// All links are sorted by relation before acquiring these locks.
-			relation, err := loadCrossSpaceRelation(ctx, tx, principal.TenantID, link.RelationID, true)
-			if err != nil {
-				return maskCrossSpaceLinkMissing(err)
-			}
-			if relation.Revision != attachment.relationRevision {
-				return staleCrossSpaceViewRelation()
-			}
+	if len(creation.crossSpaceLinks) != 0 {
+		write := crossspacekit.HooksFrom(ctx).Writer.WriteInitialLinks
+		if write == nil {
+			return errMissingCrossSpaceWriter
 		}
-		if _, err := createCrossSpaceRecordLinkInTransaction(ctx, tx, principal, projectID, creation.ID, link, &deferredPaths); err != nil {
-			return maskCrossSpaceLinkMissing(err)
+		input := crossspacekit.InitialLinksInput{
+			ProjectID: projectID, RecordID: creation.ID, Links: creation.crossSpaceLinks,
 		}
-	}
-	// Evaluate paths after the other submitted fields have staged their edges,
-	// without changing the existing relation-lock order.
-	var overCapacity bool
-	for _, path := range deferredPaths {
-		if err := path.require(ctx, tx, principal); err != nil {
+		if attachment := creation.crossSpaceViewAttachment; attachment != nil {
+			input.ViewRelationID = attachment.link.RelationID
+			input.ExpectedViewRelationRevision = attachment.relationRevision
+		}
+		if err := write(ctx, tx, crossSpaceActor(principal), input); err != nil {
 			return err
 		}
-		overCapacity = overCapacity || path.overCapacity
-	}
-	if overCapacity {
-		return crossSpaceLinkLimit()
 	}
 	if attachment := creation.crossSpaceViewAttachment; attachment != nil {
 		targets := []RelatedViewAttachTarget{{ProjectID: projectID, RecordID: creation.ID}}

@@ -4,13 +4,15 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/store"
 )
 
 func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const forward, reverse = store.CrossSpaceSyncSourceToTarget, store.CrossSpaceSyncTargetToSource
 	const alice, bob, sourceOnly = "chen", "zhou", "fang"
@@ -44,20 +46,20 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	node := func(id string) store.CrossSpaceNodeSyncNodeRef {
 		return store.CrossSpaceNodeSyncNodeRef{WorkflowID: "delivery-flow", NodeID: id}
 	}
-	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "节点资源同步", ReverseName: "节点资源来源",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	grantInput := store.CrossSpaceNodeSyncGrantInput{
 		ExpectedDefinitionRevision: sourceRelease, Enabled: true, Nodes: []store.CrossSpaceNodeSyncGrantNode{
 			{CrossSpaceNodeSyncNodeRef: node("intake")}, {CrossSpaceNodeSyncNodeRef: node("build"), IncludeSchedule: true},
 		},
 	}
-	grant, err := repo.SetCrossSpaceNodeSyncGrant(ctx, owner, source.SpaceID, relation.ID, forward, grantInput)
+	grant, err := crossSpace.SetCrossSpaceNodeSyncGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, forward, grantInput)
 	must(t, err)
 	ruleInput := store.CrossSpaceNodeSyncRulesInput{
 		ExpectedGrantRevision: grant.Grant.Revision, ExpectedDefinitionRevision: targetRelease, Enabled: true,
@@ -66,16 +68,16 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 			{Name: "实施资源", Source: node("build"), Target: node("build"), Mode: store.CrossSpaceNodeSyncAssigneesAndSchedule},
 		},
 	}
-	rules, err := repo.SetCrossSpaceNodeSyncRules(ctx, owner, target.SpaceID, relation.ID, forward, ruleInput)
+	rules, err := crossSpace.SetCrossSpaceNodeSyncRules(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, forward, ruleInput)
 	must(t, err)
 	if !rules.Effective {
 		t.Fatalf("fixture receiver rules are not authorized: %+v", rules)
 	}
-	reverseGrant, err := repo.SetCrossSpaceNodeSyncGrant(ctx, owner, target.SpaceID, relation.ID, reverse,
+	reverseGrant, err := crossSpace.SetCrossSpaceNodeSyncGrant(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, reverse,
 		store.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: targetRelease,
 			Nodes: []store.CrossSpaceNodeSyncGrantNode{{CrossSpaceNodeSyncNodeRef: node("intake")}}})
 	must(t, err)
-	_, err = repo.SetCrossSpaceNodeSyncRules(ctx, owner, source.SpaceID, relation.ID, reverse, store.CrossSpaceNodeSyncRulesInput{
+	_, err = crossSpace.SetCrossSpaceNodeSyncRules(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, reverse, store.CrossSpaceNodeSyncRulesInput{
 		ExpectedGrantRevision: reverseGrant.Grant.Revision, ExpectedDefinitionRevision: sourceRelease, Enabled: true,
 		Rules: []store.CrossSpaceNodeSyncRule{{Name: "校验反向不回声", Source: node("intake"), Target: node("intake"), Mode: store.CrossSpaceNodeSyncAssignees}},
 	})
@@ -85,7 +87,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	to, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "接收",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}}}, "")
 	must(t, err)
-	edge, err := repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
+	edge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
 	})
 	must(t, err)
@@ -146,13 +148,13 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	}
 	runs := func(spaceID, direction string) []store.CrossSpaceSyncRun {
 		t.Helper()
-		page, err := repo.ListCrossSpaceSyncRuns(ctx, owner, spaceID, relation.ID, direction, store.RecordPageQuery{})
+		page, err := crossSpace.ListCrossSpaceSyncRuns(ctx, store.CrossSpaceActorForTest(owner), spaceID, relation.ID, direction, crossspacekit.ReceiptPageQuery{})
 		must(t, err)
 		return page.Items
 	}
 	assertNoWork := func() {
 		t.Helper()
-		worked, err := repo.RunNextCrossSpaceSync(ctx)
+		worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 		must(t, err)
 		if worked {
 			t.Fatalf("unexpected cross-space job: forward=%+v reverse=%+v", runs(target.SpaceID, forward), runs(source.SpaceID, reverse))
@@ -164,7 +166,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		if len(before) == 0 || before[0].Status != "pending" {
 			t.Fatalf("no pending node synchronization before worker: %+v", before)
 		}
-		worked, err := repo.RunNextCrossSpaceSync(ctx)
+		worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 		must(t, err)
 		after := runs(target.SpaceID, forward)
 		if !worked || len(after) != len(before) || after[0].ID != before[0].ID ||
@@ -346,7 +348,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		_, err := db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT deny_node_sync_schedule_test
 			CHECK (actor_cross_space_sync_job_id IS NULL OR event_type <> 'work_item.plan_updated') NOT VALID`)
 		must(t, err)
-		worked, err := repo.RunNextCrossSpaceSync(ctx)
+		worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 		if !worked || err == nil {
 			t.Fatalf("injected schedule audit failure did not reach worker transaction: %v, %v", worked, err)
 		}
@@ -379,7 +381,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 
 	t.Run("revoked grant cannot apply queued changes", func(t *testing.T) {
 		setOwners(source.ID, from.ID, "intake", alice)
-		revoked, err := repo.SetCrossSpaceNodeSyncGrant(ctx, owner, source.SpaceID, relation.ID, forward,
+		revoked, err := crossSpace.SetCrossSpaceNodeSyncGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, forward,
 			store.CrossSpaceNodeSyncGrantInput{ExpectedRevision: grant.Grant.Revision, Enabled: false})
 		must(t, err)
 		consume("skipped")
@@ -387,24 +389,24 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 			t.Fatalf("revoked authorization applied to receiver: %v", role)
 		}
 		grantInput.ExpectedRevision = revoked.Grant.Revision
-		renewed, err := repo.SetCrossSpaceNodeSyncGrant(ctx, owner, source.SpaceID, relation.ID, forward, grantInput)
+		renewed, err := crossSpace.SetCrossSpaceNodeSyncGrant(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, relation.ID, forward, grantInput)
 		must(t, err)
 		ruleInput.ExpectedRevision, ruleInput.ExpectedGrantRevision = rules.Rule.Revision, renewed.Grant.Revision
 		ruleInput.Rules = rules.Rule.Rules
-		_, err = repo.SetCrossSpaceNodeSyncRules(ctx, owner, target.SpaceID, relation.ID, forward, ruleInput)
+		_, err = crossSpace.SetCrossSpaceNodeSyncRules(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, forward, ruleInput)
 		must(t, err)
 	})
 
 	t.Run("one source event reaches two linked work items", func(t *testing.T) {
 		other, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "第二接收项"}, "")
 		must(t, err)
-		otherEdge, err := repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
+		otherEdge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: other.ID,
 		})
 		must(t, err)
 		setOwners(source.ID, from.ID, "intake", bob)
 		for range 2 {
-			worked, err := repo.RunNextCrossSpaceSync(ctx)
+			worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 			must(t, err)
 			if !worked {
 				t.Fatal("a linked receiver did not get a job")
@@ -416,12 +418,12 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 				t.Fatalf("receiver %s did not get expected role: %v", id, role)
 			}
 		}
-		must(t, repo.DeleteCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, otherEdge.ID))
+		must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, otherEdge.ID))
 	})
 
 	t.Run("unlink invalidates an already queued job", func(t *testing.T) {
 		setOwners(source.ID, from.ID, "intake", alice)
-		must(t, repo.DeleteCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, edge.ID))
+		must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, edge.ID))
 		consume("skipped")
 		if role := record(target.ID, to.ID).RoleAssignments["qa"]; !slices.Equal(role, []string{bob}) {
 			t.Fatalf("a removed relation edge applied to receiver: %v", role)

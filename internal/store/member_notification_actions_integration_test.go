@@ -19,6 +19,8 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo, notifications := store.NewTestNotificationStore(t, db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
+	store.AttachCrossSpaceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	other := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -52,19 +54,19 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	originProject, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "通知前置项目", SpaceID: originSpace.ID},
 		originRelease.Revision)
 	must(t, err)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, originSpace.ID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), originSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "通知节点前置", ReverseName: "通知前置项",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: originSpace.ID, ProjectID: originProject.ID, TypeID: "issue", WorkflowIDs: []string{"issue-flow"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, space.ID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), space.ID, relation.ID, relation.Revision)
 	must(t, err)
 	const direction = store.CrossSpaceSyncSourceToTarget
-	grant, err := repo.SetCrossSpaceFlowGrant(ctx, admin, originSpace.ID, relation.ID, direction,
+	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, store.CrossSpaceActorForTest(admin), originSpace.ID, relation.ID, direction,
 		store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"issue-flow"}})
 	must(t, err)
-	_, err = repo.SetCrossSpaceFlowRules(ctx, admin, space.ID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, store.CrossSpaceActorForTest(admin), space.ID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision, Rules: []store.CrossSpaceFlowRule{{
 			Name: "审批前置", Mode: store.CrossSpaceFlowPrerequisite,
 			Source: store.CrossSpaceFlowSource{Kind: store.CrossSpaceFlowStatusTransition, WorkflowID: "issue-flow", FromStatusID: "reviewing", ToStatusID: "closed"},
@@ -180,7 +182,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 
 	origin, err := repo.CreateRecord(ctx, admin, originProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "前置任务"}, "")
 	must(t, err)
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, admin, originProject.ID, origin.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), originProject.ID, origin.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: project.ID, TargetRecordID: item.ID,
 	})
 	must(t, err)

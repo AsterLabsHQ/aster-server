@@ -2,36 +2,15 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"slices"
 	"strconv"
 
-	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/crossspacekit"
 )
 
-type CrossSpaceRelatedViewGuard struct {
-	ViewID                                  string `json:"viewId"`
-	SourceID                                string `json:"sourceId"`
-	Snapshot                                string `json:"snapshot"`
-	ExpectedConfigRevision                  int64  `json:"expectedConfigRevision"`
-	ExpectedCrossSpaceFieldBindingsRevision int64  `json:"expectedCrossSpaceFieldBindingsRevision"`
-	ExpectedRelationRevision                int64  `json:"expectedRelationRevision"`
-}
-
-func (guard CrossSpaceRelatedViewGuard) Validate() error {
-	if guard.ViewID == "" || !validRelatedViewSource(guard.ViewID, guard.SourceID) ||
-		len(guard.Snapshot) != base64.RawURLEncoding.EncodedLen(sha256.Size) || guard.ExpectedConfigRevision < 1 ||
-		guard.ExpectedCrossSpaceFieldBindingsRevision < 1 || guard.ExpectedRelationRevision < 1 {
-		return invalid("invalid_cross_space_view_guard", "请选择有效的跨空间关联视图及其配置版本")
-	}
-	if snapshot, err := base64.RawURLEncoding.Strict().DecodeString(guard.Snapshot); err != nil || len(snapshot) != sha256.Size {
-		return invalid("invalid_cross_space_view_guard", "请选择有效的跨空间关联视图及其配置版本")
-	}
-	return nil
-}
+type CrossSpaceRelatedViewGuard = crossspacekit.CrossSpaceRelatedViewGuard
 
 type crossSpaceResolvedRelatedView struct {
 	configured      configuredDetailLinkView
@@ -160,136 +139,9 @@ func staleCrossSpaceViewRelation() error {
 	return conflict("stale_cross_space_relation_revision", "跨空间关系已变更，请重新打开关联视图")
 }
 
-func listCrossSpaceViewCandidates(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string,
-	input CrossSpaceCandidateQueryInput, limit int) (CrossSpaceCandidatePage, error) {
-	if automationExecutionForActor(ctx, actor) != nil {
-		return CrossSpaceCandidatePage{}, applicationOperationForbidden()
-	}
-	if _, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true); err != nil {
-		return CrossSpaceCandidatePage{}, err
-	}
-	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
-	if err != nil {
-		return CrossSpaceCandidatePage{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
-	if err != nil {
-		return CrossSpaceCandidatePage{}, err
-	}
-	if err := requireCrossSpaceLinkRecordUpdate(ctx, access, recordID); err != nil {
-		return CrossSpaceCandidatePage{}, err
-	}
-	view, err := resolveCrossSpaceRelatedView(ctx, anchor, input.ViewID, input.SourceID)
-	if err != nil {
-		return CrossSpaceCandidatePage{}, err
-	}
-	operation := "detail_view_candidates"
-	if input.Adjustable {
-		operation = "detail_view_adjustable_candidates"
-	}
-	scope, err := view.readScope(ctx, anchor, operation, input.Search)
-	if err != nil {
-		return CrossSpaceCandidatePage{}, err
-	}
-	var saved relatedViewCandidateFilter
-	if view.selection.relationID != "" && !anchor.typeDisabled {
-		saved, err = loadRelatedViewCandidateFilter(ctx, anchor, view.configured, view.source.ID)
-		if err != nil {
-			return CrossSpaceCandidatePage{}, err
-		}
-		scope = saved.cursorScope(scope)
-	}
-	position, err := decodeCrossSpaceCursor(input.Cursor, scope, true)
-	if err != nil {
-		return CrossSpaceCandidatePage{}, err
-	}
-	if view.selection.relationID == "" || anchor.typeDisabled {
-		return CrossSpaceCandidatePage{Items: []CrossSpaceRecordEndpoint{}}, nil
-	}
-	available := relatedViewAdjustmentSearchAvailable(nil, view.source.CrossSpaceFilter, nil)
-	if input.Adjustable && !available {
-		return CrossSpaceCandidatePage{}, unsupportedRelatedViewAdjustment()
-	}
-	var page CrossSpaceCandidatePage
-	if input.Adjustable || saved.active() {
-		page, err = listBoundedCrossSpaceViewCandidates(ctx, anchor, view, input, position, limit, scope, saved)
-	} else {
-		page, err = crossSpaceCandidateItems(ctx, tx, actor, anchor.crossSpaceLinkRecord, view.selection.relationID, view.peer,
-			input.Search, position, limit, scope, true, view.selection.direction, view.source.CrossSpaceFilter)
-	}
-	if err != nil {
-		return CrossSpaceCandidatePage{}, err
-	}
-	guard := view.guard(anchor)
-	page.ViewGuard = &guard
-	page.AdjustmentSearchAvailable = available
-	return page, nil
-}
-
-// Keep the picker within the same current type action policy that the write
-// checks again under the project locks.
-func crossSpaceViewCandidateUpdateSQL(member string, application bool) string {
-	actionRule := authzsql.ActionPolicy(authzsql.Table("kind"), authzsql.Update).Parenthesized()
-	rule := actionRule.SQL()
-	noRule := `COALESCE(jsonb_typeof(` + rule + `) <> 'object', true)`
-	if application {
-		return `(` + noRule + ` OR ` + rule + `->'applications' = 'true'::jsonb)`
-	}
-	return `(project.admin OR ` + noRule + `
-		OR (` + rule + `->'projectEditors' = 'true'::jsonb AND project.editor)
-		OR (` + rule + `->'creator' = 'true'::jsonb AND r.created_by_member_id = ` + member + `)
-		OR (` + rule + `->'assignees' = 'true'::jsonb AND EXISTS (
-			SELECT 1 FROM record_assignees a
-			WHERE (a.tenant_id,a.project_id,a.record_id,a.member_id) = (r.tenant_id,r.project_id,r.id,` + member + `)))
-		OR EXISTS (SELECT 1 FROM record_role_assignments a
-			WHERE (a.tenant_id,a.project_id,a.record_id,a.member_id) = (r.tenant_id,r.project_id,r.id,` + member + `)
-			AND (` + rule + `->'roleIds') ? a.role_id)
-		OR ` + authzsql.ActivePermissionGroup(authzsql.Ref("r.tenant_id"), authzsql.Ref("r.project_id"), authzsql.Ref(member), authzsql.CandidateActionGroupIDs(actionRule)) + `)`
-}
-
-func readCrossSpaceRelatedViewPage(ctx context.Context, anchor crossSpaceLinkReadAnchor, viewID, sourceID, cursor string, limit int) (CrossSpaceLinkPage, error) {
-	access := anchor.access
-	view, err := resolveCrossSpaceRelatedView(ctx, anchor, viewID, sourceID)
-	if err != nil {
-		return CrossSpaceLinkPage{}, err
-	}
-	scope, err := view.readScope(ctx, anchor, "detail_view", "")
-	if err != nil {
-		return CrossSpaceLinkPage{}, err
-	}
-	position, err := decodeCrossSpaceCursor(cursor, scope, false)
-	if err != nil {
-		return CrossSpaceLinkPage{}, err
-	}
-	page := CrossSpaceLinkPage{
-		Items: []CrossSpaceRecordLink{}, Relations: []CrossSpaceRelation{}, ConfigRevision: anchor.configRevision,
-		SourceID:    sourceID,
-		ViewColumns: make([]RecordLinkViewColumn, 0, len(view.configured.definition.Columns)),
-	}
-	for _, column := range view.configured.definition.Columns {
-		if column.Kind == "field" {
-			continue
-		}
-		page.ViewColumns = append(page.ViewColumns, RecordLinkViewColumn{Kind: column.Kind})
-	}
-	if view.selection.relationID == "" {
-		return page, nil
-	}
-	page.Items, err = crossSpaceLinkItems(ctx, access.tx, access.actor, anchor.crossSpaceLinkRecord,
-		view.selection, position.ID, limit+1, &view.source)
-	if err != nil {
-		return CrossSpaceLinkPage{}, err
-	}
-	page.setContinuation(scope, limit)
-	if err := projectCrossSpaceRelatedViewLabels(ctx, access.tx, access.actor.TenantID, page.Items, view.configured.definition.Columns); err != nil {
-		return CrossSpaceLinkPage{}, err
-	}
-	return page, nil
-}
-
 func crossSpaceRelatedViewBinding(ctx context.Context, anchor crossSpaceLinkReadAnchor, kind ProjectWorkItemType, fieldID string) (int64, CrossSpaceRelation, error) {
 	if !slices.ContainsFunc(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) bool {
-		return field.ID == fieldID && field.applies(crossSpaceFieldDetail, anchor.flowKey)
+		return field.ID == fieldID && field.Applies(crossSpaceFieldDetail, anchor.flowKey)
 	}) {
 		return 0, CrossSpaceRelation{}, nil
 	}

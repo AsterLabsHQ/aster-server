@@ -90,19 +90,29 @@ func (s service) processRecordRelatedViewAttachments(ctx kratoshttp.Context, act
 		if err := guard.Validate(); err != nil {
 			return s.storeError(ctx, actor.RequestID, err)
 		}
+		subject, err := actor.AuthorizationSubject()
+		if err != nil {
+			return s.storeError(ctx, actor.RequestID, err)
+		}
+		credentialContext, err := crossSpaceAuthenticatedContext(ctx, actor, subject)
+		if err != nil {
+			return s.storeError(ctx, actor.RequestID, err)
+		}
+		if s.crossSpace == nil {
+			return s.storeError(ctx, actor.RequestID, errors.New("cross-space HTTP service not configured"))
+		}
 		if preview {
-			plan, err := s.storage.PreviewCrossSpaceRelatedViewAttach(ctx, actor, project, record, *guard, input.Items)
+			plan, err := s.crossSpace.PreviewCrossSpaceRelatedViewAttach(credentialContext, subject, actor.RequestID, project, record, *guard, input.Items)
 			if err != nil {
 				return s.storeError(ctx, actor.RequestID, err)
 			}
 			return ctx.JSON(http.StatusOK, plan)
 		}
 		var links []store.CrossSpaceRecordLink
-		var err error
 		if input.PreviewHash == "" {
-			links, err = s.storage.BatchCreateCrossSpaceLinksFromView(ctx, actor, project, record, *guard, input.Items)
+			links, err = s.crossSpace.BatchCreateCrossSpaceLinksFromView(credentialContext, subject, actor.RequestID, project, record, *guard, input.Items)
 		} else {
-			links, err = s.storage.ConfirmCrossSpaceRelatedViewAttach(ctx, actor, project, record, *guard, input.Items, input.PreviewHash)
+			links, err = s.crossSpace.ConfirmCrossSpaceRelatedViewAttach(credentialContext, subject, actor.RequestID, project, record, *guard, input.Items, input.PreviewHash)
 		}
 		if err != nil {
 			return s.storeError(ctx, actor.RequestID, err)

@@ -3,26 +3,17 @@ package store
 import (
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
 const (
-	maxCrossSpaceFieldsPerType = 40
+	maxCrossSpaceFieldsPerType = crossspacekit.MaxFieldsPerType
 	crossSpaceFieldCreate      = "create"
 	crossSpaceFieldDetail      = "detail"
 )
 
-type ProjectCrossSpaceFieldDefinition struct {
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	Contexts         []string `json:"contexts"`
-	RequiredOnCreate bool     `json:"requiredOnCreate,omitempty"`
-	WorkflowIDs      []string `json:"workflowIds,omitempty"`
-}
-
-func (field ProjectCrossSpaceFieldDefinition) applies(formContext, workflowID string) bool {
-	return slices.Contains(field.Contexts, formContext) &&
-		(len(field.WorkflowIDs) == 0 || slices.Contains(field.WorkflowIDs, workflowID))
-}
+type ProjectCrossSpaceFieldDefinition = crossspacekit.ProjectCrossSpaceFieldDefinition
 
 func normalizeProjectCrossSpaceFields(fields []ProjectCrossSpaceFieldDefinition) error {
 	if len(fields) > maxCrossSpaceFieldsPerType {

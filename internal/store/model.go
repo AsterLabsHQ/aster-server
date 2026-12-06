@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -91,10 +92,7 @@ func (field Field) hasWriteRestrictions() bool {
 	return len(field.WriteRoleIDs) > 0 || len(field.WriteGroupIDs) > 0
 }
 
-type Option struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-}
+type Option = crossspacekit.CandidateFieldOption
 
 type Relation struct {
 	ID             string `json:"id"`

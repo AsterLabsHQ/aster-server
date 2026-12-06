@@ -1,8 +1,7 @@
 package store
 
-const MaxRelatedViewAttachTargets = 20
+import "ones.local/backend/internal/crossspacekit"
 
-type RelatedViewAttachTarget struct {
-	ProjectID string `json:"projectId"`
-	RecordID  string `json:"recordId"`
-}
+const MaxRelatedViewAttachTargets = crossspacekit.MaxRelatedViewAttachTargets
+
+type RelatedViewAttachTarget = crossspacekit.RelatedViewAttachTarget

@@ -1,5 +1,11 @@
 # Active maintenance and dynamic Go SQL write-path migrations relative to the
 # frozen baseline register in docs/arch/table-ownership.yaml.
+# Cross-space transactional writes are statically checked at their active sources
+# in internal/domain/crossspace (relations.go, *_configuration.go, field_bindings.go,
+# link_writes.go, sync_producer.go, flow_target_wakeup.go, event_hooks.go and worker.go).
+# internal/api/crossspace_composition.go invokes the frozen authorization snapshot
+# routine in the caller transaction with its declared crossspace and eventkit effects.
+#
 # Each entry moves a registered write path from legacy internal/store into its
 # owning managed package while keeping the frozen baseline byte-reproducible.
 version: 1

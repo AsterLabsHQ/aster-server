@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
 type RecordLinkQueryInput struct {
@@ -35,15 +37,7 @@ type RecordLinkItem struct {
 	Record    RecordLinkEndpoint `json:"record"`
 }
 
-type RecordLinkEndpoint struct {
-	ID          string                     `json:"id"`
-	TypeID      string                     `json:"typeId"`
-	Title       string                     `json:"title"`
-	Status      string                     `json:"status"`
-	StatusLabel string                     `json:"statusLabel,omitempty"`
-	Revision    int64                      `json:"revision"`
-	Values      map[string]json.RawMessage `json:"values,omitempty"`
-}
+type RecordLinkEndpoint = crossspacekit.RecordLinkEndpoint
 
 const (
 	recordLinkBoth     = "both"

@@ -18,7 +18,7 @@ type followerNotificationSource struct {
 	commentID  string
 	nodeID     string
 	attempt    int
-	roleChange crossSpaceNodeSyncTrigger
+	roleChange recordRolesChangedData
 }
 
 func followerEventSource(event eventEnvelope) (followerNotificationSource, bool) {
@@ -45,8 +45,11 @@ func followerEventSource(event eventEnvelope) (followerNotificationSource, bool)
 		source.attempt, _ = details["attempt"].(int)
 		return source, configIdentifier.MatchString(source.nodeID)
 	case recordRolesChangedEvent:
-		source.roleChange = crossSpaceNodeSyncEvent(event.Type, event.Resource, event.Data)
-		return source, len(source.roleChange.roleIDs) != 0
+		if event.Resource.Revision < 1 {
+			return source, false
+		}
+		source.roleChange = roleChangeEventData(event.Data)
+		return source, len(source.roleChange.RoleIDs) != 0
 	default:
 		return followerNotificationSource{}, false
 	}
@@ -93,7 +96,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 	}
 	affected := slices.DeleteFunc(slices.Clone(flow.NodeFlow.Nodes), func(node ProjectWorkflowNode) bool {
 		return node.Completion == automaticNodeCompletion || effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect ||
-			!slices.ContainsFunc(node.RoleIDs, func(id string) bool { return slices.Contains(source.roleChange.roleIDs, id) })
+			!slices.ContainsFunc(node.RoleIDs, func(id string) bool { return slices.Contains(source.roleChange.RoleIDs, id) })
 	})
 	if len(affected) == 0 {
 		return false, nil

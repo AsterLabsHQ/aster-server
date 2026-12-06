@@ -32,6 +32,9 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
 	repo, identity := newIdentityTestRepository(db)
+	crossSpace := api.NewCrossSpaceService(db)
+
+	store.WithCrossSpaceHooks(crossSpace.Hooks())(repo)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "delivery-acceptance", Name: "软件交付组织", AdminLogin: "delivery-admin", AdminName: "交付管理员",
 	})
@@ -50,7 +53,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	}
 	adminAuth := authFor(admin.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), CrossSpace: api.CrossSpaceHTTPService(crossSpace)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -953,8 +956,19 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	assertSharedFieldPrivacy(application)
 	appView := configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, viewPath, application, nil, http.StatusOK)
 	assertWorkItemConfigurationRelatedRows(h.t, appView, local.ID, remote.ID)
+	appAnchor, _, _ := strings.Cut(viewPath, "/related-views/")
+	linksPath := appAnchor + "/cross-space-links"
+	h.expectProblem(http.MethodGet, linksPath, projectsOnly, nil, http.StatusForbidden, "insufficient_scope")
+	appLinks := configurationHTTPDecode[store.CrossSpaceLinkPage](h, http.MethodGet, linksPath, application, nil, http.StatusOK)
+	if !slices.ContainsFunc(appLinks.Items, func(link store.CrossSpaceRecordLink) bool { return link.TargetRecordID == remote.ID }) {
+		h.t.Fatalf("installation could not read the authorized cross-space link: %+v", appLinks.Items)
+	}
 	verifyTypedViews(application, true)
 	h.request(http.MethodDelete, grantPath+second.ID, adminAuth, nil, http.StatusNoContent)
+	appLinks = configurationHTTPDecode[store.CrossSpaceLinkPage](h, http.MethodGet, linksPath, application, nil, http.StatusOK)
+	if slices.ContainsFunc(appLinks.Items, func(link store.CrossSpaceRecordLink) bool { return link.TargetProjectID == second.ID }) {
+		h.t.Fatalf("cross-space link stayed visible after revoking the target project grant: %+v", appLinks.Items)
+	}
 	h.expectProblem(http.MethodGet, "/open/v1/projects/"+second.ID+"/record-schema", application, nil, http.StatusNotFound, "project_not_found")
 	for _, forbidden := range []store.CrossProjectRecordQueryInput{
 		query, appContinuation, shared, appSharedContinuation, mapped, appMappedContinuation, appChoiceMapped, appChoiceContinuation,

@@ -13,7 +13,8 @@ import (
 func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -95,19 +96,19 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		_, err := repo.CreateLink(ctx, admin, localProject.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
-	invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, localProject.SpaceID, store.CreateCrossSpaceRelationInput{
+	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), localProject.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "发布关联", ReverseName: "需求关联", Source: store.CrossSpaceRelationEndpoint{SpaceID: localProject.SpaceID, ProjectID: localProject.ID, TypeID: "request"},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerProject.SpaceID, ProjectID: peerProject.ID, TypeID: "delivery"},
 	})
 	must(t, err)
-	peerRelation, err := repo.AcceptCrossSpaceRelation(ctx, admin, peerProject.SpaceID, invitation.ID, invitation.Revision)
+	peerRelation, err := crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), peerProject.SpaceID, invitation.ID, invitation.Revision)
 	must(t, err)
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, localProject.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), localProject.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: fieldSlot, RelationID: peerRelation.ID}},
 	})
 	must(t, err)
 	for _, item := range []store.Record{visiblePeer, privatePeer, olderPeer} {
-		_, err := repo.CreateCrossSpaceRecordLink(ctx, admin, localProject.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), localProject.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: peerRelation.ID, TargetProjectID: peerProject.ID, TargetRecordID: item.ID,
 		})
 		must(t, err)

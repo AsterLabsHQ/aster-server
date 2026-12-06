@@ -250,6 +250,17 @@ type recordRolesChangedData struct {
 	before  *Record
 }
 
+func roleChangeEventData(data any) recordRolesChangedData {
+	switch fields := data.(type) {
+	case recordRolesChangedData:
+		return fields
+	case map[string][]string:
+		return recordRolesChangedData{RoleIDs: fields["roleIds"]}
+	default:
+		return recordRolesChangedData{}
+	}
+}
+
 func appendRecordRolesChangedFrom(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, before, record Record, roleIDs []string) error {
 	data := recordRolesChangedData{RoleIDs: roleIDs, before: &before}
 	return appendEvent(ctx, tx, actor, projectID, recordRolesChangedEvent, recordResource(record), data)

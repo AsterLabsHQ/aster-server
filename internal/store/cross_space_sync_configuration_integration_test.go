@@ -16,7 +16,8 @@ import (
 func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := newIdentityStoreForTest(db)
+	repo := store.AttachCrossSpaceForTest(newIdentityStoreForTest(db))
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	sender := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	receiver := store.Principal{TenantID: sender.TenantID, MemberID: "zhou"}
 	source, err := repo.CreateSpace(ctx, sender, "同步来源空间")
@@ -53,13 +54,13 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, receiver, targetProject.ID, sender.MemberID, "viewer")
 	must(t, err)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, sender, source.ID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sender), source.ID, store.CreateCrossSpaceRelationInput{
 		Name: "双向同步关系", ReverseName: "反向同步关系",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: sourceProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.ID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"hotfix"}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, receiver, target.ID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(receiver), target.ID, relation.ID, relation.Revision)
 	must(t, err)
 	// Once the relationship is approved, neither administrator needs membership in the other space.
 	must(t, repo.RemoveSpaceMember(ctx, sender, source.ID, receiver.MemberID))
@@ -68,7 +69,7 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	const inbound = store.CrossSpaceSyncTargetToSource
 	read := func(actor store.Principal, spaceID string) []store.CrossSpaceSyncDirection {
 		t.Helper()
-		states, err := repo.ListCrossSpaceSync(ctx, actor, spaceID, relation.ID)
+		states, err := crossSpace.ListCrossSpaceSync(ctx, store.CrossSpaceActorForTest(actor), spaceID, relation.ID)
 		must(t, err)
 		if len(states) != 2 || states[0].Direction != outbound || states[1].Direction != inbound {
 			t.Fatalf("unexpected direction list: %+v", states)
@@ -88,21 +89,21 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 		len(initial[0].SourceWorkflows) != 1 || initial[0].SourceWorkflows[0].ID != "regular" {
 		t.Fatalf("sender initial catalogue leaked data or ignored relation workflow scope: %+v", initial)
 	}
-	_, err = repo.ListCrossSpaceSync(ctx, sender, outside.ID, relation.ID)
+	_, err = crossSpace.ListCrossSpaceSync(ctx, store.CrossSpaceActorForTest(sender), outside.ID, relation.ID)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_not_found")
 	app := installConfigurationTestApp(t, repo, sender, "字段联动权限应用")
-	_, err = repo.ListCrossSpaceSync(ctx, app, source.ID, relation.ID)
+	_, err = crossSpace.ListCrossSpaceSync(ctx, store.CrossSpaceActorForTest(app), source.ID, relation.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	grant := store.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"priority", "evidence"}}
-	_, err = repo.SetCrossSpaceSyncGrant(ctx, receiver, target.ID, relation.ID, outbound, grant)
+	_, err = crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(receiver), target.ID, relation.ID, outbound, grant)
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_sync_side_forbidden")
 	invalidGrant := grant
 	invalidGrant.WorkflowIDs = []string{"hotfix"}
-	_, err = repo.SetCrossSpaceSyncGrant(ctx, sender, source.ID, relation.ID, outbound, invalidGrant)
+	_, err = crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(sender), source.ID, relation.ID, outbound, invalidGrant)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_sync_grant")
 	invalidGrant = grant
 	invalidGrant.FieldIDs = []string{"sender-secret"}
-	_, err = repo.SetCrossSpaceSyncGrant(ctx, sender, source.ID, relation.ID, outbound, invalidGrant)
+	_, err = crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(sender), source.ID, relation.ID, outbound, invalidGrant)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_sync_grant")
 	concurrentCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -114,12 +115,12 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	results := make(chan grantResult, 2)
 	go func() {
 		<-start
-		state, err := repo.SetCrossSpaceSyncGrant(concurrentCtx, sender, source.ID, relation.ID, outbound, grant)
+		state, err := crossSpace.SetCrossSpaceSyncGrant(concurrentCtx, store.CrossSpaceActorForTest(sender), source.ID, relation.ID, outbound, grant)
 		results <- grantResult{state, err}
 	}()
 	go func() {
 		<-start
-		state, err := repo.SetCrossSpaceSyncGrant(concurrentCtx, receiver, target.ID, relation.ID, inbound, store.CrossSpaceSyncGrantInput{
+		state, err := crossSpace.SetCrossSpaceSyncGrant(concurrentCtx, store.CrossSpaceActorForTest(receiver), target.ID, relation.ID, inbound, store.CrossSpaceSyncGrantInput{
 			Enabled: true, WorkflowIDs: []string{"hotfix"}, FieldIDs: []string{"incoming-title"},
 		})
 		results <- grantResult{state, err}
@@ -146,7 +147,7 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected forward consent: %+v", forward)
 	}
 	grant.ExpectedRevision, grant.FieldIDs = forward.Grant.Revision, []string{"evidence", "priority"}
-	unchanged, err := repo.SetCrossSpaceSyncGrant(ctx, sender, source.ID, relation.ID, outbound, grant)
+	unchanged, err := crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(sender), source.ID, relation.ID, outbound, grant)
 	must(t, err)
 	if unchanged.Grant.Revision != forward.Grant.Revision {
 		t.Fatal("equivalent grant advanced its revision")
@@ -160,15 +161,15 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 		Options: map[string]string{"urgent": "fast", "normal": "standard"}}
 	evidence := store.CrossSpaceSyncFieldMapping{SourceFieldID: "evidence", TargetFieldID: "incoming-title"}
 	rule := store.CrossSpaceSyncRuleInput{ExpectedGrantRevision: forward.Grant.Revision, Enabled: true, Mappings: []store.CrossSpaceSyncFieldMapping{priority, evidence}}
-	_, err = repo.SetCrossSpaceSyncRule(ctx, sender, source.ID, relation.ID, outbound, rule)
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(sender), source.ID, relation.ID, outbound, rule)
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_sync_side_forbidden")
 	incomplete := priority
 	incomplete.Options = map[string]string{"urgent": "fast"}
 	invalidRule := rule
 	invalidRule.Mappings = []store.CrossSpaceSyncFieldMapping{incomplete}
-	_, err = repo.SetCrossSpaceSyncRule(ctx, receiver, target.ID, relation.ID, outbound, invalidRule)
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(receiver), target.ID, relation.ID, outbound, invalidRule)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_sync_mappings")
-	forward, err = repo.SetCrossSpaceSyncRule(ctx, receiver, target.ID, relation.ID, outbound, rule)
+	forward, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(receiver), target.ID, relation.ID, outbound, rule)
 	must(t, err)
 	if !forward.Effective || forward.Rule.Revision != 1 || len(forward.Rule.Mappings) != 2 {
 		t.Fatalf("valid forward rule not activated: %+v", forward)
@@ -176,7 +177,7 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	if view := read(sender, source.ID); !view[0].Effective || len(view[0].Rule.Mappings) != 0 || len(view[0].TargetFields) != 0 {
 		t.Fatalf("sender received target mapping data: %+v", view)
 	}
-	reverse, err = repo.SetCrossSpaceSyncRule(ctx, sender, source.ID, relation.ID, inbound, store.CrossSpaceSyncRuleInput{
+	reverse, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(sender), source.ID, relation.ID, inbound, store.CrossSpaceSyncRuleInput{
 		Enabled: true, ExpectedGrantRevision: reverse.Grant.Revision,
 		Mappings: []store.CrossSpaceSyncFieldMapping{{SourceFieldID: "incoming-title", TargetFieldID: "evidence"}},
 	})
@@ -185,7 +186,7 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatal("authorizing the reverse direction changed the forward rule")
 	}
 	grant.FieldIDs = []string{"priority"}
-	forward, err = repo.SetCrossSpaceSyncGrant(ctx, sender, source.ID, relation.ID, outbound, grant)
+	forward, err = crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(sender), source.ID, relation.ID, outbound, grant)
 	must(t, err)
 	if forward.Grant.Revision != 2 || forward.Effective || !forward.Rule.Enabled || !read(sender, source.ID)[1].Effective {
 		t.Fatalf("changed consent did not independently stale the forward rule: %+v", forward)
@@ -194,13 +195,13 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("narrowed consent leaked old source fields via mappings: %+v", got)
 	}
 	rule.ExpectedRevision = forward.Rule.Revision
-	_, err = repo.SetCrossSpaceSyncRule(ctx, receiver, target.ID, relation.ID, outbound, rule)
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(receiver), target.ID, relation.ID, outbound, rule)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_sync_grant_revision")
 	rule.ExpectedGrantRevision = forward.Grant.Revision
-	_, err = repo.SetCrossSpaceSyncRule(ctx, receiver, target.ID, relation.ID, outbound, rule)
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(receiver), target.ID, relation.ID, outbound, rule)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_sync_mappings")
 	rule.Mappings = []store.CrossSpaceSyncFieldMapping{priority}
-	forward, err = repo.SetCrossSpaceSyncRule(ctx, receiver, target.ID, relation.ID, outbound, rule)
+	forward, err = crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(receiver), target.ID, relation.ID, outbound, rule)
 	must(t, err)
 	if !forward.Effective || forward.Rule.Revision != 2 || forward.Rule.GrantRevision != 2 {
 		t.Fatalf("explicit re-enable against the latest grant failed: %+v", forward)
@@ -219,16 +220,16 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 		len(view[0].Rule.Mappings) != 0 || !view[1].Effective {
 		t.Fatalf("publication did not withdraw stale export metadata: %+v", view)
 	}
-	_, err = repo.RevokeCrossSpaceRelation(ctx, sender, source.ID, relation.ID, relation.Revision)
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sender), source.ID, relation.ID, relation.Revision)
 	must(t, err)
 	view = read(receiver, target.ID)
 	if view[0].Effective || view[1].Effective || len(view[0].Rule.Mappings) != 0 || len(view[0].Grant.Fields) != 0 ||
 		len(view[1].Rule.Mappings) != 0 {
 		t.Fatalf("relation revocation did not stop and redact both directions: %+v", view)
 	}
-	forward, err = repo.SetCrossSpaceSyncGrant(ctx, sender, source.ID, relation.ID, outbound, store.CrossSpaceSyncGrantInput{ExpectedRevision: forward.Grant.Revision})
+	forward, err = crossSpace.SetCrossSpaceSyncGrant(ctx, store.CrossSpaceActorForTest(sender), source.ID, relation.ID, outbound, store.CrossSpaceSyncGrantInput{ExpectedRevision: forward.Grant.Revision})
 	must(t, err)
-	stopped, err := repo.SetCrossSpaceSyncRule(ctx, receiver, target.ID, relation.ID, outbound, store.CrossSpaceSyncRuleInput{
+	stopped, err := crossSpace.SetCrossSpaceSyncRule(ctx, store.CrossSpaceActorForTest(receiver), target.ID, relation.ID, outbound, store.CrossSpaceSyncRuleInput{
 		ExpectedRevision: forward.Rule.Revision, ExpectedGrantRevision: 1, Mappings: []store.CrossSpaceSyncFieldMapping{priority},
 	})
 	must(t, err)

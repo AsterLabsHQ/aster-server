@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"testing"
+
+	"ones.local/backend/internal/crossspacekit"
 )
 
 func TestCrossSpaceNodeSyncMilestoneScheduleShape(t *testing.T) {
 	source := CrossSpaceNodeSyncNodeRef{WorkflowID: "delivery", NodeID: "review"}
 	target := CrossSpaceNodeSyncNodeRef{WorkflowID: "production", NodeID: "ship"}
-	grant := CrossSpaceNodeSyncGrant{scopes: []crossSpaceNodeSyncGrantScope{{
+	grant := CrossSpaceNodeSyncGrant{Scopes: []crossSpaceNodeSyncGrantScope{{
 		CrossSpaceNodeSyncGrantNode: CrossSpaceNodeSyncGrantNode{CrossSpaceNodeSyncNodeRef: source, IncludeSchedule: true},
 		Assignment:                  crossSpaceNodeSyncAssignment{Mode: NodeAssigneeModeDirect, Milestone: true},
 	}}}
@@ -26,7 +28,7 @@ func TestCrossSpaceNodeSyncMilestoneScheduleShape(t *testing.T) {
 	}
 	rule.Mode = CrossSpaceNodeSyncAssigneesAndSchedule
 	catalog.byRef[target] = CrossSpaceNodeSyncCatalogNode{AssigneeMode: NodeAssigneeModeDirect, Milestone: true,
-		assignment: crossSpaceNodeSyncAssignment{Mode: NodeAssigneeModeDirect, Milestone: true}}
+		Assignment: crossSpaceNodeSyncAssignment{Mode: NodeAssigneeModeDirect, Milestone: true}}
 	if assignment, allowed := crossSpaceNodeSyncRuleTarget(rule, grant, catalog); !allowed || !assignment.Milestone {
 		t.Fatalf("milestone source and target should allow due-date synchronization: %+v", assignment)
 	}
@@ -79,9 +81,9 @@ func TestCrossSpaceNodeSyncAuditAuthority(t *testing.T) {
 
 func TestCrossSpaceNodeSyncJobOmitsRawNodeData(t *testing.T) {
 	estimate := 60
-	snapshot := crossSpaceNodeSyncSnapshot{
+	snapshot := crossspacekit.NodeSyncSnapshot{
 		FlowRevision: 4, Phase: "active", Attempt: 1, MemberDigest: "membership-fingerprint", ScheduleDigest: "schedule-fingerprint", PlanRevision: 7,
-		MemberIDs: []string{"private-member"}, Schedule: &Schedule{EstimateMinutes: &estimate},
+		MemberIDs: []string{"private-member"}, Schedule: &crossspacekit.NodeSyncSchedule{EstimateMinutes: &estimate},
 	}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {

@@ -11,7 +11,8 @@ import (
 func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.CrossSpaceStoreForTest(db)
+	crossSpace := store.CrossSpaceServiceForTest(repo)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, actor, "跨项目启动重试")
 	must(t, err)
@@ -60,29 +61,29 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	must(t, err)
 	receivingRecord, err := repo.CreateRecord(ctx, actor, receivingProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "等待实施节点到达"}, "")
 	must(t, err)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, actor, space.ID, store.CreateCrossSpaceRelationInput{
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(actor), space.ID, store.CreateCrossSpaceRelationInput{
 		Name: "实施启动联动", ReverseName: "实施来源",
 		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{workflowID}},
 		Target: store.CrossSpaceRelationEndpoint{SpaceID: receivingSpace.ID, ProjectID: receivingProject.ID, TypeID: "delivery", WorkflowIDs: []string{workflowID}},
 	})
 	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, actor, receivingSpace.ID, relation.ID, relation.Revision)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(actor), receivingSpace.ID, relation.ID, relation.Revision)
 	must(t, err)
-	grant, err := repo.SetCrossSpaceFlowGrant(ctx, actor, space.ID, relation.ID, direction,
+	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, store.CrossSpaceActorForTest(actor), space.ID, relation.ID, direction,
 		store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{workflowID}})
 	must(t, err)
-	_, err = repo.SetCrossSpaceFlowRules(ctx, actor, receivingSpace.ID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, store.CrossSpaceActorForTest(actor), receivingSpace.ID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
 		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
 		Rules: []store.CrossSpaceFlowRule{{Name: "实施到达后自动接收", Mode: store.CrossSpaceFlowPrerequisite,
 			Source: store.CrossSpaceFlowSource{Kind: store.CrossSpaceFlowNodeActivated, WorkflowID: workflowID, NodeID: "build"},
 			Target: store.CrossSpaceFlowTarget{WorkflowID: workflowID, NodeID: automaticID}}},
 	})
 	must(t, err)
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, actor, target.ID, root.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(actor), target.ID, root.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: receivingProject.ID, TargetRecordID: receivingRecord.ID,
 	})
 	must(t, err)
-	worked, err := repo.RunNextCrossSpaceSync(ctx)
+	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("expected the link addition to check the still-waiting prerequisite")
@@ -122,7 +123,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	if unchanged.Revision != waiting.Revision {
 		t.Fatalf("failed activation changed downstream revision from %d to %d", waiting.Revision, unchanged.Revision)
 	}
-	worked, err = repo.RunNextCrossSpaceSync(ctx)
+	worked, err = store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("rolled-back dependency activation queued a cross-space recheck")
@@ -168,13 +169,13 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	if events != 1 || customerEvents != 1 {
 		t.Fatalf("expected one activation with internal system actor and redacted public actor, got %d internal, %d public", events, customerEvents)
 	}
-	worked, err = repo.RunNextCrossSpaceSync(ctx)
+	worked, err = store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("dependency worker's node activation did not queue a cross-space recheck")
 	}
 	assertReceiver("completed")
-	worked, err = repo.RunNextCrossSpaceSync(ctx)
+	worked, err = store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("applied cross-space recheck left duplicate jobs")
