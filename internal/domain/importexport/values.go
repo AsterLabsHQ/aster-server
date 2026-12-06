@@ -1,0 +1,768 @@
+package importexport
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"ones.local/backend/internal/platform/errs"
+)
+
+var importDecimalPattern = regexp.MustCompile(`^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
+
+type recordImportMemberDirectory struct {
+	byID    map[string]bool
+	byLogin map[string]string
+}
+
+func newRecordImportMemberDirectory() recordImportMemberDirectory {
+	return recordImportMemberDirectory{
+		byID:    make(map[string]bool),
+		byLogin: make(map[string]string),
+	}
+}
+
+func (d recordImportMemberDirectory) add(memberID, login string) {
+	if memberID == "" {
+		return
+	}
+	d.byID[memberID] = true
+	if normalized := strings.ToLower(strings.TrimSpace(login)); normalized != "" {
+		d.byLogin[normalized] = memberID
+	}
+}
+
+// resolve matches only active project member IDs or case-insensitive login
+// accounts. Display names are intentionally never matched.
+func (d recordImportMemberDirectory) resolve(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	if d.byID[trimmed] {
+		return trimmed, true
+	}
+	if memberID, ok := d.byLogin[strings.ToLower(trimmed)]; ok {
+		return memberID, true
+	}
+	return "", false
+}
+
+func (s *Service) loadRecordImportMemberDirectory(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (recordImportMemberDirectory, error) {
+	rows, err := s.collaborators.LoadMemberDirectory(ctx, tx, tenantID, projectID)
+	if err != nil {
+		return recordImportMemberDirectory{}, err
+	}
+	dir := newRecordImportMemberDirectory()
+	for _, member := range rows {
+		dir.add(member.ID, member.Login)
+	}
+	return dir, nil
+}
+
+type parsedImportRelationLink struct {
+	ColumnID       string
+	Relation       Relation
+	Direction      string
+	TargetRecordID string
+}
+
+type parsedImportCrossSpaceLink struct {
+	ColumnID       string
+	RelationID     string
+	PeerProjectID  string
+	TargetRecordID string
+}
+
+type parsedImportRow struct {
+	rowNumber       int
+	input           CreateRecordInput
+	parentRecordID  string
+	parentRowRef    int
+	relations       []parsedImportRelationLink
+	crossSpaceLinks []parsedImportCrossSpaceLink
+	errors          []RecordImportRowError
+	erroredColumns  map[string]bool
+}
+
+func (p *parsedImportRow) addError(column, code, message string) {
+	p.errors = append(p.errors, RecordImportRowError{
+		RowNumber: p.rowNumber,
+		Column:    column,
+		Code:      code,
+		Message:   message,
+	})
+	if column != "" {
+		p.erroredColumns[column] = true
+	}
+}
+
+func (p *parsedImportRow) addErr(column string, err error) {
+	code, message := importErrorDetails(err)
+	p.addError(column, code, message)
+}
+
+func importErrorDetails(err error) (string, string) {
+	var domain *errs.Error
+	if errors.As(err, &domain) {
+		return domain.Code, domain.Message
+	}
+	return "invalid_import_row", err.Error()
+}
+
+func splitImportMultiValues(raw string) ([]string, error) {
+	parts := strings.Split(raw, "|")
+	result := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			return nil, invalid("invalid_field_value", "多值字段包含空项，请检查 | 分隔符")
+		}
+		result = append(result, trimmed)
+	}
+	return result, nil
+}
+
+func parseImportRange(raw string) (string, string, bool) {
+	sep := "~"
+	if !strings.Contains(raw, "~") {
+		if !strings.Contains(raw, "～") {
+			return "", "", false
+		}
+		sep = "～"
+	}
+	left, right, ok := strings.Cut(raw, sep)
+	if !ok || strings.Contains(right, "~") || strings.Contains(right, "～") {
+		return "", "", false
+	}
+	return strings.TrimSpace(left), strings.TrimSpace(right), true
+}
+
+func parseImportSchedule(rules CellRules, raw string) (*Schedule, error) {
+	left, right, ok := parseImportRange(raw)
+	if !ok || (left == "" && right == "") {
+		return nil, invalid("invalid_schedule", "排期格式应为「开始日期 ~ 结束日期」（可只填开始或结束日期）")
+	}
+	var schedule Schedule
+	var err error
+	if left != "" {
+		schedule.StartDate, err = ParseImportDate(left)
+		if err != nil {
+			return nil, invalid("invalid_schedule_date", "排期开始日期格式无效")
+		}
+	}
+	if right != "" {
+		schedule.DueDate, err = ParseImportDate(right)
+		if err != nil {
+			return nil, invalid("invalid_schedule_date", "排期结束日期格式无效")
+		}
+	}
+	return rules.NormalizeSchedule(&schedule)
+}
+
+func parseImportDateRange(field Field, raw string) (json.RawMessage, error) {
+	left, right, ok := parseImportRange(raw)
+	if !ok || left == "" || right == "" {
+		return nil, invalid("invalid_field_value", "日期范围格式应为「开始日期 ~ 结束日期」")
+	}
+	startDate, err := ParseImportDate(left)
+	if err != nil {
+		return nil, invalid("invalid_field_value", "日期范围的开始日期格式无效")
+	}
+	endDate, err := ParseImportDate(right)
+	if err != nil {
+		return nil, invalid("invalid_field_value", "日期范围的结束日期格式无效")
+	}
+	encoded, err := json.Marshal(struct {
+		StartDate string `json:"startDate"`
+		EndDate   string `json:"endDate"`
+	}{StartDate: startDate, EndDate: endDate})
+	if err != nil {
+		return nil, err
+	}
+	if err := field.ValidateValue(encoded); err != nil {
+		return nil, err
+	}
+	return encoded, nil
+}
+
+func canonicalizeImportDecimal(trimmed string) (string, bool) {
+	if !importDecimalPattern.MatchString(trimmed) {
+		return "", false
+	}
+	negative := strings.HasPrefix(trimmed, "-")
+	body := strings.TrimPrefix(trimmed, "-")
+	mantissa := body
+	expPart := ""
+	if idx := strings.IndexAny(body, "eE"); idx >= 0 {
+		mantissa = body[:idx]
+		expPart = body[idx:]
+	}
+	whole, frac, hasDot := strings.Cut(mantissa, ".")
+	whole = strings.TrimLeft(whole, "0")
+	if whole == "" {
+		whole = "0"
+	}
+	var b strings.Builder
+	if negative {
+		b.WriteByte('-')
+	}
+	b.WriteString(whole)
+	if hasDot {
+		b.WriteByte('.')
+		b.WriteString(frac)
+	}
+	b.WriteString(expPart)
+	return b.String(), true
+}
+
+func parseImportDecimal(field Field, raw string) (json.RawMessage, error) {
+	trimmed := strings.TrimSpace(raw)
+	if field.Kind == "percentage" && strings.HasSuffix(trimmed, "%") {
+		trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, "%"))
+	}
+	canonical, ok := canonicalizeImportDecimal(trimmed)
+	if !ok {
+		if field.Kind == "percentage" {
+			return nil, invalid("invalid_field_value", "百分比须为 0 至 100 的有效数字")
+		}
+		return nil, invalid("invalid_field_value", "数字字段需要有效的数字")
+	}
+	encoded := json.RawMessage(canonical)
+	if err := field.ValidateValue(encoded); err != nil {
+		return nil, err
+	}
+	return encoded, nil
+}
+
+func parseImportBoolean(raw string) (json.RawMessage, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "是", "1", "yes":
+		return json.RawMessage("true"), nil
+	case "false", "否", "0", "no":
+		return json.RawMessage("false"), nil
+	default:
+		return nil, invalid("invalid_field_value", "布尔字段仅支持 是/否 或 true/false")
+	}
+}
+
+func resolveImportOption(options []Option, raw string) (string, error) {
+	token := strings.TrimSpace(raw)
+	for _, opt := range options {
+		if opt.ID == token {
+			return opt.ID, nil
+		}
+	}
+	var matched []string
+	for _, opt := range options {
+		if opt.Label == token {
+			matched = append(matched, opt.ID)
+		}
+	}
+	switch len(matched) {
+	case 1:
+		return matched[0], nil
+	case 0:
+		return "", invalid("invalid_field_option", "找不到字段选项「"+token+"」")
+	default:
+		return "", invalid("ambiguous_field_option", "字段选项名称「"+token+"」存在重名，请改用选项 ID")
+	}
+}
+
+func parseImportParentCell(raw string) (string, int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", 0, nil
+	}
+	if strings.HasPrefix(trimmed, "#") {
+		numStr := trimmed[1:]
+		if numStr == "" {
+			return "", 0, invalid("invalid_parent_reference", "父工作项行号引用格式无效，请使用 #行号（如 #3）")
+		}
+		for i := 0; i < len(numStr); i++ {
+			if numStr[i] < '0' || numStr[i] > '9' {
+				return "", 0, invalid("invalid_parent_reference", "父工作项行号引用格式无效，请使用 #行号（如 #3）")
+			}
+		}
+		n, err := strconv.Atoi(numStr)
+		if err != nil || n <= 0 {
+			return "", 0, invalid("invalid_parent_reference", "父工作项行号引用格式无效，请使用 #行号（如 #3）")
+		}
+		return "", n, nil
+	}
+	if !ValidWorkItemID(trimmed) {
+		return "", 0, invalid("invalid_parent_reference", "父工作项须填写有效的工作项 ID 或 #行号")
+	}
+	return trimmed, 0, nil
+}
+
+func parseImportFieldCell(field Field, members recordImportMemberDirectory, raw string) (json.RawMessage, error) {
+	var encoded json.RawMessage
+	var err error
+	switch field.Kind {
+	case "text", "rich_text":
+		encoded, err = json.Marshal(raw)
+		if err != nil {
+			return nil, invalid("invalid_field_value", "文本字段值无效")
+		}
+	case "url":
+		encoded, err = json.Marshal(strings.TrimSpace(raw))
+		if err != nil {
+			return nil, invalid("invalid_field_value", "链接字段值无效")
+		}
+	case "number", "percentage":
+		return parseImportDecimal(field, raw)
+	case "boolean":
+		encoded, err = parseImportBoolean(raw)
+		if err != nil {
+			return nil, err
+		}
+	case "date":
+		dateStr, err := ParseImportDate(raw)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err = json.Marshal(dateStr)
+		if err != nil {
+			return nil, err
+		}
+	case "date_range":
+		return parseImportDateRange(field, raw)
+	case "select":
+		optID, err := resolveImportOption(field.Options, raw)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err = json.Marshal(optID)
+		if err != nil {
+			return nil, err
+		}
+	case "multi_select":
+		tokens, err := splitImportMultiValues(raw)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(tokens))
+		seen := make(map[string]bool, len(tokens))
+		for _, token := range tokens {
+			optID, err := resolveImportOption(field.Options, token)
+			if err != nil {
+				return nil, err
+			}
+			if seen[optID] {
+				return nil, invalid("duplicate_field_option", "多选字段包含重复选项「"+token+"」")
+			}
+			seen[optID] = true
+			ids = append(ids, optID)
+		}
+		encoded, err = json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+	case "member":
+		token := strings.TrimSpace(raw)
+		memberID, ok := members.resolve(token)
+		if !ok {
+			return nil, invalid("invalid_member", "找不到有效的项目成员「"+token+"」，请使用成员 ID 或登录账号")
+		}
+		encoded, err = json.Marshal(memberID)
+		if err != nil {
+			return nil, err
+		}
+	case "multi_member":
+		tokens, err := splitImportMultiValues(raw)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(tokens))
+		seen := make(map[string]bool, len(tokens))
+		for _, token := range tokens {
+			memberID, ok := members.resolve(token)
+			if !ok {
+				return nil, invalid("invalid_member", "找不到有效的项目成员「"+token+"」，请使用成员 ID 或登录账号")
+			}
+			if seen[memberID] {
+				return nil, invalid("duplicate_member", "多成员字段包含重复成员「"+token+"」")
+			}
+			seen[memberID] = true
+			ids = append(ids, memberID)
+		}
+		encoded, err = json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+	case "tags":
+		tokens, err := splitImportMultiValues(raw)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err = json.Marshal(tokens)
+		if err != nil {
+			return nil, err
+		}
+	case "compound":
+		encoded = json.RawMessage(strings.TrimSpace(raw))
+	default:
+		return nil, invalid("unsupported_field_kind", "该字段类型暂不支持导入")
+	}
+	if err := field.ValidateValue(encoded); err != nil {
+		return nil, err
+	}
+	return encoded, nil
+}
+
+func parseImportRow(schema recordImportSchemaContext, columns []RecordImportColumn, members recordImportMemberDirectory, rowNumber int, rawCells []string) parsedImportRow {
+	parsed := parsedImportRow{
+		rowNumber: rowNumber,
+		input: CreateRecordInput{
+			TypeID: schema.typeID,
+			Values: make(map[string]json.RawMessage),
+		},
+		erroredColumns: make(map[string]bool),
+	}
+	for _, col := range columns {
+		if col.Ignored || col.Status != "matched" || col.Target == "" {
+			continue
+		}
+		target, exists := schema.byID[col.Target]
+		if !exists || !target.Writable {
+			continue
+		}
+		var raw string
+		if col.Index >= 0 && col.Index < len(rawCells) {
+			raw = rawCells[col.Index]
+		}
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		switch target.Category {
+		case "builtin":
+			switch target.ID {
+			case importColTitle:
+				title, err := schema.cellRules.NormalizeTitle(raw)
+				if err != nil {
+					parsed.addErr(importColTitle, err)
+				} else {
+					parsed.input.Title = title
+				}
+			case importColParent:
+				recordID, rowRef, err := parseImportParentCell(raw)
+				if err != nil {
+					parsed.addErr(importColParent, err)
+				} else {
+					parsed.parentRecordID = recordID
+					parsed.parentRowRef = rowRef
+					if schema.kind.IsTask && recordID != "" {
+						parsed.input.OwnerID = recordID
+					}
+				}
+			case importColAssignees:
+				tokens, err := splitImportMultiValues(raw)
+				if err != nil {
+					parsed.addErr(importColAssignees, err)
+					continue
+				}
+				ids := make([]string, 0, len(tokens))
+				var failed bool
+				for _, token := range tokens {
+					memberID, ok := members.resolve(token)
+					if !ok {
+						parsed.addError(importColAssignees, "invalid_assignee", "找不到有效的项目成员「"+token+"」，请使用成员 ID 或登录账号")
+						failed = true
+						break
+					}
+					ids = append(ids, memberID)
+				}
+				if !failed {
+					normalized, err := schema.cellRules.NormalizeAssignees(ids)
+					if err != nil {
+						parsed.addErr(importColAssignees, err)
+					} else {
+						parsed.input.AssigneeIDs = normalized
+					}
+				}
+			case importColSchedule:
+				schedule, err := parseImportSchedule(schema.cellRules, raw)
+				if err != nil {
+					parsed.addErr(importColSchedule, err)
+				} else {
+					parsed.input.Schedule = schedule
+				}
+			}
+		case "field":
+			if target.Field == nil {
+				continue
+			}
+			encoded, err := parseImportFieldCell(*target.Field, members, raw)
+			if err != nil {
+				parsed.addErr(target.ID, err)
+			} else {
+				parsed.input.Values[target.ID] = encoded
+			}
+		case "relation":
+			if target.Relation == nil {
+				continue
+			}
+			tokens, err := splitImportMultiValues(raw)
+			if err != nil {
+				parsed.addErr(target.ID, err)
+				continue
+			}
+			seen := make(map[string]bool, len(tokens))
+			var colFailed bool
+			for _, token := range tokens {
+				if !ValidWorkItemID(token) {
+					parsed.addError(target.ID, "invalid_link", "关联工作项须填写有效的工作项 ID")
+					colFailed = true
+					break
+				}
+				if seen[token] {
+					parsed.addError(target.ID, "duplicate_link", "同一关联列包含重复的工作项 ID")
+					colFailed = true
+					break
+				}
+				seen[token] = true
+			}
+			if colFailed {
+				continue
+			}
+			for _, token := range tokens {
+				parsed.relations = append(parsed.relations, parsedImportRelationLink{
+					ColumnID:       target.ID,
+					Relation:       *target.Relation,
+					Direction:      target.RelationDirection,
+					TargetRecordID: token,
+				})
+				parsed.input.InitialLinks = append(parsed.input.InitialLinks, CreateRecordInitialLink{
+					RelationID: target.Relation.ID,
+					Direction:  target.RelationDirection,
+					RecordID:   token,
+				})
+			}
+		case "cross_space_field":
+			if target.CrossSpaceField == nil || target.CrossSpacePeerProjectID == "" || target.CrossSpaceRelationID == "" {
+				continue
+			}
+			tokens, err := splitImportMultiValues(raw)
+			if err != nil {
+				parsed.addErr(target.ID, err)
+				continue
+			}
+			seen := make(map[string]bool, len(tokens))
+			var colFailed bool
+			for _, token := range tokens {
+				if !ValidWorkItemID(token) {
+					parsed.addError(target.ID, "invalid_cross_space_link", "跨空间关联字段须填写有效的工作项 ID")
+					colFailed = true
+					break
+				}
+				if seen[token] {
+					parsed.addError(target.ID, "duplicate_cross_space_link", "跨空间关联字段包含重复的工作项 ID")
+					colFailed = true
+					break
+				}
+				seen[token] = true
+			}
+			if colFailed {
+				continue
+			}
+			if parsed.input.CrossSpaceFieldValues == nil {
+				parsed.input.CrossSpaceFieldValues = make(map[string][]CrossSpaceFieldValue)
+			}
+			for _, token := range tokens {
+				parsed.crossSpaceLinks = append(parsed.crossSpaceLinks, parsedImportCrossSpaceLink{
+					ColumnID:       target.ID,
+					RelationID:     target.CrossSpaceRelationID,
+					PeerProjectID:  target.CrossSpacePeerProjectID,
+					TargetRecordID: token,
+				})
+				parsed.input.CrossSpaceFieldValues[target.CrossSpaceField.ID] = append(
+					parsed.input.CrossSpaceFieldValues[target.CrossSpaceField.ID],
+					CrossSpaceFieldValue{ProjectID: target.CrossSpacePeerProjectID, RecordID: token},
+				)
+			}
+		}
+	}
+	return parsed
+}
+
+type recordImportParentGraphInput struct {
+	RowNumbers           []int
+	ParentRowRefs        map[int]int
+	ExistingParentDepths map[int]int
+	HasOwnErrors         map[int]bool
+	AllowSelfRowParent   bool
+	SelfParentSourceMax  *int
+	MaxDepth             int
+}
+
+type recordImportParentGraphResult struct {
+	Errors        map[int][]RecordImportRowError
+	ValidRowLinks map[int]int
+}
+
+func validateRecordImportParentGraph(input recordImportParentGraphInput) recordImportParentGraphResult {
+	result := recordImportParentGraphResult{
+		Errors:        make(map[int][]RecordImportRowError),
+		ValidRowLinks: make(map[int]int),
+	}
+	maxDepth := input.MaxDepth
+	if maxDepth <= 0 {
+		maxDepth = maxRecordHierarchyDepth
+	}
+	rowExists := make(map[int]bool, len(input.RowNumbers))
+	for _, r := range input.RowNumbers {
+		rowExists[r] = true
+	}
+
+	edge := make(map[int]int)
+	badEdge := make(map[int]bool)
+	addErr := func(rowNumber int, code, message string) {
+		result.Errors[rowNumber] = append(result.Errors[rowNumber], RecordImportRowError{
+			RowNumber: rowNumber,
+			Column:    importColParent,
+			Code:      code,
+			Message:   message,
+		})
+	}
+
+	for _, r := range input.RowNumbers {
+		ref := input.ParentRowRefs[r]
+		if ref == 0 {
+			continue
+		}
+		if !input.AllowSelfRowParent {
+			addErr(r, "invalid_hierarchy_parent_type", "当前工作项类型未配置同类型父子层级关系，无法通过 #行号 引用同文件行")
+			badEdge[r] = true
+			continue
+		}
+		if !rowExists[ref] {
+			addErr(r, "invalid_parent_reference", fmt.Sprintf("父工作项引用的行号 #%d 不存在或为空行", ref))
+			badEdge[r] = true
+			continue
+		}
+		if ref == r {
+			addErr(r, "record_hierarchy_cycle", "父子关系不能形成循环（不能引用自身）")
+			badEdge[r] = true
+			continue
+		}
+		edge[r] = ref
+	}
+
+	// 3-color DFS on the functional graph (out-degree <= 1).
+	visitState := make(map[int]uint8, len(input.RowNumbers)) // 0=unvisited, 1=visiting, 2=done
+	inCycle := make(map[int]bool)
+	leadsToCycle := make(map[int]bool)
+	depth := make(map[int]int, len(input.RowNumbers))
+
+	for _, start := range input.RowNumbers {
+		if visitState[start] != 0 {
+			continue
+		}
+		var path []int
+		pos := make(map[int]int)
+		curr := start
+		for curr != 0 && visitState[curr] == 0 {
+			pos[curr] = len(path)
+			path = append(path, curr)
+			visitState[curr] = 1
+			curr = edge[curr]
+		}
+		if curr != 0 && visitState[curr] == 1 {
+			cycleStart := pos[curr]
+			for i := cycleStart; i < len(path); i++ {
+				node := path[i]
+				inCycle[node] = true
+				badEdge[node] = true
+				addErr(node, "record_hierarchy_cycle", "父子关系不能形成循环")
+				visitState[node] = 2
+			}
+			for i := cycleStart - 1; i >= 0; i-- {
+				node := path[i]
+				leadsToCycle[node] = true
+				visitState[node] = 2
+			}
+			continue
+		}
+		for i := len(path) - 1; i >= 0; i-- {
+			node := path[i]
+			visitState[node] = 2
+			parent := edge[node]
+			if parent == 0 {
+				depth[node] = input.ExistingParentDepths[node]
+				continue
+			}
+			if inCycle[parent] || leadsToCycle[parent] {
+				leadsToCycle[node] = true
+				continue
+			}
+			depth[node] = depth[parent] + 1
+		}
+	}
+
+	// Enforce optional SourceMax cardinality on self-type hierarchy relations.
+	if input.SelfParentSourceMax != nil {
+		childCounts := make(map[int]int)
+		for _, r := range input.RowNumbers {
+			parent := edge[r]
+			if parent == 0 || inCycle[r] {
+				continue
+			}
+			childCounts[parent]++
+			if childCounts[parent] > *input.SelfParentSourceMax {
+				addErr(r, "relation_limit", "此关系的关联数量已达到上限")
+			}
+		}
+	}
+
+	// Enforce max hierarchy depth on non-cyclic #rowNumber edges.
+	for _, r := range input.RowNumbers {
+		if edge[r] != 0 && !inCycle[r] && !leadsToCycle[r] && depth[r] > maxDepth {
+			addErr(r, "record_hierarchy_too_deep", "父子关系最多支持 10 层父子链接")
+		}
+	}
+
+	// Propagate parent errors to children in topological order (ascending depth).
+	order := make([]int, 0, len(input.RowNumbers))
+	for _, r := range input.RowNumbers {
+		if !inCycle[r] {
+			order = append(order, r)
+		}
+	}
+	slices.SortFunc(order, func(a, b int) int {
+		return cmp.Or(cmp.Compare(depth[a], depth[b]), cmp.Compare(a, b))
+	})
+
+	rowInvalid := make(map[int]bool, len(input.RowNumbers))
+	for _, r := range input.RowNumbers {
+		if input.HasOwnErrors[r] || len(result.Errors[r]) > 0 {
+			rowInvalid[r] = true
+		}
+	}
+	for _, r := range order {
+		parent := edge[r]
+		if parent == 0 {
+			continue
+		}
+		if leadsToCycle[r] || rowInvalid[parent] {
+			if len(result.Errors[r]) == 0 {
+				addErr(r, "parent_row_has_errors", fmt.Sprintf("引用的父工作项行 #%d 存在错误，当前行无法创建", parent))
+			}
+			rowInvalid[r] = true
+		}
+	}
+
+	for _, r := range input.RowNumbers {
+		if parent := edge[r]; parent != 0 && !badEdge[r] && !inCycle[r] {
+			result.ValidRowLinks[r] = parent
+		}
+	}
+	return result
+}

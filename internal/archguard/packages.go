@@ -89,6 +89,7 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/query/schedule", "internal/query/views"}:    "schedule view reuses read-only tree view projection",
 	{"internal/api", "internal/api/automation"}:            "HTTP composition root mounts the automation adapter",
 	{"internal/api", "internal/api/notification"}:          "HTTP composition root mounts the notification adapter",
+	{"internal/importexportkit", "internal/authz"}:         "import collaborators carry authenticated subjects and installation proof",
 }
 
 var buildToolEdges = map[packagePair]string{
@@ -210,7 +211,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
 	case "internal/eventbus", "internal/kafkaevents", "internal/memberoidc", "internal/webhook":
 		return packagePolicy{layer: 1, sql: SQLForbidden}, true
-	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit":
+	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/importexportkit":
 		return packagePolicy{layer: 2, sql: SQLForbidden}, true
 	case "cmd/ones", "internal/api", "internal/bench":
 		return packagePolicy{layer: 5, sql: SQLUnmanaged}, true
