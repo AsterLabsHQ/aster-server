@@ -22,6 +22,7 @@ import (
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
@@ -31,6 +32,7 @@ import (
 	queryschedule "ones.local/backend/internal/query/schedule"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -209,8 +211,6 @@ type Store interface {
 	Record(context.Context, store.Principal, string, string) (store.Record, error)
 	UploadWorkItemAttachment(context.Context, store.Principal, string, string, []byte) (store.WorkItemAttachment, error)
 	DownloadWorkItemAttachment(context.Context, store.Principal, string, string, string) (store.WorkItemAttachment, []byte, error)
-	QueryRecords(context.Context, store.Principal, string, store.RecordQueryInput) (store.RecordQueryPage, error)
-	QueryRecordsAcrossProjects(context.Context, store.Principal, store.CrossProjectRecordQueryInput) (store.CrossProjectRecordQueryPage, error)
 	RecordRecentSearchItem(context.Context, store.Principal, store.RecentSearchItemRef) error
 	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
 	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error)
@@ -220,7 +220,6 @@ type Store interface {
 	EnqueueRecordNodeIntentBatch(context.Context, store.Principal, string, store.RecordBatchNodeActionInput) (store.RecordNodeIntentReceipt, error)
 	PreviewRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error)
 	ApplyRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error)
-	ExportRecords(context.Context, store.Principal, string, store.RecordExportInput) (store.RecordExportResult, error)
 	RecordDetailForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
 	RecordDetailMetricCharts(context.Context, store.Principal, string, string) ([]store.MetricChart, error)
 	QueryRecordDetailMetricChart(context.Context, store.Principal, string, string, string) (store.RecordDetailMetricChartResult, error)
@@ -339,6 +338,9 @@ type Config struct {
 	// workload navigation, and workload source options routes owned by
 	// internal/query/panorama.
 	Panorama panoramaapi.Reader
+	// WorkItemQuery serves the read-only work-item list, query, cross-project
+	// query, and export routes owned by internal/query/workitem.
+	WorkItemQuery workitemqueryapi.Reader
 }
 
 // NewViewsReader constructs the read-only views query service backed by db.
@@ -361,6 +363,11 @@ func NewPanoramaReader(db *sql.DB) panoramaapi.Reader {
 	return querypanorama.NewService(platformdb.NewTxManager(db))
 }
 
+// NewWorkItemQueryReader constructs the read-only work-item query/export service backed by db.
+func NewWorkItemQueryReader(db *sql.DB) workitemqueryapi.Reader {
+	return queryworkitem.NewService(platformdb.NewTxManager(db))
+}
+
 type service struct {
 	storage          Store
 	holidayCalendars planningapi.HolidayCalendarStore
@@ -368,6 +375,7 @@ type service struct {
 	schedule         scheduleapi.Reader
 	search           searchapi.Reader
 	panorama         panoramaapi.Reader
+	workItemQuery    workitemqueryapi.Reader
 	secureCookies    bool
 	memberOIDC       MemberOIDC
 	identity         identityapi.Service
@@ -391,6 +399,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		schedule:         cfg.Schedule,
 		search:           cfg.Search,
 		panorama:         cfg.Panorama,
+		workItemQuery:    cfg.WorkItemQuery,
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,
 		identity:         cfg.Identity,

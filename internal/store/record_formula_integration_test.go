@@ -89,13 +89,13 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 
 	wanted := []string{"subtotal", "fallback", "private", "chain"}
 	for _, actor := range []store.Principal{lead, other} {
-		page, err := repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{FieldIDs: &wanted})
+		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{FieldIDs: &wanted})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].ID != item.ID || len(page.Items[0].Values) != map[string]int{lead.MemberID: 4, other.MemberID: 2}[actor.MemberID] {
 			t.Fatalf("query exposed source values or omitted formula results for %s: %+v", actor.MemberID, page)
 		}
 		checkValues(page.Items[0].Values, map[string]string{"subtotal": `"-4503599627370496.555"`, "fallback": `"3"`, "amount": "", "rate": "", "secret": ""})
-		export, err := repo.ExportRecords(ctx, actor, project.ID, store.RecordExportInput{RecordIDs: []string{item.ID}, Columns: wanted})
+		export, err := exportRecords(repo, ctx, actor, project.ID, recordExportInput{RecordIDs: []string{item.ID}, Columns: wanted})
 		must(t, err)
 		rows, err := csv.NewReader(strings.NewReader(string(export.CSV))).ReadAll()
 		must(t, err)
@@ -108,13 +108,13 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 		}
 	}
 	filter := store.RecordQueryInput{TypeIDs: []string{"quote"}, Filter: &store.RecordQueryFilter{FieldID: "chain", Operator: "is_set"}}
-	page, err := repo.QueryRecords(ctx, lead, project.ID, filter)
+	page, err := queryRecords(repo, ctx, lead, project.ID, filter)
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != item.ID {
 		t.Fatalf("visible computed field did not match is_set: %+v", page)
 	}
 	filter.Filter.Operator = "is_empty"
-	page, err = repo.QueryRecords(ctx, other, project.ID, filter)
+	page, err = queryRecords(repo, ctx, other, project.ID, filter)
 	must(t, err)
 	if len(page.Items) != 0 {
 		t.Fatalf("unreadable formula dependency matched is_empty: %+v", page)
@@ -154,7 +154,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	appItem, err := repo.Record(ctx, app, project.ID, item.ID)
 	must(t, err)
 	checkValues(appItem.Values, map[string]string{"subtotal": `"-4503599627370496.555"`, "chain": "", "private": "", "secret": ""})
-	appPage, err := repo.QueryRecords(ctx, app, project.ID, store.RecordQueryInput{FieldIDs: &wanted})
+	appPage, err := queryRecords(repo, ctx, app, project.ID, store.RecordQueryInput{FieldIDs: &wanted})
 	must(t, err)
 	if len(appPage.Items) != 1 || len(appPage.Items[0].Values) != 2 {
 		t.Fatalf("app query widened formula disclosure: %+v", appPage)

@@ -27,17 +27,6 @@ const (
 	importCrossSpacePrefix      = "__cross_space."
 )
 
-func normalizeRecordImportFormat(format string, defaultFormat string) (string, error) {
-	format = strings.ToLower(strings.TrimSpace(format))
-	if format == "" {
-		return defaultFormat, nil
-	}
-	if format != RecordImportFormatCSV && format != RecordImportFormatXLSX {
-		return "", invalid("invalid_import_format", "文件格式仅支持 xlsx 或 csv")
-	}
-	return format, nil
-}
-
 func canReadImportPeerType(ctx context.Context, access recordAccess, peer ProjectWorkItemType) (bool, error) {
 	if peer.ID == "" {
 		return false, nil

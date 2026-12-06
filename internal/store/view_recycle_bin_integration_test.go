@@ -76,7 +76,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	viewsReader := newTestViewsReader(t, db, repo)
 	_, err = viewsReader.View(ctx, reader, project.ID, shared.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.QueryRecords(ctx, admin, project.ID, store.RecordQueryInput{ViewID: shared.ID})
+	_, err = queryRecords(repo, ctx, admin, project.ID, store.RecordQueryInput{ViewID: shared.ID})
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	active, err := viewsReader.Views(ctx, admin, project.ID)
 	must(t, err)
@@ -116,7 +116,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 		restored.Revision == next.Items[0].Revision {
 		t.Fatal("restored active token did not match the new lifecycle or fenced stale tokens")
 	}
-	fixed, err := repo.QueryRecords(ctx, reader, project.ID, store.RecordQueryInput{ViewID: shared.ID})
+	fixed, err := queryRecords(repo, ctx, reader, project.ID, store.RecordQueryInput{ViewID: shared.ID})
 	must(t, err)
 	if len(fixed.Items) != 1 || fixed.Items[0].ID != record.ID {
 		t.Fatalf("restoring project view lost grants or fixed membership: %+v", fixed)

@@ -72,7 +72,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 
 	queryIDs := func(actor store.Principal, filter *store.RecordQueryFilter, viewID string, want ...string) {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"delivery"}, Filter: filter, ViewID: viewID})
+		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"delivery"}, Filter: filter, ViewID: viewID})
 		must(t, err)
 		ids := make([]string, 0, len(page.Items))
 		for _, record := range page.Items {
@@ -107,7 +107,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 		{FieldID: "labels", Operator: "contains", Value: json.RawMessage(`"missing-option"`)},
 		{FieldID: "review-team", Operator: "eq", Value: json.RawMessage(`["lin","lin"]`)},
 	} {
-		_, err = repo.QueryRecords(ctx, reader, project.ID, store.RecordQueryInput{TypeIDs: []string{"delivery"}, Filter: &filter})
+		_, err = queryRecords(repo, ctx, reader, project.ID, store.RecordQueryInput{TypeIDs: []string{"delivery"}, Filter: &filter})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_record_filter")
 	}
 	view := func(search string) string {

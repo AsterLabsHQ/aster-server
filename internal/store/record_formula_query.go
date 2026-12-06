@@ -172,45 +172,6 @@ func (plan *recordFormulaQueryPlan) formulaOperands(ctx context.Context, access 
 	return encoded.String(), nil
 }
 
-func (query *recordQueryStatement) formulaQueryPage(ctx context.Context, access recordAccess, input RecordQueryInput, view SavedView,
-	viewRevision ProjectViewReadRevision, order recordQueryOrder, scope string, configRevision int64, canEdit bool) (RecordQueryPage, error) {
-	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, viewRevision, query.businessLineDirectoryRevision, formulaRecordCursorOrder)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	ids, err := query.formulaRecordIDs(ctx, access, order)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	// IDs are validated and cannot contain newlines.
-	snapshot := recordQueryChecksum([]byte(strings.Join(ids, "\n")))
-	if position.Title != nil {
-		index := slices.Index(ids, position.ID)
-		if *position.Title != snapshot || index < 0 {
-			return RecordQueryPage{}, conflict("stale_query_cursor", "公式筛选或排序结果已更新，从查询首屏重新加载")
-		}
-		ids = ids[index+1:]
-	}
-	rows, err := readFormulaQueryRows(ctx, access, ids[:min(len(ids), input.Limit)], recordQueryFields(input, view), true)
-	if err != nil {
-		return RecordQueryPage{}, err
-	}
-	page := RecordQueryPage{Items: make([]RecordQueryItem, 0, len(rows)), ConfigRevision: configRevision, ViewRevision: viewRevision}
-	if len(ids) > input.Limit {
-		last := rows[len(rows)-1]
-		last.titleKey = snapshot
-		page.NextCursor, err = encodeRecordQueryCursor(scope, configRevision, viewRevision, query.businessLineDirectoryRevision, formulaRecordCursorOrder, last)
-		if err != nil {
-			return RecordQueryPage{}, err
-		}
-	}
-	for _, row := range rows {
-		row.CanEdit = canEdit
-		page.Items = append(page.Items, row.RecordQueryItem)
-	}
-	return page, nil
-}
-
 func readFormulaQueryRows(ctx context.Context, access recordAccess, ids []string, requested *[]string, includeProjectMetadata bool) ([]recordQueryRow, error) {
 	if len(ids) == 0 {
 		return nil, nil

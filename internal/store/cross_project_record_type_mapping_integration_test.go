@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemqueryfixture"
 )
 
 func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
@@ -47,13 +48,13 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	create(mapped, "local-ticket", "同名类型被映射覆盖", nil)
 	create(mapped, "local-unavailable", "映射目标不存在时不回退", nil)
 	private := create(mapped, "private-type", "私密工作项", nil)
-	query := func(actor store.Principal, input store.CrossProjectRecordQueryInput) store.CrossProjectRecordQueryPage {
+	query := func(actor store.Principal, input workitemqueryfixture.CrossProjectRecordQueryInput) workitemqueryfixture.CrossProjectRecordQueryPage {
 		t.Helper()
-		page, err := repo.QueryRecordsAcrossProjects(ctx, actor, input)
+		page, err := queryRecordsAcrossProjects(repo, ctx, actor, input)
 		must(t, err)
 		return page
 	}
-	assertIDs := func(items []store.CrossProjectRecordQueryItem, want ...string) {
+	assertIDs := func(items []workitemqueryfixture.CrossProjectRecordQueryItem, want ...string) {
 		t.Helper()
 		ids := make([]string, 0, len(items))
 		for _, item := range items {
@@ -65,14 +66,14 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected mapped type query IDs: got %v, want %v", ids, want)
 		}
 	}
-	input := store.CrossProjectRecordQueryInput{Limit: 1, Projects: []store.CrossRecordProjectQuery{
+	input := workitemqueryfixture.CrossProjectRecordQueryInput{Limit: 1, Projects: []workitemqueryfixture.CrossRecordProjectQuery{
 		{ProjectID: native.ID},
-		{ProjectID: mapped.ID, TypeMappings: []store.CrossProjectRecordTypeMapping{
+		{ProjectID: mapped.ID, TypeMappings: []workitemqueryfixture.CrossProjectRecordTypeMapping{
 			{TypeKey: "unavailable", ProjectTypeKey: "unknown-target"},
 			{TypeKey: "ticket", ProjectTypeKey: "delivery"},
 			{TypeKey: "manual", ProjectTypeKey: "delivery"},
 		}},
-	}, Shared: &store.CrossProjectRecordSharedCriteria{TypeKeys: []string{"unavailable", "manual", "ticket", "note"}}}
+	}, Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{TypeKeys: []string{"unavailable", "manual", "ticket", "note"}}}
 	head := query(member, input)
 	if len(head.Items) != 1 || head.NextCursor == "" || input.Projects[1].TypeMappings[0].TypeKey != "unavailable" {
 		t.Fatalf("missing first page or caller mappings were mutated: %+v", head)
@@ -97,55 +98,55 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	changed.Projects = slices.Clone(resume.Projects)
 	changed.Projects[1].TypeMappings = slices.Clone(resume.Projects[1].TypeMappings)
 	changed.Projects[1].TypeMappings[0].ProjectTypeKey = "ticket"
-	_, err := repo.QueryRecordsAcrossProjects(ctx, member, changed)
+	_, err := queryRecordsAcrossProjects(repo, ctx, member, changed)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
-	onMapped := store.CrossProjectRecordQueryInput{Projects: []store.CrossRecordProjectQuery{input.Projects[1]}, Shared: input.Shared}
+	onMapped := workitemqueryfixture.CrossProjectRecordQueryInput{Projects: []workitemqueryfixture.CrossRecordProjectQuery{input.Projects[1]}, Shared: input.Shared}
 	onMapped.Projects[0].Query.TypeIDs = []string{"local-ticket"}
 	assertIDs(query(member, onMapped).Items)
 	onMapped.Projects[0].Query.TypeIDs = []string{"delivery-type"}
 	assertIDs(query(member, onMapped).Items, delivery.ID)
 	filtered := *input.Shared
-	filtered.Filter = &store.CrossSpaceRelatedViewFilter{FieldKey: "stage", FieldKind: "text", Operator: "eq", Value: json.RawMessage(`"Ready"`)}
+	filtered.Filter = &workitemqueryfixture.PortableFilter{FieldKey: "stage", FieldKind: "text", Operator: "eq", Value: json.RawMessage(`"Ready"`)}
 	onMapped.Shared = &filtered
-	onMapped.Projects[0].FieldMappings = []store.CrossProjectRecordFieldMapping{
+	onMapped.Projects[0].FieldMappings = []workitemqueryfixture.CrossProjectRecordFieldMapping{
 		{FieldKey: "stage", ProjectFieldKey: "delivery-stage", TypeKey: "delivery"},
 	}
 	assertIDs(query(member, onMapped).Items, delivery.ID)
 	onMapped.Projects[0].FieldMappings[0].TypeKey = "ticket"
 	assertIDs(query(member, onMapped).Items)
 
-	privateInput := store.CrossProjectRecordQueryInput{Projects: []store.CrossRecordProjectQuery{
-		{ProjectID: mapped.ID, TypeMappings: []store.CrossProjectRecordTypeMapping{{TypeKey: "ticket", ProjectTypeKey: "private"}}},
-	}, Shared: &store.CrossProjectRecordSharedCriteria{TypeKeys: []string{"ticket"}}}
+	privateInput := workitemqueryfixture.CrossProjectRecordQueryInput{Projects: []workitemqueryfixture.CrossRecordProjectQuery{
+		{ProjectID: mapped.ID, TypeMappings: []workitemqueryfixture.CrossProjectRecordTypeMapping{{TypeKey: "ticket", ProjectTypeKey: "private"}}},
+	}, Shared: &workitemqueryfixture.CrossProjectRecordSharedCriteria{TypeKeys: []string{"ticket"}}}
 	assertIDs(query(member, privateInput).Items)
 	assertIDs(query(admin, privateInput).Items, private.ID)
 	installation := installLinkTestApplication(t, repo, admin, mapped, "按类型映射读取", "viewer", []string{store.ApplicationScopeWorkItemsRead})
 	app := issueEventTestPrincipal(t, repo, installation, nil)
 	assertIDs(query(app, privateInput).Items)
-	appInput := store.CrossProjectRecordQueryInput{Projects: []store.CrossRecordProjectQuery{input.Projects[1]}, Shared: input.Shared}
+	appInput := workitemqueryfixture.CrossProjectRecordQueryInput{Projects: []workitemqueryfixture.CrossRecordProjectQuery{input.Projects[1]}, Shared: input.Shared}
 	assertIDs(query(app, appInput).Items, delivery.ID, note.ID)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, mapped.ID))
-	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appInput)
+	_, err = queryRecordsAcrossProjects(repo, ctx, app, appInput)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
-	for _, bad := range [][]store.CrossProjectRecordTypeMapping{
+	for _, bad := range [][]workitemqueryfixture.CrossProjectRecordTypeMapping{
 		{{TypeKey: "unselected", ProjectTypeKey: "delivery"}},
 		{{TypeKey: " ticket", ProjectTypeKey: "delivery"}},
 		{{TypeKey: "ticket", ProjectTypeKey: "delivery "}},
 		{{TypeKey: "ticket", ProjectTypeKey: ""}},
 		{{TypeKey: "ticket", ProjectTypeKey: "delivery"}, {TypeKey: "ticket", ProjectTypeKey: "note"}},
-		make([]store.CrossProjectRecordTypeMapping, store.MaxCrossProjectRecordTypeMappings+1),
+		make([]workitemqueryfixture.CrossProjectRecordTypeMapping, workitemqueryfixture.MaxCrossProjectRecordTypeMappings+1),
 	} {
 		invalid := appInput
 		invalid.Projects = slices.Clone(appInput.Projects)
 		invalid.Projects[0].TypeMappings = bad
-		_, err := repo.QueryRecordsAcrossProjects(ctx, member, invalid)
+		_, err := queryRecordsAcrossProjects(repo, ctx, member, invalid)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 	}
 	noTypeSelector := appInput
-	noTypeSelector.Shared = &store.CrossProjectRecordSharedCriteria{Search: "交付"}
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, noTypeSelector)
+	noTypeSelector.Shared = &workitemqueryfixture.CrossProjectRecordSharedCriteria{Search: "交付"}
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, noTypeSelector)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
 	draft, err := definitionFixtureDraft(ctx, repo, admin, mapped.SpaceID)
@@ -156,7 +157,7 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, mapped.ID, config.Revision, published.Revision)
 	must(t, err)
-	_, err = repo.QueryRecordsAcrossProjects(ctx, member, resume)
+	_, err = queryRecordsAcrossProjects(repo, ctx, member, resume)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	later := create(mapped, "later-type", "新发布的映射类型", nil)
 	assertIDs(query(member, appInput).Items, note.ID, delivery.ID, later.ID)

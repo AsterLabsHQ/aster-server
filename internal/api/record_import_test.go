@@ -12,19 +12,22 @@ import (
 	"testing"
 
 	notificationapi "ones.local/backend/internal/api/notification"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	"ones.local/backend/internal/domain/notification"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type recordImportTestStore struct {
 	Store
+	workitemqueryapi.Reader
 	templateProject string
 	templateTypeID  string
 	templateFormat  string
-	exported        store.RecordExportInput
+	exported        queryworkitem.RecordExportInput
 
 	createdProject string
 	createdInput   domainimportexport.CreateRecordImportInput
@@ -57,20 +60,20 @@ func (s *recordImportTestStore) RecordImportTemplate(_ context.Context, _ domain
 	}, nil
 }
 
-func (s *recordImportTestStore) ExportRecords(_ context.Context, _ store.Principal, _ string, input store.RecordExportInput) (store.RecordExportResult, error) {
+func (s *recordImportTestStore) ExportRecords(_ context.Context, _ queryworkitem.Caller, _ string, input queryworkitem.RecordExportInput) (queryworkitem.RecordExportResult, error) {
 	s.exported = input
-	if input.Format == store.RecordImportFormatXLSX {
-		return store.RecordExportResult{
+	if input.Format == queryworkitem.FormatXLSX {
+		return queryworkitem.RecordExportResult{
 			Content:     []byte("PK\x03\x04"),
-			ContentType: store.RecordImportContentTypeXLSX,
+			ContentType: queryworkitem.ContentTypeXLSX,
 			Filename:    "work-items.xlsx",
 			Count:       2,
 		}, nil
 	}
-	return store.RecordExportResult{
+	return queryworkitem.RecordExportResult{
 		CSV:         []byte("__title\n名称\n测试\n"),
 		Content:     []byte("__title\n名称\n测试\n"),
-		ContentType: store.RecordImportContentTypeCSV,
+		ContentType: queryworkitem.ContentTypeCSV,
 		Filename:    "work-items.csv",
 		Count:       1,
 	}, nil

@@ -63,7 +63,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	must(t, err)
 	check := func(query store.RecordQueryInput, expected ...string) {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, member, project.ID, query)
+		page, err := queryRecords(repo, ctx, member, project.ID, query)
 		must(t, err)
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -83,7 +83,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	check(store.RecordQueryInput{BusinessLineFilter: &store.BusinessLineFilter{RoutingKeys: []string{"foreign"}, IncludeUnassigned: true}}, none)
 	check(store.RecordQueryInput{BusinessLineFilter: &store.BusinessLineFilter{LineIDs: []string{"parent"}, IncludeDescendants: true}}, parent, child)
 
-	result, err := repo.ExportRecords(ctx, member, project.ID, store.RecordExportInput{
+	result, err := exportRecords(repo, ctx, member, project.ID, recordExportInput{
 		Query: &store.RecordQueryInput{ViewID: view.ID}, Columns: []string{"__id", "__title"},
 	})
 	must(t, err)
@@ -101,7 +101,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	}
 
 	query := store.RecordQueryInput{ViewID: view.ID, Limit: 1}
-	page, err := repo.QueryRecords(ctx, member, project.ID, query)
+	page, err := queryRecords(repo, ctx, member, project.ID, query)
 	must(t, err)
 	if page.NextCursor == "" {
 		t.Fatal("expected a cursor for the saved view")
@@ -110,7 +110,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
 	must(t, err)
 	query.Cursor = page.NextCursor
-	_, err = repo.QueryRecords(ctx, member, project.ID, query)
+	_, err = queryRecords(repo, ctx, member, project.ID, query)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	check(store.RecordQueryInput{ViewID: view.ID}, other, none)
 }

@@ -100,7 +100,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	}
 	showEmpty := createView("保留空父项", false)
 	hideEmpty := createView("隐藏空父项", true)
-	_, err = repo.QueryRecords(ctx, admin, project.ID, store.RecordQueryInput{ViewID: showEmpty.ID})
+	_, err = queryRecords(repo, ctx, admin, project.ID, store.RecordQueryInput{ViewID: showEmpty.ID})
 	requireDomainError(t, err, http.StatusBadRequest, "tree_view_query_required")
 	query := func(view store.SavedView, input store.RecordTreeQuery) store.RecordTreePage {
 		t.Helper()

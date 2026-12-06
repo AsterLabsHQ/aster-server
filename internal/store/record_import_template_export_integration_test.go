@@ -227,7 +227,7 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 	columns := []string{"__title", "__parent", "__assignees", "__schedule", "severity", "modules", "urgent", "window", "__relation.relates_req"}
 
 	// 1. Export as importable XLSX (admin)
-	xlsxRes, err := repo.ExportRecords(ctx, admin, project.ID, store.RecordExportInput{
+	xlsxRes, err := exportRecords(repo, ctx, admin, project.ID, recordExportInput{
 		RecordIDs:  []string{bug1.ID},
 		Columns:    columns,
 		Format:     "xlsx",
@@ -264,7 +264,7 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 
 	// 2. Export as importable CSV by non-admin editor: must NOT expose hiddenReq or secret_col name/value
 	editorCols := []string{"__title", "__parent", "secret_col", "__relation.relates_req"}
-	csvRes, err := repo.ExportRecords(ctx, editor, project.ID, store.RecordExportInput{
+	csvRes, err := exportRecords(repo, ctx, editor, project.ID, recordExportInput{
 		RecordIDs:  []string{bug1.ID},
 		Columns:    editorCols,
 		Format:     "csv",
@@ -293,7 +293,7 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 	}
 
 	// 3. Export as non-importable XLSX (1 header row)
-	plainXlsx, err := repo.ExportRecords(ctx, admin, project.ID, store.RecordExportInput{
+	plainXlsx, err := exportRecords(repo, ctx, admin, project.ID, recordExportInput{
 		RecordIDs: []string{bug1.ID},
 		Columns:   []string{"__title", "severity"},
 		Format:    "xlsx",

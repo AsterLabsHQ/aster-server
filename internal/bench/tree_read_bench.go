@@ -90,7 +90,7 @@ func verifyBenchTreeViews(ctx context.Context, repo *store.Store, views *queryvi
 	shape := benchTreeShapeFor(m.ScaleName)
 	for _, identity := range identities {
 		for _, scenario := range scenarios {
-			if _, _, err := scenario.execute(ctx, repo, views, schedule, nil, nil, nil, "", identity); err != nil {
+			if _, _, err := scenario.execute(ctx, repo, nil, views, schedule, nil, nil, nil, "", identity); err != nil {
 				return fmt.Errorf("verify %s as %s: %w", scenario.name, identity.name, err)
 			}
 		}

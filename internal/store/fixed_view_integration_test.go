@@ -74,7 +74,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	query := store.RecordQueryInput{ViewID: view.ID, Sort: "created_asc"}
 	assertQuery := func(actor store.Principal, request store.RecordQueryInput, want ...string) store.RecordQueryPage {
 		t.Helper()
-		page, err := repo.QueryRecords(ctx, actor, project.ID, request)
+		page, err := queryRecords(repo, ctx, actor, project.ID, request)
 		must(t, err)
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -157,7 +157,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected change result: %+v", updated)
 	}
 	pageRequest.Cursor = firstPage.NextCursor
-	_, err = repo.QueryRecords(ctx, reader, project.ID, pageRequest)
+	_, err = queryRecords(repo, ctx, reader, project.ID, pageRequest)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	assertQuery(reader, query, second.ID, createdLater.ID)
 	noOp, err := repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, store.FixedViewMembershipInput{
@@ -167,7 +167,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	if noOp.Revision != 2 {
 		t.Fatalf("repeated membership change advanced view revision: %+v", noOp)
 	}
-	exported, err := repo.ExportRecords(ctx, reader, project.ID, store.RecordExportInput{Query: &query, Columns: []string{"__id"}})
+	exported, err := exportRecords(repo, ctx, reader, project.ID, recordExportInput{Query: &query, Columns: []string{"__id"}})
 	must(t, err)
 	rows, err := csv.NewReader(strings.NewReader(string(exported.CSV))).ReadAll()
 	must(t, err)
@@ -190,7 +190,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	if remaining != 3 {
 		t.Fatalf("expected 3 retained scope links, found %d", remaining)
 	}
-	_, err = repo.QueryRecords(ctx, reader, project.ID, query)
+	_, err = queryRecords(repo, ctx, reader, project.ID, query)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, view.ID, projectViewTombstoneRevisionFixture(t, repo, admin, project.ID, view.ID))
 	must(t, err)

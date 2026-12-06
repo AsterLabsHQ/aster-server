@@ -11,18 +11,20 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 )
 
 type crossProjectRecordQueryTestStore struct {
 	Store
-	actor store.Principal
-	input store.CrossProjectRecordQueryInput
+	workitemqueryapi.Reader
+	caller queryworkitem.Caller
+	input  queryworkitem.CrossProjectRecordQueryInput
 }
 
-func (s *crossProjectRecordQueryTestStore) QueryRecordsAcrossProjects(_ context.Context, actor store.Principal, input store.CrossProjectRecordQueryInput) (store.CrossProjectRecordQueryPage, error) {
-	s.actor, s.input = actor, input
-	return store.CrossProjectRecordQueryPage{Items: []store.CrossProjectRecordQueryItem{}, ProjectRevisions: []store.CrossRecordProjectRevision{}}, nil
+func (s *crossProjectRecordQueryTestStore) QueryRecordsAcrossProjects(_ context.Context, caller queryworkitem.Caller, input queryworkitem.CrossProjectRecordQueryInput) (queryworkitem.CrossProjectRecordQueryPage, error) {
+	s.caller, s.input = caller, input
+	return queryworkitem.CrossProjectRecordQueryPage{Items: []queryworkitem.CrossProjectRecordQueryItem{}, ProjectRevisions: []queryworkitem.CrossRecordProjectRevision{}}, nil
 }
 
 func TestCrossProjectRecordSharedCriteriaTransport(t *testing.T) {
@@ -36,7 +38,7 @@ func TestCrossProjectRecordSharedCriteriaTransport(t *testing.T) {
 	server := signedInTestServer(t, data)
 	post := func(shared string) *httptest.ResponseRecorder {
 		t.Helper()
-		data.actor, data.input = store.Principal{}, store.CrossProjectRecordQueryInput{}
+		data.caller, data.input = queryworkitem.Caller{}, queryworkitem.CrossProjectRecordQueryInput{}
 		request := httptest.NewRequest(http.MethodPost, route, strings.NewReader(projects+shared+`}`))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
@@ -48,7 +50,7 @@ func TestCrossProjectRecordSharedCriteriaTransport(t *testing.T) {
 	}
 	input := data.input
 	shared := input.Shared
-	if data.actor.MemberID != "member" || len(input.Projects) != 2 || !slices.Equal(input.Projects[0].Query.TypeIDs, []string{"local-type"}) ||
+	if data.caller.Subject.MemberID() != "member" || len(input.Projects) != 2 || !slices.Equal(input.Projects[0].Query.TypeIDs, []string{"local-type"}) ||
 		shared == nil || !slices.Equal(shared.TypeKeys, []string{"delivery", "project.issue"}) || shared.Search != "  交付  " ||
 		shared.Filter == nil || len(shared.Filter.All) != 2 || string(shared.Filter.All[0].Value) != "9007199254740993" ||
 		len(shared.Filter.All[1].Any) != 2 || string(shared.Filter.All[1].Any[0].Value) != `"已完成"` ||
@@ -155,11 +157,11 @@ func TestCrossProjectRecordQueryTransport(t *testing.T) {
 			}
 			if example.status == http.StatusOK {
 				first := data.input.Projects[0]
-				if data.actor.MemberID != "member" || data.input.Limit != 2 || data.input.Cursor != "opaque" ||
+				if data.caller.Subject.MemberID() != "member" || data.input.Limit != 2 || data.input.Cursor != "opaque" ||
 					first.ProjectID != "project-one" || first.Query.FieldIDs == nil || len(*first.Query.FieldIDs) != 0 ||
 					first.Query.Filter == nil || string(first.Query.Filter.Value) != "9007199254740993" ||
 					data.input.Projects[1].ProjectID != "project-two" {
-					t.Fatalf("scope, identity or filter lost in transport: %+v %+v", data.actor, data.input)
+					t.Fatalf("scope, identity or filter lost in transport: %+v %+v", data.caller, data.input)
 				}
 			}
 		})
@@ -167,7 +169,7 @@ func TestCrossProjectRecordQueryTransport(t *testing.T) {
 }
 
 func TestCrossProjectRecordSortTransport(t *testing.T) {
-	valid := store.CrossProjectRecordSort{FieldKey: "target-date", FieldKind: "date", Direction: "asc"}
+	valid := queryworkitem.CrossProjectRecordSort{FieldKey: "target-date", FieldKind: "date", Direction: "asc"}
 	for _, example := range []struct {
 		name, sort string
 		status     int
@@ -204,7 +206,7 @@ func TestCrossProjectRecordTypeQueriesTransport(t *testing.T) {
 	server := signedInTestServer(t, data)
 	post := func(project string) *httptest.ResponseRecorder {
 		t.Helper()
-		data.input = store.CrossProjectRecordQueryInput{}
+		data.input = queryworkitem.CrossProjectRecordQueryInput{}
 		request := httptest.NewRequest(http.MethodPost, "/open/v1/records:query", strings.NewReader(`{"projects":[`+project+`]}`))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
@@ -212,8 +214,8 @@ func TestCrossProjectRecordTypeQueriesTransport(t *testing.T) {
 		return response
 	}
 	noFields := []string{}
-	valid := store.CrossRecordProjectQuery{ProjectID: "one", TypeQueries: []store.CrossProjectRecordTypeQuery{
-		{TypeID: "issue", Query: store.RecordQueryInput{StatusIDs: []string{"verified"}, FieldIDs: &noFields}},
+	valid := queryworkitem.CrossRecordProjectQuery{ProjectID: "one", TypeQueries: []queryworkitem.CrossProjectRecordTypeQuery{
+		{TypeID: "issue", Query: queryworkitem.RecordQueryInput{StatusIDs: []string{"verified"}, FieldIDs: &noFields}},
 		{TypeID: "release"},
 	}}
 	raw, err := json.Marshal(valid)
@@ -239,7 +241,7 @@ func TestCrossProjectRecordTypeQueriesTransport(t *testing.T) {
 		{"nested saved view", `"typeQueries":[{"typeId":"issue","query":{"viewId":"view"}}]`},
 		{"unknown type source property", `"typeQueries":[{"typeId":"issue","projectId":"two"}]`},
 		{"duplicate source property", `"typeQueries":[{"typeId":"issue","typeId":"release"}]`},
-		{"too many sources", `"typeQueries":[` + strings.Repeat(`{},`, store.MaxCrossProjectRecordSources) + `{}]`},
+		{"too many sources", `"typeQueries":[` + strings.Repeat(`{},`, queryworkitem.MaxCrossProjectRecordSources) + `{}]`},
 	} {
 		t.Run(example.name, func(t *testing.T) {
 			response := post(`{"projectId":"one",` + example.criteria + `}`)
@@ -265,7 +267,7 @@ func TestCrossProjectRecordTypeMappingTransport(t *testing.T) {
 		{"unknown property", `[{"typeKey":"delivery","projectTypeKey":"release-check","projectId":"other"}]`, http.StatusBadRequest},
 		{"duplicate property", `[{"typeKey":"delivery","typeKey":"acceptance","projectTypeKey":"release-check"}]`, http.StatusBadRequest},
 		{"duplicate source", `[{"typeKey":"delivery","projectTypeKey":"release-check"},{"typeKey":"delivery","projectTypeKey":"ticket"}]`, http.StatusBadRequest},
-		{"too many mappings", `[` + strings.Repeat(`{},`, store.MaxCrossProjectRecordTypeMappings) + `{}]`, http.StatusBadRequest},
+		{"too many mappings", `[` + strings.Repeat(`{},`, queryworkitem.MaxCrossProjectRecordTypeMappings) + `{}]`, http.StatusBadRequest},
 	} {
 		t.Run(example.name, func(t *testing.T) {
 			data := &crossProjectRecordQueryTestStore{}
@@ -279,7 +281,7 @@ func TestCrossProjectRecordTypeMappingTransport(t *testing.T) {
 				t.Fatalf("unexpected mapping result: %d %s", response.Code, response.Body)
 			}
 			if example.status == http.StatusOK {
-				want := []store.CrossProjectRecordTypeMapping{{TypeKey: "delivery", ProjectTypeKey: "release-check"}, {TypeKey: "acceptance", ProjectTypeKey: "release-check"}}
+				want := []queryworkitem.CrossProjectRecordTypeMapping{{TypeKey: "delivery", ProjectTypeKey: "release-check"}, {TypeKey: "acceptance", ProjectTypeKey: "release-check"}}
 				if !slices.Equal(data.input.Projects[0].TypeMappings, want) || len(data.input.Projects[1].TypeMappings) != 0 {
 					t.Fatalf("type mappings were not scoped to their declared project: %+v", data.input.Projects)
 				}
@@ -298,7 +300,7 @@ func TestCrossProjectRecordFieldMappingTransport(t *testing.T) {
 	server := signedInTestServer(t, data)
 	post := func(projectJSON string) *httptest.ResponseRecorder {
 		t.Helper()
-		data.input = store.CrossProjectRecordQueryInput{}
+		data.input = queryworkitem.CrossProjectRecordQueryInput{}
 		request := httptest.NewRequest(http.MethodPost, "/open/v1/records:query", strings.NewReader(base+projectJSON+tail))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
@@ -309,12 +311,12 @@ func TestCrossProjectRecordFieldMappingTransport(t *testing.T) {
 	if response.Code != http.StatusOK || len(data.input.Projects) != 2 {
 		t.Fatalf("valid project field mappings rejected: %d %s", response.Code, response.Body)
 	}
-	want := []store.CrossProjectRecordFieldMapping{
+	want := []queryworkitem.CrossProjectRecordFieldMapping{
 		{FieldKey: "delivery-state", ProjectFieldKey: "stage"},
 		{FieldKey: "delivery-state", ProjectFieldKey: "bug-stage", TypeKey: "bug"},
 	}
 	if first, other := data.input.Projects[0], data.input.Projects[1]; !reflect.DeepEqual(first.FieldMappings, want) || first.Query.Search != "发布" ||
-		!reflect.DeepEqual(other.FieldMappings, []store.CrossProjectRecordFieldMapping{{FieldKey: "delivery-state", ProjectFieldKey: "delivery-stage", TypeKey: "bug"}}) ||
+		!reflect.DeepEqual(other.FieldMappings, []queryworkitem.CrossProjectRecordFieldMapping{{FieldKey: "delivery-state", ProjectFieldKey: "delivery-stage", TypeKey: "bug"}}) ||
 		data.input.Shared == nil || data.input.Shared.Filter == nil || data.input.Shared.Filter.FieldKey != "delivery-state" {
 		t.Fatalf("field mappings or criteria lost their scope: %+v", data.input)
 	}
@@ -365,7 +367,7 @@ func TestCrossProjectRecordOptionMappingTransport(t *testing.T) {
 	server := signedInTestServer(t, data)
 	post := func(properties string) *httptest.ResponseRecorder {
 		t.Helper()
-		data.input = store.CrossProjectRecordQueryInput{}
+		data.input = queryworkitem.CrossProjectRecordQueryInput{}
 		request := httptest.NewRequest(http.MethodPost, "/open/v1/records:query", strings.NewReader(base+properties+tail))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
@@ -373,8 +375,8 @@ func TestCrossProjectRecordOptionMappingTransport(t *testing.T) {
 		return response
 	}
 	response := post(`,"optionMappings":` + labels)
-	want := []store.CrossProjectRecordFieldMapping{{FieldKey: "delivery-state", ProjectFieldKey: "release-stage", TypeKey: "release",
-		OptionMappings: []store.CrossProjectRecordOptionMapping{{Label: "发布就绪", ProjectLabel: "待上线"}, {Label: "稍后发布", ProjectLabel: "已延后"}},
+	want := []queryworkitem.CrossProjectRecordFieldMapping{{FieldKey: "delivery-state", ProjectFieldKey: "release-stage", TypeKey: "release",
+		OptionMappings: []queryworkitem.CrossProjectRecordOptionMapping{{Label: "发布就绪", ProjectLabel: "待上线"}, {Label: "稍后发布", ProjectLabel: "已延后"}},
 	}}
 	if response.Code != http.StatusOK || len(data.input.Projects) != 1 || !reflect.DeepEqual(data.input.Projects[0].FieldMappings, want) {
 		t.Fatalf("valid project option mappings lost during decoding: %d %s %+v", response.Code, response.Body, data.input)

@@ -19,6 +19,7 @@ import (
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
+	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
@@ -235,13 +236,14 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	scheduleReader, _ := data.(scheduleapi.Reader)
 	searchReader, _ := data.(searchapi.Reader)
 	panoramaReader, _ := data.(panoramaapi.Reader)
+	workItemQueryReader, _ := data.(workitemqueryapi.Reader)
 	automations, _ := data.(automationapi.Service)
 	crossSpace, _ := data.(crossspaceapi.Service)
 	notifications, _ := data.(notificationapi.Service)
 	imports, _ := data.(importexportapi.Service)
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data), Views: viewsReader,
-		Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports,
+		Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, WorkItemQuery: workItemQueryReader, Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports,
 	}); err != nil {
 		t.Fatal(err)
 	}

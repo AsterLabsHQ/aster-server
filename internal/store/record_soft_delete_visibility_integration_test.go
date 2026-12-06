@@ -73,7 +73,7 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 			_, err = repo.RecordHistory(ctx, actor, project.ID, record.ID, store.RecordPageQuery{})
 			requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		}
-		page, err := repo.QueryRecords(ctx, actor, project.ID, store.RecordQueryInput{})
+		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{})
 		must(t, err)
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {

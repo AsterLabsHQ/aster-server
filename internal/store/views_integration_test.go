@@ -241,8 +241,8 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 	assertVisibility(reader, false)
 	assertVisibility(outside, false)
 	assertVisibility(admin, true)
-	_, err = repo.QueryRecords(ctx, reader, project.ID, store.RecordQueryInput{ViewID: view.ID})
+	_, err = queryRecords(repo, ctx, reader, project.ID, store.RecordQueryInput{ViewID: view.ID})
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.ExportRecords(ctx, reader, project.ID, store.RecordExportInput{Query: &store.RecordQueryInput{ViewID: view.ID}})
+	_, err = exportRecords(repo, ctx, reader, project.ID, recordExportInput{Query: &store.RecordQueryInput{ViewID: view.ID}})
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 }

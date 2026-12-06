@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	domainimportexport "ones.local/backend/internal/domain/importexport"
+	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -91,7 +92,7 @@ func TestAuthorizationImportPreviewBoundedRelationNoninterferenceOnPostgres(t *t
 	requireAuthzImportPreviewRows(t, captureAuthzWorld(t, "admin preview with both positions free", adminPreview, http.StatusOK, 1), 3, 3, nil)
 
 	visible := world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
-		return projectPath + "/records:export", store.RecordExportInput{
+		return projectPath + "/records:export", queryworkitem.RecordExportInput{
 			RecordIDs: []string{anchor.ID},
 			Columns:   []string{"__title", "state-world", "__relation." + sourceCap, "__relation_reverse." + targetCap},
 			Format:    store.RecordImportFormatCSV, Importable: true,
@@ -149,7 +150,7 @@ func TestAuthorizationImportPreviewHierarchyNoninterferenceOnPostgres(t *testing
 	requireAuthzImportPreviewRows(t, captureAuthzWorld(t, "admin preview at depth zero", adminPreview, http.StatusOK, 1), 3, 3, nil)
 
 	visible := world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
-		return projectPath + "/records:export", store.RecordExportInput{
+		return projectPath + "/records:export", queryworkitem.RecordExportInput{
 			RecordIDs: []string{parent.ID}, Columns: []string{"__title", "state-world", "__parent"},
 			Format: store.RecordImportFormatCSV, Importable: true,
 		}
