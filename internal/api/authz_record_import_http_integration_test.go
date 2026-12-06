@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -186,24 +187,24 @@ func TestAuthorizationImportSessionHTTPNoninterferenceOnPostgres(t *testing.T) {
 func TestAuthorizationImportInstallationWriteScopeHTTPOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	h := world.http
-	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	app := configurationHTTPDecode[store.Application](h, http.MethodPost, "/open/v1/applications", world.owner,
-		store.CreateApplicationInput{Name: "导入权限验收", Visibility: "private", Scopes: scopes}, http.StatusCreated)
-	installation := configurationHTTPDecode[store.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", world.owner,
-		store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
+	scopes := []string{domain.ApplicationScopeWorkItemsRead, domain.ApplicationScopeWorkItemsWrite}
+	app := configurationHTTPDecode[domain.Application](h, http.MethodPost, "/open/v1/applications", world.owner,
+		domain.CreateApplicationInput{Name: "导入权限验收", Visibility: "private", Scopes: scopes}, http.StatusCreated)
+	installation := configurationHTTPDecode[domain.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", world.owner,
+		domain.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
 	h.request(http.MethodPut, "/open/v1/application-installations/"+installation.Installation.ID+"/projects/"+world.project.ID,
 		world.owner, map[string]string{"role": "editor"}, http.StatusOK)
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(installation.ClientID+":"+installation.ClientSecret))
 	bearer := func(scope string) string {
 		t.Helper()
-		token := configurationHTTPDecode[store.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic,
+		token := configurationHTTPDecode[domain.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic,
 			url.Values{"grant_type": {"client_credentials"}, "scope": {scope}}, http.StatusOK)
 		if token.AccessToken == "" || token.Scope != scope {
 			t.Fatal("token did not retain its single requested scope")
 		}
 		return "Bearer " + token.AccessToken
 	}
-	reader, writer := bearer(store.ApplicationScopeWorkItemsRead), bearer(store.ApplicationScopeWorkItemsWrite)
+	reader, writer := bearer(domain.ApplicationScopeWorkItemsRead), bearer(domain.ApplicationScopeWorkItemsWrite)
 
 	projectPath := "/open/v1/projects/" + world.project.ID
 	template := authzImportRequest{method: http.MethodGet, path: projectPath + "/record-import-template?typeId=ticket-world&format=csv"}

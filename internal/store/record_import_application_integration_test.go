@@ -33,9 +33,9 @@ func TestRecordImportApplicationGrantEpochAndSecretRotationOnPostgres(t *testing
 	})
 	must(t, err)
 
-	_, err = repo.RotateApplicationSecret(ctx, admin, credential.Installation.ID)
+	_, err = openPlatformTestService(repo).RotateApplicationSecret(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID)
 	must(t, err)
-	if _, err := repo.ApplicationIdentity(ctx, actor); err == nil {
+	if _, err := openPlatformTestService(repo).ApplicationIdentity(ctx, openPlatformBearer(actor)); err == nil {
 		t.Fatal("original application token remained valid after rotation")
 	}
 	worked, err := repo.RunNextRecordImportWithBudgetForTest(ctx, 100, 0)
@@ -49,8 +49,8 @@ func TestRecordImportApplicationGrantEpochAndSecretRotationOnPostgres(t *testing
 		t.Fatalf("expected first batch to create a single row: %+v", progress)
 	}
 
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "editor")
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
 	worked, err = repo.RunNextRecordImport(ctx)
 	must(t, err)

@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -21,8 +23,14 @@ func (s *resolvedSubjectHTTPStore) ResolveMemberAccessToken(context.Context, str
 	return s.member, nil
 }
 
-func (s *resolvedSubjectHTTPStore) ResolveApplicationToken(context.Context, string) (store.Principal, error) {
-	return s.installation, nil
+func (s *resolvedSubjectHTTPStore) ResolveApplicationToken(_ context.Context, token string) (authz.InstallationBearer, error) {
+	subject, err := s.installation.AuthorizationSubject()
+	if err != nil {
+		return authz.InstallationBearer{}, nil
+	}
+	// An invalid resolver response must still be rejected by the HTTP boundary.
+	bearer, _ := authz.NewInstallationBearer(subject, sha256.Sum256([]byte(token)))
+	return bearer, nil
 }
 
 func (s *resolvedSubjectHTTPStore) ResolveMemberSession(context.Context, string) (store.MemberSession, error) {
@@ -48,7 +56,7 @@ func TestAuthorizationHTTPRejectsMismatchedCredentialSubjects(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			data := &resolvedSubjectHTTPStore{member: test.actor, installation: test.actor}
 			server := kratoshttp.NewServer()
-			if err := Register(server, data, Config{}); err != nil {
+			if err := Register(server, data, Config{OpenPlatform: testOpenPlatform(data)}); err != nil {
 				t.Fatal(err)
 			}
 			req := httptest.NewRequest(http.MethodGet, "/open/v1/projects", nil)
@@ -78,7 +86,7 @@ func TestAuthorizationHTTPPreservesPathCSRFAndSessionOrdering(t *testing.T) {
 		session:      store.MemberSession{TenantID: "tenant", MemberID: "member"},
 	}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{}); err != nil {
+	if err := Register(server, data, Config{OpenPlatform: testOpenPlatform(data)}); err != nil {
 		t.Fatal(err)
 	}
 	const invalidPath = "/open/v1/tenant/members/invalid%20member/access-tokens"

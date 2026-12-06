@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
@@ -134,11 +135,11 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 
 	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	scopes := []string{"events:read", "work_items:read", "work_items:write"}
-	app, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: "配置审计规则执行应用", Scopes: scopes})
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "配置审计规则执行应用", Scopes: scopes})
 	must(t, err)
-	credential, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, credential.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
 	input := store.AutomationRuleInput{Name: "交付后写入", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},

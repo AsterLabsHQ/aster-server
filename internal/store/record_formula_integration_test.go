@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
@@ -143,11 +144,11 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	}
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
-	application, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "报价读取", Visibility: "private", Scopes: scopes})
+	application, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "报价读取", Visibility: "private", Scopes: scopes})
 	must(t, err)
-	credential, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
+	credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	appItem, err := repo.Record(ctx, app, project.ID, item.ID)

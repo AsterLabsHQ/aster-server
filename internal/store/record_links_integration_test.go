@@ -9,7 +9,9 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func createLinkTestProject(t *testing.T, repo *store.Store, owner store.Principal, name string) store.Project {
@@ -173,7 +175,7 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	must(t, err)
 	_, err = repo.ListRecordLinks(ctx, app, other.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, other.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, other.ID, "viewer")
 	must(t, err)
 	_, err = repo.ListRecordLinks(ctx, app, other.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
@@ -208,20 +210,20 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids='{}'::text[]
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'requirement','priority')`, admin.TenantID, project.ID)
 	must(t, err)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
 	_, err = repo.ListRecordLinks(ctx, app, project.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 }
 
-func installLinkTestApplication(t *testing.T, repo *store.Store, owner store.Principal, project store.Project, name, role string, scopes []string) store.ApplicationInstallationCredential {
+func installLinkTestApplication(t *testing.T, repo *store.Store, owner store.Principal, project store.Project, name, role string, scopes []string) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
 	ctx := t.Context()
 	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	app, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: name, Visibility: "private", Scopes: scopes})
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: name, Visibility: "private", Scopes: scopes})
 	must(t, err)
-	credential, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, owner, credential.Installation.ID, project.ID, role)
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, role)
 	must(t, err)
 	return credential
 }
@@ -257,7 +259,7 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	privateLink, archivedLink, legacyLink := link("aa_private", private), link("yy_related", archived), link("yy_related", legacy)
 	selectorLink := link("issue_requirement", eligible)
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite,
-		store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
+		store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
 	credential := installLinkTestApplication(t, repo, admin, project, "关联同步应用", "viewer", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	write := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
@@ -277,7 +279,7 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 		}
 	}
 	assertDenied(write, appLink, http.StatusForbidden, "project_read_only")
-	_, err := repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "editor")
+	_, err := openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
 	assertDenied(read, appLink, http.StatusForbidden, "insufficient_scope")
 	assertDenied(write, privateLink, http.StatusNotFound, "record_not_found")
@@ -288,11 +290,11 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	_, err = repo.CreateLink(ctx, write, project.ID, link("absent-relation", peer))
 	requireDomainError(t, err, http.StatusBadRequest, "unknown_relation")
 
-	subscriptionInput := store.CreateEventSubscriptionInput{
+	subscriptionInput := openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID,
 		EventTypes: []string{"work_item.linked", "work_item.unlinked"},
 	}
-	subscription, err := repo.CreateEventSubscription(ctx, app, subscriptionInput)
+	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), subscriptionInput)
 	must(t, err)
 	must(t, repo.DeleteLink(ctx, write, project.ID, appLink))
 	add(write, appLink)
@@ -343,7 +345,7 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	assertDenied(write, selectorLink, http.StatusForbidden, "record_field_read_forbidden")
 	assertDenied(write, link("issue_requirement", eligibleAbsent), http.StatusForbidden, "record_field_read_forbidden")
 
-	assertEvent := func(event store.SubscriptionEvent, edge store.Link, topic, resourceID string, actor store.SubscriptionEventActor) {
+	assertEvent := func(event eventkit.SubscriptionEvent, edge store.Link, topic, resourceID string, actor eventkit.SubscriptionEventActor) {
 		t.Helper()
 		if event.Type != topic || event.TenantID != admin.TenantID || event.ProjectID != project.ID || event.Resource.Type != "record_link" ||
 			event.Resource.ID == "" || event.Resource.Revision != 0 || (resourceID != "" && event.Resource.ID != resourceID) || event.Actor == nil || *event.Actor != actor || len(event.Data) != 3 {
@@ -357,11 +359,11 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 			}
 		}
 	}
-	appActor := store.SubscriptionEventActor{Kind: "application", ApplicationID: credential.Installation.ApplicationID, InstallationID: credential.Installation.ID}
-	memberActor := store.SubscriptionEventActor{Kind: "member"}
-	assertPublicFeed := func(count int) store.EventFeedPage {
+	appActor := eventkit.SubscriptionEventActor{Kind: "application", ApplicationID: credential.Installation.ApplicationID, InstallationID: credential.Installation.ID}
+	memberActor := eventkit.SubscriptionEventActor{Kind: "member"}
+	assertPublicFeed := func(count int) openplatformfixture.EventFeedPage {
 		t.Helper()
-		page, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
+		page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{})
 		must(t, err)
 		if len(page.Items) != count || page.HasMore || page.NextCursor == "" {
 			t.Fatalf("wanted exactly %d visible link events: %+v", count, page)
@@ -389,13 +391,13 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	must(t, err)
 	refreshed := assertPublicFeed(4)
 	assertEvent(refreshed.Items[3], selectorLink, "work_item.linked", "", memberActor)
-	resumed, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: previous.NextCursor})
+	resumed, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{Cursor: previous.NextCursor})
 	must(t, err)
 	if len(resumed.Items) != 1 || resumed.HasMore || resumed.NextCursor == "" || resumed.Items[0].ID != refreshed.Items[3].ID {
 		t.Fatalf("ordinary continuation did not deliver only the newly readable relation event: %+v", resumed)
 	}
 	assertEvent(resumed.Items[0], selectorLink, "work_item.linked", refreshed.Items[3].Resource.ID, memberActor)
-	tail, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: resumed.NextCursor})
+	tail, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{Cursor: resumed.NextCursor})
 	must(t, err)
 	if len(tail.Items) != 0 || tail.HasMore {
 		t.Fatalf("ordinary continuation delivered the relation event twice: %+v", tail)
@@ -403,43 +405,43 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 
 	subscriptionInput.EndpointURL = "https://events.example.test/record-links"
 	subscriptionInput.SigningSeed = bytes.Repeat([]byte{0x18}, 32)
-	webhook, err := repo.CreateEventSubscription(ctx, app, subscriptionInput)
+	webhook, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), subscriptionInput)
 	must(t, err)
-	prepared, err := repo.PrepareWebhookVerification(ctx, app, webhook.ID)
+	prepared, err := openPlatformTestService(repo).PrepareWebhookVerification(ctx, openPlatformEventActor(app), webhook.ID)
 	must(t, err)
-	_, err = repo.ActivateVerifiedWebhook(ctx, app, prepared)
+	_, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(app), prepared)
 	must(t, err)
 	must(t, repo.DeleteLink(ctx, write, project.ID, selectorLink))
 	_, err = repo.UpdateRecord(ctx, write, project.ID, eligible.ID, store.UpdateRecordInput{
 		Revision: eligible.Revision, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)},
 	})
 	must(t, err)
-	removed, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: refreshed.NextCursor})
+	removed, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{Cursor: refreshed.NextCursor})
 	must(t, err)
 	if len(removed.Items) != 1 {
 		t.Fatalf("changing a readable selector after unlink should preserve that unlink signal: %+v", removed)
 	}
 	assertEvent(removed.Items[0], selectorLink, "work_item.unlinked", refreshed.Items[3].Resource.ID, appActor)
-	job, err := repo.LeaseWebhookDelivery(ctx)
+	job, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if job == nil || job.SubscriptionID != webhook.ID || job.Event.ID != removed.Items[0].ID {
 		t.Fatalf("webhook did not enqueue the same unlink signal as the pull feed: %+v", job)
 	}
 	assertEvent(job.Event, selectorLink, "work_item.unlinked", refreshed.Items[3].Resource.ID, appActor)
-	ready, err := repo.CheckWebhookDelivery(ctx, *job)
+	ready, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *job)
 	must(t, err)
 	if !ready {
 		t.Fatal("a readable selector value change invalidated a leased unlink signal")
 	}
-	must(t, repo.FinishWebhookDelivery(ctx, *job, store.WebhookDeliveryResult{StatusCode: 204}))
-	job, err = repo.LeaseWebhookDelivery(ctx)
+	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *job, openplatformfixture.WebhookDeliveryResult{StatusCode: 204}))
+	job, err = openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if job != nil {
 		t.Fatalf("webhook enqueued a historical or duplicate signal: %+v", job)
 	}
 
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
 	assertDenied(write, appLink, http.StatusNotFound, "project_not_found")
-	_, err = repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
+	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{})
 	requireDomainError(t, err, http.StatusGone, "event_subscription_revoked")
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
@@ -145,19 +146,19 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	}
 
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	appDefinition, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "关联操作应用", Scopes: scopes})
+	appDefinition, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "关联操作应用", Scopes: scopes})
 	must(t, err)
-	installation, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: scopes})
+	installation, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: scopes})
 	must(t, err)
 	for _, project := range []store.Project{source, peer} {
-		_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID, "editor")
+		_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, "editor")
 		must(t, err)
 	}
 	asApp := func(tokenScopes []string) store.Principal {
 		t.Helper()
-		token, err := repo.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, tokenScopes)
+		token, err := openPlatformTestService(repo).IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, tokenScopes)
 		must(t, err)
-		actor, err := repo.ResolveApplicationToken(ctx, token.AccessToken)
+		actor, err := resolveOpenPlatformTestPrincipal(ctx, repo, token.AccessToken)
 		must(t, err)
 		return actor
 	}
@@ -179,7 +180,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	if appLinked.Record.ID != second.ID || appLinked.RelationID != relation.ID {
 		t.Fatalf("application with both scopes did not link the authorized candidate: %+v", appLinked)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, peer.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, peer.ID))
 	_, err = attach(app, anchor, peer, third, appPage.ViewGuard)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	afterRevocation := list(app, source, anchor, query)

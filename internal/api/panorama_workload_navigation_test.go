@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -23,7 +24,7 @@ type panoramaWorkloadNavigationHTTPStore struct {
 	err         error
 }
 
-func (s *panoramaWorkloadNavigationHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *panoramaWorkloadNavigationHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

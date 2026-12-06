@@ -224,7 +224,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	if string(adminExport.CSV) != "row_count,metric:count\n3,3\n" || string(readerExport.CSV) != "row_count,metric:count\n1,1\n" {
 		t.Fatalf("live export did not apply the reader's ACL: admin=%q reader=%q", adminExport.CSV, readerExport.CSV)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
 	_, err = repo.ExportMetricChartCSV(ctx, app, projectRef)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.MetricChartSnapshot(ctx, app, replacement.ID)

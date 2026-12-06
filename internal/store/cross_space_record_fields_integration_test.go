@@ -210,7 +210,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	_, err = repo.CreateRecord(ctx, app, source.ID, input, "cross-space-app")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
 	must(t, err)
 	writeOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
 	_, err = repo.CrossSpaceFieldCandidates(ctx, writeOnly, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{})
@@ -219,7 +219,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	must(t, err)
 	appCreated, err := repo.CreateRecord(ctx, app, source.ID, input, "cross-space-app")
 	must(t, err)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, target.ID))
 	appReplay, err := repo.CreateRecord(ctx, app, source.ID, input, "cross-space-app")
 	must(t, err)
 	if appReplay.ID != appCreated.ID {

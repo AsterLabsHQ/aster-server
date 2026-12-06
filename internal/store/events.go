@@ -168,7 +168,7 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 			return err
 		}
 	}
-	if publicPayload != nil && isCrossSpaceLinkEvent(eventType) {
+	if publicPayload != nil && eventkit.IsCrossSpaceLinkEvent(eventType) {
 		// The link command holds both project locks through outbox and grant snapshot insertion.
 		_, err = tx.ExecContext(ctx, `SELECT capture_cross_space_event_authorizations($1, $2,
 			$3::jsonb #>> '{data,sourceProjectId}', $3::jsonb #>> '{data,targetProjectId}')`,
@@ -177,7 +177,7 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 			return err
 		}
 	}
-	if isCrossSpaceLinkEvent(eventType) {
+	if eventkit.IsCrossSpaceLinkEvent(eventType) {
 		return enqueueCrossSpaceFlowOnLinkChange(ctx, tx, principal.TenantID, projectID, event.EventID, data)
 	}
 	if eventType == "work_item.node_activated" {
@@ -227,7 +227,7 @@ func snapshotCustomerEvent(ctx context.Context, tx *sql.Tx, event eventEnvelope,
 	if !eventkit.Supports(event.Type) {
 		return nil, nil
 	}
-	projected, err := projectSubscriptionEvent(payload)
+	projected, err := eventkit.ProjectSubscriptionEvent(payload)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func snapshotCustomerEvent(ctx context.Context, tx *sql.Tx, event eventEnvelope,
 	}
 	var snapshot []byte
 	projector := `SELECT project_customer_event($1, $2, $3, $4::jsonb)`
-	if isRecordRecycleEvent(event.Type) {
+	if eventkit.IsRecordRecycleEvent(event.Type) {
 		projector = `SELECT project_customer_record_recycle_event($1, $2, $3, $4::jsonb, true)`
 	}
 	err = tx.QueryRowContext(ctx, projector,

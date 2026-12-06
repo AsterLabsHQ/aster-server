@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
@@ -35,13 +36,13 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	install := func(name, role string, approved []string) string {
 		t.Helper()
-		app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: name, Scopes: scopes})
+		app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: name, Scopes: scopes})
 		must(t, err)
-		credential, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: approved})
+		credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: approved})
 		must(t, err)
 		id := credential.Installation.ID
 		if role != "" {
-			_, err = repo.SetApplicationProjectGrant(ctx, admin, id, project.ID, role)
+			_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, id, project.ID, role)
 			must(t, err)
 		}
 		return id
@@ -160,7 +161,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 	if item.Rule == nil || item.Rule.ID != first.rule.ID || item.Rule.Enabled || item.ActivatedFromConfigRevision != config.Revision {
 		t.Fatalf("catalog lost the paused rule and its activation revision: %+v", item)
 	}
-	must(t, repo.UninstallApplication(ctx, admin, executor))
+	must(t, openPlatformTestService(repo).UninstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, executor))
 	request(http.MethodPost, activationRoute, body, http.StatusForbidden)
 	var available struct {
 		Items []store.ProjectAutomationExecutor `json:"items"`

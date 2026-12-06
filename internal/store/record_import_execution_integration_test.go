@@ -13,6 +13,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func assertImportErrorCode(t *testing.T, err error, wantStatus int, wantCode string) {
@@ -669,21 +670,21 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	}
 
 	// 3. Application-initiated import executes cleanly in background and respects installation revocation.
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{
 		Name:   "导入执行应用",
 		Scopes: []string{store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeWorkItemsRead},
 	})
 	must(t, err)
-	cred, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{
+	cred, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{
 		ApplicationID: app.ID,
 		Scopes:        []string{store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeWorkItemsRead},
 	})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, cred.Installation.ID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, cred.Installation.ID, project.ID, "editor")
 	must(t, err)
-	tok, err := repo.IssueApplicationToken(ctx, cred.ClientID, cred.ClientSecret, []string{store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeWorkItemsRead})
+	tok, err := openPlatformTestService(repo).IssueApplicationToken(ctx, cred.ClientID, cred.ClientSecret, []string{store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeWorkItemsRead})
 	must(t, err)
-	appActor, err := repo.ResolveApplicationToken(ctx, tok.AccessToken)
+	appActor, err := resolveOpenPlatformTestPrincipal(ctx, repo, tok.AccessToken)
 	must(t, err)
 
 	appSess, err := repo.CreateRecordImport(ctx, appActor, project.ID, store.CreateRecordImportInput{
@@ -720,7 +721,7 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 		IdempotencyKey: "app-import-revoked",
 	})
 	must(t, err)
-	must(t, repo.UninstallApplication(ctx, admin, cred.Installation.ID))
+	must(t, openPlatformTestService(repo).UninstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, cred.Installation.ID))
 	drainRecordImports(t, ctx, repo, 5)
 	appDone2, err := repo.RecordImport(ctx, admin, project.ID, appSess2.ID)
 	must(t, err)

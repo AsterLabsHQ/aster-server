@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
 
@@ -48,7 +49,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	}
 	adminAuth := authFor(admin.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{}); err != nil {
+	if err := api.Register(handler, repo, api.Config{OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -910,11 +911,11 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	memberSortContinuation = assertWorkItemConfigurationLocalTypePages(h, memberAuth, memberTypeAsc, true,
 		local, releasePackage, remote, remote.ID, local.ID, releasePackage.ID)
 
-	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeProjectsRead}
-	app := configurationHTTPDecode[store.Application](h, http.MethodPost, "/open/v1/applications", adminAuth,
-		store.CreateApplicationInput{Name: "发布读取应用", Visibility: "private", Scopes: scopes}, http.StatusCreated)
-	installation := configurationHTTPDecode[store.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", adminAuth,
-		store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
+	scopes := []string{domain.ApplicationScopeWorkItemsRead, domain.ApplicationScopeProjectsRead}
+	app := configurationHTTPDecode[domain.Application](h, http.MethodPost, "/open/v1/applications", adminAuth,
+		domain.CreateApplicationInput{Name: "发布读取应用", Visibility: "private", Scopes: scopes}, http.StatusCreated)
+	installation := configurationHTTPDecode[domain.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", adminAuth,
+		domain.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
 	grantPath := "/open/v1/application-installations/" + installation.Installation.ID + "/projects/"
 	for _, project := range []store.Project{first, second} {
 		h.request(http.MethodPut, grantPath+project.ID, adminAuth, map[string]string{"role": "viewer"}, http.StatusOK)
@@ -922,12 +923,12 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	basicAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(installation.ClientID+":"+installation.ClientSecret))
 	appAuth := func(scope string) string {
 		h.t.Helper()
-		token := configurationHTTPDecode[store.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basicAuth,
+		token := configurationHTTPDecode[domain.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basicAuth,
 			url.Values{"grant_type": {"client_credentials"}, "scope": {scope}}, http.StatusOK)
 		return "Bearer " + token.AccessToken
 	}
-	application := appAuth(store.ApplicationScopeWorkItemsRead)
-	projectsOnly := appAuth(store.ApplicationScopeProjectsRead)
+	application := appAuth(domain.ApplicationScopeWorkItemsRead)
+	projectsOnly := appAuth(domain.ApplicationScopeProjectsRead)
 	h.expectProblem(http.MethodPost, queryPath, projectsOnly, query, http.StatusForbidden, "insufficient_scope")
 	h.expectProblem(http.MethodGet, "/open/v1/projects/"+first.ID+"/record-schema", projectsOnly, nil, http.StatusForbidden, "insufficient_scope")
 	h.expectProblem(http.MethodPost, queryPath, application, memberContinuation, http.StatusBadRequest, "invalid_cursor")

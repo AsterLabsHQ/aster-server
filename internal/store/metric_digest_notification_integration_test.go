@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
@@ -133,12 +134,12 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	}
 
 	advanced, err := repo.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(
-		func(_ context.Context, kind, target string, _ []byte, _ string, content store.NotificationContent) store.WebhookDeliveryResult {
+		func(_ context.Context, kind, target string, _ []byte, _ string, content store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 			if kind != "feishu_bot" || target != endpoint {
 				t.Fatalf("wrong channel transport: %s %s", kind, target)
 			}
 			assertMetricDigestNotification(t, content, privateName, 1, false)
-			return store.WebhookDeliveryResult{StatusCode: http.StatusOK}
+			return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusOK}
 		}))
 	must(t, err)
 	if !advanced {
@@ -155,11 +156,11 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("project mark-all should settle two separate digest receipts, marked %d", count)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID))
 	advanced, err = repo.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(
-		func(context.Context, string, string, []byte, string, store.NotificationContent) store.WebhookDeliveryResult {
+		func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 			t.Fatal("revoked channel authority reached the network sender")
-			return store.WebhookDeliveryResult{}
+			return openplatformfixture.WebhookDeliveryResult{}
 		}))
 	must(t, err)
 	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, channelRule, store.RecordPageQuery{})

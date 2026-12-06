@@ -192,7 +192,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 
 	installation := installLinkTestApplication(t, repo, admin, store.Project{ID: allProjects[0].ProjectID}, "规模查询应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
 	for _, project := range allProjects[1:] {
-		_, err := repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ProjectID, "viewer")
+		_, err := openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ProjectID, "viewer")
 		must(t, err)
 	}
 	app := issueEventTestPrincipal(t, repo, installation, nil)
@@ -202,7 +202,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 	if len(head.Items) != appInput.Limit || head.NextCursor == "" || slices.ContainsFunc(head.Items, func(item store.CrossProjectRecordQueryItem) bool { return item.CanEdit }) {
 		t.Fatalf("wrong OAuth result at 200 sources: rows=%d cursor present=%t", len(head.Items), head.NextCursor != "")
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, allProjects[len(allProjects)-1].ProjectID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, allProjects[len(allProjects)-1].ProjectID))
 	appInput.Cursor = head.NextCursor
 	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appInput)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")

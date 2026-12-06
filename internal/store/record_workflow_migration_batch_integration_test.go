@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -184,7 +185,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	must(t, db.QueryRowContext(ctx, `SELECT customer_payload FROM event_outbox
 		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.workflow_migrated'
 		AND payload #>> '{resource,id}'=$3`, owner.TenantID, project.ID, nodeRecord.ID).Scan(&publicBody))
-	var publicEvent store.SubscriptionEvent
+	var publicEvent eventkit.SubscriptionEvent
 	must(t, json.Unmarshal(publicBody, &publicEvent))
 	if publicEvent.Resource.ID != nodeRecord.ID || publicEvent.Resource.Revision != oldFlow.Revision+1 ||
 		len(publicEvent.Data) != 4 || string(publicEvent.Data["workflowId"]) != `"delivery-flow"` ||

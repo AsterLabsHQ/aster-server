@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.T) {
@@ -41,13 +42,16 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 		return MetricChartRef{Kind: metricChartProjectViewOwner, ProjectID: projectID, ViewID: view.ID, ChartID: chart.ID}
 	}
 	refs := []MetricChartRef{makeChart(DemoProjectID, "项目摘要"), makeChart(source.ID, "来源摘要")}
-	app, err := repo.CreateApplication(ctx, admin, CreateApplicationInput{Name: "摘要授权执行者", Visibility: "private", Scopes: automationExecutorScopes})
+	subject, err := admin.AuthorizationSubject()
 	ok(err)
-	installed, err := repo.InstallApplication(ctx, admin, InstallApplicationInput{ApplicationID: app.ID, Scopes: automationExecutorScopes})
+	openPlatform := openplatformfixture.New(db)
+	app, err := openPlatform.CreateApplication(ctx, subject, admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "摘要授权执行者", Visibility: "private", Scopes: automationExecutorScopes})
+	ok(err)
+	installed, err := openPlatform.InstallApplication(ctx, subject, admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: automationExecutorScopes})
 	ok(err)
 	installationID := installed.Installation.ID
 	for _, grant := range []struct{ projectID, role string }{{DemoProjectID, "editor"}, {source.ID, "viewer"}} {
-		_, err := repo.SetApplicationProjectGrant(ctx, admin, installationID, grant.projectID, grant.role)
+		_, err := openPlatform.SetApplicationProjectGrant(ctx, subject, admin.RequestID, installationID, grant.projectID, grant.role)
 		ok(err)
 	}
 	var authorizationID int64
@@ -135,7 +139,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 		var role string
 		ok(tx.QueryRowContext(ctx, `SELECT role FROM application_project_grants
 			WHERE (tenant_id,project_id,installation_id)=($1,$2,$3)`, admin.TenantID, projectID, installationID).Scan(&role))
-		ok(repo.RemoveApplicationProjectGrant(ctx, admin, installationID, projectID))
+		ok(openPlatform.RemoveApplicationProjectGrant(ctx, subject, admin.RequestID, installationID, projectID))
 		return tx
 	}
 	assertSerializationRetry := func(err error) {

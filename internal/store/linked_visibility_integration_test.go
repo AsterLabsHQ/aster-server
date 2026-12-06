@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestLinkedVisibilityOnPostgres(t *testing.T) {
@@ -70,10 +72,10 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	credential := installLinkTestApplication(t, repo, admin, project, "关联权限客户应用", "editor", []string{
-		store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage,
+		store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage,
 	})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	feed, err := repo.CreateEventSubscription(ctx, app, store.CreateEventSubscriptionInput{
+	feed, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{"work_item.created", "work_item.linked", "work_item.unlinked"},
 	})
 	must(t, err)
@@ -173,9 +175,9 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	}
 	assertRead(zhou, loopOne.ID, false)
 	assertRead(zhou, loopTwo.ID, false)
-	page, err := repo.EventSubscriptionEvents(ctx, app, feed.ID, store.EventFeedQuery{})
+	page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), feed.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
-	if len(page.Items) != 1 || page.Items[0].Resource.ID != second.ID || slices.ContainsFunc(page.Items, func(event store.SubscriptionEvent) bool {
+	if len(page.Items) != 1 || page.Items[0].Resource.ID != second.ID || slices.ContainsFunc(page.Items, func(event eventkit.SubscriptionEvent) bool {
 		body, err := json.Marshal(event)
 		must(t, err)
 		return bytes.Contains(body, []byte(task.ID)) || bytes.Contains(body, []byte(caseRecord.ID))

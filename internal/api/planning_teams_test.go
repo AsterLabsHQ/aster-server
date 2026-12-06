@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -25,7 +26,7 @@ type planningTeamHTTPStore struct {
 	updated *store.UpdatePlanningTeamInput
 }
 
-func (s *planningTeamHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *planningTeamHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

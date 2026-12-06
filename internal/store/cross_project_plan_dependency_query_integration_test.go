@@ -119,13 +119,13 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 	if appPage := list(app, 1, ""); len(appPage.Items) != 0 || appPage.NextCursor != "" {
 		t.Fatalf("unilateral installation received cross-project data: %+v", appPage)
 	}
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, predecessor.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, predecessor.ID, "viewer")
 	must(t, err)
 	appPage := list(app, 0, "")
 	if len(appPage.Items) != 2 || appPage.Items[0].ID != visibleEdge || appPage.Items[1].ID != nodeEdge {
 		t.Fatalf("application bilateral projection escaped a visibility scope: %+v", appPage)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, predecessor.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, predecessor.ID))
 	if appPage = list(app, 1, ""); len(appPage.Items) != 0 || appPage.NextCursor != "" {
 		t.Fatalf("revoked application grant exposed an edge or page hint: %+v", appPage)
 	}

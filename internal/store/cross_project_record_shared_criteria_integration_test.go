@@ -153,7 +153,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	assertIDs(queryACL(member, &store.CrossSpaceRelatedViewFilter{Any: []store.CrossSpaceRelatedViewFilter{isEmpty, *stage}}), empty.ID, wrongKind.ID)
 
 	installation := installLinkTestApplication(t, repo, admin, first, "共享查询应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, second.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, second.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, installation, nil)
 	assertIDs(queryACL(app, &isEmpty))
@@ -166,7 +166,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	appResume := input
 	appResume.Cursor = appFirst.NextCursor
 	assertIDs(query(app, appResume), a.ID)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, second.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, second.ID))
 	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appResume)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 

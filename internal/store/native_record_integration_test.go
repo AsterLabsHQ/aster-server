@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestNativeRecordIdentityOnPostgres(t *testing.T) {
@@ -53,9 +54,9 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 		other, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "另一标识范围", TemplateID: "software"})
 		must(t, err)
 		credential := installLinkTestApplication(t, repo, admin, project, "原生工作项接收方", "viewer",
-			[]string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage})
+			[]string{store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage})
 		app := issueEventTestPrincipal(t, repo, credential, nil)
-		feed, err := repo.CreateEventSubscription(ctx, app, store.CreateEventSubscriptionInput{
+		feed, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), openplatformfixture.CreateEventSubscriptionInput{
 			InstallationID: credential.Installation.ID, ProjectID: project.ID,
 			EventTypes: []string{"work_item.created", "work_item.updated", "work_item.linked"},
 		})
@@ -154,7 +155,7 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 			WHERE (tenant_id,project_id,event_type)=($1,$2,'work_item.updated')
 			AND payload#>>'{resource,id}'=$3 AND (payload#>>'{resource,revision}')::bigint=$4`,
 			admin.TenantID, project.ID, root.ID, updated.Revision).Scan(&updatedEventID))
-		page, err := repo.EventSubscriptionEvents(ctx, app, feed.ID, store.EventFeedQuery{})
+		page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), feed.ID, openplatformfixture.EventFeedQuery{})
 		must(t, err)
 		var created, changed, linked bool
 		for _, event := range page.Items {

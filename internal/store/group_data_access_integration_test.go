@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Principal) {
@@ -44,21 +45,21 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 	}
 	credential := installLinkTestApplication(t, repo, admin, project, "分组权限客户应用", "editor", []string{
 		store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite,
-		store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage,
+		store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage,
 	})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	subscriptionInput := store.CreateEventSubscriptionInput{
+	subscriptionInput := openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{"work_item.created", "work_item.updated"},
 	}
-	subscription, err := repo.CreateEventSubscription(ctx, app, subscriptionInput)
+	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), subscriptionInput)
 	must(t, err)
 	subscriptionInput.EndpointURL = "https://events.example.test/group-data"
 	subscriptionInput.SigningSeed = bytes.Repeat([]byte{0x38}, 32)
-	webhook, err := repo.CreateEventSubscription(ctx, app, subscriptionInput)
+	webhook, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), subscriptionInput)
 	must(t, err)
-	prepared, err := repo.PrepareWebhookVerification(ctx, app, webhook.ID)
+	prepared, err := openPlatformTestService(repo).PrepareWebhookVerification(ctx, openPlatformEventActor(app), webhook.ID)
 	must(t, err)
-	_, err = repo.ActivateVerifiedWebhook(ctx, app, prepared)
+	_, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(app), prepared)
 	must(t, err)
 	create := func(typeID string, assignees ...string) store.Record {
 		t.Helper()
@@ -107,14 +108,14 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 	}
 	asset, err = change(admin, asset, "10")
 	must(t, err)
-	oldFeed, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
+	oldFeed, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	if len(oldFeed.Items) != 3 {
 		t.Fatalf("initial project event visibility: %+v", oldFeed.Items)
 	}
-	leaseEvent := func(id, kind string) *store.WebhookJob {
+	leaseEvent := func(id, kind string) *openplatformfixture.WebhookJob {
 		t.Helper()
-		job, err := repo.LeaseWebhookDelivery(ctx)
+		job, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 		must(t, err)
 		if job == nil || job.SubscriptionID != webhook.ID || job.Event.Resource.ID != id || job.Event.Type != kind {
 			t.Fatalf("unexpected webhook lease for %s/%s: %+v", id, kind, job)
@@ -123,10 +124,10 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 	}
 	oldShotLease := leaseEvent(shot.ID, "work_item.created")
 	assetLease := leaseEvent(asset.ID, "work_item.created")
-	must(t, repo.FinishWebhookDelivery(ctx, *assetLease, store.WebhookDeliveryResult{StatusCode: 204}))
+	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *assetLease, openplatformfixture.WebhookDeliveryResult{StatusCode: 204}))
 	oldBudgetLease := leaseEvent(asset.ID, "work_item.updated")
-	for _, job := range []*store.WebhookJob{oldShotLease, oldBudgetLease} {
-		ready, err := repo.CheckWebhookDelivery(ctx, *job)
+	for _, job := range []*openplatformfixture.WebhookJob{oldShotLease, oldBudgetLease} {
+		ready, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *job)
 		must(t, err)
 		if !ready {
 			t.Fatalf("public event cannot be sent before policy adoption: %+v", job.Event)
@@ -151,8 +152,8 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	exerciseAuthorizedTemplatePreview(t, repo, admin, zhou, chen, project.ID, space.ID, adopted)
-	for _, job := range []*store.WebhookJob{oldShotLease, oldBudgetLease} {
-		ready, err := repo.CheckWebhookDelivery(ctx, *job)
+	for _, job := range []*openplatformfixture.WebhookJob{oldShotLease, oldBudgetLease} {
+		ready, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *job)
 		must(t, err)
 		if ready {
 			t.Fatalf("historical webhook still permitted after group policy adoption: %+v", job.Event)
@@ -222,7 +223,7 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 	if len(page.Items) != 1 || page.Items[0].ID != asset.ID {
 		t.Fatal("permitted field filter lost the matching record")
 	}
-	feed, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
+	feed, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	if len(feed.Items) != 1 || feed.Items[0].Resource.ID != asset.ID || feed.Items[0].Type != "work_item.created" {
 		t.Fatalf("customer feed exposed restricted history: %+v", feed.Items)

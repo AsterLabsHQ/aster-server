@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -56,15 +57,16 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 		t.Fatalf("updated %d relation selectors, want 1", changed)
 	}
 
-	scopes := []string{store.ApplicationScopeWorkItemsWrite}
-	app := authzWorldResult(world.repo.CreateApplication(world.ctx, world.admin, store.CreateApplicationInput{
+	scopes := []string{domain.ApplicationScopeWorkItemsWrite}
+	subject := openPlatformTestSubject(t, world.admin)
+	app := authzWorldResult(world.platform.CreateApplication(world.ctx, subject, "link-delete-selector-test", domain.CreateApplicationInput{
 		Name: "仅写关联应用", Visibility: "private", Scopes: scopes,
 	})).require(t)
-	installation := authzWorldResult(world.repo.InstallApplication(world.ctx, world.admin, store.InstallApplicationInput{
+	installation := authzWorldResult(world.platform.InstallApplication(world.ctx, subject, "link-delete-selector-test", domain.InstallApplicationInput{
 		ApplicationID: app.ID, Scopes: scopes,
 	})).require(t)
-	authzWorldResult(world.repo.SetApplicationProjectGrant(world.ctx, world.admin, installation.Installation.ID, world.project.ID, "editor")).require(t)
-	token := authzWorldResult(world.repo.IssueApplicationToken(world.ctx, installation.ClientID, installation.ClientSecret, scopes)).require(t)
+	authzWorldResult(world.platform.SetApplicationProjectGrant(world.ctx, subject, "link-delete-selector-test", installation.Installation.ID, world.project.ID, "editor")).require(t)
+	token := authzWorldResult(world.platform.IssueApplicationToken(world.ctx, installation.ClientID, installation.ClientSecret, scopes)).require(t)
 	appWriter := "Bearer " + token.AccessToken
 
 	project := "/open/v1/projects/" + world.project.ID

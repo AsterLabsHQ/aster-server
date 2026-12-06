@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"ones.local/backend/internal/eventkit"
 )
 
 type AutomationPreviewInput struct {
@@ -125,7 +127,7 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 	if err != nil {
 		return AutomationPreview{}, err
 	}
-	var event SubscriptionEvent
+	var event eventkit.SubscriptionEvent
 	sourceID := input.RecordID
 	if !recordTrigger {
 		event, err = loadAutomationPreviewEvent(ctx, tx, rule, input.EventID)
@@ -242,23 +244,23 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 	return result, tx.Commit()
 }
 
-func loadAutomationPreviewEvent(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, eventID string) (SubscriptionEvent, error) {
+func loadAutomationPreviewEvent(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, eventID string) (eventkit.SubscriptionEvent, error) {
 	var eventType string
 	var payload []byte
-	err := tx.QueryRowContext(ctx, `SELECT o.event_type, (`+customerOutboxPayloadSQL+`) FROM event_outbox o
+	err := tx.QueryRowContext(ctx, `SELECT o.event_type, (`+eventkit.CustomerOutboxPayloadSQL+`) FROM event_outbox o
 		JOIN audit_events audit ON audit.id = o.event_id
 		WHERE (o.tenant_id, o.project_id, o.event_id) = ($1,$2,$3) AND o.customer_visible
 			AND `+automationEventOriginSQL,
 		rule.TenantID, rule.ProjectID, eventID).Scan(&eventType, &payload)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(payload) == 0) {
-		return SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")
+		return eventkit.SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")
 	}
 	if err != nil {
-		return SubscriptionEvent{}, err
+		return eventkit.SubscriptionEvent{}, err
 	}
-	event, err := projectScopedSubscriptionEvent(payload, rule.TenantID, rule.ProjectID, eventID, eventType)
+	event, err := eventkit.ProjectScopedSubscriptionEvent(payload, rule.TenantID, rule.ProjectID, eventID, eventType)
 	if err != nil || event.Resource.Type != "work_item" {
-		return SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")
+		return eventkit.SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")
 	}
 	return event, nil
 }

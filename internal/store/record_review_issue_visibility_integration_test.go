@@ -6,7 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
@@ -21,12 +23,12 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "Review issue subscriptions", Visibility: "private", Scopes: scopes})
+	scopes := []string{store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "Review issue subscriptions", Visibility: "private", Scopes: scopes})
 	must(t, err)
-	credential, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	subscriber := issueEventTestPrincipal(t, repo, credential, nil)
 	config := reviewElementConfiguration()
@@ -35,7 +37,7 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 	config.Workflows[0].NodeFlow.Nodes[0].Issues = &store.ProjectNodeReviewIssues{TypeID: "problem", RelationID: "issues", BlockCompletion: "open_issues"}
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, config)
 	must(t, err)
-	subscription, err := repo.CreateEventSubscription(ctx, subscriber, store.CreateEventSubscriptionInput{
+	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(subscriber), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{eventType},
 	})
 	must(t, err)
@@ -55,9 +57,9 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 		must(t, err)
 		return source.ID, raised.Issue.RecordID
 	}
-	feed := func() []store.SubscriptionEvent {
+	feed := func() []eventkit.SubscriptionEvent {
 		t.Helper()
-		page, err := repo.EventSubscriptionEvents(ctx, subscriber, subscription.ID, store.EventFeedQuery{Cursor: subscription.StartCursor})
+		page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(subscriber), subscription.ID, openplatformfixture.EventFeedQuery{Cursor: subscription.StartCursor})
 		must(t, err)
 		return page.Items
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testing.T) {
@@ -25,15 +26,15 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 	installation := func(name string) store.Principal {
 		t.Helper()
 		scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-		app, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: name, Scopes: scopes})
+		app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: name, Scopes: scopes})
 		must(t, err)
-		credential, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+		credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 		must(t, err)
-		_, err = repo.SetApplicationProjectGrant(ctx, owner, credential.Installation.ID, project.ID, "editor")
+		_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, "editor")
 		must(t, err)
-		token, err := repo.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
+		token, err := openPlatformTestService(repo).IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
 		must(t, err)
-		actor, err := repo.ResolveApplicationToken(ctx, token.AccessToken)
+		actor, err := resolveOpenPlatformTestPrincipal(ctx, repo, token.AccessToken)
 		must(t, err)
 		return actor
 	}

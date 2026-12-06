@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestRecordExportOnPostgres(t *testing.T) {
@@ -123,11 +124,11 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	_, err = repo.ExportRecords(ctx, editor, project.ID, store.RecordExportInput{RecordIDs: []string{"unknown-export-record"}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_export")
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "导出测试应用", Visibility: "private", Scopes: scopes})
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "导出测试应用", Visibility: "private", Scopes: scopes})
 	must(t, err)
-	installation, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	installation, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	appActor := issueEventTestPrincipal(t, repo, installation, scopes)
 	result, err = repo.ExportRecords(ctx, appActor, project.ID, store.RecordExportInput{})
@@ -135,7 +136,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	if result.Count != 0 {
 		t.Fatal("application read scope bypassed an explicit export restriction")
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID))
 	_, err = repo.ExportRecords(ctx, appActor, project.ID, store.RecordExportInput{})
 	requireStatus(t, err, http.StatusNotFound)
 

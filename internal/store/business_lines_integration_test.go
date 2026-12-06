@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
@@ -87,7 +88,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 		t.Fatalf("foreign tenant received directory data: %+v", foreign)
 	}
 	credential := installLinkTestApplication(t, repo, admin, project, "业务线读应用", "viewer", []string{
-		store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage,
+		store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage,
 	})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	projectView, err := repo.ProjectBusinessLines(ctx, app, project.ID)
@@ -97,7 +98,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	}
 	_, err = repo.SpaceBusinessLines(ctx, app, space.ID)
 	requireStatus(t, err, http.StatusForbidden)
-	subscription, err := repo.CreateEventSubscription(ctx, app, store.CreateEventSubscriptionInput{
+	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{"work_item.business_line_changed"},
 	})
 	must(t, err)
@@ -192,7 +193,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	if eventCount != 2 {
 		t.Fatalf("customer outbox missed business line reassign or clear: %d", eventCount)
 	}
-	eventPage, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
+	eventPage, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	eventValues := make([][2]string, 0, len(eventPage.Items))
 	for _, event := range eventPage.Items {

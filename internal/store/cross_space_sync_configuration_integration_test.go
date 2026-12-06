@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -245,7 +246,7 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	if auditCount != 16 || unsafe != 0 {
 		t.Fatalf("expected two redacted audit entries for each of eight changes: count=%d unsafe=%d", auditCount, unsafe)
 	}
-	if slices.ContainsFunc(store.EventCatalog(), func(event store.EventType) bool { return strings.HasPrefix(event.Type, "project.cross_space_sync_") }) {
+	if slices.ContainsFunc(eventkit.EventCatalog(), func(event eventkit.EventType) bool { return strings.HasPrefix(event.Type, "project.cross_space_sync_") }) {
 		t.Fatal("internal sync audit was advertised as a public subscription event")
 	}
 }

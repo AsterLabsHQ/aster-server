@@ -44,7 +44,7 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 		must(t, err)
 		if project.ID != source.ID {
-			_, err = repo.SetApplicationProjectGrant(ctx, admin, install.Installation.ID, project.ID, "editor")
+			_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, install.Installation.ID, project.ID, "editor")
 			must(t, err)
 		}
 	}

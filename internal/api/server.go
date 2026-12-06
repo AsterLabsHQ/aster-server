@@ -9,28 +9,17 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	contract "ones.local/backend/api"
+	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
 	"ones.local/backend/internal/authz"
+	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
-	"ones.local/backend/internal/webhook"
 )
 
 type Store interface {
 	Ping(context.Context) error
 	Me(context.Context, store.Principal) (store.Member, error)
-	Applications(context.Context, store.Principal) ([]store.Application, error)
-	CreateApplication(context.Context, store.Principal, store.CreateApplicationInput) (store.Application, error)
-	ApplicationInstallations(context.Context, store.Principal) ([]store.ApplicationInstallation, error)
-	InstallApplication(context.Context, store.Principal, store.InstallApplicationInput) (store.ApplicationInstallationCredential, error)
-	RotateApplicationSecret(context.Context, store.Principal, string) (store.ApplicationInstallationCredential, error)
-	UninstallApplication(context.Context, store.Principal, string) error
-	ApplicationProjectGrants(context.Context, store.Principal, string) ([]store.ApplicationProjectGrant, error)
-	SetApplicationProjectGrant(context.Context, store.Principal, string, string, string) (store.ApplicationProjectGrant, error)
-	RemoveApplicationProjectGrant(context.Context, store.Principal, string, string) error
-	ApplicationIdentity(context.Context, store.Principal) (store.ApplicationIdentity, error)
-	IssueApplicationToken(context.Context, string, string, []string) (store.ApplicationAccessToken, error)
-	ResolveApplicationToken(context.Context, string) (store.Principal, error)
 	ResolveMemberAccessToken(context.Context, string) (store.Principal, error)
 	MemberAccessTokens(context.Context, store.Principal, string) ([]store.MemberAccessToken, error)
 	IssueMemberAccessToken(context.Context, store.Principal, string, store.IssueMemberAccessTokenInput) (store.IssuedMemberAccessToken, error)
@@ -71,15 +60,6 @@ type Store interface {
 	CountUnreadMemberNotifications(context.Context, store.Principal, string, string) (int64, error)
 	MarkMemberNotificationRead(context.Context, store.Principal, string) (store.MemberNotification, error)
 	MarkAllMemberNotificationsRead(context.Context, store.Principal, string) (int64, error)
-	EventSubscriptions(context.Context, store.Principal, string) ([]store.EventSubscription, error)
-	CreateEventSubscription(context.Context, store.Principal, store.CreateEventSubscriptionInput) (store.EventSubscription, error)
-	DeleteEventSubscription(context.Context, store.Principal, string) error
-	EventSubscriptionEvents(context.Context, store.Principal, string, store.EventFeedQuery) (store.EventFeedPage, error)
-	EventSubscriptionCheckpoint(context.Context, store.Principal, string) (store.EventCheckpoint, error)
-	PrepareWebhookVerification(context.Context, store.Principal, string) (store.WebhookVerification, error)
-	ActivateVerifiedWebhook(context.Context, store.Principal, store.WebhookVerification) (store.EventSubscription, error)
-	WebhookDeliveries(context.Context, store.Principal, string, store.WebhookDeliveryQuery) (store.WebhookDeliveryPage, error)
-	ReplayWebhookDelivery(context.Context, store.Principal, string, string) (store.WebhookDelivery, error)
 	MyWork(context.Context, store.Principal, store.MyWorkQuery) (store.MyWorkPage, error)
 	MyWorkTime(context.Context, store.Principal, store.WorkTimeEntryListInput) (store.MyWorkTimeOverview, error)
 	PanoramaViews(context.Context, store.Principal) ([]store.PanoramaView, error)
@@ -412,7 +392,7 @@ type Store interface {
 	ListAutomationCollectionBatches(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.AutomationCollectionBatchPage, error)
 }
 
-// Config holds what the deployment decides about the HTTP surface. Every credential is resolved from storage.
+// Config holds deployment-specific dependencies and settings for the HTTP surface.
 type Config struct {
 	// PlainHTTP drops the Secure attribute from cookies, for a loopback listener without TLS.
 	PlainHTTP         bool
@@ -422,6 +402,7 @@ type Config struct {
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
+	OpenPlatform     openplatformapi.Service
 }
 
 type service struct {
@@ -430,7 +411,7 @@ type service struct {
 	secureCookies    bool
 	memberOIDC       MemberOIDC
 	webhookKey       []byte
-	webhookClient    *webhook.Client
+	openPlatform     openplatformapi.Service
 }
 
 // Register attaches the HTTP contract to a Kratos server.
@@ -444,7 +425,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
-		webhookClient:    webhook.NewClient(),
+		openPlatform:     cfg.OpenPlatform,
 	}
 
 	root := server.Route("/", captureAccessLogRoute)
@@ -538,14 +519,23 @@ func (s service) authenticate(ctx context.Context, request *http.Request) (authe
 	case strings.HasPrefix(token, store.MemberAccessTokenPrefix):
 		authenticated.credential = authz.CredentialMemberToken
 		authenticated.actor, err = s.storage.ResolveMemberAccessToken(ctx, token)
-	case strings.HasPrefix(token, store.ApplicationTokenPrefix):
+	case strings.HasPrefix(token, domainopenplatform.ApplicationTokenPrefix):
+		if s.openPlatform == nil {
+			return authenticatedHTTPRequest{}, errUnauthenticated
+		}
 		authenticated.credential = authz.CredentialInstallationToken
-		authenticated.actor, err = s.storage.ResolveApplicationToken(ctx, token)
+		bearer, resolutionErr := s.openPlatform.ResolveApplicationToken(ctx, token)
+		err = resolutionErr
+		if err == nil {
+			authenticated.actor, err = store.PrincipalFromInstallationBearer(bearer)
+			if err != nil {
+				return authenticatedHTTPRequest{}, errUnauthenticated
+			}
+		}
 	default:
 		return authenticatedHTTPRequest{}, errUnauthenticated
 	}
-	var domain *store.Error
-	if errors.As(err, &domain) && domain.Status == http.StatusUnauthorized {
+	if public, ok := errs.As(err); ok && public.Status == http.StatusUnauthorized {
 		return authenticatedHTTPRequest{}, errUnauthenticated
 	}
 	return authenticated, err

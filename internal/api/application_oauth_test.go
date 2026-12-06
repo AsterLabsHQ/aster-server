@@ -2,12 +2,17 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/api/openplatform"
+	"ones.local/backend/internal/authz"
+	domain "ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
 )
 
@@ -15,6 +20,7 @@ const oauthTestAccessToken = "ones_app_fake_for_http_tests"
 
 type applicationHTTPTestStore struct {
 	Store
+	openplatform.Service
 	actor   store.Principal
 	project string
 	record  string
@@ -22,24 +28,34 @@ type applicationHTTPTestStore struct {
 	scopes  []string
 }
 
-func (s *applicationHTTPTestStore) IssueApplicationToken(_ context.Context, clientID, secret string, scopes []string) (store.ApplicationAccessToken, error) {
+func (s *applicationHTTPTestStore) IssueApplicationToken(_ context.Context, clientID, secret string, scopes []string) (domain.ApplicationAccessToken, error) {
 	s.client, s.scopes = clientID, scopes
 	if secret != "fixture-only-secret" {
-		return store.ApplicationAccessToken{}, &store.Error{Status: 401, Code: "invalid_client"}
+		return domain.ApplicationAccessToken{}, &store.Error{Status: 401, Code: "invalid_client"}
 	}
-	return store.ApplicationAccessToken{AccessToken: oauthTestAccessToken, TokenType: "Bearer", ExpiresIn: 900, Scope: strings.Join(scopes, " ")}, nil
+	return domain.ApplicationAccessToken{AccessToken: oauthTestAccessToken, TokenType: "Bearer", ExpiresIn: 900, Scope: strings.Join(scopes, " ")}, nil
 }
 
-func (s *applicationHTTPTestStore) ResolveApplicationToken(_ context.Context, token string) (store.Principal, error) {
+func (s *applicationHTTPTestStore) ResolveApplicationToken(_ context.Context, token string) (authz.InstallationBearer, error) {
 	if token != oauthTestAccessToken {
-		return store.Principal{}, &store.Error{Status: 401, Code: "invalid_token"}
+		return authz.InstallationBearer{}, &errs.Error{Status: http.StatusUnauthorized, Code: "invalid_token"}
 	}
-	return store.Principal{TenantID: "installed-tenant", AppID: "integration", InstallationID: "installation"}, nil
+	return fixtureInstallationBearer("installed-tenant", "integration", "installation", token)
 }
 
-func (s *applicationHTTPTestStore) ApplicationIdentity(_ context.Context, actor store.Principal) (store.ApplicationIdentity, error) {
-	s.actor = actor
-	return store.ApplicationIdentity{Kind: "application", ApplicationID: actor.AppID, InstallationID: actor.InstallationID, TenantID: actor.TenantID}, nil
+func fixtureInstallationBearer(tenantID, appID, installationID, token string) (authz.InstallationBearer, error) {
+	subject, err := authz.NewInstallationSubject(tenantID, appID, installationID)
+	if err != nil {
+		return authz.InstallationBearer{}, err
+	}
+	return authz.NewInstallationBearer(subject, sha256.Sum256([]byte(token)))
+}
+
+func (s *applicationHTTPTestStore) ApplicationIdentity(_ context.Context, bearer authz.InstallationBearer) (domain.ApplicationIdentity, error) {
+	subject := bearer.Subject()
+	return domain.ApplicationIdentity{
+		Kind: "application", ApplicationID: subject.ApplicationID(), InstallationID: subject.InstallationID(), TenantID: subject.TenantID(),
+	}, nil
 }
 
 func (s *applicationHTTPTestStore) Record(_ context.Context, actor store.Principal, projectID, recordID string) (store.Record, error) {
@@ -104,6 +120,9 @@ func TestApplicationBearerOnlyReachesAllowedRoutes(t *testing.T) {
 		server.ServeHTTP(response, request)
 		if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.contains) {
 			t.Fatalf("%s returned %d: %s", tc.path, response.Code, response.Body)
+		}
+		if tc.status == http.StatusUnauthorized && response.Header().Get("WWW-Authenticate") != "Bearer" {
+			t.Fatalf("%s returned authentication challenge %q", tc.path, response.Header().Get("WWW-Authenticate"))
 		}
 	}
 	if data.actor.TenantID != "installed-tenant" || data.actor.MemberID != "" || data.actor.InstallationID != "installation" || data.project != "allowed" || data.record != httpTestRecordID {

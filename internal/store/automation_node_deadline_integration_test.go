@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
@@ -31,12 +32,12 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "节点排期执行者", Scopes: scopes})
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "节点排期执行者", Scopes: scopes})
 	must(t, err)
-	installed, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	installed, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
 	installationID := installed.Installation.ID
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installationID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installationID, project.ID, "editor")
 	must(t, err)
 
 	server := memberAPI(t, repo, admin)
@@ -300,8 +301,8 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	drain(due, 0)
 	setPlan(pinned.ID, 1, nodePlan("intake", due, due))
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installationID, project.ID))
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installationID, project.ID, "editor")
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installationID, project.ID))
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installationID, project.ID, "editor")
 	must(t, err)
 	drain(due, 0)
 	if len(runs(reopenRule.ID)) != 2 {

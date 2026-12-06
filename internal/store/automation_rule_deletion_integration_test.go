@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
@@ -187,9 +188,9 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	if delivery := externalHistory.Items[0].ChannelDelivery; delivery == nil || delivery.Status != "canceled" || delivery.FailureReason != "rule_deleted" {
 		t.Fatalf("deleted rule's channel delivery was not canceled: %+v", delivery)
 	}
-	worked, err = repo.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) store.WebhookDeliveryResult {
+	worked, err = repo.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		t.Fatal("worker tried to send a delivery for a deleted rule")
-		return store.WebhookDeliveryResult{}
+		return openplatformfixture.WebhookDeliveryResult{}
 	}))
 	must(t, err)
 	if worked {

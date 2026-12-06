@@ -174,7 +174,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	installation := installLinkTestApplication(t, repo, admin, source, "查询待调整候选", "editor", scopes)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, target.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, target.ID, "editor")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, installation, nil)
 	if page := list(app, adjusted); len(page.Items) != 0 {

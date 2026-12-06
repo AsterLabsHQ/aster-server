@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -23,7 +24,7 @@ type businessLineHTTPStore struct {
 	query                     string
 }
 
-func (*businessLineHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (*businessLineHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

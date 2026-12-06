@@ -14,6 +14,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
 
@@ -37,7 +38,8 @@ const (
 func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	repo := store.New(workItemConfigurationHTTPDB(t, ctx))
+	db := workItemConfigurationHTTPDB(t, ctx)
+	repo := store.New(db)
 	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
 		Slug: "content-production", Name: "动画制作验收", AdminLogin: "studio-admin", AdminName: "制作管理员",
 	})
@@ -55,7 +57,7 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{}); err != nil {
+	if err := api.Register(handler, repo, api.Config{OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -349,18 +351,18 @@ func assertContentProductionCrossProjectQuery(h configurationHTTP, admin, artist
 		return continuation
 	}
 	read(artist, true)
-	scopes := []string{store.ApplicationScopeWorkItemsRead}
-	application := configurationHTTPDecode[store.Application](h, http.MethodPost, "/open/v1/applications", admin,
-		store.CreateApplicationInput{Name: "制作排期读取", Visibility: "private", Scopes: scopes}, http.StatusCreated)
-	install := configurationHTTPDecode[store.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", admin,
-		store.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes}, http.StatusCreated)
+	scopes := []string{domain.ApplicationScopeWorkItemsRead}
+	application := configurationHTTPDecode[domain.Application](h, http.MethodPost, "/open/v1/applications", admin,
+		domain.CreateApplicationInput{Name: "制作排期读取", Visibility: "private", Scopes: scopes}, http.StatusCreated)
+	install := configurationHTTPDecode[domain.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", admin,
+		domain.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes}, http.StatusCreated)
 	grants := "/open/v1/application-installations/" + install.Installation.ID + "/projects/"
 	for _, project := range []store.Project{first, second} {
 		h.request(http.MethodPut, grants+project.ID, admin, map[string]string{"role": "viewer"}, http.StatusOK)
 	}
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(install.ClientID+":"+install.ClientSecret))
-	token := configurationHTTPDecode[store.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic,
-		url.Values{"grant_type": {"client_credentials"}, "scope": {store.ApplicationScopeWorkItemsRead}}, http.StatusOK)
+	token := configurationHTTPDecode[domain.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic,
+		url.Values{"grant_type": {"client_credentials"}, "scope": {domain.ApplicationScopeWorkItemsRead}}, http.StatusOK)
 	app := "Bearer " + token.AccessToken
 	continuation := read(app, false)
 	h.request(http.MethodDelete, grants+second.ID, admin, nil, http.StatusNoContent)

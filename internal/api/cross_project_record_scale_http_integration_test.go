@@ -15,6 +15,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
 
@@ -29,7 +30,9 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	repo := store.New(workItemConfigurationHTTPDB(t, ctx))
+	db := workItemConfigurationHTTPDB(t, ctx)
+	repo := store.New(db)
+	platform := newOpenPlatformTestService(db)
 	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
 		Slug: "record-query-scale", Name: "查询容量验收", AdminLogin: "scale-admin", AdminName: "配置管理员",
 	})
@@ -55,12 +58,13 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	definition := workItemDeliveryDefinition("scale", "交付事项", "选择交付状态。")
-	scopes := []string{store.ApplicationScopeWorkItemsRead}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "项目查询应用", Visibility: "private", Scopes: scopes})
+	scopes := []string{domain.ApplicationScopeWorkItemsRead}
+	subject := openPlatformTestSubject(t, admin)
+	app, err := platform.CreateApplication(ctx, subject, "cross-project-scale-http-test", domain.CreateApplicationInput{Name: "项目查询应用", Visibility: "private", Scopes: scopes})
 	if err != nil {
 		t.Fatal(err)
 	}
-	installation, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	installation, err := platform.InstallApplication(ctx, subject, "cross-project-scale-http-test", domain.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,13 +101,13 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 		if _, err := repo.SetProjectMember(ctx, admin, project.ID, member.ID, "viewer"); err != nil {
 			t.Fatalf("grant member project %d: %v", i+1, err)
 		}
-		if _, err := repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID, "viewer"); err != nil {
+		if _, err := platform.SetApplicationProjectGrant(ctx, subject, "cross-project-scale-http-test", installation.Installation.ID, project.ID, "viewer"); err != nil {
 			t.Fatalf("grant OAuth application project %d: %v", i+1, err)
 		}
 	}
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeTimeout))
-	if err := api.Register(handler, repo, api.Config{}); err != nil {
+	if err := api.Register(handler, repo, api.Config{OpenPlatform: platform}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -111,8 +115,8 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	server.Client().Timeout = routeTimeout
 	h := configurationHTTP{t, ctx, server}
 	basicAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(installation.ClientID+":"+installation.ClientSecret))
-	applicationToken := configurationHTTPDecode[store.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basicAuth,
-		url.Values{"grant_type": {"client_credentials"}, "scope": {store.ApplicationScopeWorkItemsRead}}, http.StatusOK)
+	applicationToken := configurationHTTPDecode[domain.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basicAuth,
+		url.Values{"grant_type": {"client_credentials"}, "scope": {domain.ApplicationScopeWorkItemsRead}}, http.StatusOK)
 	appAuth := "Bearer " + applicationToken.AccessToken
 
 	query := store.CrossProjectRecordQueryInput{
@@ -170,7 +174,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	if err := repo.RemoveProjectMember(ctx, admin, lastProjectID, member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, lastProjectID); err != nil {
+	if err := platform.RemoveApplicationProjectGrant(ctx, subject, "cross-project-scale-http-test", installation.Installation.ID, lastProjectID); err != nil {
 		t.Fatal(err)
 	}
 	for _, identity := range []struct {

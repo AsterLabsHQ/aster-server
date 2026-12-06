@@ -206,7 +206,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	if third.Status != "skipped" || third.ReasonCode != "metric_digest_recipients_unavailable" || countRecipients(third.ID) != 0 {
 		t.Fatalf("missing roster did not produce a bounded skip receipt: %+v", third)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installed.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installed.Installation.ID, project.ID))
 	if tick(thirdSlot.AddDate(0, 0, 1)) || len(runs()) != 3 {
 		t.Fatal("revoked application authority consumed another scheduled slot")
 	}

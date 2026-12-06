@@ -195,7 +195,7 @@ func authorizeEventActor(ctx context.Context, tx *sql.Tx, actor EventActor, perm
 			return authz.Subject{}, invalidApplicationToken()
 		}
 	default:
-		return authz.Subject{}, authz.ErrInvalidSubject
+		return authz.Subject{}, invalidApplicationToken()
 	}
 	permission, ok := authz.PermissionByID(permissionID)
 	if !ok {

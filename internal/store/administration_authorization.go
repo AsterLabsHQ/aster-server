@@ -9,11 +9,9 @@ import (
 )
 
 const (
-	tenantManagePermission                  = "tenant.manage"
-	applicationManagePermission             = "application.manage"
-	applicationProjectGrantManagePermission = "application_project_grant.manage"
-	memberAccessTokenManagePermission       = "member_access_token.manage"
-	platformManagePermission                = "platform.manage"
+	tenantManagePermission            = "tenant.manage"
+	memberAccessTokenManagePermission = "member_access_token.manage"
+	platformManagePermission          = "platform.manage"
 )
 
 func tenantAdminRequired() error {
@@ -87,17 +85,4 @@ func requireTenantManagementWrite(ctx context.Context, tx *sql.Tx, actor Princip
 		return err
 	}
 	return requireTenantManagement(ctx, tx, actor)
-}
-
-func authorizeApplicationManagement(ctx context.Context, tx *sql.Tx, actor Principal, write bool) (authz.Context, error) {
-	if write {
-		if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-			return authz.Context{}, err
-		}
-	}
-	subject, err := tenantAdminSubject(ctx, tx, actor)
-	if err != nil {
-		return authz.Context{}, err
-	}
-	return authz.NewTenantContext(tx, subject, actor.TenantID, applicationManagePermission)
 }

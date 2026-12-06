@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -25,7 +26,7 @@ type recordRecycleBinHTTPStore struct {
 	err                 error
 }
 
-func (s *recordRecycleBinHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *recordRecycleBinHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

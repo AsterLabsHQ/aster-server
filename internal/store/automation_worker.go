@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"ones.local/backend/internal/eventkit"
 )
 
 // Automations ignore both direct and system-derived effects of automation runs.
@@ -47,7 +48,7 @@ type automationCandidate struct {
 type automationRunTrigger struct {
 	// Event node provenance comes from this scoped projection. The node fields
 	// below belong to scheduled occurrences and are stored only for those runs.
-	event             SubscriptionEvent
+	event             eventkit.SubscriptionEvent
 	position          int64
 	scheduledFor      *time.Time
 	nodeID            string
@@ -111,7 +112,7 @@ func (s *Store) RunNextAutomation(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	var candidate automationCandidate
-	err = tx.QueryRowContext(ctx, `SELECT rule.id, o.position, o.event_id, o.event_type, (`+customerOutboxPayloadSQL+`) `+automationQueue+`
+	err = tx.QueryRowContext(ctx, `SELECT rule.id, o.position, o.event_id, o.event_type, (`+eventkit.CustomerOutboxPayloadSQL+`) `+automationQueue+`
 		JOIN event_outbox o ON o.position = next.position
 		WHERE rule.tenant_id = $1 AND rule.project_id = $2 AND r.enabled
 		ORDER BY next.position, rule.id LIMIT 1`, tenantID, projectID).Scan(
@@ -144,7 +145,7 @@ func processAutomationCandidate(ctx context.Context, tx *sql.Tx, rule automation
 	if len(candidate.payload) == 0 {
 		return nil
 	}
-	event, err := projectScopedSubscriptionEvent(candidate.payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
+	event, err := eventkit.ProjectScopedSubscriptionEvent(candidate.payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
 	if err != nil || !automationTriggerMatches(rule.Trigger, event) {
 		return nil
 	}
@@ -241,7 +242,7 @@ func executeAutomationRun(ctx context.Context, tx *sql.Tx, actor Principal, rule
 	return status, err
 }
 
-func automationTriggerMatches(trigger AutomationTrigger, event SubscriptionEvent) bool {
+func automationTriggerMatches(trigger AutomationTrigger, event eventkit.SubscriptionEvent) bool {
 	if event.Type != trigger.EventType {
 		return false
 	}

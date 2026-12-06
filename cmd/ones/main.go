@@ -284,12 +284,13 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 	if err != nil {
 		return err
 	}
-	holidays := planning.NewHolidayCalendarService(platformdb.NewTxManager(db))
+	transactions := platformdb.NewTxManager(db)
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
 		WebhookSigningKey: webhookSigningKey,
 		MemberOIDC:        memberLogin,
-		HolidayCalendars:  holidays,
+		HolidayCalendars:  planning.NewHolidayCalendarService(transactions),
+		OpenPlatform:      openplatform.NewService(transactions),
 	}
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),

@@ -84,7 +84,7 @@ func (f crossScopeCauseFixture) rules(t *testing.T, upstream store.Project, targ
 	})
 	must(t, err)
 	for _, target := range targets {
-		_, err := f.SetApplicationProjectGrant(ctx, f.owner, installationID, target.ID, "editor")
+		_, err := openPlatformTestService(f.Store).SetApplicationProjectGrant(ctx, openPlatformSubject(f.owner), f.owner.RequestID, installationID, target.ID, "editor")
 		must(t, err)
 		_, err = f.PutAutomationRule(ctx, f.owner, target.ID, causeDownstream, store.AutomationRuleInput{Name: "独立验收后创建后续事项", InstallationID: installationID, Enabled: true,
 			Trigger: store.AutomationTrigger{EventType: "work_item.node_completed", TypeID: targetType, WorkflowID: causeReviewFlow, NodeID: causeProofNode},

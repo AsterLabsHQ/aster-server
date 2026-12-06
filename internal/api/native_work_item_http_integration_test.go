@@ -23,6 +23,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"ones.local/backend/internal/api"
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
 
@@ -45,7 +46,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	var accessLogs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&accessLogs, nil)).With("service", "ones", "component", "api")
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10*time.Second), kratoshttp.Filter(api.AccessLogFilter(logger)))
-	if err := api.Register(handler, repo, api.Config{}); err != nil {
+	if err := api.Register(handler, repo, api.Config{OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -119,14 +120,14 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	const projectID = store.DemoProjectID
 	member := "Bearer " + memberToken
 	const records = "/open/v1/projects/" + projectID + "/records"
-	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
+	scopes := []string{domain.ApplicationScopeWorkItemsRead, domain.ApplicationScopeEventsRead, domain.ApplicationScopeEventsManage}
 
-	var application store.Application
-	read(send(http.MethodPost, "/open/v1/applications", member, body(store.CreateApplicationInput{
+	var application domain.Application
+	read(send(http.MethodPost, "/open/v1/applications", member, body(domain.CreateApplicationInput{
 		Name: "Native identity HTTP reader", Visibility: "private", Scopes: scopes,
 	}), nil, http.StatusCreated), &application)
-	var installation store.ApplicationInstallationCredential
-	read(send(http.MethodPost, "/open/v1/application-installations", member, body(store.InstallApplicationInput{
+	var installation domain.ApplicationInstallationCredential
+	read(send(http.MethodPost, "/open/v1/application-installations", member, body(domain.InstallApplicationInput{
 		ApplicationID: application.ID, Scopes: scopes,
 	}), nil, http.StatusCreated), &installation)
 	send(http.MethodPut, "/open/v1/application-installations/"+installation.Installation.ID+"/projects/"+projectID,
@@ -134,15 +135,15 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	basic := new(http.Request)
 	basic.Header = make(http.Header)
 	basic.SetBasicAuth(installation.ClientID, installation.ClientSecret)
-	var token store.ApplicationAccessToken
+	var token domain.ApplicationAccessToken
 	read(send(http.MethodPost, "/oauth/token", basic.Header.Get("Authorization"), "grant_type=client_credentials",
 		map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, http.StatusOK), &token)
 	app := "Bearer " + token.AccessToken
 
 	var feed struct {
-		Subscription store.EventSubscription `json:"subscription"`
+		Subscription domain.EventSubscription `json:"subscription"`
 	}
-	read(send(http.MethodPost, "/open/v1/subscriptions", app, body(store.CreateEventSubscriptionInput{
+	read(send(http.MethodPost, "/open/v1/subscriptions", app, body(domain.CreateEventSubscriptionInput{
 		InstallationID: installation.Installation.ID, ProjectID: projectID,
 		EventTypes: []string{"work_item.created", "work_item.updated", "work_item.linked", "work_item.deleted", "work_item.recovered"},
 	}), nil, http.StatusCreated), &feed)
@@ -262,7 +263,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		t.Fatal("customer lookup did not return the restored task at its original identity")
 	}
 
-	var emitted store.EventFeedPage
+	var emitted domain.EventFeedPage
 	read(send(http.MethodGet, "/open/v1/subscriptions/"+feed.Subscription.ID+"/events", app, "", nil, http.StatusOK), &emitted)
 	expected := map[string]string{
 		"work_item.created": child.ID, "work_item.updated": root.ID,

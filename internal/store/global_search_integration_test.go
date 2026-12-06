@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 const searchWorkItems = "work_items"
@@ -300,17 +301,17 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	assertSearchItemIDs(t, query(reader, "权限组凭证"), 0)
 
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeProjectsRead}
-	appDef, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "搜索授权应用", Scopes: scopes})
+	appDef, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "搜索授权应用", Scopes: scopes})
 	must(t, err)
-	installation, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: appDef.ID, Scopes: scopes})
+	installation, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: appDef.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	token := func(requested []string) store.Principal {
 		t.Helper()
-		credential, err := repo.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, requested)
+		credential, err := openPlatformTestService(repo).IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, requested)
 		must(t, err)
-		actor, err := repo.ResolveApplicationToken(ctx, credential.AccessToken)
+		actor, err := resolveOpenPlatformTestPrincipal(ctx, repo, credential.AccessToken)
 		must(t, err)
 		return actor
 	}
@@ -352,14 +353,14 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	must(t, err)
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))
 	assertSearchItemIDs(t, query(reader, public.Title), 1, other.ID)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID))
 	assertSearchItemIDs(t, query(app, public.Title), 0)
 	suggested, err = repo.SuggestSearch(ctx, app, public.Title)
 	must(t, err)
 	if group := searchWorkItemGroup(t, suggested); len(group.Items) != 0 {
 		t.Fatalf("revoked project grant still contributes suggestions: %+v", group)
 	}
-	must(t, repo.UninstallApplication(ctx, admin, installation.Installation.ID))
+	must(t, openPlatformTestService(repo).UninstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID))
 	_, err = repo.GlobalSearch(ctx, app, store.GlobalSearchInput{Query: public.Title})
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	_, err = repo.SuggestSearch(ctx, app, "")

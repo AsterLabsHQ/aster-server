@@ -63,7 +63,7 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	bind(target, &store.CrossSpaceCandidateScope{TitleContains: "ready", ExcludeStatuses: []string{"closed"}})
 	install := installLinkTestApplication(t, repo, admin, source, "交付范围应用", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, install.Installation.ID, target.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, install.Installation.ID, target.ID, "editor")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, install, nil)
 

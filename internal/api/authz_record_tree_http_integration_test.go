@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -196,16 +197,16 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 
 func installTreeReaderApplication(world authzWorkItemWorld) (authorization, grantPath string) {
 	world.http.t.Helper()
-	scopes := []string{store.ApplicationScopeWorkItemsRead}
-	app := configurationHTTPDecode[store.Application](world.http, http.MethodPost, "/open/v1/applications", world.owner,
-		store.CreateApplicationInput{Name: "树读取应用", Visibility: "private", Scopes: scopes}, http.StatusCreated)
-	installation := configurationHTTPDecode[store.ApplicationInstallationCredential](world.http, http.MethodPost, "/open/v1/application-installations", world.owner,
-		store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
+	scopes := []string{domain.ApplicationScopeWorkItemsRead}
+	app := configurationHTTPDecode[domain.Application](world.http, http.MethodPost, "/open/v1/applications", world.owner,
+		domain.CreateApplicationInput{Name: "树读取应用", Visibility: "private", Scopes: scopes}, http.StatusCreated)
+	installation := configurationHTTPDecode[domain.ApplicationInstallationCredential](world.http, http.MethodPost, "/open/v1/application-installations", world.owner,
+		domain.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
 	grantPath = "/open/v1/application-installations/" + installation.Installation.ID + "/projects/" + world.project.ID
 	world.http.request(http.MethodPut, grantPath, world.owner, map[string]string{"role": "viewer"}, http.StatusOK)
 	basic := &http.Request{Header: make(http.Header)}
 	basic.SetBasicAuth(installation.ClientID, installation.ClientSecret)
-	token := configurationHTTPDecode[store.ApplicationAccessToken](world.http, http.MethodPost, "/oauth/token", basic.Header.Get("Authorization"),
+	token := configurationHTTPDecode[domain.ApplicationAccessToken](world.http, http.MethodPost, "/oauth/token", basic.Header.Get("Authorization"),
 		url.Values{"grant_type": {"client_credentials"}, "scope": {scopes[0]}}, http.StatusOK)
 	return "Bearer " + token.AccessToken, grantPath
 }

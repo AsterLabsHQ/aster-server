@@ -5,14 +5,16 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ones.local/backend/internal/eventkit"
 )
 
 func TestReviewIssueEventCatalogAndProjection(t *testing.T) {
 	const sourceID = "019b76b1-5d7d-703e-8113-4eba4b56b34c"
 	const issueID = "019b76b1-5d7d-703e-8113-4eba4b56b34d"
 	fields := []string{"workflowId", "nodeId", "issueRecordId"}
-	catalog := EventCatalog()
-	index := slices.IndexFunc(catalog, func(item EventType) bool { return item.Type == recordReviewIssueRaisedEvent })
+	catalog := eventkit.EventCatalog()
+	index := slices.IndexFunc(catalog, func(item eventkit.EventType) bool { return item.Type == recordReviewIssueRaisedEvent })
 	if index < 0 {
 		t.Fatal("review issue event missing from catalog")
 	}
@@ -32,7 +34,7 @@ func TestReviewIssueEventCatalogAndProjection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := projectSubscriptionEvent(data)
+		result, err := eventkit.ProjectSubscriptionEvent(data)
 		if id != issueID {
 			if err == nil {
 				t.Fatalf("invalid issue %q accepted in the event", id)

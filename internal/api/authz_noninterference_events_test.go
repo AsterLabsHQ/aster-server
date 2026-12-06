@@ -12,6 +12,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -30,7 +31,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	credential, err := repo.IssueMemberAccessToken(ctx, viewer, viewer.MemberID,
 		store.IssueMemberAccessTokenInput{Name: "Inbox noninterference reader"})
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, repo, credential.Token)
+	probe := newAuthzEventHTTPProbe(t, repo, newOpenPlatformTestService(db), credential.Token)
 
 	notifyFollower := func(typeID, title string) store.Record {
 		t.Helper()
@@ -151,25 +152,27 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin, project := newAuthzEventProject(t, repo, "Event feed noninterference", "participants")
 	requireAuthzEventSuccess(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{
+	platform := newOpenPlatformTestService(db)
+	subject := openPlatformTestSubject(t, admin)
+	scopes := []string{domain.ApplicationScopeEventsRead, domain.ApplicationScopeEventsManage}
+	app, err := platform.CreateApplication(ctx, subject, "event-feed-http-test", domain.CreateApplicationInput{
 		Name: "Event feed reader", Visibility: "private", Scopes: scopes,
 	})
 	requireAuthzEventSuccess(t, err)
-	credential, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	credential, err := platform.InstallApplication(ctx, subject, "event-feed-http-test", domain.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	requireAuthzEventSuccess(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "viewer")
+	_, err = platform.SetApplicationProjectGrant(ctx, subject, "event-feed-http-test", credential.Installation.ID, project.ID, "viewer")
 	requireAuthzEventSuccess(t, err)
-	token, err := repo.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
+	token, err := platform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, repo, token.AccessToken)
+	probe := newAuthzEventHTTPProbe(t, repo, platform, token.AccessToken)
 
 	// Remove definition bootstrap events before subscribing so that enrollment starts at the zero anchor.
 	_, err = db.ExecContext(ctx, `DELETE FROM event_outbox WHERE tenant_id=$1 AND project_id=$2`, admin.TenantID, project.ID)
 	requireAuthzEventSuccess(t, err)
 
 	const createdEvent = "work_item.created"
-	sub, err := repo.CreateEventSubscription(ctx, admin, store.CreateEventSubscriptionInput{
+	sub, err := platform.CreateEventSubscription(ctx, domain.EventActor{Subject: subject}, domain.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{createdEvent},
 	})
 	requireAuthzEventSuccess(t, err)
@@ -183,7 +186,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 		t.Helper()
 		pages := captureAuthzWorld(t, "empty application event feed", query, http.StatusOK, 2)
 		for _, response := range pages {
-			var page store.EventFeedPage
+			var page domain.EventFeedPage
 			requireAuthzEventSuccess(t, json.Unmarshal(response.Body, &page))
 			if page.HasMore || len(page.Items) != 0 || page.NextCursor == "" {
 				t.Fatalf("unexpected empty event poll: %+v", page)
@@ -205,7 +208,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 
 	actual, err := query.Fetch(sub.StartCursor)
 	requireAuthzEventSuccess(t, err)
-	var hiddenTail store.EventFeedPage
+	var hiddenTail domain.EventFeedPage
 	requireAuthzEventSuccess(t, json.Unmarshal(actual.Body, &hiddenTail))
 	hiddenPoll := query
 	hiddenPoll.InitialCursor = hiddenTail.NextCursor
@@ -245,14 +248,14 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 		want := []store.Record{first, second, third}
 		pages := captureAuthzWorld(t, "application event feed and terminal poll", query, http.StatusOK, len(want)+1)
 		for i, record := range want {
-			var page store.EventFeedPage
+			var page domain.EventFeedPage
 			requireAuthzEventSuccess(t, json.Unmarshal(pages[i].Body, &page))
 			if page.HasMore != (i < len(want)-1) || len(page.Items) != 1 || page.Items[0].Resource.ID != record.ID ||
 				page.Items[0].Type != createdEvent || page.Items[0].ProjectID != project.ID || page.NextCursor == "" {
 				t.Fatalf("unexpected event page %d: %+v", i, page)
 			}
 		}
-		var terminal store.EventFeedPage
+		var terminal domain.EventFeedPage
 		requireAuthzEventSuccess(t, json.Unmarshal(pages[len(want)].Body, &terminal))
 		if terminal.HasMore || len(terminal.Items) != 0 || terminal.NextCursor == "" {
 			t.Fatalf("unexpected terminal event poll: %+v", terminal)
@@ -293,10 +296,10 @@ func createAuthzEventRecord(t *testing.T, repo *store.Store, actor store.Princip
 	return item
 }
 
-func newAuthzEventHTTPProbe(t *testing.T, repo *store.Store, token string) func(string, string) testworld.Fetch {
+func newAuthzEventHTTPProbe(t *testing.T, repo *store.Store, platform *domain.Service, token string) func(string, string) testworld.Fetch {
 	t.Helper()
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	requireAuthzEventSuccess(t, api.Register(handler, repo, api.Config{}))
+	requireAuthzEventSuccess(t, api.Register(handler, repo, api.Config{OpenPlatform: platform}))
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	h := configurationHTTP{t: t, ctx: t.Context(), server: server}

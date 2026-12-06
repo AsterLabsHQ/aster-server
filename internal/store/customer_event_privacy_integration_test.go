@@ -10,7 +10,9 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
@@ -45,25 +47,25 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		Name: "外发事件可见性验证", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "外发验证应用", Visibility: "private", Scopes: scopes})
+	scopes := []string{store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "外发验证应用", Visibility: "private", Scopes: scopes})
 	must(t, err)
-	installed, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	installed, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installed.Installation.ID, project.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installed.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	application := issueEventTestPrincipal(t, repo, installed, nil)
-	input := store.CreateEventSubscriptionInput{InstallationID: installed.Installation.ID, ProjectID: project.ID,
+	input := openplatformfixture.CreateEventSubscriptionInput{InstallationID: installed.Installation.ID, ProjectID: project.ID,
 		EventTypes: []string{"work_item.created", "work_item.updated"}}
-	pull, err := repo.CreateEventSubscription(ctx, application, input)
+	pull, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(application), input)
 	must(t, err)
 	input.EndpointURL = "https://events.example.test/privacy"
 	input.SigningSeed = bytes.Repeat([]byte{0x42}, 32)
-	webhook, err := repo.CreateEventSubscription(ctx, application, input)
+	webhook, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(application), input)
 	must(t, err)
-	prepared, err := repo.PrepareWebhookVerification(ctx, application, webhook.ID)
+	prepared, err := openPlatformTestService(repo).PrepareWebhookVerification(ctx, openPlatformEventActor(application), webhook.ID)
 	must(t, err)
-	_, err = repo.ActivateVerifiedWebhook(ctx, application, prepared)
+	_, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(application), prepared)
 	must(t, err)
 	create := func(typeID, ownerID string) store.Record {
 		t.Helper()
@@ -100,13 +102,13 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	assertPrivateOutbox(t, initiallyPrivate, "work_item.created", "")
 	secretOnlyEventID := assertPrivateOutbox(t, secretOnly, "work_item.updated", "secret-note")
-	page, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{})
+	page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(application), pull.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	if len(page.Items) != 5 || page.HasMore {
 		t.Fatalf("unexpected public event list before access changes: %+v", page)
 	}
 	beforeTail := page.NextCursor
-	publicEvents := make(map[string]store.SubscriptionEvent)
+	publicEvents := make(map[string]eventkit.SubscriptionEvent)
 	for _, item := range page.Items {
 		publicEvents[item.Resource.ID+item.Type] = item
 	}
@@ -123,7 +125,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	_, err = db.ExecContext(ctx, `UPDATE records SET deleted_at=now(),deleted_by_member_id=$4
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, initiallyPublic.ID, admin.MemberID)
 	must(t, err)
-	deletedPage, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{})
+	deletedPage, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(application), pull.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	if len(deletedPage.Items) != 4 {
 		t.Fatalf("expected only the deleted work item's previous event to disappear: %+v", deletedPage.Items)
@@ -137,9 +139,9 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, initiallyPublic.ID)
 	must(t, err)
 
-	claim := func(item store.Record, eventType string) *store.WebhookJob {
+	claim := func(item store.Record, eventType string) *openplatformfixture.WebhookJob {
 		t.Helper()
-		job, err := repo.LeaseWebhookDelivery(ctx)
+		job, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 		must(t, err)
 		if job == nil || job.SubscriptionID != webhook.ID || job.Event.Resource.ID != item.ID || job.Event.Type != eventType {
 			t.Fatalf("webhook did not match the visible, ordered pull event: %s/%s", item.ID, eventType)
@@ -147,7 +149,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		return job
 	}
 	failed := claim(initiallyPublic, "work_item.created")
-	must(t, repo.FinishWebhookDelivery(ctx, *failed, store.WebhookDeliveryResult{StatusCode: 410}))
+	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *failed, openplatformfixture.WebhookDeliveryResult{StatusCode: 410}))
 	for _, item := range []store.Record{childOfPrivate, childOfPublic, changed} {
 		job := claim(item, "work_item.created")
 		want, err := json.Marshal(publicEvents[item.ID+"work_item.created"])
@@ -157,7 +159,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		if !bytes.Equal(got, want) {
 			t.Fatal("pull and webhook projected different creation metadata")
 		}
-		must(t, repo.FinishWebhookDelivery(ctx, *job, store.WebhookDeliveryResult{StatusCode: 204}))
+		must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *job, openplatformfixture.WebhookDeliveryResult{StatusCode: 204}))
 	}
 	oldLease := claim(mixed, "work_item.updated")
 	feedBody, err := json.Marshal(update)
@@ -167,7 +169,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	if !bytes.Equal(feedBody, leasedBody) {
 		t.Fatal("pull and webhook exposed different update envelopes")
 	}
-	ready, err := repo.CheckWebhookDelivery(ctx, *oldLease)
+	ready, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *oldLease)
 	must(t, err)
 	if !ready || string(oldLease.Event.Data["fieldIds"]) != `["public-note"]` {
 		t.Fatal("pre-change lease did not carry the currently public field")
@@ -198,14 +200,14 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	v2 := publish(config)
 	appliedV2, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, v2.Revision)
 	must(t, err)
-	processedTail, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: beforeTail})
+	processedTail, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(application), pull.ID, openplatformfixture.EventFeedQuery{Cursor: beforeTail})
 	must(t, err)
 	if len(processedTail.Items) != 0 || processedTail.HasMore {
 		t.Fatalf("filtered tail generated an event or continuation: %+v", processedTail)
 	}
-	page, err = repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{})
+	page, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(application), pull.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
-	if len(page.Items) != 4 || slices.ContainsFunc(page.Items, func(event store.SubscriptionEvent) bool {
+	if len(page.Items) != 4 || slices.ContainsFunc(page.Items, func(event eventkit.SubscriptionEvent) bool {
 		return event.Resource.ID == initiallyPrivate.ID || event.Resource.ID == initiallyPublic.ID || event.ID == secretOnlyEventID
 	}) {
 		t.Fatalf("current policy or historical suppression was lost after adopting a new release: %+v", page.Items)
@@ -218,24 +220,24 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 			t.Fatal("parent relationship leaked after scope changes")
 		}
 	}
-	ready, err = repo.CheckWebhookDelivery(ctx, *oldLease)
+	ready, err = openPlatformTestService(repo).CheckWebhookDelivery(ctx, *oldLease)
 	must(t, err)
 	if ready {
 		t.Fatal("a leased payload still exposes metadata after field permissions tightened")
 	}
-	_, err = repo.ReplayWebhookDelivery(ctx, application, webhook.ID, failed.ID)
+	_, err = openPlatformTestService(repo).ReplayWebhookDelivery(ctx, openPlatformEventActor(application), webhook.ID, failed.ID)
 	requireDomainError(t, err, http.StatusNotFound, "webhook_delivery_not_found")
-	diagnostics, err := repo.WebhookDeliveries(ctx, application, webhook.ID, store.WebhookDeliveryQuery{})
+	diagnostics, err := openPlatformTestService(repo).WebhookDeliveries(ctx, openPlatformEventActor(application), webhook.ID, openplatformfixture.WebhookDeliveryQuery{})
 	must(t, err)
-	if len(diagnostics.Items) != 4 || slices.ContainsFunc(diagnostics.Items, func(item store.WebhookDelivery) bool { return item.ID == failed.ID }) {
+	if len(diagnostics.Items) != 4 || slices.ContainsFunc(diagnostics.Items, func(item openplatformfixture.WebhookDelivery) bool { return item.ID == failed.ID }) {
 		t.Fatalf("delivery diagnostics included a now-participant-only item: %+v", diagnostics.Items)
 	}
-	firstDelivery, err := repo.WebhookDeliveries(ctx, application, webhook.ID, store.WebhookDeliveryQuery{Limit: 1})
+	firstDelivery, err := openPlatformTestService(repo).WebhookDeliveries(ctx, openPlatformEventActor(application), webhook.ID, openplatformfixture.WebhookDeliveryQuery{Limit: 1})
 	must(t, err)
 	if len(firstDelivery.Items) != 1 || firstDelivery.NextCursor == "" || firstDelivery.Items[0].ID != diagnostics.Items[0].ID {
 		t.Fatalf("delivery history did not return its newest item and continuation: %+v", firstDelivery)
 	}
-	remainingDeliveries, err := repo.WebhookDeliveries(ctx, application, webhook.ID, store.WebhookDeliveryQuery{Cursor: firstDelivery.NextCursor})
+	remainingDeliveries, err := openPlatformTestService(repo).WebhookDeliveries(ctx, openPlatformEventActor(application), webhook.ID, openplatformfixture.WebhookDeliveryQuery{Cursor: firstDelivery.NextCursor})
 	must(t, err)
 	if len(remainingDeliveries.Items) != 3 || remainingDeliveries.NextCursor != "" || remainingDeliveries.Items[0].ID != diagnostics.Items[1].ID {
 		t.Fatalf("delivery continuation did not preserve descending order: %+v", remainingDeliveries)
@@ -243,20 +245,20 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	scopeHash := sha256.Sum256([]byte(admin.TenantID + "\x00" + webhook.ID))
 	legacyScope := base64.RawURLEncoding.EncodeToString(scopeHash[:])
 	untrustedPosition := base64.RawURLEncoding.EncodeToString([]byte(`{"scope":"` + legacyScope + `","position":1}`))
-	_, err = repo.WebhookDeliveries(ctx, application, webhook.ID, store.WebhookDeliveryQuery{Cursor: untrustedPosition})
+	_, err = openPlatformTestService(repo).WebhookDeliveries(ctx, openPlatformEventActor(application), webhook.ID, openplatformfixture.WebhookDeliveryQuery{Cursor: untrustedPosition})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = db.ExecContext(ctx, `UPDATE event_webhook_deliveries SET lease_expires_at = clock_timestamp() - interval '1 second'
 		WHERE tenant_id = $1 AND subscription_id = $2 AND id = $3`, admin.TenantID, webhook.ID, oldLease.ID)
 	must(t, err)
 	revisedLease := claim(mixed, "work_item.updated")
-	ready, err = repo.CheckWebhookDelivery(ctx, *revisedLease)
+	ready, err = openPlatformTestService(repo).CheckWebhookDelivery(ctx, *revisedLease)
 	must(t, err)
 	if !ready || revisedLease.ID != oldLease.ID || revisedLease.Attempt != oldLease.Attempt+1 || string(revisedLease.Event.Data["fieldIds"]) != `[]` {
 		t.Fatal("re-leasing did not preserve delivery identity with the newly redacted body")
 	}
-	must(t, repo.FinishWebhookDelivery(ctx, *revisedLease, store.WebhookDeliveryResult{StatusCode: 204}))
+	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *revisedLease, openplatformfixture.WebhookDeliveryResult{StatusCode: 204}))
 	newPublic := create("hidden-parent", "")
-	page, err = repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: page.NextCursor})
+	page, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(application), pull.ID, openplatformfixture.EventFeedQuery{Cursor: page.NextCursor})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].Resource.ID != newPublic.ID {
 		t.Fatalf("new public events did not resume when the type became visible: %+v", page.Items)
@@ -271,13 +273,13 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	v3 := publish(config)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, appliedV2.Revision, v3.Revision)
 	must(t, err)
-	afterTail, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: processedTail.NextCursor})
+	afterTail, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(application), pull.ID, openplatformfixture.EventFeedQuery{Cursor: processedTail.NextCursor})
 	must(t, err)
 	if len(afterTail.Items) != 2 || afterTail.HasMore || afterTail.Items[0].Resource.ID != suppressedTail.ID ||
 		afterTail.Items[1].Resource.ID != newPublic.ID {
 		t.Fatalf("empty poll skipped events that became visible above the delivered position: %+v", afterTail.Items)
 	}
-	unadvanced, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: beforeTail})
+	unadvanced, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(application), pull.ID, openplatformfixture.EventFeedQuery{Cursor: beforeTail})
 	must(t, err)
 	if len(unadvanced.Items) != 2 || unadvanced.Items[0].Resource.ID != suppressedTail.ID || unadvanced.Items[1].Resource.ID != newPublic.ID {
 		t.Fatalf("original cursor should still observe the now-public events above its position: %+v", unadvanced.Items)
@@ -296,7 +298,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		hidden := updateNote(before.Revision, "public-note", `"one hidden edit"`)
 		after := updateNote(hidden.Revision, "secret-note", `"second public value"`)
 		hiddenID := assertPrivateOutbox(t, hidden, "work_item.updated", "public-note")
-		paired, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: unadvanced.NextCursor})
+		paired, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(application), pull.ID, openplatformfixture.EventFeedQuery{Cursor: unadvanced.NextCursor})
 		must(t, err)
 		if len(paired.Items) != 3 || paired.HasMore || paired.Items[0].Resource.ID != item.ID || paired.Items[0].Type != "work_item.created" {
 			t.Fatalf("expected a creation and two public updates: %+v", paired)
@@ -307,7 +309,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 			t.Fatalf("unexpected public comparison events: %+v %+v", first, last)
 		}
 		wantRevisions := []int64{before.Revision, after.Revision}
-		for i, event := range []store.SubscriptionEvent{first, last} {
+		for i, event := range []eventkit.SubscriptionEvent{first, last} {
 			var rawRevision int64
 			must(t, db.QueryRowContext(ctx, `SELECT (payload #>> '{resource,revision}')::bigint
 				FROM event_outbox WHERE (tenant_id, project_id, event_id)=($1,$2,$3)`,

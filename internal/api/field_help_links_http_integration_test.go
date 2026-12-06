@@ -14,13 +14,15 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/api"
+	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
 
 func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	repo := store.New(workItemConfigurationHTTPDB(t, ctx))
+	db := workItemConfigurationHTTPDB(t, ctx)
+	repo := store.New(db)
 	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
 		Slug: "field-help-links", Name: "字段说明链接验收", AdminLogin: "field-help-admin", AdminName: "空间管理员",
 	})
@@ -38,7 +40,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	}
 	admin := memberAuth(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{}); err != nil {
+	if err := api.Register(handler, repo, api.Config{OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -194,16 +196,16 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	}
 	assertWorkspace(projectPath)
 
-	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	app := configurationHTTPDecode[store.Application](h, http.MethodPost, "/open/v1/applications", admin,
-		store.CreateApplicationInput{Name: "字段说明读取应用", Visibility: "private", Scopes: scopes}, http.StatusCreated)
-	installation := configurationHTTPDecode[store.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", admin,
-		store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
+	scopes := []string{domain.ApplicationScopeWorkItemsRead, domain.ApplicationScopeWorkItemsWrite}
+	app := configurationHTTPDecode[domain.Application](h, http.MethodPost, "/open/v1/applications", admin,
+		domain.CreateApplicationInput{Name: "字段说明读取应用", Visibility: "private", Scopes: scopes}, http.StatusCreated)
+	installation := configurationHTTPDecode[domain.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", admin,
+		domain.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
 	h.request(http.MethodPut, "/open/v1/application-installations/"+installation.Installation.ID+"/projects/"+project.ID, admin,
 		map[string]string{"role": "editor"}, http.StatusOK)
 	basic := &http.Request{Header: make(http.Header)}
 	basic.SetBasicAuth(installation.ClientID, installation.ClientSecret)
-	token := configurationHTTPDecode[store.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic.Header.Get("Authorization"),
+	token := configurationHTTPDecode[domain.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic.Header.Get("Authorization"),
 		url.Values{"grant_type": {"client_credentials"}, "scope": {scopes[0] + " " + scopes[1]}}, http.StatusOK)
 	application := "Bearer " + token.AccessToken
 	assertForm(projectPath+createFormSuffix, application, oldLinks, false)

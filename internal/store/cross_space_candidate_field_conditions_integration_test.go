@@ -72,7 +72,7 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 	})
 	install := installLinkTestApplication(t, repo, admin, source, "字段范围应用", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, install.Installation.ID, target.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, install.Installation.ID, target.ID, "editor")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, install, nil)
 

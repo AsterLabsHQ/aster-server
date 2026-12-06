@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/api/openplatform"
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -219,10 +221,35 @@ func TestConflictAndOpenAPI(t *testing.T) {
 func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *kratoshttp.Server {
 	t.Helper()
 	server := kratoshttp.NewServer(options...)
-	if err := Register(server, fixtureMemberStore{Store: data}, Config{}); err != nil {
+	if err := Register(server, fixtureMemberStore{Store: data}, Config{OpenPlatform: testOpenPlatform(data)}); err != nil {
 		t.Fatal(err)
 	}
 	return server
+}
+
+type testInstallationResolver interface {
+	ResolveApplicationToken(context.Context, string) (authz.InstallationBearer, error)
+}
+
+// Unit tests for unrelated routes may need a resolver only. An unexpected
+// platform operation on such a fixture fails by invoking its nil service.
+type testResolverOnlyOpenPlatform struct {
+	openplatform.Service
+	resolver testInstallationResolver
+}
+
+func (platform testResolverOnlyOpenPlatform) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
+	return platform.resolver.ResolveApplicationToken(ctx, token)
+}
+
+func testOpenPlatform(data Store) openplatform.Service {
+	if platform, ok := data.(openplatform.Service); ok {
+		return platform
+	}
+	if resolver, ok := data.(testInstallationResolver); ok {
+		return testResolverOnlyOpenPlatform{resolver: resolver}
+	}
+	return nil
 }
 
 // signedInTestServer sends every request that carries no credential as the fixture member.

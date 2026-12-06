@@ -236,7 +236,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 	}
 	_, err = repo.QueryProjectViewMetricChart(ctx, app, project.ID, view.ID, publicNodes.ID)
 	must(t, err)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
 	_, err = repo.QueryProjectViewMetricChart(ctx, app, project.ID, view.ID, chart.ID)
 	requireStatus(t, err, http.StatusNotFound)
 }

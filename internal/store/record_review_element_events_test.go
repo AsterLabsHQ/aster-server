@@ -5,15 +5,17 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ones.local/backend/internal/eventkit"
 )
 
 func TestReviewElementEventCatalogAndProjection(t *testing.T) {
 	const sourceID = "019b76b1-5d7d-703e-8113-4eba4b56b34c"
 	const childID = "019b76b1-5d7d-703e-8113-4eba4b56b34d"
 	fields := []string{"workflowId", "nodeId", "deliverableId"}
-	catalog := EventCatalog()
+	catalog := eventkit.EventCatalog()
 	for _, eventType := range []string{recordReviewElementAddedEvent, recordReviewElementTrimmedEvent} {
-		index := slices.IndexFunc(catalog, func(item EventType) bool { return item.Type == eventType })
+		index := slices.IndexFunc(catalog, func(item eventkit.EventType) bool { return item.Type == eventType })
 		if index < 0 {
 			t.Fatalf("%s missing from the catalog", eventType)
 		}
@@ -33,7 +35,7 @@ func TestReviewElementEventCatalogAndProjection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := projectSubscriptionEvent(data)
+			result, err := eventkit.ProjectSubscriptionEvent(data)
 			if id != childID {
 				if err == nil {
 					t.Fatalf("invalid child %q accepted by %s", id, eventType)

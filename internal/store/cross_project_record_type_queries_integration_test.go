@@ -159,14 +159,14 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 		t.Fatalf("administrator did not retain per-record visibility: %+v", adminPage)
 	}
 	installation := installLinkTestApplication(t, repo, admin, first, "独立类型查询应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, second.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, second.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, installation, nil)
 	appHead := query(app, input)
 	if len(appHead.Items) != 1 || appHead.Items[0].ID != newBug.ID || appHead.NextCursor == "" || appHead.Items[0].CanEdit {
 		t.Fatalf("application paging bypassed project roles or source filters: %+v", appHead)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, second.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, second.ID))
 	appResume := input
 	appResume.Cursor = appHead.NextCursor
 	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appResume)

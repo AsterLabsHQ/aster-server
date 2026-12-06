@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(t *testing.T) {
@@ -123,10 +124,10 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	credential := installLinkTestApplication(t, repo, owner, project, "节点授权事件订阅", "viewer", []string{
-		store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage,
+		store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage,
 	})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	subscription, err := repo.CreateEventSubscription(ctx, app, store.CreateEventSubscriptionInput{
+	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID,
 		EventTypes: []string{"work_item.node_completed", "work_item.node_returned"},
 	})
@@ -228,7 +229,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 			t.Fatalf("override reason audience mismatch for %s: %s", reader.MemberID, payload)
 		}
 	}
-	page, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
+	page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	var completed, returned int
 	for _, event := range page.Items {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestDeadlineAutomationOnPostgres(t *testing.T) {
@@ -61,12 +62,12 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
-	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "期限执行身份", Scopes: scopes})
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "期限执行身份", Scopes: scopes})
 	must(t, err)
-	credential, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
 	installationID := credential.Installation.ID
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installationID, project.ID, "editor")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installationID, project.ID, "editor")
 	must(t, err)
 
 	server := memberAPI(t, repo, admin)
@@ -356,8 +357,8 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		bytes.Contains(body, []byte("\"eventId\"")) {
 		t.Fatalf("OpenAPI deadline receipt did not round-trip: %s", body)
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installationID, project.ID))
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installationID, project.ID, "editor")
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installationID, project.ID))
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installationID, project.ID, "editor")
 	must(t, err)
 	revoked := newRecord("旧授权不能执行", "", nextDate.Format(time.DateOnly), "\"urgent\"")
 	next(customDeadline.AddDate(0, 0, 1))

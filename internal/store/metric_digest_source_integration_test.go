@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *testing.T) {
@@ -32,7 +33,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 		must(t, err)
 	}
 	credential := installStatusAutomationApp(t, repo, admin, home)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, source.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, source.ID, "viewer")
 	must(t, err)
 	input := store.MetricChartInput{Name: "事项数量", Display: store.MetricChartDisplay{Type: "indicator"},
 		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
@@ -96,7 +97,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 			t.Fatal("expected a due digest")
 		}
 		advanced, err = repo.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(
-			func(_ context.Context, _, _ string, _ []byte, _ string, content store.NotificationContent) store.WebhookDeliveryResult {
+			func(_ context.Context, _, _ string, _ []byte, _ string, content store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 				if content.MetricDigest == nil || len(content.MetricDigest.Charts) != 3 {
 					t.Fatalf("incomplete digest: %+v", content)
 				}
@@ -119,7 +120,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 						t.Fatalf("panorama digest ignored its configured snapshot: %+v", section)
 					}
 				}
-				return store.WebhookDeliveryResult{StatusCode: http.StatusOK}
+				return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusOK}
 			}))
 		must(t, err)
 		if !advanced {
@@ -132,6 +133,6 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	deliver(preview.ScheduledFor.AddDate(0, 0, 1), false)
 	_, err = repo.SetProjectMember(ctx, admin, source.ID, publisher.MemberID, "viewer")
 	must(t, err)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, source.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, source.ID))
 	deliver(preview.ScheduledFor.AddDate(0, 0, 2), false)
 }

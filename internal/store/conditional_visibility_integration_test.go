@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestConditionalVisibilityOnPostgres(t *testing.T) {
@@ -98,22 +100,24 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 		must(t, err)
 	}
 	credential := installLinkTestApplication(t, repo, admin, project, "条件访问客户应用", "editor", []string{
-		store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage,
+		store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage,
 	})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	events := store.CreateEventSubscriptionInput{
+	events := openplatformfixture.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{"work_item.created", "work_item.updated", "work_item.linked"},
 	}
-	feed, err := repo.CreateEventSubscription(ctx, app, events)
+	feed, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), events)
 	must(t, err)
 	events.EndpointURL, events.SigningSeed = "https://events.example.test/conditional-visibility", bytes.Repeat([]byte{0x53}, 32)
-	webhook, err := repo.CreateEventSubscription(ctx, app, events)
+	webhook, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), events)
 	must(t, err)
-	prepared, err := repo.PrepareWebhookVerification(ctx, app, webhook.ID)
+	prepared, err := openPlatformTestService(repo).PrepareWebhookVerification(ctx, openPlatformEventActor(app), webhook.ID)
 	must(t, err)
-	_, err = repo.ActivateVerifiedWebhook(ctx, app, prepared)
+	_, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(app), prepared)
 	must(t, err)
-	defer func() { must(t, repo.DeleteEventSubscription(ctx, app, webhook.ID)) }()
+	defer func() {
+		must(t, openPlatformTestService(repo).DeleteEventSubscription(ctx, openPlatformEventActor(app), webhook.ID))
+	}()
 	create := func(typ, title string, values map[string]json.RawMessage, assignees ...string) store.Record {
 		t.Helper()
 		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typ, Title: title, Values: values, AssigneeIDs: assignees}, "")
@@ -123,7 +127,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	sharedValues := map[string]json.RawMessage{"audience": json.RawMessage(`"shared"`), "review": json.RawMessage(`false`), "department": json.RawMessage(`"美术"`)}
 	privateValues := map[string]json.RawMessage{"audience": json.RawMessage(`"internal"`), "review": json.RawMessage(`true`), "department": json.RawMessage(`"美术"`)}
 	public := create("asset", "公开灯具", sharedValues)
-	leased, err := repo.LeaseWebhookDelivery(ctx)
+	leased, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if leased == nil || leased.SubscriptionID != webhook.ID || leased.Event.Resource.ID != public.ID {
 		t.Fatalf("expected a currently public delivery: %+v", leased)
@@ -174,9 +178,9 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	if slices.ContainsFunc(memberWorkspace.Types, func(kind store.Type) bool { return len(kind.VisibilityRules) > 0 }) {
 		t.Fatal("member workspace exposed visibility rule expressions")
 	}
-	page, err := repo.EventSubscriptionEvents(ctx, app, feed.ID, store.EventFeedQuery{})
+	page, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), feed.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
-	if len(page.Items) != 3 || slices.ContainsFunc(page.Items, func(event store.SubscriptionEvent) bool {
+	if len(page.Items) != 3 || slices.ContainsFunc(page.Items, func(event eventkit.SubscriptionEvent) bool {
 		encoded, err := json.Marshal(event)
 		must(t, err)
 		return bytes.Contains(encoded, []byte(private.ID)) || bytes.Contains(encoded, []byte(unclassified.ID))
@@ -196,12 +200,12 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	}
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: privateValues})
 	must(t, err)
-	ready, err := repo.CheckWebhookDelivery(ctx, *leased)
+	ready, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *leased)
 	must(t, err)
 	if ready {
 		t.Fatal("customer webhook can still send a previously public record after reclassification")
 	}
-	current, err := repo.EventSubscriptionEvents(ctx, app, feed.ID, store.EventFeedQuery{})
+	current, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(app), feed.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	if len(current.Items) != 1 || current.Items[0].Resource.ID != shot.ID {
 		t.Fatalf("customer feed did not recheck current audience: %+v", current.Items)

@@ -134,7 +134,7 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	readOnlyApp := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead})
 	_, err = repo.ListRecordLinkCandidates(ctx, readOnlyApp, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
 	_, err = repo.ListRecordLinkCandidates(ctx, app, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	changedDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)

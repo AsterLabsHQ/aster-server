@@ -10,7 +10,11 @@ import (
 
 func (s service) me(ctx kratoshttp.Context, actor store.Principal) error {
 	if actor.IsApplication() {
-		identity, err := s.storage.ApplicationIdentity(ctx, actor)
+		bearer, err := actor.InstallationBearer()
+		if err != nil {
+			return s.storeError(ctx, actor.RequestID, err)
+		}
+		identity, err := s.openPlatform.ApplicationIdentity(ctx, bearer)
 		if err != nil {
 			return s.storeError(ctx, actor.RequestID, err)
 		}

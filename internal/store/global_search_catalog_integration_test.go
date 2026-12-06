@@ -270,7 +270,7 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	assertSearchItemIDs(t, charts(app, spaceBoard.Name), 0)
 	assertSearchItemIDs(t, charts(app, viewChart.Name), 1, viewChart.ID)
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 0)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, source.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, source.ID, "viewer")
 	must(t, err)
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 1, panoramaChart.ID)
 	hidden := newSearchAcceptanceProject(t, repo, admin, "未发布到图表的隐藏来源", sampleProjectDefinition())
@@ -286,7 +286,7 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	})
 	must(t, err)
 	assertSearchItemIDs(t, catalogSearchGroup(t, wrongProject, store.SearchCharts), 0)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, source.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, source.ID))
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 0)
 
 	_, err = repo.UpdateProjectViewAccess(ctx, admin, project.ID, view.ID, store.ViewAccessInput{

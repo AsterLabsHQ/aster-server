@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -184,7 +185,7 @@ func (s *viewsAndTemplatesTestStore) ApplyTaskTemplate(_ context.Context, actor 
 	return store.ApplyTaskTemplateResult{Items: []store.Record{}}, nil
 }
 
-func (s *viewsAndTemplatesTestStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *viewsAndTemplatesTestStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

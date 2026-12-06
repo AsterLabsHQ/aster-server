@@ -60,7 +60,10 @@ func run(ctx context.Context, repo, output string, check bool) error {
 			return archmap.WriteGoDependencyMap(ctx, root, frozenBaseline, writer)
 		}},
 		{"table-ownership.yaml", archmap.WriteSQLInventory},
-		{"lock-and-cursor-inventory.md", archmap.WriteLockInventory},
+		{"lock-and-cursor-inventory.md", func(root string, writer io.Writer) error {
+			const sourceURL = "https://github.com/AsterLabsHQ/aster-server/blob/" + frozenBaseline + "/"
+			return archmap.WriteLockInventory(root, sourceURL, writer)
+		}},
 	}
 	for _, report := range reports {
 		var content bytes.Buffer

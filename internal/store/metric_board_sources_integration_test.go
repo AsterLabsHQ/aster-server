@@ -115,7 +115,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
 	credential := installLinkTestApplication(t, repo, admin, home, "看板只读验证", "viewer", scopes)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, other.ID, "viewer")
+	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, other.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 	verify := func(actor store.Principal, chart store.MetricBoardChart, expectedTotal string, want ...string) store.MetricBoardChartDrilldownInput {
@@ -179,7 +179,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	board, err = repo.UpdateMetricBoard(ctx, admin, board.ID, store.MetricBoardInput{Name: board.Name, Filters: filters, Revision: board.Revision})
 	must(t, err)
 	verify(app, crossChart, "80", first.ID, second.ID, outsidePins.ID)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, other.ID))
+	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, other.ID))
 	charts, err := repo.MetricBoardCharts(ctx, app, board.ID)
 	must(t, err)
 	crossIndex := slices.IndexFunc(charts, func(chart store.MetricBoardChart) bool { return chart.ID == crossChart.ID })

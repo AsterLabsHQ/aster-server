@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
 
@@ -23,7 +24,7 @@ type recordNodePersonalPlanTestStore struct {
 	writes int
 }
 
-func (s *recordNodePersonalPlanTestStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+func (s *recordNodePersonalPlanTestStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 

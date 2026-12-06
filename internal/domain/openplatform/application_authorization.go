@@ -77,6 +77,9 @@ func lockTenantAdmin(ctx context.Context, tx *sql.Tx, subject authz.Subject) err
 }
 
 func authorizeApplicationManagement(ctx context.Context, tx *sql.Tx, subject authz.Subject, write bool) (authz.Context, error) {
+	if subject.Kind() != authz.Member {
+		return authz.Context{}, tenantAdminRequired()
+	}
 	if write {
 		if err := lockTenantDirectory(ctx, tx, subject.TenantID()); err != nil {
 			return authz.Context{}, err

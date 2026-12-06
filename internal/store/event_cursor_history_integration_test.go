@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
@@ -13,17 +14,17 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
-	app, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: "事件游标历史验证", Visibility: "private", Scopes: scopes})
+	scopes := []string{store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
+	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "事件游标历史验证", Visibility: "private", Scopes: scopes})
 	must(t, err)
-	credentials, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	credentials, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
 	appActor := issueEventTestPrincipal(t, repo, credentials, nil)
 	newProject := func(t *testing.T, name string) eventTestInstallation {
 		t.Helper()
 		project, err := createProjectInOwnSpace(repo, t.Context(), owner, store.CreateProjectInput{Name: name, TemplateID: "software"})
 		must(t, err)
-		_, err = repo.SetApplicationProjectGrant(t.Context(), owner, credentials.Installation.ID, project.ID, "viewer")
+		_, err = openPlatformTestService(repo).SetApplicationProjectGrant(t.Context(), openPlatformSubject(owner), owner.RequestID, credentials.Installation.ID, project.ID, "viewer")
 		must(t, err)
 		return eventTestInstallation{owner: owner, app: appActor, project: project, credential: credentials}
 	}
@@ -33,9 +34,9 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		must(t, err)
 		return record
 	}
-	newSubscription := func(t *testing.T, install eventTestInstallation) store.EventSubscription {
+	newSubscription := func(t *testing.T, install eventTestInstallation) openplatformfixture.EventSubscription {
 		t.Helper()
-		sub, err := repo.CreateEventSubscription(t.Context(), install.app, store.CreateEventSubscriptionInput{
+		sub, err := openPlatformTestService(repo).CreateEventSubscription(t.Context(), openPlatformEventActor(install.app), openplatformfixture.CreateEventSubscriptionInput{
 			InstallationID: install.credential.Installation.ID,
 			ProjectID:      install.project.ID,
 			EventTypes:     []string{"work_item.created"},
@@ -73,18 +74,18 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		_, err := db.ExecContext(t.Context(), `SELECT setval(pg_get_serial_sequence('event_outbox','position'), $1, false)`, position)
 		must(t, err)
 	}
-	pull := func(t *testing.T, install eventTestInstallation, sub store.EventSubscription, cursor string, limit int) store.EventFeedPage {
+	pull := func(t *testing.T, install eventTestInstallation, sub openplatformfixture.EventSubscription, cursor string, limit int) openplatformfixture.EventFeedPage {
 		t.Helper()
-		page, err := repo.EventSubscriptionEvents(t.Context(), install.app, sub.ID, store.EventFeedQuery{Cursor: cursor, Limit: limit})
+		page, err := openPlatformTestService(repo).EventSubscriptionEvents(t.Context(), openPlatformEventActor(install.app), sub.ID, openplatformfixture.EventFeedQuery{Cursor: cursor, Limit: limit})
 		must(t, err)
 		return page
 	}
-	requireChanged := func(t *testing.T, install eventTestInstallation, sub store.EventSubscription, cursor string) {
+	requireChanged := func(t *testing.T, install eventTestInstallation, sub openplatformfixture.EventSubscription, cursor string) {
 		t.Helper()
-		_, err := repo.EventSubscriptionEvents(t.Context(), install.app, sub.ID, store.EventFeedQuery{Cursor: cursor})
+		_, err := openPlatformTestService(repo).EventSubscriptionEvents(t.Context(), openPlatformEventActor(install.app), sub.ID, openplatformfixture.EventFeedQuery{Cursor: cursor})
 		requireDomainError(t, err, http.StatusGone, "event_cursor_history_changed")
 	}
-	assertOnly := func(t *testing.T, page store.EventFeedPage, install eventTestInstallation, record store.Record) {
+	assertOnly := func(t *testing.T, page openplatformfixture.EventFeedPage, install eventTestInstallation, record store.Record) {
 		t.Helper()
 		if page.HasMore || len(page.Items) != 1 {
 			t.Fatalf("expected exactly one scoped work item event, got %+v", page)
@@ -125,7 +126,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		createRecord(t, install, "可能被旧游标跳过的后续事件")
 		requireChanged(t, install, sub, page.NextCursor)
 
-		checkpoint, err := repo.EventSubscriptionCheckpoint(t.Context(), install.app, sub.ID)
+		checkpoint, err := openPlatformTestService(repo).EventSubscriptionCheckpoint(t.Context(), openPlatformEventActor(install.app), sub.ID)
 		must(t, err)
 		fresh := createRecord(t, install, "新检查点之后")
 		assertOnly(t, pull(t, install, sub, checkpoint.Cursor, 0), install, fresh)
@@ -144,7 +145,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		}
 		page := pull(t, install, sub, sub.StartCursor, 0)
 		assertOnly(t, page, install, first)
-		checkpoint, err := repo.EventSubscriptionCheckpoint(t.Context(), install.app, sub.ID)
+		checkpoint, err := openPlatformTestService(repo).EventSubscriptionCheckpoint(t.Context(), openPlatformEventActor(install.app), sub.ID)
 		must(t, err)
 
 		fresh := createRecord(t, install, "内部事件之后")
@@ -185,7 +186,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 			len(beforeHidden.NextCursor) != len(idle.NextCursor) {
 			t.Fatalf("a hidden event changed the ordinary pull's visible results or cursor shape: %+v", idle)
 		}
-		checkpoint, err := repo.EventSubscriptionCheckpoint(t.Context(), install.app, sub.ID)
+		checkpoint, err := openPlatformTestService(repo).EventSubscriptionCheckpoint(t.Context(), openPlatformEventActor(install.app), sub.ID)
 		must(t, err)
 
 		removeTail(t, install, hidden.position, 1)
@@ -219,18 +220,18 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 				t.Fatalf("enrollment replayed prior events after a hidden tail was removed: %+v", page)
 			}
 		}
-		checkpoint, err := repo.EventSubscriptionCheckpoint(t.Context(), install.app, sub.ID)
+		checkpoint, err := openPlatformTestService(repo).EventSubscriptionCheckpoint(t.Context(), openPlatformEventActor(install.app), sub.ID)
 		must(t, err)
 		fresh := createRecord(t, install, "隐藏起点消失后的新增工作项")
 		for _, cursor := range []string{"", sub.StartCursor, checkpoint.Cursor} {
 			assertOnly(t, pull(t, install, sub, cursor, 0), install, fresh)
 		}
-		memberPage, err := repo.EventSubscriptionEvents(t.Context(), owner, sub.ID, store.EventFeedQuery{Cursor: sub.StartCursor})
+		memberPage, err := openPlatformTestService(repo).EventSubscriptionEvents(t.Context(), openPlatformEventActor(owner), sub.ID, openplatformfixture.EventFeedQuery{Cursor: sub.StartCursor})
 		must(t, err)
 		assertOnly(t, memberPage, install, fresh)
-		_, err = repo.EventSubscriptionEvents(t.Context(), install.app, sub.ID, store.EventFeedQuery{Cursor: memberPage.NextCursor})
+		_, err = openPlatformTestService(repo).EventSubscriptionEvents(t.Context(), openPlatformEventActor(install.app), sub.ID, openplatformfixture.EventFeedQuery{Cursor: memberPage.NextCursor})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-		_, err = repo.EventSubscriptionEvents(t.Context(), owner, sub.ID, store.EventFeedQuery{Cursor: checkpoint.Cursor})
+		_, err = openPlatformTestService(repo).EventSubscriptionEvents(t.Context(), openPlatformEventActor(owner), sub.ID, openplatformfixture.EventFeedQuery{Cursor: checkpoint.Cursor})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 		rotated := issueEventTestPrincipal(t, repo, credentials, []string{store.ApplicationScopeEventsRead})
 		install.app = rotated

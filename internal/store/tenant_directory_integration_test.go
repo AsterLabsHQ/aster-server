@@ -110,7 +110,7 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	_, err = repo.SetSpaceMember(ctx, member, soleAdminProject.SpaceID, admin.MemberID, "admin")
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, member.MemberID))
-	_, err = repo.Applications(ctx, member)
+	_, err = openPlatformTestService(repo).Applications(ctx, openPlatformSubject(member))
 	must(t, err)
 
 	stopped, err := repo.SetTenantMemberActive(ctx, admin, member.MemberID, false)
@@ -137,7 +137,7 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
 	_, err = repo.ResolveMemberSession(ctx, foreignSession.Token)
 	must(t, err)
-	_, err = repo.Applications(ctx, member)
+	_, err = openPlatformTestService(repo).Applications(ctx, openPlatformSubject(member))
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
 	_, err = repo.Workspace(ctx, member, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
