@@ -90,7 +90,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 		t.Fatalf("deleted rule is still present in the live configuration: %+v %+v", rules, catalog.Items)
 	}
 	_ = createIssue("删除之后")
-	worked, err := repo.RunNextAutomation(ctx)
+	worked, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("deleted event-triggered rule processed queued work")
@@ -144,7 +144,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 			}},
 	})
 	must(t, err)
-	worked, err = repo.RunNextAutomationCollection(ctx, slot)
+	worked, err = store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, slot)
 	must(t, err)
 	if !worked {
 		t.Fatal("fixture did not open the scheduled batch")
@@ -160,7 +160,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	if len(batches.Items) != 1 || batches.Items[0].ID != opened.Items[0].ID || batches.Items[0].Status != "canceled" || batches.Items[0].FinishedAt == nil {
 		t.Fatalf("deleted rule did not retain a canceled open batch receipt: %+v", batches)
 	}
-	worked, err = repo.RunNextAutomationCollection(ctx, slot.AddDate(0, 0, 1))
+	worked, err = store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, slot.AddDate(0, 0, 1))
 	must(t, err)
 	if worked {
 		t.Fatal("deleted rule can still open or advance a collection batch")

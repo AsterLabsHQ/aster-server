@@ -216,7 +216,7 @@ func run(args []string) (runErr error) {
 	case "inspect-event-pipeline":
 		return inspectEventPipeline(ctx, newStore(db, identities), eventConfig, os.Stdout)
 	case "run-automation":
-		return runAutomation(newStore(db, identities), cfg.Worker)
+		return runAutomation(api.NewAutomationService(db, planningRegionalHolidayReader), cfg.Worker)
 	case "run-workflow-jobs":
 		stopWorkers := startWorkflowJobs(processContext, newStore(db, identities))
 		<-processContext.Done()

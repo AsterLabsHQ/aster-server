@@ -1,14 +1,15 @@
-package store
+package automation
 
 import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"ones.local/backend/internal/automationkit"
 )
 
 func isAutomationNodeDeadline(trigger AutomationTrigger) bool {
-	return trigger.EventType == automationDeadlineEventType && trigger.Deadline != nil &&
-		(trigger.Deadline.Source == automationDeadlineNodePlannedStart || trigger.Deadline.Source == automationDeadlineNodePlannedDue)
+	return automationkit.IsNodeDeadline(trigger)
 }
 
 const automationDeadlineNodePinSQL = `(item.tenant_id, item.project_id, item.id, item.flow_key, item.flow_config_revision) =
@@ -46,17 +47,15 @@ const automationDeadlineNodeAttemptSQL = `
 
 // A stored node list must match the specific candidate. Older rules continue
 // to use their single node or admit all nodes if the selector is absent.
-func automationScheduledNodeSelectorSQL(nodeID string) string {
-	return `(CASE WHEN r.trigger ? 'nodeIds' THEN
-		NOT (r.trigger ? 'nodeId') AND jsonb_typeof(r.trigger->'nodeIds') = 'array'
-		AND ((r.trigger->'nodeIds') ? ` + nodeID + `)
-		ELSE NULLIF(r.trigger->>'nodeId', '') IS NULL OR ` + nodeID + ` = r.trigger->>'nodeId' END)`
-}
+const automationScheduledNodeSelectorSQL = `(CASE WHEN r.trigger ? 'nodeIds' THEN
+    NOT (r.trigger ? 'nodeId') AND jsonb_typeof(r.trigger->'nodeIds') = 'array'
+    AND ((r.trigger->'nodeIds') ? plan.node_id)
+    ELSE NULLIF(r.trigger->>'nodeId', '') IS NULL OR plan.node_id = r.trigger->>'nodeId' END)`
 
-var automationDeadlineNodeEligibleSQL = `item.archived_at IS NULL AND item.deleted_at IS NULL AND item.flow_key = r.trigger->>'workflowId'
+const automationDeadlineNodeEligibleSQL = `item.archived_at IS NULL AND item.deleted_at IS NULL AND item.flow_key = r.trigger->>'workflowId'
 	AND item.status <> (pinned.snapshot #>> '{nodeFlow,completedStatusId}')
 	AND (pinned.snapshot #> '{nodeFlow,nodes}') @> jsonb_build_array(jsonb_build_object('id', plan.node_id))
-	AND ` + automationScheduledNodeSelectorSQL("plan.node_id") + `
+	AND ` + automationScheduledNodeSelectorSQL + `
 	AND (current_attempt.attempt IS NULL OR current_attempt.snapshot->>'state' IN ('inactive', 'waiting', 'active'))
 	AND attempt_state.number IS NOT NULL`
 
@@ -64,7 +63,7 @@ const automationDeadlineAttemptBoundSQL = `(source.node_attempt <= 1 OR timer.sc
 
 // Keep start and due ranges as separate indexable arms and share their
 // workflow-pin and attempt checks.
-var automationDeadlineNodeQueueSQL = `
+const automationDeadlineNodeQueueSQL = `
 	SELECT item.id, plan.source_date, plan.node_id, attempt_state.number, attempt_clock.reopened_at
 	FROM LATERAL (
 		SELECT dates.tenant_id, dates.project_id, dates.record_id, dates.flow_key, dates.flow_config_revision, dates.node_id,

@@ -1,10 +1,7 @@
 package store
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 )
 
 const automationRuleColumns = `r.tenant_id, r.project_id, r.rule_id, r.revision, r.name, r.installation_id,
@@ -17,16 +14,12 @@ const automationCurrentRuleFrom = ` FROM automation_rules h JOIN automation_rule
 	AND h.deleted_at IS NULL `
 
 func scanAutomationRule(row scanner) (automationRuleRevision, error) {
-	return scanAutomationRuleWithPrefix(row)
-}
-
-func scanAutomationRuleWithPrefix(row scanner, prefix ...any) (automationRuleRevision, error) {
 	var rule automationRuleRevision
 	var trigger, conditions, action []byte
-	if err := row.Scan(append(prefix, &rule.TenantID, &rule.ProjectID, &rule.ID, &rule.Revision, &rule.Name, &rule.InstallationID,
+	if err := row.Scan(&rule.TenantID, &rule.ProjectID, &rule.ID, &rule.Revision, &rule.Name, &rule.InstallationID,
 		&rule.AuthorizationID, &rule.Enabled, &trigger, &conditions, &action, &rule.StartPosition, &rule.UpdatedAt,
 		&rule.RecurrenceGeneration, &rule.RecurrenceStartedAt, &rule.RecurrenceActiveSince, &rule.CollectionGeneration, &rule.CollectionActiveSince,
-		&rule.ScheduleGeneration, &rule.ScheduleActiveSince)...); err != nil {
+		&rule.ScheduleGeneration, &rule.ScheduleActiveSince); err != nil {
 		return automationRuleRevision{}, err
 	}
 	if err := json.Unmarshal(trigger, &rule.Trigger); err != nil {
@@ -37,17 +30,4 @@ func scanAutomationRuleWithPrefix(row scanner, prefix ...any) (automationRuleRev
 	}
 	rule.UpdatedAt = rule.UpdatedAt.UTC()
 	return rule, json.Unmarshal(action, &rule.Action)
-}
-
-func loadAutomationRule(ctx context.Context, tx *sql.Tx, tenantID, projectID, ruleID string) (automationRuleRevision, error) {
-	rule, err := scanAutomationRule(tx.QueryRowContext(ctx, `SELECT `+automationRuleColumns+automationCurrentRuleFrom+
-		`WHERE h.tenant_id = $1 AND h.project_id = $2 AND h.id = $3`, tenantID, projectID, ruleID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return automationRuleRevision{}, missingAutomationRule()
-	}
-	return rule, err
-}
-
-func missingAutomationRule() error {
-	return missing("automation_rule_not_found", "自动化规则不存在或无法访问")
 }

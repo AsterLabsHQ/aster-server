@@ -118,7 +118,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	drain := func(at time.Time, want int) {
 		t.Helper()
 		for i := range want + 1 {
-			advanced, err := repo.RunNextDeadlineAutomation(ctx, at)
+			advanced, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, at)
 			must(t, err)
 			if advanced != (i < want) {
 				t.Fatalf("at %s after %d of %d expected occurrences: advanced=%t", at, i, want, advanced)
@@ -247,7 +247,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		got.ScheduledFor == nil || !got.ScheduledFor.Equal(day) {
 		t.Fatalf("prospective reopened node lost its planned date: %+v", got)
 	}
-	advanced, err := repo.RunNextDeadlineAutomation(ctx, day)
+	advanced, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, day)
 	must(t, err)
 	if !advanced {
 		t.Fatal("reopened intake did not execute")

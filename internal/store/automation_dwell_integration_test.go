@@ -105,7 +105,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	}
 	next := func(at time.Time, expected bool) {
 		t.Helper()
-		didRun, err := repo.RunNextDwellAutomation(ctx, at)
+		didRun, err := store.AutomationServiceForTest(repo).RunNextDwellAutomation(ctx, at)
 		must(t, err)
 		if didRun != expected {
 			t.Fatalf("worker at %s reported %t, want %t", at, didRun, expected)

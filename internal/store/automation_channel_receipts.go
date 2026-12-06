@@ -4,7 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"ones.local/backend/internal/notificationkit"
 )
+
+type NotificationChannelDeliveryReceipt = notificationkit.NotificationChannelDeliveryReceipt
 
 type automationRunChannelDelivery struct {
 	runID   string

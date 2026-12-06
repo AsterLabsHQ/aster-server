@@ -157,9 +157,9 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 		}
 	}
 	verifySelection("subset-dwell", "dwell_not_applicable", time.Now().Add(3*time.Minute), func(at time.Time) (bool, error) {
-		return repo.RunNextDwellAutomation(ctx, at)
+		return store.AutomationServiceForTest(repo).RunNextDwellAutomation(ctx, at)
 	})
 	verifySelection("subset-dates", "deadline_not_set", day.Add(9*time.Hour), func(at time.Time) (bool, error) {
-		return repo.RunNextDeadlineAutomation(ctx, at)
+		return store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, at)
 	})
 }

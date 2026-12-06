@@ -95,7 +95,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_preview_selector")
 	tick := func(at time.Time) bool {
 		t.Helper()
-		advanced, err := repo.RunNextMetricDigestAutomation(ctx, at)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextMetricDigestAutomation(ctx, at)
 		must(t, err)
 		return advanced
 	}
@@ -109,7 +109,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	workers := make(chan attempt, 6)
 	for range cap(workers) {
 		go func() {
-			advanced, err := repo.RunNextMetricDigestAutomation(ctx, firstSlot)
+			advanced, err := store.AutomationServiceForTest(repo).RunNextMetricDigestAutomation(ctx, firstSlot)
 			workers <- attempt{advanced, err}
 		}()
 	}
@@ -185,7 +185,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_metric_digest_notifications ADD CONSTRAINT temporary_reject_digest_enqueues
 		CHECK (recipient_member_id <> 'zhou') NOT VALID`)
 	must(t, err)
-	if advanced, err := repo.RunNextMetricDigestAutomation(ctx, secondSlot); advanced || err == nil || len(runs()) != 1 {
+	if advanced, err := store.AutomationServiceForTest(repo).RunNextMetricDigestAutomation(ctx, secondSlot); advanced || err == nil || len(runs()) != 1 {
 		t.Fatalf("failed enqueue consumed its occurrence: %v, %v", advanced, err)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_metric_digest_notifications DROP CONSTRAINT temporary_reject_digest_enqueues`)

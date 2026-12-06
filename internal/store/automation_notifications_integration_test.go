@@ -96,7 +96,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications ADD CONSTRAINT reject_test_automation_notification CHECK
 		(kind <> 'automation_work_item') NOT VALID`)
 	must(t, err)
-	if _, err := repo.RunNextAutomation(ctx); err == nil {
+	if _, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx); err == nil {
 		t.Fatal("failed inbox write unexpectedly acknowledged the worker event")
 	}
 	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
@@ -110,7 +110,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	concurrent := make(chan error, 3)
 	for range cap(concurrent) {
 		go func() {
-			_, err := repo.RunNextAutomation(ctx)
+			_, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 			concurrent <- err
 		}()
 	}
@@ -275,12 +275,12 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	if preview.Status != "would_apply" || preview.ScheduledFor == nil || !preview.ScheduledFor.Equal(when) {
 		t.Fatalf("deadline notification preview changed scheduling semantics: %+v", preview)
 	}
-	advanced, err := repo.RunNextDeadlineAutomation(ctx, when.Add(-time.Second))
+	advanced, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, when.Add(-time.Second))
 	must(t, err)
 	if advanced {
 		t.Fatal("deadline notification ran before its scheduled time")
 	}
-	advanced, err = repo.RunNextDeadlineAutomation(ctx, when)
+	advanced, err = store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, when)
 	must(t, err)
 	page, err := notifications.MemberNotifications(ctx, openPlatformSubject(recipient), notificationfixture.MemberNotificationQuery{})
 	must(t, err)

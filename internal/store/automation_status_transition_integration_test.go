@@ -127,14 +127,14 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	}
 
 	setWorkerProjectRecycled(t, ctx, db, admin, project.ID, true)
-	worked, err := repo.RunNextAutomation(ctx)
+	worked, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("event automation consumed work from a recycled project")
 	}
 	setWorkerProjectRecycled(t, ctx, db, admin, project.ID, false)
 	setWorkerSpaceRecycled(t, ctx, db, admin, space.ID, true)
-	worked, err = repo.RunNextAutomation(ctx)
+	worked, err = store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("event automation consumed work in a recycled space")

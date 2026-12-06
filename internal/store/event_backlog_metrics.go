@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/platform/telemetry"
 )
 
@@ -45,7 +46,7 @@ func (s *Store) EventBacklogSnapshot(ctx context.Context) (telemetry.EventBacklo
 			AND event.customer_visible
 		JOIN audit_events audit
 			ON audit.id = event.event_id
-			AND `+automationEventOriginSQL+`
+			AND `+automationkit.EventOriginSQL+`
 			AND (r.trigger_event_type <> 'work_item.created'
 				OR COALESCE((r.trigger->>'includeImported')::boolean, false)
 				OR COALESCE(audit.details->>'origin', '') <> 'import')`).

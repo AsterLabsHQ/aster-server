@@ -73,7 +73,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	ok(err)
 	queue := func(at time.Time) {
 		t.Helper()
-		advanced, err := repo.RunNextMetricDigestAutomation(ctx, at)
+		advanced, err := AutomationServiceForTest(repo).RunNextMetricDigestAutomation(ctx, at)
 		ok(err)
 		if !advanced {
 			t.Fatal("expected the due metric digest")

@@ -153,7 +153,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	}
 	next := func(when time.Time) bool {
 		t.Helper()
-		advanced, err := repo.RunNextAutomationCollection(ctx, when)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, when)
 		must(t, err)
 		return advanced
 	}
@@ -180,7 +180,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications ADD CONSTRAINT reject_test_collection_notice CHECK
 		(kind <> 'automation_work_item') NOT VALID`)
 	must(t, err)
-	if _, err := repo.RunNextAutomationCollection(ctx, firstSlot); err == nil {
+	if _, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, firstSlot); err == nil {
 		t.Fatal("batch acknowledged a page whose notice write failed")
 	}
 	runs, err := repo.ListAutomationRuns(ctx, owner, project.ID, ruleID, store.RecordPageQuery{Limit: 100})
@@ -206,7 +206,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	workers := make(chan error, 4)
 	for range cap(workers) {
 		go func() {
-			_, err := repo.RunNextAutomationCollection(ctx, firstSlot)
+			_, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, firstSlot)
 			workers <- err
 		}()
 	}

@@ -10,7 +10,7 @@
 | `planning` | 排期、依赖、草稿/发布、基线、区域节假日、计划团队和生成交付物关系 | 提供可用时段、节点计划门禁和图依赖事实。变更工作项或节点运行态经用例协调。 [排期](../../internal/store/record_plan_schedule.go) · [交付物](../../internal/store/record_plan_deliverable_generation.go) |
 | `review` | 评审要素与问题关系、轮次结论、问题闭合门禁 | 提供可阻断节点完成的计划与评审事实。新问题的工作项和评审绑定在同一用例事务。 [问题写入](../../internal/store/record_review_issues.go) · [问题门禁](../../internal/store/record_review_issue_gates.go) |
 | `crossspace` | 空间关系、双端方向授权、字段/流转/节点同步规则、同步任务和收据 | 以双端授权与当前版本证明调用目标域命令。收据可供当前端授权查看。 [同步领取](../../internal/store/cross_space_sync_queue.go) |
-| `automation` | 规则版本、触发器、运行记录、消费水位与定时事件 | 规则执行发布者和应用安装需有当前业务权限。经用例触发工作项、通知等动作。 [事件 worker](../../internal/store/automation_worker.go) |
+| `automation` | 规则版本、触发器、运行记录、消费水位与定时事件 | 规则执行发布者和应用安装需有当前业务权限。经用例触发工作项、通知等动作。 [事件 worker](../../internal/domain/automation/worker.go) |
 | `notification` | 成员收件、未读归并、标读、渠道配置和渠道发件 | 接收域事件作为来源并生成按受众呈现的内容。标读与是否可读都使用当前作用域权限。 [收件事实](../../internal/domain/notification/member_notifications.go) · [归并](../../internal/domain/notification/member_notification_merge.go) |
 | `openplatform` | 应用、安装、项目授权、订阅、Webhook 投递与管理审计 | 项目业务授权仍走域的权限点。订阅和投递按授权代际与当前可披露事实裁剪。 [安装授权](../../internal/domain/openplatform/application_grants.go) · [订阅](../../internal/domain/openplatform/event_subscriptions.go) |
 | `importexport` | 导入配置与会话、行映射/错误、运行态批次与回执 | 调用共享工作项创建用例，支持逐行保存点与成员或安装的范围证明。 [导入执行](../../internal/store/record_import_execution.go) |

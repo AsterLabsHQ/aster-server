@@ -63,6 +63,7 @@ func AutomationCollaborators(holidays RegionalHolidayReader) automationkit.Colla
 		LockProjectNotificationChannel: lockAutomationProjectNotificationChannelTx,
 		AppendRuleEvent:                appendAutomationRuleEventTx,
 		Preview:                        AutomationPreviewCollaborators(holidays),
+		Worker:                         automationWorkerCollaborators(),
 	}
 }
 

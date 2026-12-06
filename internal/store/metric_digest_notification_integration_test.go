@@ -80,13 +80,13 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	runBoth := func(now time.Time) {
 		t.Helper()
 		for range 2 {
-			advanced, err := repo.RunNextMetricDigestAutomation(ctx, now)
+			advanced, err := store.AutomationServiceForTest(repo).RunNextMetricDigestAutomation(ctx, now)
 			must(t, err)
 			if !advanced {
 				t.Fatal("scheduler did not create both due digests")
 			}
 		}
-		advanced, err := repo.RunNextMetricDigestAutomation(ctx, now)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextMetricDigestAutomation(ctx, now)
 		must(t, err)
 		if advanced {
 			t.Fatal("scheduler enqueued a duplicate occurrence")

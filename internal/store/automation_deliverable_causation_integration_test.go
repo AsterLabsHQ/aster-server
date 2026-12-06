@@ -105,13 +105,13 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 
 	// The member-caused verify runs the rule, and the member-caused handoff advances its cursor.
 	for range 2 {
-		advanced, err := repo.RunNextAutomation(ctx)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 		must(t, err)
 		if !advanced {
 			t.Fatal("automation did not process the member-caused completion")
 		}
 	}
-	advanced, err := repo.RunNextAutomation(ctx)
+	advanced, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 	must(t, err)
 	if advanced {
 		t.Fatal("automation consumed its own derived node completion")

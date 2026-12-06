@@ -39,4 +39,5 @@ type Collaborators struct {
 	LockProjectNotificationChannel func(ctx context.Context, tx *sql.Tx, tenantID, projectID, channelID string) error
 	AppendRuleEvent                func(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType, ruleID string, revision int64, details map[string]any) error
 	Preview                        PreviewCollaborators
+	Worker                         WorkerCollaborators
 }

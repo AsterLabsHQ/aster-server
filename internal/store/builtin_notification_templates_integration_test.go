@@ -89,7 +89,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 				at  time.Time
 				ran bool
 			}{{remindAt.Add(-time.Second), false}, {remindAt, true}, {remindAt, false}} {
-				ran, err := repo.RunNextDeadlineAutomation(ctx, check.at)
+				ran, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, check.at)
 				must(t, err)
 				if ran != check.ran {
 					t.Fatalf("deadline worker at %s ran=%t, want %t", check.at, ran, check.ran)

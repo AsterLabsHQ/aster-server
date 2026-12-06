@@ -20,7 +20,6 @@ const (
 	automationNotificationFollowers              = "followers"
 	automationNotificationCreator                = "creator"
 	automationNotificationTriggerActor           = "trigger_actor"
-	automationNotificationNoRecipientsCode       = "automation_notification_no_recipients"
 	automationNotificationSourceNodeMismatchCode = "automation_notification_source_node_mismatch"
 )
 
@@ -113,29 +112,6 @@ func validateAutomationNotificationRoleReferences(definition *ProjectDefinition,
 type automationNotificationPlan struct {
 	recipients []string
 	resolution []AutomationNotificationRecipientResolution
-}
-
-func applyAutomationNotification(ctx context.Context, access recordAccess, source Record, action AutomationAction,
-	origin automationNotificationNodeOrigin, dryRun bool, preview *[]AutomationNotificationRecipientResolution,
-) error {
-	if err := access.requireRecordVisibility(ctx, source.ID, true); err != nil {
-		return err
-	}
-	plans, err := resolveAutomationNotificationRecipients(ctx, access, []Record{source}, action, origin)
-	if err != nil {
-		return err
-	}
-	plan := plans[source.ID]
-	if preview != nil {
-		*preview = plan.resolution
-	}
-	if len(plan.recipients) == 0 {
-		return conflict(automationNotificationNoRecipientsCode, "当前工作项没有可接收通知的成员")
-	}
-	if dryRun {
-		return nil
-	}
-	return writeAutomationNotifications(ctx, access, source, plan.recipients, action.NotificationTemplate, origin)
 }
 
 func resolveAutomationNotificationRecipients(ctx context.Context, access recordAccess, sources []Record, action AutomationAction,

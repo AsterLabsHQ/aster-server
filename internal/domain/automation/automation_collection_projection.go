@@ -22,7 +22,7 @@ type AutomationCollectionBatchPage = automationkit.AutomationCollectionBatchPage
 
 const automationCollectionPreviewSampleLimit = 25
 
-const previewCollectionLastDateSQL = `(SELECT max(previous.occurrence_date) FROM automation_collection_batches previous
+const automationCollectionLastDateSQL = `(SELECT max(previous.occurrence_date) FROM automation_collection_batches previous
 	WHERE (previous.tenant_id, previous.project_id, previous.rule_id, previous.generation) =
 	(r.tenant_id, r.project_id, r.rule_id, r.collection_generation))`
 
@@ -83,7 +83,7 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 		($5::timestamptz AT TIME ZONE (r.trigger #>> '{collection,timeZone}'))::date), 'YYYY-MM-DD')
 		FROM automation_rule_revisions r
 		LEFT JOIN LATERAL automation_collection_occurrence(r.trigger->'collection', COALESCE(r.collection_active_since,r.created_at),
-			$5::timestamptz, `+previewCollectionLastDateSQL+`, true) slot ON true
+			$5::timestamptz, `+automationCollectionLastDateSQL+`, true) slot ON true
 		WHERE (r.tenant_id,r.project_id,r.rule_id,r.revision) = ($1,$2,$3,$4)`,
 		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision, clock.System().Now()).Scan(&scheduledFor, &filterDate)
 	if err != nil {
@@ -108,12 +108,12 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 		return AutomationCollectionPreview{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT item.id,item.title FROM records item
+		CROSS JOIN (SELECT $4::jsonb AS predicates) automation_condition
 		CROSS JOIN (SELECT $7::jsonb AS filters, $8::date AS anchor_date, $9::text AS time_zone) collection_input
 		WHERE (item.tenant_id,item.project_id,item.type_id) = ($1,$2,$3)
 		AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
 		AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
-		AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements($4::jsonb) condition
-			WHERE (item.attributes -> (condition->>'fieldId')) IS DISTINCT FROM (condition->'equals'))
+		AND `+automationConditionsPredicateSQL+`
 		AND `+automationCollectionFilterPredicateSQL+`
 		ORDER BY item.collection_position LIMIT $10`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID,
 		string(conditions), audience.MemberID, audience.Administrator, string(filters), filterDate, rule.Trigger.Collection.TimeZone,

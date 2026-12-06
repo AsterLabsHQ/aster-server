@@ -28,22 +28,9 @@ const (
 	previewChannelUnavailable = "automation_notification_channel_unavailable"
 )
 
-// Read-side scope uses the same causal exclusion as the queue.
-const previewEventOriginSQL = `audit.actor_automation_run_id IS NULL
-	AND audit.caused_by_automation_run_id IS NULL AND audit.actor_cross_space_sync_job_id IS NULL`
-
 const previewScheduleLastDateSQL = `(SELECT max(previous.occurrence_date) FROM automation_runs previous
 	WHERE (previous.tenant_id,previous.project_id,previous.rule_id,previous.schedule_generation)=
 	(r.tenant_id,r.project_id,r.rule_id,r.schedule_generation))`
-
-func isPreviewNodeDeadline(trigger automationkit.AutomationTrigger) bool {
-	return trigger.EventType == previewDeadlineEvent && trigger.Deadline != nil &&
-		(trigger.Deadline.Source == "node_planned_start" || trigger.Deadline.Source == "node_planned_due")
-}
-
-func isPreviewNodeDwell(trigger automationkit.AutomationTrigger) bool {
-	return trigger.EventType == previewDwellEvent && trigger.Dwell != nil && trigger.Dwell.Source == "node"
-}
 
 func previewDomainCode(err error) string {
 	var domain *errs.Error
@@ -51,15 +38,6 @@ func previewDomainCode(err error) string {
 		return domain.Code
 	}
 	return ""
-}
-
-func previewActionSkipped(reason string) bool {
-	switch reason {
-	case "transition_source_mismatch", "automation_notification_no_recipients", "automation_notification_source_node_mismatch":
-		return true
-	default:
-		return false
-	}
 }
 
 func projectionPageLimit(limit int) (int, error) {
@@ -126,15 +104,15 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationkit
 	deadline := rule.Trigger.EventType == previewDeadlineEvent
 	dwell := rule.Trigger.EventType == previewDwellEvent
 	recordTrigger := deadline || dwell
-	nodeDeadline := isPreviewNodeDeadline(rule.Trigger)
-	nodeDwell := isPreviewNodeDwell(rule.Trigger)
+	nodeDeadline := isAutomationNodeDeadline(rule.Trigger)
+	nodeDwell := isAutomationNodeDwell(rule.Trigger)
 	if recordTrigger != (input.RecordID != "") {
 		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "定时规则使用工作项标识，事件规则使用事件标识")
 	}
 	if input.NodeID != "" && !nodeDeadline && !nodeDwell {
 		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "仅节点定时规则支持指定节点")
 	}
-	ctx, origin, err := s.collaborators.Preview.LoadExecution(ctx, tx, rule)
+	ctx, origin, err := s.loadAutomationRuleExecution(ctx, tx, rule, false)
 	if err != nil {
 		return AutomationPreview{}, err
 	}
@@ -147,7 +125,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationkit
 		}
 		sourceID = event.Resource.ID
 	}
-	source, err := s.collaborators.Preview.LoadWorkItem(ctx, tx, origin, rule, configRevision, sourceID)
+	source, err := s.automationSourceRecord(ctx, tx, origin, rule, sourceID)
 	if err != nil {
 		return AutomationPreview{}, err
 	}
@@ -161,7 +139,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationkit
 		return result, tx.Commit()
 	}
 	if deadline {
-		schedule, err := source.Deadline(ctx, input.NodeID, clock.System().Now())
+		schedule, err := s.previewAutomationDeadline(ctx, tx, rule, source, input.NodeID, clock.System().Now())
 		if err != nil {
 			return AutomationPreview{}, err
 		}
@@ -180,7 +158,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationkit
 		}
 	}
 	if dwell {
-		schedule, err := source.Dwell(ctx, input.NodeID)
+		schedule, err := automationDwellPreview(ctx, tx, rule, source.ID, input.NodeID)
 		if err != nil {
 			return AutomationPreview{}, err
 		}
@@ -188,35 +166,35 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationkit
 			result.ReasonCode = "dwell_not_applicable"
 			return result, tx.Commit()
 		}
-		result.ScheduledFor, result.SourceEnteredAt = &schedule.ScheduledFor, &schedule.EnteredAt
-		result.SourceNodeID, result.SourceNodeAttempt = schedule.NodeID, schedule.NodeAttempt
-		result.SourceStatusID = schedule.StatusID
-		if rule.Enabled && schedule.ScheduledFor.Before(rule.UpdatedAt) {
+		result.ScheduledFor, result.SourceEnteredAt = &schedule.scheduledFor, &schedule.enteredAt
+		result.SourceNodeID, result.SourceNodeAttempt = schedule.nodeID, schedule.nodeAttempt()
+		result.SourceStatusID = schedule.statusID
+		if rule.Enabled && schedule.scheduledFor.Before(rule.UpdatedAt) {
 			result.ReasonCode = "dwell_elapsed_before_activation"
 			return result, tx.Commit()
 		}
 	}
-	nodeID, attempt, dryRun := source.DryRun(automationkit.PreviewSourceTrigger{
-		Event: event, ScheduledFor: result.ScheduledFor,
-		NodeID: result.SourceNodeID, NodeAttempt: result.SourceNodeAttempt,
-	})
+	notificationOrigin := (automationRunTrigger{
+		event: event, scheduledFor: result.ScheduledFor,
+		nodeID: result.SourceNodeID, nodeAttempt: result.SourceNodeAttempt,
+	}).notificationNodeOrigin(rule, source)
 	if !recordTrigger {
-		result.SourceNodeID, result.SourceNodeAttempt = nodeID, attempt
+		result.SourceNodeID, result.SourceNodeAttempt = notificationOrigin.NodeID, notificationOrigin.Attempt
 	}
-	skipReason, err := source.Evaluate(ctx, event.Resource.Revision)
+	skipReason, err := s.evaluateAutomationRule(ctx, tx, rule, configRevision, source, event.Resource.Revision)
 	if err == nil && skipReason != "" {
 		result.ReasonCode = skipReason
 		return result, tx.Commit()
 	}
 	if err == nil {
-		result.RecipientResolution, err = dryRun(ctx)
+		_, result.RecipientResolution, err = s.applyAutomationRecordAction(ctx, tx, origin, rule, configRevision, source, "", notificationOrigin, true)
 	}
 	if err != nil {
 		result.ReasonCode = previewDomainCode(err)
 		if result.ReasonCode == "" {
 			return AutomationPreview{}, err
 		}
-		if !previewActionSkipped(result.ReasonCode) {
+		if !automationActionSkipped(result.ReasonCode) {
 			result.Status = "failed"
 		}
 	} else {
@@ -231,7 +209,7 @@ func loadAutomationPreviewEvent(ctx context.Context, tx *sql.Tx, rule automation
 	err := tx.QueryRowContext(ctx, `SELECT o.event_type, (`+eventkit.CustomerOutboxPayloadSQL+`) FROM event_outbox o
 		JOIN audit_events audit ON audit.id = o.event_id
 		WHERE (o.tenant_id, o.project_id, o.event_id) = ($1,$2,$3) AND o.customer_visible
-			AND `+previewEventOriginSQL,
+			AND `+automationEventOriginSQL,
 		rule.TenantID, rule.ProjectID, eventID).Scan(&eventType, &payload)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(payload) == 0) {
 		return eventkit.SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")

@@ -195,7 +195,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	next := func(now time.Time) bool {
 		t.Helper()
-		advanced, err := repo.RunNextDeadlineAutomation(ctx, now)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, now)
 		must(t, err)
 		return advanced
 	}
@@ -215,7 +215,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	workerErrors := make(chan error, 4)
 	for range cap(workerErrors) {
 		go func() {
-			_, err := repo.RunNextDeadlineAutomation(ctx, deadline)
+			_, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, deadline)
 			workerErrors <- err
 		}()
 	}

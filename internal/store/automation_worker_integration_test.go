@@ -90,7 +90,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	assertCount(`SELECT count(*) FROM automation_runs WHERE tenant_id=$1 AND project_id=$2`, 0)
 	assertCount(`SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND project_id=$2 AND resource_type='work_item'`, 1)
 	assertCount(`SELECT count(*) FROM event_outbox WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.created'`, 1)
-	advanced, err := repo.RunNextAutomation(ctx)
+	advanced, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 	must(t, err)
 	if advanced {
 		t.Fatal("an enabled rule replayed an event from before activation")
@@ -201,7 +201,7 @@ func drainAutomation(t *testing.T, ctx context.Context, repo *store.Store) {
 	for range workers {
 		wg.Go(func() {
 			for range 32 {
-				advanced, err := repo.RunNextAutomation(ctx)
+				advanced, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 				if err != nil || !advanced {
 					errCh <- err
 					return
@@ -215,7 +215,7 @@ func drainAutomation(t *testing.T, ctx context.Context, repo *store.Store) {
 	for err := range errCh {
 		must(t, err)
 	}
-	advanced, err := repo.RunNextAutomation(ctx)
+	advanced, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 	must(t, err)
 	if advanced {
 		t.Fatal("automation did not drain its pending candidates")

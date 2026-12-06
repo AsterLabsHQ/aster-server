@@ -90,7 +90,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 
 	deliver := func(when time.Time, crossProjectAllowed bool) {
 		t.Helper()
-		advanced, err := repo.RunNextMetricDigestAutomation(ctx, when)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextMetricDigestAutomation(ctx, when)
 		must(t, err)
 		if !advanced {
 			t.Fatal("expected a due digest")

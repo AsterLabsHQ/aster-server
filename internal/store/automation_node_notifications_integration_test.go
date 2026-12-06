@@ -161,7 +161,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		planned.ScheduledFor == nil || !planned.ScheduledFor.Equal(now) || len(inbox(nodeReviewer)) != 0 {
 		t.Fatalf("unopened node preview lost exact plan or wrote a receipt: %+v", planned)
 	}
-	advanced, err := repo.RunNextDeadlineAutomation(ctx, now)
+	advanced, err := store.AutomationServiceForTest(repo).RunNextDeadlineAutomation(ctx, now)
 	must(t, err)
 	var recipientInbox notificationfixture.MemberNotificationPage
 	call(nodeReviewer, http.MethodGet, "/open/v1/me/notifications", nil, &recipientInbox)
@@ -177,7 +177,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	if dwell.Status != "would_apply" || dwell.ScheduledFor == nil || dwell.SourceNodeID != "review" || dwell.SourceNodeAttempt != 1 {
 		t.Fatalf("active node dwell preview lost exact provenance: %+v", dwell)
 	}
-	advanced, err = repo.RunNextDwellAutomation(ctx, *dwell.ScheduledFor)
+	advanced, err = store.AutomationServiceForTest(repo).RunNextDwellAutomation(ctx, *dwell.ScheduledFor)
 	must(t, err)
 	if seen := inbox(nodeReviewer); !advanced || len(seen) != 2 || !slices.ContainsFunc(seen, func(item notificationfixture.MemberNotification) bool {
 		return item.RecordID == record.ID && item.Content != nil && item.Content.Title == "节点已停留一段时间"

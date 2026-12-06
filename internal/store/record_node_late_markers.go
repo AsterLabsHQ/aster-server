@@ -19,7 +19,10 @@ func projectRecordNodeLateMarkers(ctx context.Context, access recordAccess, reco
 		err := row.Scan(&date.nodeID, &date.zone, &date.dueDate)
 		return date, err
 	}, `SELECT plan.node_id, s.base_time_zone, plan.due_date FROM records item
-		JOIN automation_record_node_dates plan ON `+automationDeadlineNodePinSQL+` AND plan.due_date IS NOT NULL
+		JOIN automation_record_node_dates plan ON
+            (item.tenant_id, item.project_id, item.id, item.flow_key, item.flow_config_revision) =
+            (plan.tenant_id, plan.project_id, plan.record_id, plan.flow_key, plan.flow_config_revision)
+            AND plan.due_date IS NOT NULL
 		JOIN projects p ON (p.tenant_id, p.id) = (item.tenant_id, item.project_id)
 		JOIN spaces s ON (s.tenant_id, s.id) = (p.tenant_id, p.space_id)
 		WHERE (item.tenant_id, item.project_id, item.id) = ($1, $2, $3) AND s.show_late_nodes`,

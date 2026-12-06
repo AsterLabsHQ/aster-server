@@ -151,7 +151,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	}
 	next := func(at time.Time) bool {
 		t.Helper()
-		advanced, err := repo.RunNextAutomationCollection(ctx, at)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, at)
 		must(t, err)
 		return advanced
 	}
@@ -190,7 +190,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	workers := make(chan error, 4)
 	for range cap(workers) {
 		go func() {
-			_, err := repo.RunNextAutomationCollection(ctx, firstSlot.Add(5*time.Hour))
+			_, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, firstSlot.Add(5*time.Hour))
 			workers <- err
 		}()
 	}

@@ -319,7 +319,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	drainRecordImports(t, ctx, repo, 10)
 
 	for range 20 {
-		worked, err := repo.RunNextAutomation(ctx)
+		worked, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 		must(t, err)
 		if !worked {
 			break
@@ -364,7 +364,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	for range 20 {
-		worked, err := repo.RunNextAutomation(ctx)
+		worked, err := store.AutomationServiceForTest(repo).RunNextAutomation(ctx)
 		must(t, err)
 		if !worked {
 			break

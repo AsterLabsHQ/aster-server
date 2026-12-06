@@ -46,6 +46,14 @@ func isAutomationScheduledTrigger(trigger AutomationTrigger) bool {
 	return automationkit.IsScheduledTrigger(trigger)
 }
 
+func isAutomationNodeDeadline(trigger AutomationTrigger) bool {
+	return automationkit.IsNodeDeadline(trigger)
+}
+
+func isAutomationNodeDwell(trigger AutomationTrigger) bool {
+	return automationkit.IsNodeDwell(trigger)
+}
+
 type AutomationCondition = automationkit.AutomationCondition
 
 type AutomationAction = automationkit.AutomationAction

@@ -107,7 +107,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	drain := func(at time.Time) {
 		t.Helper()
 		for range 8 {
-			advanced, err := repo.RunNextRecurringDeadlineAutomation(ctx, at)
+			advanced, err := store.AutomationServiceForTest(repo).RunNextRecurringDeadlineAutomation(ctx, at)
 			must(t, err)
 			if !advanced {
 				return
@@ -160,7 +160,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	workers := make(chan error, 4)
 	for range cap(workers) {
 		go func() {
-			_, err := repo.RunNextRecurringDeadlineAutomation(ctx, early)
+			_, err := store.AutomationServiceForTest(repo).RunNextRecurringDeadlineAutomation(ctx, early)
 			workers <- err
 		}()
 	}
@@ -368,7 +368,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	drain := func(at time.Time) {
 		t.Helper()
 		for range 5 {
-			advanced, err := repo.RunNextRecurringDeadlineAutomation(ctx, at)
+			advanced, err := store.AutomationServiceForTest(repo).RunNextRecurringDeadlineAutomation(ctx, at)
 			must(t, err)
 			if !advanced {
 				return

@@ -2,32 +2,10 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"slices"
 )
 
 const automationTransitionSourceMismatchCode = "transition_source_mismatch"
-
-func automationTransitionSourceMatches(action AutomationAction, source Record) bool {
-	return action.Kind != automationTransitionStatus ||
-		(!source.HasNodeFlow && source.WorkflowID == action.WorkflowID && source.Status == action.FromStatusID)
-}
-
-func automationTransitionEventCurrent(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
-	source Record, eventRecordRevision int64) (bool, error) {
-	if rule.Action.Kind != automationTransitionStatus || eventRecordRevision == 0 || eventRecordRevision == source.Revision {
-		return true, nil
-	}
-	if eventRecordRevision < 1 || eventRecordRevision > source.Revision {
-		return false, nil
-	}
-	// Unrelated record edits may follow the trigger. Re-entering a status or
-	// adopting a different pin starts a new occurrence and supersedes old events.
-	var current bool
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(status_entered_revision <= $4, false)
-		FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`, rule.TenantID, rule.ProjectID, source.ID, eventRecordRevision).Scan(&current)
-	return current, err
-}
 
 func automationTransitionSourceMismatch() error {
 	return conflict(automationTransitionSourceMismatchCode, "工作项当前状态或已采用的流程与自动化动作不匹配")
@@ -35,7 +13,7 @@ func automationTransitionSourceMismatch() error {
 
 func applyAutomationStatusTransition(ctx context.Context, access recordAccess, configRevision int64,
 	source Record, action AutomationAction, dryRun bool) (Record, error) {
-	if !automationTransitionSourceMatches(action, source) {
+	if !automationWorkerSource(source).TransitionSourceMatches(action) {
 		return Record{}, automationTransitionSourceMismatch()
 	}
 	access.writing = !dryRun

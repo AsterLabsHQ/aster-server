@@ -263,7 +263,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 
 	next := func(at time.Time) bool {
 		t.Helper()
-		advanced, err := repo.RunNextAutomationCollection(ctx, at)
+		advanced, err := store.AutomationServiceForTest(repo).RunNextAutomationCollection(ctx, at)
 		must(t, err)
 		return advanced
 	}

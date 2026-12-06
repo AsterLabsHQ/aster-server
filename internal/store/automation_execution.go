@@ -21,10 +21,10 @@ const automationGrantFrom = ` FROM projects p JOIN application_project_grants g 
 	WHERE p.tenant_id = $1 AND p.id = $2 AND project_scope_is_active(p.tenant_id, p.id)
 	AND i.revoked_at IS NULL AND g.role = 'editor' AND $3::text[] <@ i.authorized_scopes`
 
-var automationExecutorScopes = []string{ApplicationScopeEventsRead, ApplicationScopeWorkItemsRead, ApplicationScopeWorkItemsWrite}
+var automationExecutorScopes = automationkit.ExecutorScopes()
 
 func automationAuthorityUnavailable() error {
-	return &Error{Code: "automation_authority_unavailable", Message: "自动化所需的应用安装及项目授权已失效或不可用", Status: 403}
+	return automationkit.AuthorityUnavailable()
 }
 
 // Mutating callers hold the project lock before taking the installation lock.
@@ -111,52 +111,6 @@ func automationProjectAccess(ctx context.Context, execution *automationInstallat
 }
 
 type automationActionExecution = automationkit.ActionExecution
-
-func bindAutomationAction(ctx context.Context, tx *sql.Tx, actor Principal, rule automationRuleRevision, configRevision int64,
-	source Record, runID string, dryRun bool,
-) (context.Context, *automationActionExecution, error) {
-	execution := automationExecutionForActor(ctx, actor)
-	if execution == nil || !execution.MatchesProject(tx, automationContractActor(actor), rule.ProjectID) ||
-		execution.RuleID != rule.ID || execution.RuleRevision != rule.Revision || execution.AuthorizationID != rule.AuthorizationID ||
-		rule.TenantID != actor.TenantID || rule.InstallationID != actor.InstallationID ||
-		!ValidWorkItemID(source.ID) || source.Revision < 1 || source.TypeID != execution.SourceTypeID ||
-		(dryRun && runID != "") || (!dryRun && (!execution.InstallationLocked || runID == "")) {
-		return ctx, nil, automationAuthorityUnavailable()
-	}
-	if configRevision < 1 {
-		return ctx, nil, conflict("project_unpublished", "项目配置尚未发布")
-	}
-	if execution.ProjectRevision != configRevision {
-		return ctx, nil, conflict("stale_config_revision", "自动化执行时项目配置已更新")
-	}
-	if !dryRun {
-		if execution.UsedRuns[runID] {
-			return ctx, nil, automationAuthorityUnavailable()
-		}
-		var valid bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM automation_runs
-			WHERE (tenant_id,project_id,id,rule_id,rule_revision,source_record_id)=($1,$2,$3,$4,$5,$6)
-			AND status='succeeded')`, actor.TenantID, rule.ProjectID, runID, rule.ID, rule.Revision, source.ID).Scan(&valid)
-		if err != nil {
-			return ctx, nil, err
-		}
-		if !valid {
-			return ctx, nil, automationAuthorityUnavailable()
-		}
-		if execution.UsedRuns == nil {
-			execution.UsedRuns = make(map[string]bool)
-		}
-		execution.UsedRuns[runID] = true
-	}
-	var action AutomationAction
-	if err := json.Unmarshal(execution.ActionJSON, &action); err != nil {
-		return ctx, nil, err
-	}
-	command := &automationActionExecution{
-		Execution: execution, SourceID: source.ID, SourceRevision: source.Revision, RunID: runID, DryRun: dryRun, Action: action,
-	}
-	return automationkit.WithActionExecution(ctx, command), command, nil
-}
 
 func automationActionFrom(ctx context.Context, actor Principal) *automationActionExecution {
 	return automationkit.ActionExecutionForActor(ctx, automationContractActor(actor))
