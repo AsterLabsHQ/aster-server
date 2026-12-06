@@ -14,7 +14,7 @@ import (
 func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "audit-request-hidden"}
 	admin := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}

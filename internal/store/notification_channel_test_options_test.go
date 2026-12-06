@@ -40,7 +40,7 @@ func NewTestNotificationChannelStore(t *testing.T, db *sql.DB, signingKey []byte
 			RenderMetricDigest: RenderMemberNotificationMetricDigestTx(nil),
 		},
 	})
-	repo := New(db, WithNotificationIntentReader(service.NotificationActionSeedTx, service.CheckNotificationActionCandidateTx),
+	repo := NewTestAutomationStore(db, WithNotificationIntentReader(service.NotificationActionSeedTx, service.CheckNotificationActionCandidateTx),
 		WithNotificationWriter(notificationfixture.Writer()))
 	return repo, service
 }

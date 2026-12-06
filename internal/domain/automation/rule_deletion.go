@@ -1,10 +1,10 @@
-package store
+package automation
 
 import (
 	"context"
 )
 
-func (s *Store) DeleteAutomationRule(ctx context.Context, actor Principal, projectID, ruleID string, expectedRevision int64) error {
+func (s *Service) DeleteAutomationRule(ctx context.Context, actor actor, projectID, ruleID string, expectedRevision int64) error {
 	if expectedRevision < 1 {
 		return invalid("invalid_revision", "预期规则修订号须为正整数")
 	}
@@ -13,7 +13,7 @@ func (s *Store) DeleteAutomationRule(ctx context.Context, actor Principal, proje
 		return err
 	}
 	defer tx.Rollback()
-	configRevision, err := authorizeAutomationRuleManagement(ctx, tx, actor, projectID)
+	configRevision, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,7 @@ func (s *Store) DeleteAutomationRule(ctx context.Context, actor Principal, proje
 		return err
 	}
 	rule.Enabled = false // The audit records the effective state; the last revision is immutable.
-	if err := appendAutomationRuleConfigurationEvent(ctx, tx, actor, projectID, configRevision, 0, rule.AutomationRule,
+	if err := s.appendAutomationRuleConfigurationEvent(ctx, tx, actor, projectID, configRevision, 0, rule.AutomationRule,
 		"automation.rule_deleted"); err != nil {
 		return err
 	}

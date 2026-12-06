@@ -12,7 +12,7 @@ import (
 func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "自动化直接状态流转")
 	must(t, err)
@@ -199,7 +199,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "状态流转运行权限")
 	must(t, err)
@@ -318,7 +318,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "状态流转及系统完成来源")
 	must(t, err)

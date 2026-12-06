@@ -14,7 +14,7 @@ import (
 func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := store.NewTestAutomationStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "循环期限自动化")
 	must(t, err)
@@ -299,7 +299,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 
 func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := store.NewTestAutomationStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "循环节点排期自动化")
 	must(t, err)

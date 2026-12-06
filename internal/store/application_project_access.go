@@ -29,7 +29,7 @@ func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Principal
 		if write {
 			return 0, automationAuthorityUnavailable()
 		}
-		return execution.projectAccess(ctx, tx, actor, projectID, scope)
+		return automationProjectAccess(ctx, execution, tx, actor, projectID, scope)
 	}
 	if execution := recordImportApplicationExecutionFrom(ctx); execution != nil {
 		if err := execution.requireProject(tx, actor, projectID, write); err != nil {

@@ -31,7 +31,7 @@ type crossScopeCauseFixture struct {
 func newCrossScopeCauseFixture(t *testing.T) crossScopeCauseFixture {
 	t.Helper()
 	db := openProjectModelTestDB(t, t.Context())
-	return crossScopeCauseFixture{Store: store.New(db), db: db, owner: store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}}
+	return crossScopeCauseFixture{Store: store.NewTestAutomationStore(db), db: db, owner: store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}}
 }
 
 func (f crossScopeCauseFixture) release(t *testing.T, name string) (string, int64) {

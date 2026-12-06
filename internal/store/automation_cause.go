@@ -5,44 +5,22 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
+
+	"ones.local/backend/internal/automationkit"
 )
 
-// automationCause identifies an initiating rule run without impersonating it.
-// The tenant always comes from the validated command scope.
-type automationCause struct {
-	ProjectID string
-	RunID     string
-}
+type automationCause = automationkit.Cause
 
-type automationCauseKey struct{}
-
-type automationCauseScope struct {
-	tx       *sql.Tx
-	tenantID string
-	cause    automationCause
-}
-
-// The cause carries audit provenance for one transaction and conveys no authority.
 func withAutomationCause(ctx context.Context, tx *sql.Tx, tenantID string, cause automationCause) context.Context {
-	return context.WithValue(ctx, automationCauseKey{}, automationCauseScope{tx: tx, tenantID: tenantID, cause: cause})
+	return automationkit.WithCause(ctx, tx, tenantID, cause)
 }
 
 func automationCauseFrom(ctx context.Context, tx *sql.Tx, tenantID string) automationCause {
-	scope, ok := ctx.Value(automationCauseKey{}).(automationCauseScope)
-	if !ok || tx == nil || scope.tx != tx || tenantID == "" || scope.tenantID != tenantID {
-		return automationCause{}
-	}
-	return scope.cause
+	return automationkit.CauseFrom(ctx, tx, tenantID)
 }
 
 func mergeAutomationCause(a, b automationCause) automationCause {
-	if b.RunID == "" {
-		return a
-	}
-	if a.RunID == "" || b.ProjectID < a.ProjectID || (b.ProjectID == a.ProjectID && b.RunID < a.RunID) {
-		return b
-	}
-	return a
+	return automationkit.MergeCause(a, b)
 }
 
 func recordNodeActivationAutomationCause(ctx context.Context, tx *sql.Tx, tenantID, projectID string,

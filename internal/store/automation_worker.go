@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/eventkit"
 )
 
@@ -244,30 +244,7 @@ func executeAutomationRun(ctx context.Context, tx *sql.Tx, actor Principal, rule
 }
 
 func automationTriggerMatches(trigger AutomationTrigger, event eventkit.SubscriptionEvent) bool {
-	if event.Type != trigger.EventType {
-		return false
-	}
-	if trigger.EventType == "work_item.created" && !trigger.IncludeImported {
-		var origin string
-		if json.Unmarshal(event.Data["origin"], &origin) == nil && origin == "import" {
-			return false
-		}
-	}
-	for _, selector := range []struct{ key, value string }{
-		{"status", trigger.StatusID}, {"nodeId", trigger.NodeID}, {"workflowId", trigger.WorkflowID},
-	} {
-		if selector.value != "" {
-			var actual string
-			if json.Unmarshal(event.Data[selector.key], &actual) != nil || actual != selector.value {
-				return false
-			}
-		}
-	}
-	if trigger.FieldID == "" {
-		return true
-	}
-	var changed []string
-	return json.Unmarshal(event.Data["fieldIds"], &changed) == nil && slices.Contains(changed, trigger.FieldID)
+	return automationkit.TriggerMatchesEvent(trigger, event)
 }
 
 func automationSourceRecord(ctx context.Context, tx *sql.Tx, actor Principal, rule automationRuleRevision, recordID string) (Record, error) {

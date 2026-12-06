@@ -15,10 +15,10 @@ func TestNotificationTemplateValidationAndFieldMapping(t *testing.T) {
 	if err := ValidateNotificationTemplate(template); err != nil {
 		t.Fatalf("valid template: %v", err)
 	}
-	if ids := template.fieldIDs(); !slices.Equal(ids, []string{"old", "other"}) {
+	if ids := template.FieldIDs(); !slices.Equal(ids, []string{"old", "other"}) {
 		t.Fatalf("wrong template field dependencies: %v", ids)
 	}
-	mapped := template.rewriteFields(func(id string) string { return "copy-" + id })
+	mapped := template.RewriteFields(func(id string) string { return "copy-" + id })
 	if mapped.Title != "{{project.name}} {{field.copy-old}}" || mapped.Paragraphs[0] != "{{rule.name}} {{field.copy-old}}" ||
 		mapped.Paragraphs[1] != template.Paragraphs[1] || mapped.Fields[0].FieldID != "copy-other" ||
 		template.Fields[0].FieldID != "other" || template.Paragraphs[0] != "{{rule.name}} {{field.old}}" {

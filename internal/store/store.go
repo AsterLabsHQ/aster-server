@@ -17,6 +17,7 @@ type Store struct {
 	notificationWriter            notificationkit.Writer
 	regionalHolidays              RegionalHolidayReader
 	spacePermissionGroupMutations SpacePermissionGroupMutations
+	automationManagement          automationManagement
 }
 
 type StoreOption func(*Store)

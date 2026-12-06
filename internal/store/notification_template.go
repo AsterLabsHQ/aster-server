@@ -17,7 +17,7 @@ const (
 
 // NotificationTemplate keeps authored text and referenced fields separate.
 // Delivery channels share this shape and apply their own visibility policy.
-type NotificationTemplate notificationkit.NotificationTemplate
+type NotificationTemplate = notificationkit.NotificationTemplate
 type NotificationTemplateField = notificationkit.NotificationTemplateField
 
 type NotificationContent = notificationkit.Content
@@ -25,67 +25,10 @@ type NotificationContent = notificationkit.Content
 type NotificationContentField = notificationkit.NotificationContentField
 type NotificationLink = notificationkit.NotificationLink
 
-// Clone before normalization so rule creation cannot mutate the caller's template.
-func (template *NotificationTemplate) normalized() *NotificationTemplate {
-	if template == nil {
-		return nil
-	}
-	result := NotificationTemplate{
-		Title:      strings.TrimSpace(template.Title),
-		Paragraphs: slices.Clone(template.Paragraphs),
-		Fields:     slices.Clone(template.Fields),
-	}
-	for i := range result.Paragraphs {
-		result.Paragraphs[i] = strings.TrimSpace(result.Paragraphs[i])
-	}
-	for i := range result.Fields {
-		result.Fields[i].Label = strings.TrimSpace(result.Fields[i].Label)
-	}
-	return &result
-}
-
 // ValidateNotificationTemplate checks the authored shape. The store also
 // validates field references against the selected work-item type.
 func ValidateNotificationTemplate(template *NotificationTemplate) error {
-	return validateNotificationTemplate(template.normalized(), nil, false)
-}
-
-func (template *NotificationTemplate) fieldIDs() []string {
-	return (*notificationkit.NotificationTemplate)(template).FieldIDs()
-}
-
-func (template *NotificationTemplate) rewriteFields(rewrite func(string) string) *NotificationTemplate {
-	if template == nil {
-		return nil
-	}
-	result := template.normalized()
-	rewriteText := func(text string) string {
-		parts, err := notificationkit.ParseTemplateText(text)
-		if err != nil {
-			return text
-		}
-		var rewritten strings.Builder
-		for _, part := range parts {
-			if part.Reference == "" {
-				rewritten.WriteString(part.Text)
-				continue
-			}
-			ref := part.Reference
-			if id, field := strings.CutPrefix(ref, "field."); field {
-				ref = "field." + rewrite(id)
-			}
-			rewritten.WriteString("{{" + ref + "}}")
-		}
-		return rewritten.String()
-	}
-	result.Title = rewriteText(result.Title)
-	for i := range result.Paragraphs {
-		result.Paragraphs[i] = rewriteText(result.Paragraphs[i])
-	}
-	for i := range result.Fields {
-		result.Fields[i].FieldID = rewrite(result.Fields[i].FieldID)
-	}
-	return result
+	return validateNotificationTemplate(template.Normalized(), nil, false)
 }
 
 func validateNotificationTemplate(template *NotificationTemplate, fields []Field, checkReferences bool) error {

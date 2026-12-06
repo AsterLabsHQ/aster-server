@@ -73,8 +73,8 @@ func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx,
 	ctx = context.WithValue(ctx, deliverableReconciliationKey{}, queue)
 	system := Principal{TenantID: actor.TenantID}
 	cause := evidence.inherited.cause
-	if command := automationActionFrom(ctx, actor); command != nil && command.matchesProject(tx, actor, projectID) {
-		cause = automationCause{ProjectID: projectID, RunID: command.runID}
+	if command := automationActionFrom(ctx, actor); command != nil && automationCommandMatchesProject(command, tx, actor, projectID) {
+		cause = automationCause{ProjectID: projectID, RunID: command.RunID}
 	}
 	ctx = withAutomationCause(ctx, tx, actor.TenantID, cause)
 	collectCause := evidence.collectPrerequisiteCauses

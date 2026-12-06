@@ -1,4 +1,4 @@
-package store
+package automation
 
 import (
 	"context"
@@ -7,28 +7,17 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/automationkit"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
-type ProjectAutomationTemplate struct {
-	AutomationTemplate
-	Rule                        *AutomationRule `json:"rule,omitempty"`
-	ActivatedFromConfigRevision int64           `json:"activatedFromConfigRevision,omitempty"`
-}
-
-type ProjectAutomationTemplateCatalog struct {
-	Items          []ProjectAutomationTemplate `json:"items"`
-	ConfigRevision int64                       `json:"configRevision"`
-}
-
-type ProjectAutomationExecutor struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-type ActivateProjectAutomationTemplateInput struct {
-	ExpectedConfigRevision int64  `json:"expectedConfigRevision"`
-	InstallationID         string `json:"installationId"`
-}
+type (
+	ProjectAutomationTemplate              = automationkit.ProjectAutomationTemplate
+	ProjectAutomationTemplateCatalog       = automationkit.ProjectAutomationTemplateCatalog
+	ProjectAutomationExecutor              = automationkit.ProjectAutomationExecutor
+	ActivateProjectAutomationTemplateInput = automationkit.ActivateProjectAutomationTemplateInput
+)
 
 type projectAutomationActivation struct {
 	PresetID       string
@@ -47,28 +36,35 @@ func scanProjectAutomationActivation(row scanner) (projectAutomationActivation, 
 	return binding, err
 }
 
-func (s *Store) ListProjectAutomationTemplates(ctx context.Context, actor Principal, projectID string) (ProjectAutomationTemplateCatalog, error) {
+func (s *Service) ListProjectAutomationTemplates(ctx context.Context, actor actor, projectID string) (ProjectAutomationTemplateCatalog, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return ProjectAutomationTemplateCatalog{}, err
 	}
 	defer tx.Rollback()
-	revision, err := requireConfigAdmin(ctx, tx, actor, projectID, false)
+	revision, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return ProjectAutomationTemplateCatalog{}, err
 	}
-	config, err := readConfig(ctx, tx, actor.TenantID, projectID, revision)
+	presets, err := s.collaborators.LoadProjectTemplates(ctx, tx, actor.TenantID, projectID, revision)
 	if err != nil {
 		return ProjectAutomationTemplateCatalog{}, err
 	}
-	result := ProjectAutomationTemplateCatalog{ConfigRevision: revision, Items: make([]ProjectAutomationTemplate, 0, len(config.AutomationTemplates))}
-	if len(config.AutomationTemplates) > 0 {
-		bindings, err := queryRows(ctx, tx, scanProjectAutomationActivation, projectAutomationActivationQuery, actor.TenantID, projectID)
+	result := ProjectAutomationTemplateCatalog{ConfigRevision: revision, Items: make([]ProjectAutomationTemplate, 0, len(presets))}
+	if len(presets) > 0 {
+		rows, err := tx.QueryContext(ctx, projectAutomationActivationQuery, actor.TenantID, projectID)
 		if err != nil {
 			return ProjectAutomationTemplateCatalog{}, err
 		}
-		byPreset := indexBy(bindings, func(binding projectAutomationActivation) string { return binding.PresetID })
-		for _, preset := range config.AutomationTemplates {
+		bindings, err := platformdb.ScanRows(rows, scanProjectAutomationActivation)
+		if err != nil {
+			return ProjectAutomationTemplateCatalog{}, err
+		}
+		byPreset := make(map[string]projectAutomationActivation, len(bindings))
+		for _, binding := range bindings {
+			byPreset[binding.PresetID] = binding
+		}
+		for _, preset := range presets {
 			item := ProjectAutomationTemplate{AutomationTemplate: preset}
 			if binding, ok := byPreset[preset.ID]; ok {
 				item.Rule, item.ActivatedFromConfigRevision = &binding.Rule.AutomationRule, binding.ConfigRevision
@@ -79,29 +75,24 @@ func (s *Store) ListProjectAutomationTemplates(ctx context.Context, actor Princi
 	return result, tx.Commit()
 }
 
-func (s *Store) ListProjectAutomationExecutors(ctx context.Context, actor Principal, projectID string) ([]ProjectAutomationExecutor, error) {
+func (s *Service) ListProjectAutomationExecutors(ctx context.Context, actor actor, projectID string) ([]ProjectAutomationExecutor, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
+	if _, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, false); err != nil {
 		return nil, err
 	}
-	executors, err := queryRows(ctx, tx, func(row scanner) (ProjectAutomationExecutor, error) {
-		var item ProjectAutomationExecutor
-		err := row.Scan(&item.ID, &item.Name)
-		return item, err
-	}, `SELECT i.id, (SELECT name FROM applications WHERE id = i.application_id) AS name`+automationGrantFrom+` ORDER BY name, i.id`,
-		actor.TenantID, projectID, automationExecutorScopes)
+	executors, err := s.collaborators.ListExecutors(ctx, tx, actor.TenantID, projectID)
 	if err != nil {
 		return nil, err
 	}
 	return executors, tx.Commit()
 }
 
-func (s *Store) ActivateProjectAutomationTemplate(ctx context.Context, actor Principal, projectID, presetID string, input ActivateProjectAutomationTemplateInput) (AutomationRule, error) {
-	if input.ExpectedConfigRevision < 1 || !configIdentifier.MatchString(presetID) || !configIdentifier.MatchString(input.InstallationID) {
+func (s *Service) ActivateProjectAutomationTemplate(ctx context.Context, actor actor, projectID, presetID string, input ActivateProjectAutomationTemplateInput) (AutomationRule, error) {
+	if input.ExpectedConfigRevision < 1 || !automationkit.ValidIdentifier(presetID) || !automationkit.ValidIdentifier(input.InstallationID) {
 		return AutomationRule{}, invalid("invalid_automation_template_activation", "请选择有效的自动化模板、项目配置修订和执行应用")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -109,18 +100,18 @@ func (s *Store) ActivateProjectAutomationTemplate(ctx context.Context, actor Pri
 		return AutomationRule{}, err
 	}
 	defer tx.Rollback()
-	revision, err := authorizeAutomationRuleManagement(ctx, tx, actor, projectID)
+	revision, err := s.collaborators.AuthorizeConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return AutomationRule{}, err
 	}
 	if revision != input.ExpectedConfigRevision {
 		return AutomationRule{}, conflict("stale_config_revision", "项目配置已更新，请重新读取自动化模板")
 	}
-	config, err := readConfig(ctx, tx, actor.TenantID, projectID, revision)
+	presets, err := s.collaborators.LoadProjectTemplates(ctx, tx, actor.TenantID, projectID, revision)
 	if err != nil {
 		return AutomationRule{}, err
 	}
-	index := slices.IndexFunc(config.AutomationTemplates, func(preset AutomationTemplate) bool { return preset.ID == presetID })
+	index := slices.IndexFunc(presets, func(preset AutomationTemplate) bool { return preset.ID == presetID })
 	if index < 0 {
 		return AutomationRule{}, missing("automation_template_not_found", "当前项目配置中没有此自动化模板")
 	}
@@ -130,7 +121,7 @@ func (s *Store) ActivateProjectAutomationTemplate(ctx context.Context, actor Pri
 		if binding.Rule.InstallationID != input.InstallationID {
 			return AutomationRule{}, conflict("automation_template_already_activated", "此模板已有项目规则，请在规则配置中管理执行应用")
 		}
-		if _, err := readAutomationRuleGrant(ctx, tx, binding.Rule, true); err != nil {
+		if err := s.collaborators.LockExistingRuleGrant(ctx, tx, binding.Rule); err != nil {
 			return AutomationRule{}, err
 		}
 		return binding.Rule.AutomationRule, tx.Commit()
@@ -138,8 +129,8 @@ func (s *Store) ActivateProjectAutomationTemplate(ctx context.Context, actor Pri
 	if !errors.Is(err, sql.ErrNoRows) {
 		return AutomationRule{}, err
 	}
-	preset := config.AutomationTemplates[index]
-	rule, err := saveAutomationRuleRevision(ctx, tx, actor, projectID, revision, uuid.NewString(), 0, AutomationRuleInput{
+	preset := presets[index]
+	rule, err := s.saveAutomationRuleRevision(ctx, tx, actor, projectID, revision, uuid.NewString(), 0, AutomationRuleInput{
 		Name: preset.Name, InstallationID: input.InstallationID, Enabled: true,
 		Trigger: preset.Trigger, Conditions: preset.Conditions, Action: preset.Action,
 	})
@@ -153,7 +144,7 @@ func (s *Store) ActivateProjectAutomationTemplate(ctx context.Context, actor Pri
 		actor.TenantID, projectID, presetID, revision, rule.ID, rule.Revision); err != nil {
 		return AutomationRule{}, err
 	}
-	if err := appendEvent(ctx, tx, actor, projectID, "automation.template_activated", eventResource{Type: "automation_rule", ID: rule.ID, Revision: rule.Revision},
+	if err := s.collaborators.AppendRuleEvent(ctx, tx, actor, projectID, "automation.template_activated", rule.ID, rule.Revision,
 		map[string]any{"presetId": presetID, "projectConfigRevision": revision, "installationId": rule.InstallationID}); err != nil {
 		return AutomationRule{}, err
 	}

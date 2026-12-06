@@ -49,10 +49,10 @@ func requireAutomationStatusTransition(ctx context.Context, access recordAccess,
 	if err != nil || (!dryRun && !access.writing) {
 		return applicationOperationForbidden()
 	}
-	action := command.action
+	action := command.Action
 	if input.Status == nil || *input.Status != action.ToStatusID || action.FromStatusID == "" ||
 		action.ToStatusID == "" || action.FromStatusID == action.ToStatusID ||
-		input.ExpectedConfigRevision == nil || *input.ExpectedConfigRevision != command.execution.projectRevision ||
+		input.ExpectedConfigRevision == nil || *input.ExpectedConfigRevision != command.Execution.ProjectRevision ||
 		input.Title != nil || input.Values != nil || input.TransitionValues != nil || input.AssigneeIDs != nil ||
 		input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil || input.BusinessLineID != nil ||
 		input.Schedule != nil || input.scheduleProvided || input.roleAssignmentPatchID != "" || input.batch ||

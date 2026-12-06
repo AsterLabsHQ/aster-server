@@ -10,7 +10,7 @@ import (
 
 func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := store.NewTestAutomationStore(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "停用周期自动化目标")
 	must(t, err)

@@ -27,5 +27,5 @@ func writeAutomationNotifications(ctx context.Context, access recordAccess, sour
 		return errMissingNotificationWriter
 	}
 	return writer(ctx, access.tx, notificationkit.AutomationInboxWrite{TenantID: access.actor.TenantID, ProjectID: access.projectID,
-		RunID: command.runID, RecordID: source.ID, NodeID: nodeID, Attempt: attempt, Recipients: recipients, Template: encoded})
+		RunID: command.RunID, RecordID: source.ID, NodeID: nodeID, Attempt: attempt, Recipients: recipients, Template: encoded})
 }

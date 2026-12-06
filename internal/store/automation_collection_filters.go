@@ -1,6 +1,10 @@
 package store
 
-import "slices"
+import (
+	"slices"
+
+	"ones.local/backend/internal/automationkit"
+)
 
 const (
 	automationCollectionFilterStatus         = "status"
@@ -16,37 +20,10 @@ const (
 	automationCollectionDateNodeCompleted    = "node_completed_date"
 )
 
-type AutomationCollectionFilter struct {
-	Kind       string   `json:"kind"`
-	Operator   string   `json:"operator,omitempty"`
-	WorkflowID string   `json:"workflowId,omitempty"`
-	StatusIDs  []string `json:"statusIds,omitempty"`
-	Categories []string `json:"categories,omitempty"`
-	NodeIDs    []string `json:"nodeIds,omitempty"`
-	Source     string   `json:"source,omitempty"`
-	FromDays   *int     `json:"fromDays,omitempty"`
-	ToDays     *int     `json:"toDays,omitempty"`
-	FieldID    string   `json:"fieldId,omitempty"`
-	NodeID     string   `json:"nodeId,omitempty"`
-}
+type AutomationCollectionFilter = automationkit.AutomationCollectionFilter
 
 func cloneAutomationCollectionFilters(filters []AutomationCollectionFilter) []AutomationCollectionFilter {
-	result := slices.Clone(filters)
-	for i := range result {
-		filter := &result[i]
-		filter.StatusIDs = slices.Clone(filter.StatusIDs)
-		filter.Categories = slices.Clone(filter.Categories)
-		filter.NodeIDs = slices.Clone(filter.NodeIDs)
-		if filter.FromDays != nil {
-			value := *filter.FromDays
-			filter.FromDays = &value
-		}
-		if filter.ToDays != nil {
-			value := *filter.ToDays
-			filter.ToDays = &value
-		}
-	}
-	return result
+	return automationkit.CloneAutomationCollectionFilters(filters)
 }
 
 func validateAutomationCollectionFilters(filters []AutomationCollectionFilter) error {

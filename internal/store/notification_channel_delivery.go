@@ -4,28 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"time"
 
 	"ones.local/backend/internal/notificationkit"
 )
 
-type NotificationChannelDeliveryReceipt struct {
-	ID             string     `json:"id"`
-	ChannelID      string     `json:"channelId"`
-	ChannelKind    string     `json:"channelKind"`
-	Status         string     `json:"status"`
-	AttemptCount   int        `json:"attemptCount"`
-	LastStatusCode int        `json:"lastStatusCode,omitempty"`
-	FailureReason  string     `json:"failureReason,omitempty"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	LastAttemptAt  *time.Time `json:"lastAttemptAt,omitempty"`
-	NextAttemptAt  *time.Time `json:"nextAttemptAt,omitempty"`
-	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
-}
+type NotificationChannelDeliveryReceipt = notificationkit.NotificationChannelDeliveryReceipt
 
 func enqueueNotificationChannelDelivery(ctx context.Context, access recordAccess, source Record, action AutomationAction, dryRun bool) error {
 	command, err := requireAutomationAction(ctx, access, source, automationSendChannelMessage, dryRun)
-	if err != nil || command.action.ChannelID != action.ChannelID {
+	if err != nil || command.Action.ChannelID != action.ChannelID {
 		return automationAuthorityUnavailable()
 	}
 	reference, err := requireProjectNotificationChannel(ctx, access.tx, access.actor.TenantID, access.projectID, action.ChannelID, !dryRun)
@@ -44,7 +31,7 @@ func enqueueNotificationChannelDelivery(ctx context.Context, access recordAccess
 		return errMissingNotificationWriter
 	}
 	return enqueue(ctx, access.tx, notificationkit.ChannelDelivery{
-		TenantID: access.actor.TenantID, ProjectID: access.projectID, RunID: command.runID, RecordID: source.ID,
+		TenantID: access.actor.TenantID, ProjectID: access.projectID, RunID: command.RunID, RecordID: source.ID,
 		SpaceID: reference.spaceID, ChannelID: action.ChannelID, ChannelKind: reference.kind,
 		Generation: reference.generation, Template: metadata,
 	})

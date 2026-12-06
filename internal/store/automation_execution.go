@@ -7,7 +7,7 @@ import (
 	"errors"
 	"reflect"
 
-	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/automationkit"
 )
 
 type automationGrant struct {
@@ -63,21 +63,7 @@ func readAutomationRuleGrant(ctx context.Context, tx *sql.Tx, rule automationRul
 
 // The installation can read its rule's project through this transaction.
 // Mutations need the narrower action and run receipt below.
-type automationInstallationExecution struct {
-	tx                 *sql.Tx
-	subject            authz.Subject
-	projectID          string
-	projectRevision    int64
-	authorizationID    int64
-	installationLocked bool
-	ruleID             string
-	ruleRevision       int64
-	sourceTypeID       string
-	actionJSON         []byte
-	usedRuns           map[string]bool
-}
-
-type automationInstallationExecutionKey struct{}
+type automationInstallationExecution = automationkit.InstallationExecution
 
 func loadAutomationRuleExecution(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, lock bool) (context.Context, Principal, error) {
 	grant, err := readAutomationRuleGrant(ctx, tx, rule, lock)
@@ -94,76 +80,57 @@ func loadAutomationRuleExecution(ctx context.Context, tx *sql.Tx, rule automatio
 		return ctx, Principal{}, err
 	}
 	execution := &automationInstallationExecution{
-		tx: tx, subject: subject, projectID: rule.ProjectID, projectRevision: grant.projectRevision,
-		authorizationID: grant.authorizationID, installationLocked: lock, ruleID: rule.ID,
-		ruleRevision: rule.Revision, sourceTypeID: rule.Trigger.TypeID, actionJSON: actionJSON,
+		Tx: tx, Subject: subject, ProjectID: rule.ProjectID, ProjectRevision: grant.projectRevision,
+		AuthorizationID: grant.authorizationID, InstallationLocked: lock, RuleID: rule.ID,
+		RuleRevision: rule.Revision, SourceTypeID: rule.Trigger.TypeID, ActionJSON: actionJSON,
 	}
-	return context.WithValue(ctx, automationInstallationExecutionKey{}, execution), actor, nil
+	return automationkit.WithInstallationExecution(ctx, execution), actor, nil
+}
+
+func automationContractActor(actor Principal) automationkit.Actor {
+	return automationkit.Actor{
+		TenantID: actor.TenantID, MemberID: actor.MemberID, RequestID: actor.RequestID,
+		AppID: actor.AppID, InstallationID: actor.InstallationID, TokenDigest: actor.appTokenDigest,
+	}
 }
 
 func automationExecutionForActor(ctx context.Context, actor Principal) *automationInstallationExecution {
-	execution, _ := ctx.Value(automationInstallationExecutionKey{}).(*automationInstallationExecution)
-	if execution == nil || actor.appTokenDigest != [32]byte{} {
-		return nil
-	}
-	subject, err := actor.AuthorizationSubject()
-	if err != nil || subject != execution.subject {
-		return nil
-	}
-	return execution
+	return automationkit.InstallationExecutionForActor(ctx, automationContractActor(actor))
 }
 
-func (execution *automationInstallationExecution) matchesProject(tx *sql.Tx, actor Principal, projectID string) bool {
-	if tx == nil || execution.tx != tx || execution.projectID != projectID || execution.authorizationID < 1 ||
-		actor.appTokenDigest != [32]byte{} {
-		return false
-	}
-	subject, err := actor.AuthorizationSubject()
-	return err == nil && subject.InstallationID() != "" && subject == execution.subject
-}
-
-func (execution *automationInstallationExecution) projectAccess(ctx context.Context, tx *sql.Tx, actor Principal, projectID, scope string) (int64, error) {
-	if !execution.matchesProject(tx, actor, projectID) ||
+func automationProjectAccess(ctx context.Context, execution *automationInstallationExecution, tx *sql.Tx, actor Principal, projectID, scope string) (int64, error) {
+	if !execution.MatchesProject(tx, automationContractActor(actor), projectID) ||
 		(scope != "" && scope != ApplicationScopeWorkItemsRead && scope != ApplicationScopeWorkItemsWrite) {
 		return 0, automationAuthorityUnavailable()
 	}
-	grant, err := readAutomationGrant(ctx, tx, actor.TenantID, projectID, actor.InstallationID, execution.authorizationID, false)
+	grant, err := readAutomationGrant(ctx, tx, actor.TenantID, projectID, actor.InstallationID, execution.AuthorizationID, false)
 	if err == nil && grant.appID != actor.AppID {
 		return 0, automationAuthorityUnavailable()
 	}
 	return grant.projectRevision, err
 }
 
-type automationActionExecution struct {
-	execution      *automationInstallationExecution
-	sourceID       string
-	sourceRevision int64
-	runID          string
-	dryRun         bool
-	action         AutomationAction
-}
-
-type automationActionExecutionKey struct{}
+type automationActionExecution = automationkit.ActionExecution
 
 func bindAutomationAction(ctx context.Context, tx *sql.Tx, actor Principal, rule automationRuleRevision, configRevision int64,
 	source Record, runID string, dryRun bool,
 ) (context.Context, *automationActionExecution, error) {
 	execution := automationExecutionForActor(ctx, actor)
-	if execution == nil || !execution.matchesProject(tx, actor, rule.ProjectID) ||
-		execution.ruleID != rule.ID || execution.ruleRevision != rule.Revision || execution.authorizationID != rule.AuthorizationID ||
+	if execution == nil || !execution.MatchesProject(tx, automationContractActor(actor), rule.ProjectID) ||
+		execution.RuleID != rule.ID || execution.RuleRevision != rule.Revision || execution.AuthorizationID != rule.AuthorizationID ||
 		rule.TenantID != actor.TenantID || rule.InstallationID != actor.InstallationID ||
-		!ValidWorkItemID(source.ID) || source.Revision < 1 || source.TypeID != execution.sourceTypeID ||
-		(dryRun && runID != "") || (!dryRun && (!execution.installationLocked || runID == "")) {
+		!ValidWorkItemID(source.ID) || source.Revision < 1 || source.TypeID != execution.SourceTypeID ||
+		(dryRun && runID != "") || (!dryRun && (!execution.InstallationLocked || runID == "")) {
 		return ctx, nil, automationAuthorityUnavailable()
 	}
 	if configRevision < 1 {
 		return ctx, nil, conflict("project_unpublished", "项目配置尚未发布")
 	}
-	if execution.projectRevision != configRevision {
+	if execution.ProjectRevision != configRevision {
 		return ctx, nil, conflict("stale_config_revision", "自动化执行时项目配置已更新")
 	}
 	if !dryRun {
-		if execution.usedRuns[runID] {
+		if execution.UsedRuns[runID] {
 			return ctx, nil, automationAuthorityUnavailable()
 		}
 		var valid bool
@@ -176,39 +143,34 @@ func bindAutomationAction(ctx context.Context, tx *sql.Tx, actor Principal, rule
 		if !valid {
 			return ctx, nil, automationAuthorityUnavailable()
 		}
-		if execution.usedRuns == nil {
-			execution.usedRuns = make(map[string]bool)
+		if execution.UsedRuns == nil {
+			execution.UsedRuns = make(map[string]bool)
 		}
-		execution.usedRuns[runID] = true
+		execution.UsedRuns[runID] = true
 	}
 	var action AutomationAction
-	if err := json.Unmarshal(execution.actionJSON, &action); err != nil {
+	if err := json.Unmarshal(execution.ActionJSON, &action); err != nil {
 		return ctx, nil, err
 	}
 	command := &automationActionExecution{
-		execution: execution, sourceID: source.ID, sourceRevision: source.Revision, runID: runID, dryRun: dryRun, action: action,
+		Execution: execution, SourceID: source.ID, SourceRevision: source.Revision, RunID: runID, DryRun: dryRun, Action: action,
 	}
-	return context.WithValue(ctx, automationActionExecutionKey{}, command), command, nil
+	return automationkit.WithActionExecution(ctx, command), command, nil
 }
 
 func automationActionFrom(ctx context.Context, actor Principal) *automationActionExecution {
-	command, _ := ctx.Value(automationActionExecutionKey{}).(*automationActionExecution)
-	if command == nil || command.execution == nil || command.execution != automationExecutionForActor(ctx, actor) {
-		return nil
-	}
-	return command
+	return automationkit.ActionExecutionForActor(ctx, automationContractActor(actor))
 }
 
-func (command *automationActionExecution) matchesProject(tx *sql.Tx, actor Principal, projectID string) bool {
-	return command.execution.matchesProject(tx, actor, projectID) &&
-		(command.dryRun || (command.execution.installationLocked && command.runID != ""))
+func automationCommandMatchesProject(command *automationActionExecution, tx *sql.Tx, actor Principal, projectID string) bool {
+	return command.MatchesProject(tx, automationContractActor(actor), projectID)
 }
 
 func requireAutomationAction(ctx context.Context, access recordAccess, source Record, kind string, dryRun bool) (*automationActionExecution, error) {
 	command := automationActionFrom(ctx, access.actor)
-	if command == nil || !command.matchesProject(access.tx, access.actor, access.projectID) ||
-		command.dryRun != dryRun || command.action.Kind != kind || source.ID != command.sourceID ||
-		source.Revision != command.sourceRevision || source.TypeID != command.execution.sourceTypeID ||
+	if command == nil || !automationCommandMatchesProject(command, access.tx, access.actor, access.projectID) ||
+		command.DryRun != dryRun || command.Action.Kind != kind || source.ID != command.SourceID ||
+		source.Revision != command.SourceRevision || source.TypeID != command.Execution.SourceTypeID ||
 		access.admin || access.projectEditor {
 		return nil, automationAuthorityUnavailable()
 	}
@@ -220,7 +182,7 @@ func requireAutomationFieldUpdate(ctx context.Context, access recordAccess, sour
 	if err != nil {
 		return err
 	}
-	expected, err := normalizeRecordUpdate(access.actor, UpdateRecordInput{Revision: source.Revision, Values: command.action.Values})
+	expected, err := normalizeRecordUpdate(access.actor, UpdateRecordInput{Revision: source.Revision, Values: command.Action.Values})
 	if err != nil || !reflect.DeepEqual(expected, input) {
 		return automationAuthorityUnavailable()
 	}
@@ -231,13 +193,13 @@ func requireAutomationRecordCreation(ctx context.Context, access recordAccess, t
 	projectID string, revision int64, input CreateRecordInput,
 ) error {
 	command := automationActionFrom(ctx, actor)
-	if command == nil || !command.matchesProject(tx, actor, projectID) || command.dryRun ||
-		command.action.Kind != "create_record" || command.execution.projectRevision != revision ||
+	if command == nil || !automationCommandMatchesProject(command, tx, actor, projectID) || command.DryRun ||
+		command.Action.Kind != "create_record" || command.Execution.ProjectRevision != revision ||
 		access.tx != tx || access.projectID != projectID || automationActionFrom(ctx, access.actor) != command ||
 		access.admin || access.projectEditor {
 		return automationAuthorityUnavailable()
 	}
-	action := command.action
+	action := command.Action
 	title, err := normalizeTitle(action.Title)
 	if err != nil || !reflect.DeepEqual(CreateRecordInput{TypeID: action.TypeID, Title: title, Values: action.Values}, input) {
 		return automationAuthorityUnavailable()

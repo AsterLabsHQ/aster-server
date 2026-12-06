@@ -21,9 +21,10 @@ func newBenchNotificationService(db *sql.DB) *notification.Service {
 
 func newBenchStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
 	notifications := newBenchNotificationService(db)
-	all := make([]store.StoreOption, 0, len(opts)+3)
+	all := make([]store.StoreOption, 0, len(opts)+4)
 	all = append(all, store.WithRegionalHolidays(benchRegionalHolidayReader), store.WithNotificationWriter(notification.Writer()),
-		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
+		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx),
+		store.WithAutomationManagement(api.NewAutomationService(db, benchRegionalHolidayReader)))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }

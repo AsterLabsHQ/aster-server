@@ -15,7 +15,7 @@ func applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, actor Principa
 	if runID != "" {
 		actor.RequestID = runID
 	}
-	projectID, action := rule.ProjectID, command.action
+	projectID, action := rule.ProjectID, command.Action
 	access, err := loadRecordAccess(ctx, tx, actor, projectID)
 	if err != nil {
 		return Record{}, err

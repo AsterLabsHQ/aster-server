@@ -1,10 +1,11 @@
 package store
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"testing"
+
+	"ones.local/backend/internal/automationkit"
 )
 
 func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
@@ -26,11 +27,11 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	execution := &automationInstallationExecution{
-		tx: tx, subject: subject, projectID: rule.ProjectID, projectRevision: 11,
-		authorizationID: rule.AuthorizationID, ruleID: rule.ID, ruleRevision: rule.Revision,
-		sourceTypeID: rule.Trigger.TypeID, actionJSON: actionJSON,
+		Tx: tx, Subject: subject, ProjectID: rule.ProjectID, ProjectRevision: 11,
+		AuthorizationID: rule.AuthorizationID, RuleID: rule.ID, RuleRevision: rule.Revision,
+		SourceTypeID: rule.Trigger.TypeID, ActionJSON: actionJSON,
 	}
-	ctx := context.WithValue(t.Context(), automationInstallationExecutionKey{}, execution)
+	ctx := automationkit.WithInstallationExecution(t.Context(), execution)
 	source := Record{ID: "019b76da-a800-7afb-8cc7-19e3a0ae7724", Revision: 5, TypeID: "bug"}
 	wrongRule := rule
 	wrongRule.Revision++
@@ -86,8 +87,8 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if command.action.Kind != "set_fields" || string(command.action.Values["evidence"]) != `"verified"` {
-		t.Fatalf("command did not use its authorized action: %+v", command.action)
+	if command.Action.Kind != "set_fields" || string(command.Action.Values["evidence"]) != `"verified"` {
+		t.Fatalf("command did not use its authorized action: %+v", command.Action)
 	}
 	access := newRecordAccess(tx, actor, rule.ProjectID)
 	input := recordUpdate{UpdateRecordInput: UpdateRecordInput{Revision: source.Revision, Values: values}}
@@ -110,8 +111,8 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 	checkDenied("another action", err)
 
 	// A run already consumed by this transaction cannot mint another command.
-	execution.installationLocked = true
-	execution.usedRuns = map[string]bool{"used-run": true}
+	execution.InstallationLocked = true
+	execution.UsedRuns = map[string]bool{"used-run": true}
 	_, _, err = bindAutomationAction(ctx, tx, actor, rule, 11, source, "used-run", false)
 	checkDenied("receipt already used", err)
 }

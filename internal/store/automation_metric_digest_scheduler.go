@@ -78,41 +78,6 @@ func activeMetricDigestMemberCount(ctx context.Context, tx *sql.Tx, tenantID, pr
 	return count, err
 }
 
-func assignAutomationSchedule(ctx context.Context, tx *sql.Tx, rule *automationRuleRevision, previous int64) error {
-	if rule.Trigger.Schedule == nil {
-		return nil
-	}
-	rule.ScheduleGeneration = sql.NullInt64{Int64: rule.Revision, Valid: true}
-	var continuouslyEnabled bool
-	if previous > 0 {
-		prior, err := loadAutomationRule(ctx, tx, rule.TenantID, rule.ProjectID, rule.ID)
-		if err != nil {
-			return err
-		}
-		if prior.ScheduleGeneration.Valid && prior.InstallationID == rule.InstallationID && prior.AuthorizationID == rule.AuthorizationID &&
-			sameAutomationScheduleCalendar(*prior.Trigger.Schedule, *rule.Trigger.Schedule) {
-			rule.ScheduleGeneration = prior.ScheduleGeneration
-			rule.ScheduleActiveSince = prior.ScheduleActiveSince
-			continuouslyEnabled = prior.Enabled
-		}
-	}
-	if !rule.Enabled || continuouslyEnabled {
-		return nil
-	}
-	var now time.Time
-	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-		return err
-	}
-	rule.ScheduleActiveSince = sql.NullTime{Time: now.UTC(), Valid: true}
-	return nil
-}
-
-func sameAutomationScheduleCalendar(left, right AutomationSchedule) bool {
-	// Moving the clock or changing the digest leaves completed local dates consumed.
-	left.LocalTime, right.LocalTime = "", ""
-	return left == right
-}
-
 const automationScheduleLastDateSQL = `(SELECT max(previous.occurrence_date) FROM automation_runs previous
 	WHERE (previous.tenant_id,previous.project_id,previous.rule_id,previous.schedule_generation)=
 	(r.tenant_id,r.project_id,r.rule_id,r.schedule_generation))`
@@ -228,51 +193,4 @@ func (s *Store) runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rule 
 		return err == nil, err
 	}
 	return true, nil
-}
-
-func previewMetricDigestAutomation(ctx context.Context, tx *sql.Tx, rule automationRuleRevision) (AutomationPreview, error) {
-	result := AutomationPreview{RuleID: rule.ID, RuleRevision: rule.Revision, ActionKind: rule.Action.Kind, Status: "skipped"}
-	if !rule.Enabled {
-		result.ReasonCode = "automation_rule_paused"
-		return result, nil
-	}
-	if _, err := readAutomationRuleGrant(ctx, tx, rule, false); err != nil {
-		return AutomationPreview{}, err
-	}
-	var when time.Time
-	err := tx.QueryRowContext(ctx, `SELECT to_char(slot.local_date,'YYYY-MM-DD'),slot.scheduled_for
-		FROM automation_rule_revisions r
-		JOIN LATERAL automation_collection_occurrence(r.trigger->'schedule',r.schedule_active_since,
-			statement_timestamp(),`+automationScheduleLastDateSQL+`,true) slot ON true
-		WHERE (r.tenant_id,r.project_id,r.rule_id,r.revision)=($1,$2,$3,$4)`, rule.TenantID, rule.ProjectID,
-		rule.ID, rule.Revision).Scan(&result.OccurrenceDate, &when)
-	if errors.Is(err, sql.ErrNoRows) {
-		result.ReasonCode = "automation_schedule_finished"
-		return result, nil
-	}
-	if err != nil {
-		return AutomationPreview{}, err
-	}
-	when = when.UTC()
-	result.ScheduledFor = &when
-	if rule.Action.ChannelID != "" {
-		if _, err := requireProjectNotificationChannel(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.ChannelID, false); err != nil {
-			if automationDomainCode(err) != automationNotificationChannelUnavailableCode {
-				return AutomationPreview{}, err
-			}
-			result.Status, result.ReasonCode = "failed", automationNotificationChannelUnavailableCode
-			return result, nil
-		}
-	} else {
-		count, err := activeMetricDigestMemberCount(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.MemberIDs)
-		if err != nil {
-			return AutomationPreview{}, err
-		}
-		if count == 0 {
-			result.ReasonCode = "metric_digest_recipients_unavailable"
-			return result, nil
-		}
-	}
-	result.Status = "would_apply"
-	return result, nil
 }
