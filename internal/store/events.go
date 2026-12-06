@@ -9,6 +9,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type eventResource struct {
@@ -139,12 +143,24 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 		return err
 	}
 	// A project lock precedes outbox allocation. Position orders writes within a project, not across projects.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
+	outboxCtx, outboxSpan := otel.GetTracerProvider().Tracer("ones.local/backend/internal/store").Start(ctx, "event_outbox.append",
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(
+			attribute.String("ones.event.type", event.Type),
+			attribute.String("ones.resource.type", resource.Type),
+			attribute.String("messaging.message.id", event.EventID),
+		),
+	)
+	if _, err := tx.ExecContext(outboxCtx, `INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
 		schema_version, payload, occurred_at, customer_visible, customer_payload)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, event.EventID, event.TenantID, event.ProjectID, event.Type,
 		event.SchemaVersion, string(payload), event.OccurredAt, publicPayload != nil, customerPayload); err != nil {
+		outboxSpan.RecordError(err)
+		outboxSpan.SetStatus(codes.Error, "event_outbox_insert_failed")
+		outboxSpan.End()
 		return err
 	}
+	outboxSpan.End()
 	if err := appendFollowerNotificationsForEvent(ctx, tx, event); err != nil {
 		return err
 	}

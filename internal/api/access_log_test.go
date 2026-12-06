@@ -14,6 +14,11 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"ones.local/backend/internal/platform/telemetry"
 	"ones.local/backend/internal/store"
 )
 
@@ -301,4 +306,115 @@ func decodeSingleAccessLog(t *testing.T, output *bytes.Buffer) map[string]any {
 		t.Fatalf("expected one JSON log entry: %v: %s", err, output)
 	}
 	return entry
+}
+
+func TestAccessLogFilterTelemetryTraceCorrelationAndLowCardinalityMetrics(t *testing.T) {
+	prevTP := otel.GetTracerProvider()
+	prevMP := otel.GetMeterProvider()
+	prevProp := otel.GetTextMapPropagator()
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prevTP)
+		otel.SetMeterProvider(prevMP)
+		otel.SetTextMapPropagator(prevProp)
+	})
+
+	reader := sdkmetric.NewManualReader()
+	recorder := tracetest.NewSpanRecorder()
+	cfg := telemetry.DefaultConfig()
+	cfg.Enabled = true
+	cfg.ServiceName = "ones-api-test"
+	provider, err := telemetry.Init(t.Context(), cfg,
+		telemetry.WithMetricReader(reader),
+		telemetry.WithSpanProcessor(recorder),
+	)
+	if err != nil {
+		t.Fatalf("telemetry.Init failed: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := provider.Shutdown(context.Background()); err != nil {
+			t.Errorf("telemetry.Shutdown failed: %v", err)
+		}
+	})
+
+	var logOutput bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logOutput, nil))
+	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(logger)))
+	if err := Register(server, fixtureMemberStore{Store: &accessLogHTTPStore{}}, Config{}); err != nil {
+		t.Fatal(err)
+	}
+
+	const incomingTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	const incomingParentSpanID = "00f067aa0ba902b7"
+
+	// Matched OK request with incoming W3C traceparent
+	req := httptest.NewRequest(http.MethodGet, "/open/v1/projects/delivery/records/"+httpTestRecordID, nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Traceparent", "00-"+incomingTraceID+"-"+incomingParentSpanID+"-01")
+	res := httptest.NewRecorder()
+	server.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("HTTP %d, want 200: %s", res.Code, res.Body)
+	}
+	entry := decodeSingleAccessLog(t, &logOutput)
+	if entry["trace_id"] != incomingTraceID || entry["span_id"] == "" || entry["span_id"] == nil {
+		t.Fatalf("access log missing trace_id/span_id correlation: %v", entry)
+	}
+	if res.Header().Get("X-Trace-ID") != incomingTraceID {
+		t.Fatalf("X-Trace-ID = %q, want %q", res.Header().Get("X-Trace-ID"), incomingTraceID)
+	}
+
+	// Matched 404 error request
+	logOutput.Reset()
+	errReq := httptest.NewRequest(http.MethodGet, "/open/v1/projects/delivery/records/"+httpTestMissingRecordID, nil)
+	errReq.Header.Set("Authorization", "Bearer "+testToken)
+	errRes := httptest.NewRecorder()
+	server.ServeHTTP(errRes, errReq)
+	if errRes.Code != http.StatusNotFound {
+		t.Fatalf("HTTP %d, want 404: %s", errRes.Code, errRes.Body)
+	}
+	errEntry := decodeSingleAccessLog(t, &logOutput)
+	if errEntry["trace_id"] == "" || errEntry["trace_id"] == nil || errEntry["request_id"] != errRes.Header().Get("X-Request-ID") {
+		t.Fatalf("error access log missing correlation: %v", errEntry)
+	}
+
+	// Verify spans
+	spans := recorder.Ended()
+	if len(spans) != 2 {
+		t.Fatalf("expected 2 HTTP spans, got %d", len(spans))
+	}
+	if spans[0].Name() != "GET /open/v1/projects/{projectId}/records/{recordId}" ||
+		spans[0].SpanContext().TraceID().String() != incomingTraceID {
+		t.Fatalf("unexpected first span: name=%q trace=%s", spans[0].Name(), spans[0].SpanContext().TraceID())
+	}
+
+	// Verify HTTP metrics strictly obey low-cardinality rules (no tenant_id/member_id/project_id/record_id).
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatalf("Collect failed: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			seen[m.Name] = true
+			switch data := m.Data.(type) {
+			case metricdata.Sum[int64]:
+				for _, dp := range data.DataPoints {
+					if err := telemetry.ValidateMetricAttributes(dp.Attributes.ToSlice()...); err != nil {
+						t.Errorf("metric %s emitted forbidden attribute: %v", m.Name, err)
+					}
+				}
+			case metricdata.Histogram[float64]:
+				for _, dp := range data.DataPoints {
+					if err := telemetry.ValidateMetricAttributes(dp.Attributes.ToSlice()...); err != nil {
+						t.Errorf("metric %s emitted forbidden attribute: %v", m.Name, err)
+					}
+				}
+			}
+		}
+	}
+	for _, name := range []string{"ones.http.server.requests", "ones.http.server.errors", "ones.http.server.duration"} {
+		if !seen[name] {
+			t.Errorf("missing expected HTTP metric %q", name)
+		}
+	}
 }

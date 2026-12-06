@@ -7,6 +7,10 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"ones.local/backend/internal/eventbus"
 )
@@ -38,13 +42,39 @@ func (publisher *Publisher) Publish(ctx context.Context, event eventbus.Event) e
 	if err := event.Validate(); err != nil {
 		return err
 	}
-	value, err := json.Marshal(event)
+	spanCtx, span := otel.GetTracerProvider().Tracer(kafkaInstrumentationScope).Start(ctx, "kafka.publish",
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(
+			attribute.String("messaging.system", "kafka"),
+			attribute.String("messaging.destination.name", publisher.topic),
+			attribute.String("messaging.operation.type", "publish"),
+			attribute.String("messaging.message.id", event.EventID),
+			attribute.String("ones.event.type", event.Type),
+			attribute.String("ones.event.scope_kind", event.ScopeKind),
+		),
+	)
+	defer span.End()
+
+	record, err := buildRecord(spanCtx, publisher.topic, event)
 	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "marshal_failed")
 		return err
 	}
-	record := &kgo.Record{Topic: publisher.topic, Key: []byte(event.Key()), Value: value}
-	if err := publisher.client.ProduceSync(ctx, record).FirstErr(); err != nil {
+	if err := publisher.client.ProduceSync(spanCtx, record).FirstErr(); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "publish_failed")
 		return fmt.Errorf("publish Kafka event: %w", err)
 	}
 	return nil
+}
+
+func buildRecord(ctx context.Context, topic string, event eventbus.Event) (*kgo.Record, error) {
+	value, err := json.Marshal(event)
+	if err != nil {
+		return nil, err
+	}
+	record := &kgo.Record{Topic: topic, Key: []byte(event.Key()), Value: value}
+	injectRecordTraceContext(ctx, record)
+	return record, nil
 }

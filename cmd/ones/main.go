@@ -24,6 +24,7 @@ import (
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/telemetry"
 	"ones.local/backend/internal/store"
 )
 
@@ -122,6 +123,22 @@ func run(args []string) (runErr error) {
 	}
 	defer db.Close()
 
+	platformdb.SetDefaultSlowTxThreshold(cfg.Telemetry.SlowQueryThreshold)
+	tel, err := telemetry.Init(processContext, telemetryConfigFromPlatform(cfg.Role, cfg.Telemetry))
+	if err != nil {
+		return processFailure{operation: "init_telemetry", cause: err}
+	}
+	defer func() {
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelShutdown()
+		if err := tel.Shutdown(shutdownCtx); err != nil {
+			slog.Warn("telemetry shutdown failed", "event", "telemetry.shutdown_failed", "error_type", fmt.Sprintf("%T", err))
+		}
+	}()
+	if _, err := tel.RegisterDBStats(db, string(cfg.Role)); err != nil {
+		return processFailure{operation: "register_db_metrics", cause: err}
+	}
+
 	ctx, cancel := context.WithTimeout(processContext, cfg.Database.ConnectTimeout)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
@@ -136,6 +153,11 @@ func run(args []string) (runErr error) {
 				return nil
 			}
 			return processFailure{operation: "check_runtime_schema", cause: err}
+		}
+		if shouldObserveEventBacklog(command) {
+			if _, err := tel.RegisterEventBacklogObserver(newStore(db).EventBacklogSnapshot); err != nil {
+				return processFailure{operation: "register_event_backlog_metrics", cause: err}
+			}
 		}
 	}
 	switch command {
@@ -270,6 +292,31 @@ func requiresRuntimeSchema(command string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func shouldObserveEventBacklog(command string) bool {
+	switch command {
+	case "serve", "run-workflow-jobs", "deliver-events", "run-automation", "relay-events", "project-events":
+		return true
+	default:
+		return false
+	}
+}
+
+func telemetryConfigFromPlatform(role platformconfig.Role, cfg platformconfig.TelemetryConfig) telemetry.Config {
+	return telemetry.Config{
+		Enabled:             cfg.Enabled,
+		ServiceName:         cfg.ServiceName,
+		ServiceRole:         string(role),
+		OTLPEndpoint:        cfg.OTLPEndpoint,
+		OTLPTracesEndpoint:  cfg.OTLPTracesEndpoint,
+		OTLPMetricsEndpoint: cfg.OTLPMetricsEndpoint,
+		Headers:             cfg.Headers.Value(),
+		Insecure:            cfg.Insecure,
+		MetricInterval:      cfg.MetricInterval,
+		SampleRatio:         cfg.SampleRatio,
+		SlowQueryThreshold:  cfg.SlowQueryThreshold,
 	}
 }
 
