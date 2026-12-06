@@ -16,11 +16,6 @@ type RecordExportResult struct {
 	Count       int
 }
 
-var recordExportColumnTitles = map[string]string{
-	"__id": "工作项 ID", "__title": "名称", "__type": "工作项类型 ID", "__status": "状态 ID",
-	"__parent": "父工作项", "__assignees": "执行成员 ID", "__schedule": "排期",
-}
-
 type recordExportMetadata struct {
 	scheduleStruct *Schedule
 	parentID       string

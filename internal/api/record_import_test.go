@@ -15,6 +15,7 @@ import (
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
+	domainimportexport "ones.local/backend/internal/domain/importexport"
 	"ones.local/backend/internal/domain/notification"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
@@ -29,30 +30,30 @@ type recordImportTestStore struct {
 	exported        queryworkitem.RecordExportInput
 
 	createdProject string
-	createdInput   store.CreateRecordImportInput
+	createdInput   domainimportexport.CreateRecordImportInput
 	createdBytes   []byte
 	gotProject     string
 	gotImportID    string
 	mappedImportID string
-	mappedInput    store.UpdateRecordImportMappingInput
+	mappedInput    domainimportexport.UpdateRecordImportMappingInput
 	previewedID    string
 	appliedID      string
-	appliedInput   store.ApplyRecordImportInput
+	appliedInput   domainimportexport.ApplyRecordImportInput
 	canceledID     string
 	errorsID       string
 	errorsFormat   string
 }
 
-func (s *recordImportTestStore) RecordImportTemplate(_ context.Context, _ store.Principal, projectID, typeID, format string) (store.RecordImportTemplateResult, error) {
+func (s *recordImportTestStore) RecordImportTemplate(_ context.Context, _ domainimportexport.Actor, projectID, typeID, format string) (domainimportexport.RecordImportTemplateResult, error) {
 	s.templateProject, s.templateTypeID, s.templateFormat = projectID, typeID, format
 	if format == "csv" {
-		return store.RecordImportTemplateResult{
+		return domainimportexport.RecordImportTemplateResult{
 			Content:     []byte("__title\n名称\n"),
 			ContentType: store.RecordImportContentTypeCSV,
 			Filename:    "import-template-" + typeID + ".csv",
 		}, nil
 	}
-	return store.RecordImportTemplateResult{
+	return domainimportexport.RecordImportTemplateResult{
 		Content:     []byte("PK\x03\x04"),
 		ContentType: store.RecordImportContentTypeXLSX,
 		Filename:    "import-template-" + typeID + ".xlsx",
@@ -78,79 +79,79 @@ func (s *recordImportTestStore) ExportRecords(_ context.Context, _ queryworkitem
 	}, nil
 }
 
-func (s *recordImportTestStore) CreateRecordImport(_ context.Context, _ store.Principal, projectID string, input store.CreateRecordImportInput) (store.RecordImportSession, error) {
+func (s *recordImportTestStore) CreateRecordImport(_ context.Context, _ domainimportexport.Actor, projectID string, input domainimportexport.CreateRecordImportInput) (domainimportexport.RecordImportSession, error) {
 	s.createdProject = projectID
 	s.createdInput = input
 	if input.Content != nil {
 		raw, err := io.ReadAll(input.Content)
 		if err != nil {
-			return store.RecordImportSession{}, err
+			return domainimportexport.RecordImportSession{}, err
 		}
 		s.createdBytes = raw
 	}
-	return store.RecordImportSession{
+	return domainimportexport.RecordImportSession{
 		ID:              httpTestRecordID,
 		ProjectID:       projectID,
 		TypeID:          input.TypeID,
-		SourceFormat:    store.RecordImportSourceOnes,
+		SourceFormat:    domainimportexport.RecordImportSourceOnes,
 		FileFormat:      store.RecordImportFormatCSV,
 		FileName:        input.FileName,
 		HeaderMode:      "id",
 		HeaderRows:      2,
-		Columns:         []store.RecordImportColumn{{Index: 0, RawHeader: "__title", Target: "__title", Status: "matched"}},
+		Columns:         []domainimportexport.RecordImportColumn{{Index: 0, RawHeader: "__title", Target: "__title", Status: "matched"}},
 		MappingRevision: 1,
-		Status:          store.RecordImportStatusPending,
+		Status:          domainimportexport.RecordImportStatusPending,
 		TotalRows:       1,
 	}, nil
 }
 
-func (s *recordImportTestStore) RecordImport(_ context.Context, _ store.Principal, projectID, importID string) (store.RecordImportSession, error) {
+func (s *recordImportTestStore) RecordImport(_ context.Context, _ domainimportexport.Actor, projectID, importID string) (domainimportexport.RecordImportSession, error) {
 	s.gotProject, s.gotImportID = projectID, importID
-	return store.RecordImportSession{
+	return domainimportexport.RecordImportSession{
 		ID:              importID,
 		ProjectID:       projectID,
 		TypeID:          "bug",
-		SourceFormat:    store.RecordImportSourceOnes,
+		SourceFormat:    domainimportexport.RecordImportSourceOnes,
 		FileFormat:      store.RecordImportFormatCSV,
 		FileName:        "bugs.csv",
 		HeaderMode:      "id",
 		HeaderRows:      2,
-		Columns:         []store.RecordImportColumn{{Index: 0, RawHeader: "__title", Target: "__title", Status: "matched"}},
+		Columns:         []domainimportexport.RecordImportColumn{{Index: 0, RawHeader: "__title", Target: "__title", Status: "matched"}},
 		MappingRevision: 1,
-		Status:          store.RecordImportStatusPending,
+		Status:          domainimportexport.RecordImportStatusPending,
 	}, nil
 }
 
-func (s *recordImportTestStore) UpdateRecordImportMapping(_ context.Context, _ store.Principal, projectID, importID string, input store.UpdateRecordImportMappingInput) (store.RecordImportSession, error) {
+func (s *recordImportTestStore) UpdateRecordImportMapping(_ context.Context, _ domainimportexport.Actor, projectID, importID string, input domainimportexport.UpdateRecordImportMappingInput) (domainimportexport.RecordImportSession, error) {
 	s.mappedImportID = importID
 	s.mappedInput = input
-	return store.RecordImportSession{
+	return domainimportexport.RecordImportSession{
 		ID:              importID,
 		ProjectID:       projectID,
 		TypeID:          "bug",
-		SourceFormat:    store.RecordImportSourceOnes,
+		SourceFormat:    domainimportexport.RecordImportSourceOnes,
 		FileFormat:      store.RecordImportFormatCSV,
 		FileName:        "bugs.csv",
 		HeaderMode:      "id",
 		HeaderRows:      2,
-		Columns:         []store.RecordImportColumn{{Index: 0, RawHeader: "extra", Ignored: true, Status: "ignored"}},
+		Columns:         []domainimportexport.RecordImportColumn{{Index: 0, RawHeader: "extra", Ignored: true, Status: "ignored"}},
 		MappingRevision: 2,
-		Status:          store.RecordImportStatusPending,
+		Status:          domainimportexport.RecordImportStatusPending,
 	}, nil
 }
 
-func (s *recordImportTestStore) PreviewRecordImport(_ context.Context, _ store.Principal, _, importID string) (store.RecordImportPreviewResult, error) {
+func (s *recordImportTestStore) PreviewRecordImport(_ context.Context, _ domainimportexport.Actor, _, importID string) (domainimportexport.RecordImportPreviewResult, error) {
 	s.previewedID = importID
-	return store.RecordImportPreviewResult{
+	return domainimportexport.RecordImportPreviewResult{
 		ImportID:        importID,
 		ConfigRevision:  3,
 		MappingRevision: 2,
 		TotalRows:       1,
 		CreatableRows:   1,
 		ErrorRows:       0,
-		Columns:         []store.RecordImportColumn{{Index: 0, RawHeader: "__title", Target: "__title", Status: "matched"}},
-		ColumnErrors:    []store.RecordImportColumn{},
-		RowErrors:       []store.RecordImportRowError{},
+		Columns:         []domainimportexport.RecordImportColumn{{Index: 0, RawHeader: "__title", Target: "__title", Status: "matched"}},
+		ColumnErrors:    []domainimportexport.RecordImportColumn{},
+		RowErrors:       []domainimportexport.RecordImportRowError{},
 		PreviewHash:     strings.Repeat("a", 64),
 	}, nil
 }
@@ -357,7 +358,7 @@ func TestRecordImportSessionRoutes(t *testing.T) {
 	if res.Code != http.StatusOK || data.previewedID != httpTestRecordID {
 		t.Fatalf("POST preview failed: %d %s", res.Code, res.Body)
 	}
-	var preview store.RecordImportPreviewResult
+	var preview domainimportexport.RecordImportPreviewResult
 	if err := json.Unmarshal(res.Body.Bytes(), &preview); err != nil || preview.CreatableRows != 1 || len(preview.PreviewHash) != 64 {
 		t.Fatalf("unexpected preview JSON: %s %v", res.Body, err)
 	}
@@ -414,34 +415,34 @@ func TestRecordImportSessionRoutes(t *testing.T) {
 	}
 }
 
-func (s *recordImportTestStore) ApplyRecordImport(_ context.Context, _ store.Principal, projectID, importID string, input store.ApplyRecordImportInput) (store.RecordImportSession, error) {
+func (s *recordImportTestStore) ApplyRecordImport(_ context.Context, _ domainimportexport.Actor, projectID, importID string, input domainimportexport.ApplyRecordImportInput) (domainimportexport.RecordImportSession, error) {
 	s.appliedID, s.appliedInput = importID, input
-	return store.RecordImportSession{
+	return domainimportexport.RecordImportSession{
 		ID:        importID,
 		ProjectID: projectID,
-		Status:    store.RecordImportStatusPending,
+		Status:    domainimportexport.RecordImportStatusPending,
 	}, nil
 }
 
-func (s *recordImportTestStore) CancelRecordImport(_ context.Context, _ store.Principal, projectID, importID string) (store.RecordImportSession, error) {
+func (s *recordImportTestStore) CancelRecordImport(_ context.Context, _ domainimportexport.Actor, projectID, importID string) (domainimportexport.RecordImportSession, error) {
 	s.canceledID = importID
-	return store.RecordImportSession{
+	return domainimportexport.RecordImportSession{
 		ID:        importID,
 		ProjectID: projectID,
-		Status:    store.RecordImportStatusCanceled,
+		Status:    domainimportexport.RecordImportStatusCanceled,
 	}, nil
 }
 
-func (s *recordImportTestStore) RecordImportErrors(_ context.Context, _ store.Principal, _, importID, format string) (store.RecordImportTemplateResult, error) {
+func (s *recordImportTestStore) RecordImportErrors(_ context.Context, _ domainimportexport.Actor, _, importID, format string) (domainimportexport.RecordImportTemplateResult, error) {
 	s.errorsID, s.errorsFormat = importID, format
 	if format == store.RecordImportFormatCSV {
-		return store.RecordImportTemplateResult{
+		return domainimportexport.RecordImportTemplateResult{
 			Content:     []byte("__title,__import_error\n名称,错误说明\n,标题不能为空\n"),
 			ContentType: store.RecordImportContentTypeCSV,
 			Filename:    "import-errors-" + importID + ".csv",
 		}, nil
 	}
-	return store.RecordImportTemplateResult{
+	return domainimportexport.RecordImportTemplateResult{
 		Content:     []byte("PK\x03\x04"),
 		ContentType: store.RecordImportContentTypeXLSX,
 		Filename:    "import-errors-" + importID + ".xlsx",
@@ -478,7 +479,7 @@ func (s *recordImportStep4APIStore) MemberNotifications(_ context.Context, _ aut
 				Kind:      "record_import_completed",
 				ProjectID: "proj",
 				ImportID:  httpTestRecordID,
-				Status:    store.RecordImportStatusPartiallySucceeded,
+				Status:    domainimportexport.RecordImportStatusPartiallySucceeded,
 				EventType: "work_item.import_completed",
 				Content: &notification.NotificationContent{
 					Title:          "工作项批量导入部分成功",

@@ -12,6 +12,7 @@ import (
 	automationapi "ones.local/backend/internal/api/automation"
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
 	identityapi "ones.local/backend/internal/api/identity"
+	importexportapi "ones.local/backend/internal/api/importexport"
 	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/api/openplatform"
 	panoramaapi "ones.local/backend/internal/api/panorama"
@@ -239,9 +240,10 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	automations, _ := data.(automationapi.Service)
 	crossSpace, _ := data.(crossspaceapi.Service)
 	notifications, _ := data.(notificationapi.Service)
+	imports, _ := data.(importexportapi.Service)
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data), Views: viewsReader,
-		Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, WorkItemQuery: workItemQueryReader, Automation: automations, CrossSpace: crossSpace, Notifications: notifications,
+		Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, WorkItemQuery: workItemQueryReader, Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports,
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -223,7 +223,9 @@ func run(args []string) (runErr error) {
 	case "run-automation":
 		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":
-		stopWorkers := startWorkflowJobs(processContext, newStore(db, identities, crossSpace.Hooks()), crossSpace)
+		repo := newStore(db, identities, crossSpace.Hooks())
+		imports := api.NewImportExportService(txManager, repo)
+		stopWorkers := startWorkflowJobs(processContext, repo, crossSpace, imports)
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -374,11 +376,13 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	repo := newStore(txManager.DB(), identities, crossSpace.Hooks(),
 		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
+	imports := api.NewImportExportService(txManager, repo)
+	apiConfig.ImportExport = imports
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopWorkers := startWorkflowJobs(context.Background(), repo, crossSpace)
+		stopWorkers := startWorkflowJobs(context.Background(), repo, crossSpace, imports)
 		defer stopWorkers()
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "process configured", cfg.LogAttrs()...)

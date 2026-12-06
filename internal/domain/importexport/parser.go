@@ -1,4 +1,4 @@
-package store
+package importexport
 
 import (
 	"bufio"
@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
+
+	"ones.local/backend/internal/platform/errs"
 )
 
 const (
@@ -22,7 +24,7 @@ const (
 )
 
 func importFileTooLargeError() error {
-	return &Error{Code: "import_file_too_large", Message: "导入文件超过 10 MB 上限，请拆分后重试", Status: http.StatusRequestEntityTooLarge}
+	return errs.New(http.StatusRequestEntityTooLarge, "import_file_too_large", "导入文件超过 10 MB 上限，请拆分后重试")
 }
 
 func importColumnLimitError() error {
@@ -95,7 +97,7 @@ func streamRecordImportCSV(reader io.Reader, onRow func(rowNumber int, cells []s
 			return importFileTooLargeError()
 		}
 		if err != nil {
-			var domain *Error
+			var domain *errs.Error
 			if errors.As(err, &domain) {
 				return err
 			}

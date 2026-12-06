@@ -1,4 +1,4 @@
-package store
+package importexport
 
 import (
 	"bytes"
@@ -7,6 +7,8 @@ import (
 	"encoding/csv"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -16,7 +18,7 @@ const (
 	recordImportOptionsSheetName = "_options"
 )
 
-func (s *Store) RecordImportTemplate(ctx context.Context, actor Principal, projectID, typeID, format string) (RecordImportTemplateResult, error) {
+func (s *Service) RecordImportTemplate(ctx context.Context, actor Actor, projectID, typeID, format string) (RecordImportTemplateResult, error) {
 	if !configIdentifier.MatchString(typeID) {
 		return RecordImportTemplateResult{}, invalid("unknown_type", "请选择当前项目的工作项类型")
 	}
@@ -24,27 +26,22 @@ func (s *Store) RecordImportTemplate(ctx context.Context, actor Principal, proje
 	if err != nil {
 		return RecordImportTemplateResult{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+
+	schema, err := inTransaction(ctx, s.tx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, func(tx *sql.Tx) (recordImportSchemaContext, error) {
+		revision, err := s.collaborators.AuthorizeRecordForm(ctx, tx, actor, projectID)
+		if err != nil {
+			return recordImportSchemaContext{}, err
+		}
+		access, err := s.collaborators.LoadAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return recordImportSchemaContext{}, err
+		}
+		if err := access.CheckCreatable(ctx, typeID); err != nil {
+			return recordImportSchemaContext{}, err
+		}
+		return s.loadRecordImportSchemaContext(ctx, actor, access, revision, typeID)
+	})
 	if err != nil {
-		return RecordImportTemplateResult{}, err
-	}
-	defer tx.Rollback()
-	revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
-	if err != nil {
-		return RecordImportTemplateResult{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
-	if err != nil {
-		return RecordImportTemplateResult{}, err
-	}
-	if _, _, err := access.loadCreatableRecordType(ctx, typeID, false); err != nil {
-		return RecordImportTemplateResult{}, err
-	}
-	schema, err := loadRecordImportSchemaContext(ctx, access, revision, typeID)
-	if err != nil {
-		return RecordImportTemplateResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return RecordImportTemplateResult{}, err
 	}
 	writable := schema.writableTargets()
@@ -294,4 +291,17 @@ func templateOptionDropdownValues(options []Option) []string {
 		}
 	}
 	return result
+}
+
+func safeRecordCSVText(value string) string {
+	trimmed := strings.TrimLeftFunc(value, func(char rune) bool {
+		return unicode.Is(unicode.Cf, char) || unicode.IsSpace(char) && char != '\t' && char != '\r' && char != '\n'
+	})
+	first, _ := utf8.DecodeRuneInString(trimmed)
+	switch first {
+	case '=', '+', '-', '@', '＝', '＋', '－', '＠', '\t', '\r', '\n':
+		return "'" + value
+	default:
+		return value
+	}
 }

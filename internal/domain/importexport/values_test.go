@@ -1,8 +1,9 @@
-package store
+package importexport
 
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -45,26 +46,42 @@ func TestRecordImportValueParsers(t *testing.T) {
 	fieldMember := Field{ID: "reviewer", Name: "复核人", Kind: "member"}
 	fieldMultiMember := Field{ID: "watchers", Name: "关注人", Kind: "multi_member"}
 	fieldTags := Field{ID: "labels", Name: "标签", Kind: "tags"}
-	fieldCompound := Field{ID: "steps", Name: "步骤", Kind: "compound", CompoundLayout: "list", Children: []CompoundFieldChild{
-		{ID: "action", Name: "操作", Kind: "text", Required: true},
-		{ID: "done", Name: "完成", Kind: "boolean"},
-	}}
+	fieldCompound := Field{ID: "steps", Name: "步骤", Kind: "compound"}
 
+	rules := testCellRules()
 	schema := recordImportSchemaContext{
-		typeID: "bug",
-		kind:   ProjectWorkItemType{ID: "bug"},
-		byID:   make(map[string]recordImportTarget),
-		byName: make(map[string][]recordImportTarget),
+		cellRules: rules,
+		typeID:    "bug",
+		kind:      ProjectWorkItemType{ID: "bug"},
+		byID:      make(map[string]recordImportTarget),
+		byName:    make(map[string][]recordImportTarget),
 	}
 	schema.addTarget(recordImportTarget{ID: importColTitle, Name: recordExportColumnTitles[importColTitle], Category: "builtin", FieldKind: "text", Required: true, Writable: true})
 	schema.addTarget(recordImportTarget{ID: importColParent, Name: recordExportColumnTitles[importColParent], Category: "builtin", FieldKind: "parent", Writable: true})
 	schema.addTarget(recordImportTarget{ID: importColAssignees, Name: recordExportColumnTitles[importColAssignees], Category: "builtin", FieldKind: "multi_member", Writable: true})
 	schema.addTarget(recordImportTarget{ID: importColSchedule, Name: recordExportColumnTitles[importColSchedule], Category: "builtin", FieldKind: "schedule", Writable: true})
+	// The work-item owner makes validation decisions. These rejections
+	// assert that the importer passes it the canonical field value and keeps
+	// the error associated with the original source column.
+	rejectedValues := map[string]string{
+		"desc":     `"bad\u0007ctrl"`,
+		"homepage": `"ftp://invalid"`,
+		"progress": "105",
+		"window":   `{"startDate":"2026-12-10","endDate":"2026-12-01"}`,
+		"labels":   `["dup","dup"]`,
+		"steps":    `[{"done":true}]`,
+	}
 	for _, f := range []*Field{
 		&fieldText, &fieldRich, &fieldURL, &fieldNum, &fieldPct, &fieldBool,
 		&fieldDate, &fieldRange, &fieldSelect, &fieldMulti, &fieldMember,
 		&fieldMultiMember, &fieldTags, &fieldCompound,
 	} {
+		f.ValidateValue = func(value json.RawMessage) error {
+			if string(value) == rejectedValues[f.ID] {
+				return invalid("invalid_field_value", "work-item validation rejected the value")
+			}
+			return nil
+		}
 		schema.addTarget(recordImportTarget{ID: f.ID, Name: f.Name, Category: "field", FieldKind: f.Kind, Options: f.Options, Writable: true, Field: f})
 	}
 	schema.addTarget(recordImportTarget{
@@ -143,7 +160,10 @@ func TestRecordImportValueParsers(t *testing.T) {
 		string(parsed.input.Values["labels"]) != `["P0","回归"]` {
 		t.Fatalf("unexpected parsed custom field values: %#v", parsed.input.Values)
 	}
-	var dr fieldDateRange
+	var dr struct {
+		StartDate string `json:"startDate"`
+		EndDate   string `json:"endDate"`
+	}
 	if err := json.Unmarshal(parsed.input.Values["window"], &dr); err != nil || dr.StartDate != "2026-12-02" || dr.EndDate != "2026-12-08" {
 		t.Fatalf("unexpected date_range value: %s %v", parsed.input.Values["window"], err)
 	}
@@ -160,7 +180,7 @@ func TestRecordImportValueParsers(t *testing.T) {
 		{"2026-12-01 ~", "2026-12-01", ""},
 		{"~ 2026/12/15", "", "2026-12-15"},
 	} {
-		sched, err := parseImportSchedule(tc.raw)
+		sched, err := parseImportSchedule(rules, tc.raw)
 		if err != nil || sched == nil || sched.StartDate != tc.start || sched.DueDate != tc.due {
 			t.Fatalf("parseImportSchedule(%q) = %+v, %v", tc.raw, sched, err)
 		}
@@ -337,5 +357,23 @@ func TestEvaluateRecordImportColumnMappings(t *testing.T) {
 	}
 	if evaluated[5].Status != "error" || evaluated[5].ErrorCode != "unknown_column" {
 		t.Fatalf("unknown target must fail with unknown_column: %+v", evaluated[5])
+	}
+}
+
+func testCellRules() CellRules {
+	return CellRules{
+		NormalizeTitle: func(value string) (string, error) {
+			return strings.TrimSpace(value), nil
+		},
+		NormalizeAssignees: func(ids []string) ([]string, error) {
+			slices.Sort(ids)
+			return slices.Compact(ids), nil
+		},
+		NormalizeSchedule: func(schedule *Schedule) (*Schedule, error) {
+			if schedule.StartDate != "" && schedule.DueDate != "" && schedule.StartDate > schedule.DueDate {
+				return nil, invalid("invalid_schedule_range", "work-item validation rejected the schedule")
+			}
+			return schedule, nil
+		},
 	}
 }

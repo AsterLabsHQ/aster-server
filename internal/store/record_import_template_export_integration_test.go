@@ -11,6 +11,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/importexportfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -18,6 +19,7 @@ func TestRecordImportTemplateOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -77,9 +79,9 @@ func TestRecordImportTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Admin downloads XLSX template
-	tpl, err := repo.RecordImportTemplate(ctx, admin, project.ID, "bug", "xlsx")
+	tpl, err := importer.RecordImportTemplate(ctx, importExportActorForTest(t, admin), project.ID, "bug", "xlsx")
 	must(t, err)
-	if tpl.ContentType != store.RecordImportContentTypeXLSX || tpl.Filename != "import-template-bug.xlsx" {
+	if tpl.ContentType != importexportfixture.RecordImportContentTypeXLSX || tpl.Filename != "import-template-bug.xlsx" {
 		t.Fatalf("unexpected template metadata: %+v", tpl)
 	}
 	colIDs := make([]string, 0, len(tpl.Columns))
@@ -111,9 +113,9 @@ func TestRecordImportTemplateOnPostgres(t *testing.T) {
 	}
 
 	// Editor without adminGroup: must NOT see secret_note or write_locked
-	editorTpl, err := repo.RecordImportTemplate(ctx, editor, project.ID, "bug", "csv")
+	editorTpl, err := importer.RecordImportTemplate(ctx, importExportActorForTest(t, editor), project.ID, "bug", "csv")
 	must(t, err)
-	if editorTpl.ContentType != store.RecordImportContentTypeCSV {
+	if editorTpl.ContentType != importexportfixture.RecordImportContentTypeCSV {
 		t.Fatalf("unexpected CSV content type: %s", editorTpl.ContentType)
 	}
 	csvRows, err := csv.NewReader(bytes.NewReader(editorTpl.Content)).ReadAll()
@@ -126,7 +128,7 @@ func TestRecordImportTemplateOnPostgres(t *testing.T) {
 	}
 
 	// Viewer cannot download import template
-	_, err = repo.RecordImportTemplate(ctx, viewer, project.ID, "bug", "xlsx")
+	_, err = importer.RecordImportTemplate(ctx, importExportActorForTest(t, viewer), project.ID, "bug", "xlsx")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 
 	// Application with work_items:write + editor grant cannot write __assignees
@@ -138,7 +140,7 @@ func TestRecordImportTemplateOnPostgres(t *testing.T) {
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, inst.Installation.ID, project.ID, "editor")
 	must(t, err)
 	appActor := issueEventTestPrincipal(t, repo, inst, writeScopes)
-	appTpl, err := repo.RecordImportTemplate(ctx, appActor, project.ID, "bug", "csv")
+	appTpl, err := importer.RecordImportTemplate(ctx, importExportActorForTest(t, appActor), project.ID, "bug", "csv")
 	must(t, err)
 	for _, col := range appTpl.Columns {
 		if col.ID == "__assignees" || col.ID == "secret_note" || col.ID == "write_locked" {
@@ -232,11 +234,11 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 		Importable: true,
 	})
 	must(t, err)
-	if xlsxRes.ContentType != store.RecordImportContentTypeXLSX || xlsxRes.Filename != "work-items.xlsx" || xlsxRes.Count != 1 {
+	if xlsxRes.ContentType != importexportfixture.RecordImportContentTypeXLSX || xlsxRes.Filename != "work-items.xlsx" || xlsxRes.Count != 1 {
 		t.Fatalf("unexpected xlsx export metadata: %+v", xlsxRes)
 	}
 	var streamed [][]string
-	must(t, store.StreamRecordImportFile("xlsx", bytes.NewReader(xlsxRes.Content), func(_ int, cells []string) error {
+	must(t, importexportfixture.StreamRecordImportFile("xlsx", bytes.NewReader(xlsxRes.Content), func(_ int, cells []string) error {
 		streamed = append(streamed, cells)
 		return nil
 	}))
@@ -270,7 +272,7 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	var csvStreamed [][]string
-	must(t, store.StreamRecordImportFile("csv", bytes.NewReader(csvRes.Content), func(_ int, cells []string) error {
+	must(t, importexportfixture.StreamRecordImportFile("csv", bytes.NewReader(csvRes.Content), func(_ int, cells []string) error {
 		csvStreamed = append(csvStreamed, cells)
 		return nil
 	}))
@@ -298,7 +300,7 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	var plainRows [][]string
-	must(t, store.StreamRecordImportFile("xlsx", bytes.NewReader(plainXlsx.Content), func(_ int, cells []string) error {
+	must(t, importexportfixture.StreamRecordImportFile("xlsx", bytes.NewReader(plainXlsx.Content), func(_ int, cells []string) error {
 		plainRows = append(plainRows, cells)
 		return nil
 	}))

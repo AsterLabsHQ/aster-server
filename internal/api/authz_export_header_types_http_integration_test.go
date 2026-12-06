@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	domainidentity "ones.local/backend/internal/domain/identity"
+	domainimportexport "ones.local/backend/internal/domain/importexport"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
@@ -102,7 +103,7 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 			t.Fatalf("wrong content type for %s: %s", variant.name, pages[0].ContentType)
 		}
 		var data [][]string
-		err := store.StreamRecordImportFile(variant.kind, bytes.NewReader(pages[0].Body), func(_ int, cells []string) error {
+		err := domainimportexport.StreamRecordImportFile(variant.kind, bytes.NewReader(pages[0].Body), func(_ int, cells []string) error {
 			if len(cells) > len(columns) {
 				t.Errorf("%s unexpectedly added columns: %q", variant.name, cells)
 			}

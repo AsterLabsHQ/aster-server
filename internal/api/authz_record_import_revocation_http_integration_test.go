@@ -10,6 +10,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	domainidentity "ones.local/backend/internal/domain/identity"
+	domainimportexport "ones.local/backend/internal/domain/importexport"
 	"ones.local/backend/internal/store"
 )
 
@@ -57,18 +58,18 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 	prepare := func() (string, string) {
 		t.Helper()
 		upload := authzImportUpload(t, collection, "ticket-world", sheet)
-		session := authzImportDecode[store.RecordImportSession](t, upload.query(world.http, world.reader), http.StatusCreated)
+		session := authzImportDecode[domainimportexport.RecordImportSession](t, upload.query(world.http, world.reader), http.StatusCreated)
 		path := collection + "/" + session.ID
-		mapping := authzImportJSON(t, http.MethodPut, path+"/mapping", "", store.UpdateRecordImportMappingInput{
-			Columns: []store.RecordImportColumnMappingInput{{Index: 2, Target: fieldID}, {Index: 4, Target: relationID}},
+		mapping := authzImportJSON(t, http.MethodPut, path+"/mapping", "", domainimportexport.UpdateRecordImportMappingInput{
+			Columns: []domainimportexport.RecordImportColumnMappingInput{{Index: 2, Target: fieldID}, {Index: 4, Target: relationID}},
 		})
-		mapped := authzImportDecode[store.RecordImportSession](t, mapping.query(world.http, world.reader), http.StatusOK)
+		mapped := authzImportDecode[domainimportexport.RecordImportSession](t, mapping.query(world.http, world.reader), http.StatusOK)
 		if mapped.HeaderRows != 2 || len(mapped.Columns) != 5 || mapped.Columns[2].TargetName != "交付顺序" ||
 			mapped.Columns[3].WarningCode != "label_header_mismatch" || mapped.Columns[4].TargetName != "受限关联列" {
 			t.Fatalf("import catalog controls were missing before revocation: %+v", mapped)
 		}
 		preview := authzImportRequest{method: http.MethodPost, path: path + ":preview"}
-		result := authzImportDecode[store.RecordImportPreviewResult](t, preview.query(world.http, world.reader), http.StatusOK)
+		result := authzImportDecode[domainimportexport.RecordImportPreviewResult](t, preview.query(world.http, world.reader), http.StatusOK)
 		if result.CreatableRows != 1 || result.ErrorRows != 1 || result.PreviewHash == "" ||
 			len(result.RowErrors) != 1 || result.RowErrors[0].Column != fieldID || result.RowErrors[0].Code != "invalid_field_value" {
 			t.Fatalf("import was expected to contain one valid and one invalid row: %+v", result)
@@ -76,30 +77,30 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 		return path, result.PreviewHash
 	}
 	apply := func(path, hash, key string) authzImportRequest {
-		return authzImportJSON(t, http.MethodPost, path+":apply", key, store.ApplyRecordImportInput{PreviewHash: hash})
+		return authzImportJSON(t, http.MethodPost, path+":apply", key, domainimportexport.ApplyRecordImportInput{PreviewHash: hash})
 	}
 
 	finishedPath, finishedHash := prepare()
 	finishedApply := apply(finishedPath, finishedHash, "revoked-metadata-finished")
-	authzImportDecode[store.RecordImportSession](t, finishedApply.query(world.http, world.reader), http.StatusAccepted)
+	authzImportDecode[domainimportexport.RecordImportSession](t, finishedApply.query(world.http, world.reader), http.StatusAccepted)
 	for range 4 {
-		if !authzWorldResult(world.repo.RunNextRecordImport(world.ctx)).require(t) {
+		if !authzWorldResult(world.importer.RunNextRecordImport(world.ctx)).require(t) {
 			break
 		}
 	}
-	finished := authzImportDecode[store.RecordImportSession](t, world.get(world.reader, finishedPath), http.StatusOK)
-	if finished.Status != store.RecordImportStatusPartiallySucceeded || finished.CreatedRows != 1 || finished.FailedRows != 1 {
+	finished := authzImportDecode[domainimportexport.RecordImportSession](t, world.get(world.reader, finishedPath), http.StatusOK)
+	if finished.Status != domainimportexport.RecordImportStatusPartiallySucceeded || finished.CreatedRows != 1 || finished.FailedRows != 1 {
 		t.Fatalf("positive control did not execute the approved import: %+v", finished)
 	}
 	pendingPath, pendingHash := prepare()
 	queuedPath, queuedHash := prepare()
-	queued := authzImportDecode[store.RecordImportSession](t, apply(queuedPath, queuedHash, "revoked-metadata-queued").
+	queued := authzImportDecode[domainimportexport.RecordImportSession](t, apply(queuedPath, queuedHash, "revoked-metadata-queued").
 		query(world.http, world.reader), http.StatusAccepted)
 	authzWorldResult(world.identity.UpdateTenantPermissionGroup(world.ctx, identityTestSubject(t, world.admin), world.admin.RequestID, group.ID, domainidentity.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{world.admin.MemberID},
 	})).require(t)
 
-	checkColumns := func(columns []store.RecordImportColumn) {
+	checkColumns := func(columns []domainimportexport.RecordImportColumn) {
 		t.Helper()
 		if len(columns) != 5 || columns[1].Target != "state-world" || columns[2].RawHeader != "sheet-order" ||
 			columns[3].LabelHeader != "上传旧标签" || columns[4].RawHeader != "sheet-relation" {
@@ -112,22 +113,22 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	checkSession := func(session store.RecordImportSession, status string) {
+	checkSession := func(session domainimportexport.RecordImportSession, status string) {
 		t.Helper()
 		checkColumns(session.Columns)
 		if session.Status != status || session.PreviewHash != "" {
 			t.Fatalf("unexpected status or stale preview proof: %+v", session)
 		}
 	}
-	pending := authzImportDecode[store.RecordImportSession](t, world.get(world.reader, pendingPath), http.StatusOK)
-	checkSession(pending, store.RecordImportStatusPending)
-	admin := authzImportDecode[store.RecordImportSession](t, world.get(world.owner, pendingPath), http.StatusOK)
+	pending := authzImportDecode[domainimportexport.RecordImportSession](t, world.get(world.reader, pendingPath), http.StatusOK)
+	checkSession(pending, domainimportexport.RecordImportStatusPending)
+	admin := authzImportDecode[domainimportexport.RecordImportSession](t, world.get(world.owner, pendingPath), http.StatusOK)
 	if admin.Columns[2].TargetName != "交付顺序" || admin.Columns[3].WarningCode != "label_header_mismatch" ||
 		admin.Columns[4].Target != relationID || admin.Columns[4].TargetName != "受限关联列" {
 		t.Fatalf("administrator could not read the same current catalog: %+v", admin)
 	}
-	replay := authzImportDecode[store.RecordImportSession](t, finishedApply.query(world.http, world.reader), http.StatusAccepted)
-	checkSession(replay, store.RecordImportStatusPartiallySucceeded)
+	replay := authzImportDecode[domainimportexport.RecordImportSession](t, finishedApply.query(world.http, world.reader), http.StatusAccepted)
+	checkSession(replay, domainimportexport.RecordImportStatusPartiallySucceeded)
 	if replay.CreatedRows != 1 || replay.FailedRows != 1 {
 		t.Fatalf("replay changed the historical job result: %+v", replay)
 	}
@@ -166,30 +167,30 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 
 	authzImportProblem(t, apply(pendingPath, pendingHash, "revoked-metadata-pending").
 		query(world.http, world.reader), http.StatusConflict, "stale_import_preview")
-	if !authzWorldResult(world.repo.RunNextRecordImport(world.ctx)).require(t) {
+	if !authzWorldResult(world.importer.RunNextRecordImport(world.ctx)).require(t) {
 		t.Fatal("worker did not finalize the revoked queued job")
 	}
-	stopped := authzImportDecode[store.RecordImportSession](t, world.get(world.reader, queuedPath), http.StatusOK)
-	checkSession(stopped, store.RecordImportStatusFailed)
+	stopped := authzImportDecode[domainimportexport.RecordImportSession](t, world.get(world.reader, queuedPath), http.StatusOK)
+	checkSession(stopped, domainimportexport.RecordImportStatusFailed)
 	if stopped.ID != queued.ID || stopped.CreatedRows != 0 || stopped.SkippedRows != 2 ||
 		stopped.ErrorCode != "record_import_mapping_unavailable" {
 		t.Fatalf("queued job ran after its mapping lost authorization: %+v", stopped)
 	}
 
-	mapping := authzImportJSON(t, http.MethodPut, pendingPath+"/mapping", "", store.UpdateRecordImportMappingInput{
-		Columns: []store.RecordImportColumnMappingInput{{Index: 1, Target: "state-world"}},
+	mapping := authzImportJSON(t, http.MethodPut, pendingPath+"/mapping", "", domainimportexport.UpdateRecordImportMappingInput{
+		Columns: []domainimportexport.RecordImportColumnMappingInput{{Index: 1, Target: "state-world"}},
 	})
-	checkSession(authzImportDecode[store.RecordImportSession](t, mapping.query(world.http, world.reader), http.StatusOK),
-		store.RecordImportStatusPending)
-	explicitMapping := authzImportJSON(t, http.MethodPut, pendingPath+"/mapping", "", store.UpdateRecordImportMappingInput{
-		Columns: []store.RecordImportColumnMappingInput{{Index: 2, Target: fieldID}},
+	checkSession(authzImportDecode[domainimportexport.RecordImportSession](t, mapping.query(world.http, world.reader), http.StatusOK),
+		domainimportexport.RecordImportStatusPending)
+	explicitMapping := authzImportJSON(t, http.MethodPut, pendingPath+"/mapping", "", domainimportexport.UpdateRecordImportMappingInput{
+		Columns: []domainimportexport.RecordImportColumnMappingInput{{Index: 2, Target: fieldID}},
 	})
-	echoed := authzImportDecode[store.RecordImportSession](t, explicitMapping.query(world.http, world.reader), http.StatusOK)
+	echoed := authzImportDecode[domainimportexport.RecordImportSession](t, explicitMapping.query(world.http, world.reader), http.StatusOK)
 	if echoed.Columns[2].Target != fieldID || echoed.Columns[2].TargetName != "" || echoed.Columns[2].TargetKind != "" ||
 		echoed.Columns[4].Target != "" {
 		t.Fatalf("mapping response did not limit the target echo to this request: %+v", echoed.Columns)
 	}
-	preview := authzImportDecode[store.RecordImportPreviewResult](t,
+	preview := authzImportDecode[domainimportexport.RecordImportPreviewResult](t,
 		(authzImportRequest{method: http.MethodPost, path: pendingPath + ":preview"}).query(world.http, world.reader), http.StatusOK)
 	checkColumns(preview.Columns)
 	if preview.PreviewHash != "" || len(preview.ColumnErrors) != 3 || preview.ColumnErrors[0].Target != "" {
@@ -197,7 +198,7 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 	}
 	cancel := authzImportRequest{method: http.MethodPost, path: pendingPath + ":cancel"}
 	for range 2 {
-		checkSession(authzImportDecode[store.RecordImportSession](t, cancel.query(world.http, world.reader), http.StatusOK),
-			store.RecordImportStatusCanceled)
+		checkSession(authzImportDecode[domainimportexport.RecordImportSession](t, cancel.query(world.http, world.reader), http.StatusOK),
+			domainimportexport.RecordImportStatusCanceled)
 	}
 }

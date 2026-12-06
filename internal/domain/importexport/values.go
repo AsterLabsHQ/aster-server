@@ -1,4 +1,4 @@
-package store
+package importexport
 
 import (
 	"cmp"
@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/platform/errs"
 )
 
 var importDecimalPattern = regexp.MustCompile(`^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
@@ -53,27 +55,14 @@ func (d recordImportMemberDirectory) resolve(raw string) (string, bool) {
 	return "", false
 }
 
-func loadRecordImportMemberDirectory(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (recordImportMemberDirectory, error) {
-	dir := newRecordImportMemberDirectory()
-	type memberLogin struct {
-		memberID string
-		login    string
-	}
-	rows, err := queryRows(ctx, tx, func(row scanner) (memberLogin, error) {
-		var item memberLogin
-		err := row.Scan(&item.memberID, &item.login)
-		return item, err
-	}, `SELECT pm.member_id, COALESCE(l.login, '')
-		FROM project_members pm
-		JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (pm.tenant_id, pm.member_id)
-		LEFT JOIN user_password_logins l ON l.user_id = tm.user_id
-		WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND tm.disabled_at IS NULL`,
-		tenantID, projectID)
+func (s *Service) loadRecordImportMemberDirectory(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (recordImportMemberDirectory, error) {
+	rows, err := s.collaborators.LoadMemberDirectory(ctx, tx, tenantID, projectID)
 	if err != nil {
 		return recordImportMemberDirectory{}, err
 	}
-	for _, item := range rows {
-		dir.add(item.memberID, item.login)
+	dir := newRecordImportMemberDirectory()
+	for _, member := range rows {
+		dir.add(member.ID, member.Login)
 	}
 	return dir, nil
 }
@@ -121,7 +110,7 @@ func (p *parsedImportRow) addErr(column string, err error) {
 }
 
 func importErrorDetails(err error) (string, string) {
-	var domain *Error
+	var domain *errs.Error
 	if errors.As(err, &domain) {
 		return domain.Code, domain.Message
 	}
@@ -156,7 +145,7 @@ func parseImportRange(raw string) (string, string, bool) {
 	return strings.TrimSpace(left), strings.TrimSpace(right), true
 }
 
-func parseImportSchedule(raw string) (*Schedule, error) {
+func parseImportSchedule(rules CellRules, raw string) (*Schedule, error) {
 	left, right, ok := parseImportRange(raw)
 	if !ok || (left == "" && right == "") {
 		return nil, invalid("invalid_schedule", "排期格式应为「开始日期 ~ 结束日期」（可只填开始或结束日期）")
@@ -175,10 +164,10 @@ func parseImportSchedule(raw string) (*Schedule, error) {
 			return nil, invalid("invalid_schedule_date", "排期结束日期格式无效")
 		}
 	}
-	return normalizeSchedule(&schedule)
+	return rules.NormalizeSchedule(&schedule)
 }
 
-func parseImportDateRange(raw string) (json.RawMessage, error) {
+func parseImportDateRange(field Field, raw string) (json.RawMessage, error) {
 	left, right, ok := parseImportRange(raw)
 	if !ok || left == "" || right == "" {
 		return nil, invalid("invalid_field_value", "日期范围格式应为「开始日期 ~ 结束日期」")
@@ -191,11 +180,14 @@ func parseImportDateRange(raw string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, invalid("invalid_field_value", "日期范围的结束日期格式无效")
 	}
-	encoded, err := json.Marshal(fieldDateRange{StartDate: startDate, EndDate: endDate})
+	encoded, err := json.Marshal(struct {
+		StartDate string `json:"startDate"`
+		EndDate   string `json:"endDate"`
+	}{StartDate: startDate, EndDate: endDate})
 	if err != nil {
 		return nil, err
 	}
-	if _, err := parseFieldDateRange(encoded); err != nil {
+	if err := field.ValidateValue(encoded); err != nil {
 		return nil, err
 	}
 	return encoded, nil
@@ -244,7 +236,7 @@ func parseImportDecimal(field Field, raw string) (json.RawMessage, error) {
 		return nil, invalid("invalid_field_value", "数字字段需要有效的数字")
 	}
 	encoded := json.RawMessage(canonical)
-	if _, err := validateFieldValue(field, encoded); err != nil {
+	if err := field.ValidateValue(encoded); err != nil {
 		return nil, err
 	}
 	return encoded, nil
@@ -342,7 +334,7 @@ func parseImportFieldCell(field Field, members recordImportMemberDirectory, raw 
 			return nil, err
 		}
 	case "date_range":
-		return parseImportDateRange(raw)
+		return parseImportDateRange(field, raw)
 	case "select":
 		optID, err := resolveImportOption(field.Options, raw)
 		if err != nil {
@@ -415,16 +407,12 @@ func parseImportFieldCell(field Field, members recordImportMemberDirectory, raw 
 		if err != nil {
 			return nil, err
 		}
-	case compoundFieldKind:
+	case "compound":
 		encoded = json.RawMessage(strings.TrimSpace(raw))
-		if err := validateCompoundFieldValue(field, encoded); err != nil {
-			return nil, err
-		}
-		return encoded, nil
 	default:
 		return nil, invalid("unsupported_field_kind", "该字段类型暂不支持导入")
 	}
-	if err := validateSnapshotFieldValue(field, encoded); err != nil {
+	if err := field.ValidateValue(encoded); err != nil {
 		return nil, err
 	}
 	return encoded, nil
@@ -458,7 +446,7 @@ func parseImportRow(schema recordImportSchemaContext, columns []RecordImportColu
 		case "builtin":
 			switch target.ID {
 			case importColTitle:
-				title, err := normalizeTitle(raw)
+				title, err := schema.cellRules.NormalizeTitle(raw)
 				if err != nil {
 					parsed.addErr(importColTitle, err)
 				} else {
@@ -493,7 +481,7 @@ func parseImportRow(schema recordImportSchemaContext, columns []RecordImportColu
 					ids = append(ids, memberID)
 				}
 				if !failed {
-					normalized, err := normalizeAssignees(ids)
+					normalized, err := schema.cellRules.NormalizeAssignees(ids)
 					if err != nil {
 						parsed.addErr(importColAssignees, err)
 					} else {
@@ -501,7 +489,7 @@ func parseImportRow(schema recordImportSchemaContext, columns []RecordImportColu
 					}
 				}
 			case importColSchedule:
-				schedule, err := parseImportSchedule(raw)
+				schedule, err := parseImportSchedule(schema.cellRules, raw)
 				if err != nil {
 					parsed.addErr(importColSchedule, err)
 				} else {

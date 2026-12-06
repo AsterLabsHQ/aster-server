@@ -1,8 +1,7 @@
-package store
+package importexport
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 )
@@ -86,7 +85,7 @@ type recordImportTarget struct {
 type recordImportSchemaContext struct {
 	typeID             string
 	kind               ProjectWorkItemType
-	definition         ProjectDefinition
+	cellRules          CellRules
 	targets            []recordImportTarget
 	byID               map[string]recordImportTarget
 	byName             map[string][]recordImportTarget
@@ -140,8 +139,8 @@ func normalizeRecordImportFormat(format string, defaultFormat string) (string, e
 	return format, nil
 }
 
-func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, revision int64, typeID string) (recordImportSchemaContext, error) {
-	definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
+func (s *Service) loadRecordImportSchemaContext(ctx context.Context, actor Actor, access recordAccess, revision int64, typeID string) (recordImportSchemaContext, error) {
+	definition, err := access.Definition(ctx, revision, typeID)
 	if err != nil {
 		return recordImportSchemaContext{}, err
 	}
@@ -149,17 +148,17 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 	if err != nil {
 		return recordImportSchemaContext{}, err
 	}
-	return buildRecordImportSchemaContext(ctx, access, definition, kind)
+	return s.buildRecordImportSchemaContext(ctx, actor, access, definition, kind)
 }
 
-func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, definition ProjectDefinition, kind ProjectWorkItemType) (recordImportSchemaContext, error) {
+func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor Actor, access recordAccess, definition ProjectDefinition, kind ProjectWorkItemType) (recordImportSchemaContext, error) {
 	typeID := kind.ID
 	schema := recordImportSchemaContext{
-		typeID:     typeID,
-		kind:       kind,
-		definition: definition,
-		byID:       make(map[string]recordImportTarget),
-		byName:     make(map[string][]recordImportTarget),
+		typeID:    typeID,
+		kind:      kind,
+		cellRules: s.collaborators.CellRules,
+		byID:      make(map[string]recordImportTarget),
+		byName:    make(map[string][]recordImportTarget),
 	}
 	for _, rel := range definition.Relations {
 		if rel.Hierarchy && rel.TargetTypeID == typeID {
@@ -181,7 +180,7 @@ func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, de
 
 	assigneesTarget := recordImportTarget{
 		ID: importColAssignees, Name: recordExportColumnTitles[importColAssignees], Category: "builtin",
-		FieldKind: "multi_member", Writable: !access.actor.IsApplication(),
+		FieldKind: "multi_member", Writable: !actor.IsApplication(),
 	}
 	if !assigneesTarget.Writable {
 		assigneesTarget.ForbiddenReason = "应用身份在创建工作项时无权指派执行成员"
@@ -193,19 +192,17 @@ func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, de
 		FieldKind: "schedule", Writable: true,
 	})
 
-	fields := projectTypeFields(definition, kind)
+	fields := kind.Fields
 	orderedIDs := make([]string, 0, len(kind.FieldBindings))
 	seenField := make(map[string]bool, len(kind.FieldBindings))
 	formRequired := make(map[string]bool)
-	if form := definitionRecordForm(definition, kind.CreateFormID); form != nil {
-		for _, item := range form.Fields {
-			if _, ok := fields[item.FieldID]; ok && !seenField[item.FieldID] {
-				orderedIDs = append(orderedIDs, item.FieldID)
-				seenField[item.FieldID] = true
-			}
-			if item.Required {
-				formRequired[item.FieldID] = true
-			}
+	for _, item := range kind.FormFields {
+		if _, ok := fields[item.FieldID]; ok && !seenField[item.FieldID] {
+			orderedIDs = append(orderedIDs, item.FieldID)
+			seenField[item.FieldID] = true
+		}
+		if item.Required {
+			formRequired[item.FieldID] = true
 		}
 	}
 	for _, binding := range kind.FieldBindings {
@@ -214,11 +211,9 @@ func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, de
 			seenField[binding.FieldID] = true
 		}
 	}
-	probe := Record{TypeID: typeID}
 	for _, fieldID := range orderedIDs {
 		field := fields[fieldID]
-		grants := fieldDefinitionAccess(field)
-		canRead, err := access.allowsField(ctx, probe, grants.read, access.writing)
+		canRead, err := access.AllowsField(ctx, typeID, field, false)
 		if err != nil {
 			return recordImportSchemaContext{}, err
 		}
@@ -241,7 +236,7 @@ func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, de
 		case attachmentFieldKind:
 			target.ReadOnlyReason = "附件字段暂不支持通过批量导入写入"
 		default:
-			canWrite, err := access.allowsField(ctx, probe, grants.write, access.writing)
+			canWrite, err := access.AllowsField(ctx, typeID, field, true)
 			if err != nil {
 				return recordImportSchemaContext{}, err
 			}
@@ -260,13 +255,13 @@ func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, de
 		if rel.Hierarchy {
 			continue
 		}
-		canReadFilter, err := canReadRelationFilterField(ctx, access, rel)
+		canReadFilter, err := access.CanReadFilterField(ctx, rel)
 		if err != nil {
 			return recordImportSchemaContext{}, err
 		}
 		if rel.SourceTypeID == typeID {
 			relCopy := rel
-			peerReadable, err := canReadImportPeerType(ctx, access, typesByID[rel.TargetTypeID])
+			peerReadable, err := access.CanReadPeerType(ctx, typesByID[rel.TargetTypeID])
 			if err != nil {
 				return recordImportSchemaContext{}, err
 			}
@@ -284,7 +279,7 @@ func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, de
 		}
 		if rel.TargetTypeID == typeID {
 			relCopy := rel
-			peerReadable, err := canReadImportPeerType(ctx, access, typesByID[rel.SourceTypeID])
+			peerReadable, err := access.CanReadPeerType(ctx, typesByID[rel.SourceTypeID])
 			if err != nil {
 				return recordImportSchemaContext{}, err
 			}
@@ -303,18 +298,7 @@ func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, de
 	}
 
 	if len(kind.CrossSpaceFields) > 0 {
-		snapshot, err := loadCrossSpaceFieldBindings(ctx, access.tx, access.actor.TenantID, access.projectID)
-		if err != nil {
-			return recordImportSchemaContext{}, err
-		}
-		bindings := crossSpaceFieldRelationIDs(snapshot.Bindings, kind.ID)
-		relIDs := make([]string, 0, len(bindings))
-		for _, id := range bindings {
-			if id != "" {
-				relIDs = append(relIDs, id)
-			}
-		}
-		activePeerProjects, err := loadActiveCrossSpaceRelationPeers(ctx, access, relIDs)
+		peers, err := access.CrossSpacePeers(ctx, typeID)
 		if err != nil {
 			return recordImportSchemaContext{}, err
 		}
@@ -324,8 +308,8 @@ func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, de
 				continue
 			}
 			csCopy := csField
-			relID := bindings[csField.ID]
-			peerProjectID := activePeerProjects[relID]
+			peer := peers[csField.ID]
+			relID, peerProjectID := peer.RelationID, peer.ProjectID
 			target := recordImportTarget{
 				ID:                      importCrossSpacePrefix + csField.ID,
 				Name:                    csField.Name,
@@ -366,59 +350,9 @@ func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, de
 	return schema, nil
 }
 
-func canReadImportPeerType(ctx context.Context, access recordAccess, peer ProjectWorkItemType) (bool, error) {
-	if peer.ID == "" {
-		return false, nil
-	}
-	if access.admin {
-		return true, nil
-	}
-	if access.actor.IsApplication() && peer.Visibility == participantsRecordVisibility {
-		return false, nil
-	}
-	return access.canReadTypeGroups(ctx, peer.ReadGroupIDs, access.writing)
-}
-
-func canReadRelationFilterField(ctx context.Context, access recordAccess, rel Relation) (bool, error) {
-	if access.admin || rel.TargetFieldID == "" {
-		return true, nil
-	}
-	fields, err := access.fieldPolicies(ctx, rel.TargetTypeID)
-	if err != nil {
-		return false, err
-	}
-	policy, exists := fields[rel.TargetFieldID]
-	if !exists {
-		return false, nil
-	}
-	return access.allowsField(ctx, Record{TypeID: rel.TargetTypeID}, policy.read, access.writing)
-}
-
-func loadActiveCrossSpaceRelationPeers(ctx context.Context, access recordAccess, relationIDs []string) (map[string]string, error) {
-	if len(relationIDs) == 0 {
-		return map[string]string{}, nil
-	}
-	type pair struct {
-		relationID    string
-		peerProjectID string
-	}
-	items, err := queryRows(ctx, access.tx, func(row scanner) (pair, error) {
-		var p pair
-		err := row.Scan(&p.relationID, &p.peerProjectID)
-		return p, err
-	}, `SELECT id, CASE WHEN source_project_id = $2 THEN target_project_id ELSE source_project_id END
-		FROM cross_space_relations
-		WHERE tenant_id = $1 AND state = 'active' AND id = ANY($3::text[])
-			AND (source_project_id = $2 OR target_project_id = $2)`,
-		access.actor.TenantID, access.projectID, relationIDs)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[string]string, len(items))
-	for _, item := range items {
-		result[item.relationID] = item.peerProjectID
-	}
-	return result, nil
+var recordExportColumnTitles = map[string]string{
+	"__id": "工作项 ID", "__title": "名称", "__type": "工作项类型 ID", "__status": "状态 ID",
+	"__parent": "父工作项", "__assignees": "执行成员 ID", "__schedule": "排期",
 }
 
 func isBuiltinImportHeaderID(raw string) bool {
@@ -655,86 +589,4 @@ func isDisplayNameHeaderRow(schema recordImportSchemaContext, columns []RecordIm
 		}
 	}
 	return matchedCount > 0 && matchedCount*2 >= knownCount
-}
-
-func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, field Field, hasField bool, column string, forCSV bool) string {
-	safe := func(text string) string {
-		if forCSV {
-			return safeRecordCSVText(text)
-		}
-		return text
-	}
-	switch column {
-	case importColID:
-		return safe(row.ID)
-	case importColTitle:
-		return safe(row.Title)
-	case importColType:
-		return safe(row.TypeID)
-	case importColStatus:
-		return safe(row.Status)
-	case importColParent:
-		return safe(meta.parentID)
-	case importColAssignees:
-		return safe(strings.Join(row.AssigneeIDs, "|"))
-	case importColSchedule:
-		return formatImportableSchedule(meta.scheduleStruct)
-	default:
-		if strings.HasPrefix(column, importRelationPrefix) || strings.HasPrefix(column, importRelationReversePrefix) {
-			return safe(strings.Join(meta.relations[column], "|"))
-		}
-		raw := row.Values[column]
-		if len(raw) == 0 || string(raw) == "null" {
-			return ""
-		}
-		if hasField {
-			switch field.Kind {
-			case "multi_select", "multi_member", "tags":
-				var items []string
-				if json.Unmarshal(raw, &items) == nil {
-					return safe(strings.Join(items, "|"))
-				}
-			case "date_range":
-				var dr fieldDateRange
-				if json.Unmarshal(raw, &dr) == nil && dr.StartDate != "" && dr.EndDate != "" {
-					return dr.StartDate + " ~ " + dr.EndDate
-				}
-			case "boolean":
-				var b bool
-				if json.Unmarshal(raw, &b) == nil {
-					if b {
-						return "true"
-					}
-					return "false"
-				}
-			case "text", "rich_text", "url", "date", "select", "member":
-				var text string
-				if json.Unmarshal(raw, &text) == nil {
-					return safe(text)
-				}
-			case "number", "percentage":
-				return string(raw)
-			}
-		}
-		if raw[0] == '"' {
-			var text string
-			if json.Unmarshal(raw, &text) == nil {
-				return safe(text)
-			}
-		}
-		return string(raw)
-	}
-}
-
-func formatImportableSchedule(schedule *Schedule) string {
-	if schedule == nil || (schedule.StartDate == "" && schedule.DueDate == "") {
-		return ""
-	}
-	if schedule.StartDate != "" && schedule.DueDate != "" {
-		return schedule.StartDate + " ~ " + schedule.DueDate
-	}
-	if schedule.StartDate != "" {
-		return schedule.StartDate + " ~"
-	}
-	return "~ " + schedule.DueDate
 }

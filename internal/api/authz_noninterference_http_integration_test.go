@@ -18,7 +18,9 @@ import (
 
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
+	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domain "ones.local/backend/internal/domain/openplatform"
+	platformdb "ones.local/backend/internal/platform/db"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	querysearch "ones.local/backend/internal/query/search"
 	queryworkitem "ones.local/backend/internal/query/workitem"
@@ -31,6 +33,7 @@ type authzWorkItemWorld struct {
 	db       *sql.DB
 	repo     *store.Store
 	identity *domainidentity.Service
+	importer *domainimportexport.Service
 	platform *domain.Service
 	admin    store.Principal
 	editor   store.Principal
@@ -47,6 +50,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	t.Cleanup(cancel)
 	db := workItemConfigurationHTTPDB(t, ctx)
 	repo, identity := newIdentityTestRepository(db)
+	importer := api.NewImportExportService(platformdb.NewTxManager(db), repo)
 	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "noninterference", Name: "授权观察测试", AdminLogin: "world-admin", AdminName: "测试管理员",
@@ -88,14 +92,14 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	if err := api.Register(handler, repo, api.Config{
 		Identity: identity, OpenPlatform: platform, Views: api.NewViewsReader(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db),
-		Panorama: api.NewPanoramaReader(db), WorkItemQuery: api.NewWorkItemQueryReader(db),
+		Panorama: api.NewPanoramaReader(db), WorkItemQuery: api.NewWorkItemQueryReader(db), ImportExport: importer,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return authzWorkItemWorld{
-		ctx: ctx, db: db, repo: repo, identity: identity, platform: platform, admin: admin, editor: editor, project: project,
+		ctx: ctx, db: db, repo: repo, identity: identity, importer: importer, platform: platform, admin: admin, editor: editor, project: project,
 		owner: auth(admin), reader: auth(editor), readOnly: auth(viewer), http: configurationHTTP{t, ctx, server},
 	}
 }

@@ -1,4 +1,4 @@
-package store
+package importexport
 
 import (
 	"archive/zip"
@@ -31,20 +31,20 @@ func TestRecordImportCSVStreamingAndLimits(t *testing.T) {
 	// File > 10 MB rejected without truncation
 	oversized := io.LimitReader(infiniteByteReader('a'), MaxRecordImportBytes+10)
 	err := StreamRecordImportFile("csv", oversized, func(_ int, _ []string) error { return nil })
-	assertStoreError(t, err, http.StatusRequestEntityTooLarge, "import_file_too_large")
+	assertImportError(t, err, http.StatusRequestEntityTooLarge, "import_file_too_large")
 
 	// > 200 columns rejected
 	tooManyCols := strings.Repeat("c,", MaxRecordImportColumns) + "extra\n"
 	err = StreamRecordImportFile("csv", strings.NewReader(tooManyCols), func(_ int, _ []string) error { return nil })
-	assertStoreError(t, err, http.StatusBadRequest, "import_column_limit_exceeded")
+	assertImportError(t, err, http.StatusBadRequest, "import_column_limit_exceeded")
 
 	// Invalid UTF-8 rejected
 	err = StreamRecordImportFile("csv", bytes.NewReader([]byte("__title\n\xff\xfe\n")), func(_ int, _ []string) error { return nil })
-	assertStoreError(t, err, http.StatusBadRequest, "invalid_import_file")
+	assertImportError(t, err, http.StatusBadRequest, "invalid_import_file")
 
 	// NUL byte rejected
 	err = StreamRecordImportFile("csv", bytes.NewReader([]byte("__title\nabc\x00def\n")), func(_ int, _ []string) error { return nil })
-	assertStoreError(t, err, http.StatusBadRequest, "invalid_import_file")
+	assertImportError(t, err, http.StatusBadRequest, "invalid_import_file")
 
 	// Exactly 5000 data rows accepted; 5001 rejected without truncation
 	schema := minimalImportSchema()
@@ -64,11 +64,11 @@ func TestRecordImportCSVStreamingAndLimits(t *testing.T) {
 
 	buf5000.WriteString("item-5001\n")
 	_, _, _, _, err = parseRecordImportStream(schema, "csv", bytes.NewReader(buf5000.Bytes()), func(_ int, _ []string) error { return nil })
-	assertStoreError(t, err, http.StatusBadRequest, "import_row_limit_exceeded")
+	assertImportError(t, err, http.StatusBadRequest, "import_row_limit_exceeded")
 
 	// Empty file rejected
 	_, _, _, _, err = parseRecordImportStream(schema, "csv", strings.NewReader(""), nil)
-	assertStoreError(t, err, http.StatusBadRequest, "empty_import_file")
+	assertImportError(t, err, http.StatusBadRequest, "empty_import_file")
 }
 
 func TestRecordImportXLSXStreamingAndDateCells(t *testing.T) {
@@ -154,7 +154,7 @@ func TestRecordImportXLSXStreamingAndDateCells(t *testing.T) {
 
 	// Corrupt xlsx rejected
 	err = StreamRecordImportFile("xlsx", strings.NewReader("not-a-zip"), func(_ int, _ []string) error { return nil })
-	assertStoreError(t, err, http.StatusBadRequest, "invalid_import_file")
+	assertImportError(t, err, http.StatusBadRequest, "invalid_import_file")
 
 	// XLSX > 200 columns rejected
 	wide := excelize.NewFile()
@@ -171,7 +171,7 @@ func TestRecordImportXLSXStreamingAndDateCells(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = StreamRecordImportFile("xlsx", bytes.NewReader(wideBuf.Bytes()), func(_ int, _ []string) error { return nil })
-	assertStoreError(t, err, http.StatusBadRequest, "import_column_limit_exceeded")
+	assertImportError(t, err, http.StatusBadRequest, "import_column_limit_exceeded")
 
 	// XLSX > 5000 data rows rejected
 	tall := excelize.NewFile()
@@ -200,14 +200,14 @@ func TestRecordImportXLSXStreamingAndDateCells(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, _, _, err = parseRecordImportStream(minimalImportSchema(), "xlsx", bytes.NewReader(tallBuf.Bytes()), nil)
-	assertStoreError(t, err, http.StatusBadRequest, "import_row_limit_exceeded")
+	assertImportError(t, err, http.StatusBadRequest, "import_row_limit_exceeded")
 }
 
 func TestRecordImportHeaderMatching(t *testing.T) {
 	schema := minimalImportSchema()
 	schema.addTarget(recordImportTarget{ID: "dup_a", Name: "重复名称", Category: "field", FieldKind: "text", Writable: true})
 	schema.addTarget(recordImportTarget{ID: "dup_b", Name: "重复名称", Category: "field", FieldKind: "text", Writable: true})
-	schema.addTarget(recordImportTarget{ID: "calc", Name: "计算字段", Category: "field", FieldKind: formulaFieldKind, ReadOnlyReason: "公式字段为自动计算只读字段，不能导入"})
+	schema.addTarget(recordImportTarget{ID: "calc", Name: "计算字段", Category: "field", FieldKind: "formula", ReadOnlyReason: "公式字段为自动计算只读字段，不能导入"})
 	schema.addTarget(recordImportTarget{ID: "secret", Name: "机密薪资", Category: "field", FieldKind: "number", Hidden: true, ForbiddenReason: "当前身份没有该字段的写权限"})
 	schema.addTarget(recordImportTarget{ID: importColID, Name: "工作项 ID", Category: "readonly_builtin", FieldKind: "readonly", ReadOnlyReason: "系统只读列不能导入"})
 	schema.addTarget(recordImportTarget{ID: importColError, Name: "错误说明", Category: "annotation", FieldKind: "annotation"})
@@ -436,15 +436,16 @@ func (b infiniteByteReader) Read(p []byte) (int, error) {
 
 func minimalImportSchema() recordImportSchemaContext {
 	schema := recordImportSchemaContext{
-		byID:   make(map[string]recordImportTarget),
-		byName: make(map[string][]recordImportTarget),
+		cellRules: testCellRules(),
+		byID:      make(map[string]recordImportTarget),
+		byName:    make(map[string][]recordImportTarget),
 	}
 	schema.addTarget(recordImportTarget{ID: importColTitle, Name: "名称", Category: "builtin", FieldKind: "text", Required: true, Writable: true})
 	schema.addTarget(recordImportTarget{ID: "priority", Name: "优先级", Category: "field", FieldKind: "select", Writable: true})
 	return schema
 }
 
-func assertStoreError(t *testing.T, err error, status int, code string) {
+func assertImportError(t *testing.T, err error, status int, code string) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("expected error %d/%s, got nil", status, code)

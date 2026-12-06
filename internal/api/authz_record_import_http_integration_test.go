@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domain "ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
 
@@ -111,11 +111,11 @@ func authzImportSessionRequests(t *testing.T, path, previewHash string) []struct
 		request authzImportRequest
 	}{
 		{"status", authzImportRequest{method: http.MethodGet, path: path}},
-		{"mapping", authzImportJSON(t, http.MethodPut, path+"/mapping", "", store.UpdateRecordImportMappingInput{
-			Columns: []store.RecordImportColumnMappingInput{{Index: 1, Target: "state-world"}},
+		{"mapping", authzImportJSON(t, http.MethodPut, path+"/mapping", "", domainimportexport.UpdateRecordImportMappingInput{
+			Columns: []domainimportexport.RecordImportColumnMappingInput{{Index: 1, Target: "state-world"}},
 		})},
 		{"preview", authzImportRequest{method: http.MethodPost, path: path + ":preview"}},
-		{"apply", authzImportJSON(t, http.MethodPost, path+":apply", "record-import-authorization", store.ApplyRecordImportInput{PreviewHash: previewHash})},
+		{"apply", authzImportJSON(t, http.MethodPost, path+":apply", "record-import-authorization", domainimportexport.ApplyRecordImportInput{PreviewHash: previewHash})},
 		{"cancel", authzImportRequest{method: http.MethodPost, path: path + ":cancel"}},
 		{"errors", authzImportRequest{method: http.MethodGet, path: path + "/errors?format=csv"}},
 	}
@@ -127,9 +127,9 @@ func TestAuthorizationImportSessionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	path := "/open/v1/projects/" + world.project.ID + "/record-imports"
 	upload := authzImportUpload(t, path, "ticket-world", authzImportInputCSV)
-	hidden := authzImportDecode[store.RecordImportSession](t, upload.query(world.http, world.owner), http.StatusCreated)
+	hidden := authzImportDecode[domainimportexport.RecordImportSession](t, upload.query(world.http, world.owner), http.StatusCreated)
 	itemPath := path + "/" + hidden.ID
-	preview := authzImportDecode[store.RecordImportPreviewResult](t,
+	preview := authzImportDecode[domainimportexport.RecordImportPreviewResult](t,
 		(authzImportRequest{method: http.MethodPost, path: itemPath + ":preview"}).query(world.http, world.owner), http.StatusOK)
 	if preview.CreatableRows != 1 || len(preview.PreviewHash) != 64 {
 		t.Fatalf("owner must have one valid row before the isolation probes: %+v", preview)
@@ -139,8 +139,8 @@ func TestAuthorizationImportSessionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	for i, test := range cases {
 		nonowner[i] = authzImportProblem(t, test.request.query(world.http, world.reader), http.StatusNotFound, "record_import_not_found")
 	}
-	ownerRead := authzImportDecode[store.RecordImportSession](t, world.get(world.owner, itemPath), http.StatusOK)
-	if ownerRead.ID != hidden.ID || ownerRead.Status != store.RecordImportStatusPending || ownerRead.PreviewHash != preview.PreviewHash {
+	ownerRead := authzImportDecode[domainimportexport.RecordImportSession](t, world.get(world.owner, itemPath), http.StatusOK)
+	if ownerRead.ID != hidden.ID || ownerRead.Status != domainimportexport.RecordImportStatusPending || ownerRead.PreviewHash != preview.PreviewHash {
 		t.Fatalf("nonowner operations changed the retained upload: %+v", ownerRead)
 	}
 
@@ -162,9 +162,9 @@ func TestAuthorizationImportSessionHTTPNoninterferenceOnPostgres(t *testing.T) {
 
 	// The direct administrator can inspect and cancel another member's
 	// import, while the preparatory and submission operations stay owner-only.
-	editorSession := authzImportDecode[store.RecordImportSession](t, upload.query(world.http, world.reader), http.StatusCreated)
+	editorSession := authzImportDecode[domainimportexport.RecordImportSession](t, upload.query(world.http, world.reader), http.StatusCreated)
 	editorPath := path + "/" + editorSession.ID
-	editorPreview := authzImportDecode[store.RecordImportPreviewResult](t,
+	editorPreview := authzImportDecode[domainimportexport.RecordImportPreviewResult](t,
 		(authzImportRequest{method: http.MethodPost, path: editorPath + ":preview"}).query(world.http, world.reader), http.StatusOK)
 	if editorPreview.CreatableRows != 1 || len(editorPreview.PreviewHash) != 64 {
 		t.Fatalf("editor must have one valid row: %+v", editorPreview)
@@ -176,8 +176,8 @@ func TestAuthorizationImportSessionHTTPNoninterferenceOnPostgres(t *testing.T) {
 		case "mapping", "preview", "apply":
 			authzImportProblem(t, test.request.query(world.http, world.owner), http.StatusNotFound, "record_import_not_found")
 		case "cancel":
-			canceled := authzImportDecode[store.RecordImportSession](t, test.request.query(world.http, world.owner), http.StatusOK)
-			if canceled.Status != store.RecordImportStatusCanceled {
+			canceled := authzImportDecode[domainimportexport.RecordImportSession](t, test.request.query(world.http, world.owner), http.StatusOK)
+			if canceled.Status != domainimportexport.RecordImportStatusCanceled {
 				t.Fatalf("administrator could not cancel a pending import: %+v", canceled)
 			}
 		}
@@ -216,9 +216,9 @@ func TestAuthorizationImportInstallationWriteScopeHTTPOnPostgres(t *testing.T) {
 	if err != nil || len(rows) < 2 || !strings.Contains(strings.Join(rows[0], ","), "state-world") {
 		t.Fatalf("writer template missing its writable field: %v, %v", rows, err)
 	}
-	session := authzImportDecode[store.RecordImportSession](t, upload.query(h, writer), http.StatusCreated)
+	session := authzImportDecode[domainimportexport.RecordImportSession](t, upload.query(h, writer), http.StatusCreated)
 	itemPath := projectPath + "/record-imports/" + session.ID
-	preview := authzImportDecode[store.RecordImportPreviewResult](t,
+	preview := authzImportDecode[domainimportexport.RecordImportPreviewResult](t,
 		(authzImportRequest{method: http.MethodPost, path: itemPath + ":preview"}).query(h, writer), http.StatusOK)
 	if preview.CreatableRows != 1 || len(preview.PreviewHash) != 64 {
 		t.Fatalf("write-scope preview must authorize one row: %+v", preview)
@@ -228,12 +228,12 @@ func TestAuthorizationImportInstallationWriteScopeHTTPOnPostgres(t *testing.T) {
 			authzImportProblem(t, test.request.query(h, reader), http.StatusForbidden, "insufficient_scope")
 		})
 	}
-	readback := authzImportDecode[store.RecordImportSession](t, world.get(writer, itemPath), http.StatusOK)
+	readback := authzImportDecode[domainimportexport.RecordImportSession](t, world.get(writer, itemPath), http.StatusOK)
 	if readback.ID != session.ID || readback.PreviewHash != preview.PreviewHash {
 		t.Fatalf("write-only token did not read its own session: %+v", readback)
 	}
-	apply := authzImportJSON(t, http.MethodPost, itemPath+":apply", "write-only-import", store.ApplyRecordImportInput{PreviewHash: preview.PreviewHash})
-	queued := authzImportDecode[store.RecordImportSession](t, apply.query(h, writer), http.StatusAccepted)
+	apply := authzImportJSON(t, http.MethodPost, itemPath+":apply", "write-only-import", domainimportexport.ApplyRecordImportInput{PreviewHash: preview.PreviewHash})
+	queued := authzImportDecode[domainimportexport.RecordImportSession](t, apply.query(h, writer), http.StatusAccepted)
 	if queued.QueuedAt == nil {
 		t.Fatal("application import was not queued")
 	}
