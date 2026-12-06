@@ -8,9 +8,10 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/eventkit"
 )
 
-const recordNodeAssigneesChangedEvent = "work_item.node_assignees_changed"
+const recordNodeAssigneesChangedEvent = eventkit.RecordNodeAssigneesChangedEvent
 const maxRecordNodeAssignees = 50
 const activeRecordNodeEditorSQL = `pm.role IN ('admin','editor') AND m.disabled_at IS NULL`
 

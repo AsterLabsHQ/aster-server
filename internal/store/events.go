@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/eventkit"
 )
 
 type eventResource struct {
@@ -222,7 +224,7 @@ func eventActorID(id string) *string {
 }
 
 func snapshotCustomerEvent(ctx context.Context, tx *sql.Tx, event eventEnvelope, payload []byte) (json.RawMessage, error) {
-	if _, supported := subscriptionEventTypes[event.Type]; !supported {
+	if !eventkit.Supports(event.Type) {
 		return nil, nil
 	}
 	projected, err := projectSubscriptionEvent(payload)

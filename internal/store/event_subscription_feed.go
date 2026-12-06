@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"ones.local/backend/internal/eventkit"
 )
 
 type EventFeedQuery struct {
@@ -21,24 +23,12 @@ type EventCheckpoint struct {
 	Cursor string `json:"cursor"`
 }
 
-const crossSpaceLinkEventTypesSQL = `('work_item.cross_space_linked', 'work_item.cross_space_unlinked')`
-
-const customerSnapshotRequiredEventTypesSQL = `('project.config_published',
-	'work_item.linked', 'work_item.unlinked', 'work_item.cross_space_linked', 'work_item.cross_space_unlinked',
-	'` + recordBusinessLineChangedEvent + `', '` + recordNodeAssigneesChangedEvent + `', '` + recordAssigneesChangedEvent + `', '` + recordRolesChangedEvent + `',
-	'` + recordFollowedEvent + `', '` + recordUnfollowedEvent + `', '` + recordCommentMentionedEvent + `',
-	'` + recordDeletedEvent + `', '` + recordRecoveredEvent + `',
-	'` + recordReviewElementTrimmedEvent + `', '` + recordReviewElementAddedEvent + `', '` + recordReviewIssueRaisedEvent + `')`
-
-// New configuration, link, and work item signals require an emit-time customer snapshot.
-// Earlier public work-item events retain their fallback to the original outbox envelope.
-const customerOutboxSnapshotSQL = `CASE WHEN o.event_type IN ` + customerSnapshotRequiredEventTypesSQL + ` THEN
-	CASE WHEN o.customer_payload->'event_id' = to_jsonb(o.event_id) THEN o.customer_payload END
-	ELSE COALESCE(o.customer_payload, o.payload) END`
-
-// Automation is project-scoped and does not consume cross-space link signals.
-const customerOutboxPayloadSQL = `CASE WHEN o.customer_visible AND o.event_type NOT IN ` + crossSpaceLinkEventTypesSQL + ` THEN
-	project_customer_event(o.tenant_id, o.project_id, o.event_type, ` + customerOutboxSnapshotSQL + `) END`
+const (
+	crossSpaceLinkEventTypesSQL           = eventkit.CrossSpaceLinkEventTypesSQL
+	customerSnapshotRequiredEventTypesSQL = eventkit.CustomerSnapshotRequiredEventTypesSQL
+	customerOutboxSnapshotSQL             = eventkit.CustomerOutboxSnapshotSQL
+	customerOutboxPayloadSQL              = eventkit.CustomerOutboxPayloadSQL
+)
 
 // installationSQL is a query parameter or a column on the scoped subscription row.
 func subscriptionOutboxPayloadSQL(installationSQL string) string {

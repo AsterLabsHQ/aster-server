@@ -6,9 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/google/uuid"
-
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/eventkit"
 )
 
 func (s *Store) CreateLink(ctx context.Context, principal Principal, projectID string, input CreateLinkInput) (Link, error) {
@@ -280,6 +279,5 @@ func appendLinkEvent(ctx context.Context, tx *sql.Tx, principal Principal, proje
 }
 
 func recordLinkResourceID(tenantID, projectID string, link Link) string {
-	identity, _ := json.Marshal([5]string{tenantID, projectID, link.RelationID, link.SourceID, link.TargetID})
-	return uuid.NewSHA1(uuid.NameSpaceOID, identity).String()
+	return eventkit.RecordLinkResourceID(tenantID, projectID, link.RelationID, link.SourceID, link.TargetID)
 }
