@@ -13,8 +13,8 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 	ctx := t.Context()
 	grouped := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	ungrouped := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "任务模板证据组", MemberIDs: []string{grouped.MemberID},
 	})
 	must(t, err)
@@ -98,7 +98,7 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 	if len(result.Items) != 1 || string(result.Items[0].Values["proof"]) != `"提交证据"` {
 		t.Fatalf("authorized member could not apply the required-input template: %+v", result)
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: false, MemberIDs: []string{grouped.MemberID},
 	})
 	must(t, err)

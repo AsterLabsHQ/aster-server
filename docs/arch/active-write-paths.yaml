@@ -25,3 +25,113 @@ migrations:
     from_source: internal/store/platform_holiday_calendar.go
     to_function: SeedBuiltinHolidayCalendars
     to_source: internal/domain/planning/holiday_calendar.go
+  - kind: maintenance
+    entry: organization-directory-write
+    owner: identity
+    operation: delete
+    tables:
+      - tenant_department_ancestors
+    from_function: rebuildOrganizationDepartmentAncestors
+    from_source: internal/store/organization_directory.go
+    to_function: rebuildOrganizationDepartmentAncestors
+    to_source: internal/domain/identity/organization_directory.go
+  - kind: maintenance
+    entry: organization-directory-write
+    owner: identity
+    operation: insert
+    tables:
+      - tenant_department_ancestors
+    from_function: rebuildOrganizationDepartmentAncestors
+    from_source: internal/store/organization_directory.go
+    to_function: rebuildOrganizationDepartmentAncestors
+    to_source: internal/domain/identity/organization_directory.go
+  - kind: maintenance
+    entry: create-tenant
+    owner: identity
+    operation: insert
+    tables:
+      - user_password_logins
+    from_function: setPasswordLogin
+    from_source: internal/store/password_logins.go
+    to_function: setPasswordLogin
+    to_source: internal/domain/identity/password_logins.go
+  - kind: maintenance
+    entry: create-tenant
+    owner: identity
+    operation: update
+    tables:
+      - user_password_setups
+    from_function: issuePasswordSetup
+    from_source: internal/store/password_logins.go
+    to_function: issuePasswordSetup
+    to_source: internal/domain/identity/password_logins.go
+  - kind: maintenance
+    entry: issue-password-setup
+    owner: identity
+    operation: update
+    tables:
+      - user_password_setups
+    from_function: issuePasswordSetup
+    from_source: internal/store/password_logins.go
+    to_function: issuePasswordSetup
+    to_source: internal/domain/identity/password_logins.go
+  - kind: maintenance
+    entry: create-tenant
+    owner: identity
+    operation: insert
+    tables:
+      - user_password_setups
+    from_function: issuePasswordSetup
+    from_source: internal/store/password_logins.go
+    to_function: issuePasswordSetup
+    to_source: internal/domain/identity/password_logins.go
+  - kind: maintenance
+    entry: issue-password-setup
+    owner: identity
+    operation: insert
+    tables:
+      - user_password_setups
+    from_function: issuePasswordSetup
+    from_source: internal/store/password_logins.go
+    to_function: issuePasswordSetup
+    to_source: internal/domain/identity/password_logins.go
+  - kind: maintenance
+    entry: create-tenant
+    owner: identity
+    operation: insert
+    tables:
+      - tenants
+    from_function: CreateTenant
+    from_source: internal/store/tenant_provisioning.go
+    to_function: CreateTenant
+    to_source: internal/domain/identity/tenant_provisioning.go
+  - kind: maintenance
+    entry: create-tenant
+    owner: identity
+    operation: insert
+    tables:
+      - users
+    from_function: CreateTenant
+    from_source: internal/store/tenant_provisioning.go
+    to_function: CreateTenant
+    to_source: internal/domain/identity/tenant_provisioning.go
+  - kind: maintenance
+    entry: create-tenant
+    owner: identity
+    operation: insert
+    tables:
+      - tenant_members
+    from_function: CreateTenant
+    from_source: internal/store/tenant_provisioning.go
+    to_function: CreateTenant
+    to_source: internal/domain/identity/tenant_provisioning.go
+  - kind: maintenance
+    entry: create-tenant
+    owner: identity
+    operation: insert
+    tables:
+      - tenant_admins
+    from_function: CreateTenant
+    from_source: internal/store/tenant_provisioning.go
+    to_function: CreateTenant
+    to_source: internal/domain/identity/tenant_provisioning.go

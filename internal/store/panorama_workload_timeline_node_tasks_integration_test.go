@@ -17,11 +17,11 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	subject, coworker, viewer := member("chen"), member("zhou"), member("lin")
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "团队任务明细", MemberIDs: []string{viewer.MemberID},
 	})
 	must(t, err)
-	privateFieldGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	privateFieldGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "协作者看不到的任务字段", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)

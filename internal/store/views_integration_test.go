@@ -174,7 +174,7 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "历史类型读取组", MemberIDs: []string{reader.MemberID},
 	})
 	must(t, err)

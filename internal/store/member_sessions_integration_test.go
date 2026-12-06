@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func exerciseMemberSessions(t *testing.T, db *sql.DB, repo *store.Store, member store.Principal) {
@@ -18,11 +19,11 @@ func exerciseMemberSessions(t *testing.T, db *sql.DB, repo *store.Store, member 
 	ctx := t.Context()
 	const issuer = "https://identity.example.test/ones"
 	t.Run("browser-bound single use and expiry", func(t *testing.T) {
-		attempt, err := repo.StartMemberLogin(ctx, member.TenantID, issuer)
+		attempt, err := identityServiceForTest(repo).StartMemberLogin(ctx, member.TenantID, issuer)
 		must(t, err)
-		other, err := repo.StartMemberLogin(ctx, member.TenantID, issuer)
+		other, err := identityServiceForTest(repo).StartMemberLogin(ctx, member.TenantID, issuer)
 		must(t, err)
-		_, err = repo.ConsumeMemberLogin(ctx, attempt.State, other.BrowserToken)
+		_, err = identityServiceForTest(repo).ConsumeMemberLogin(ctx, attempt.State, other.BrowserToken)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_login")
 		stateDigest, browserDigest := sha256.Sum256([]byte(attempt.State)), sha256.Sum256([]byte(attempt.BrowserToken))
 		var storedBrowser []byte
@@ -39,13 +40,13 @@ func exerciseMemberSessions(t *testing.T, db *sql.DB, repo *store.Store, member 
 			t.Fatalf("login attempt lifetime was %s", remaining)
 		}
 		type consumption struct {
-			challenge store.MemberLoginChallenge
+			challenge identityfixture.MemberLoginChallenge
 			err       error
 		}
 		results := make(chan consumption, 2)
 		for range 2 {
 			go func() {
-				challenge, err := repo.ConsumeMemberLogin(ctx, attempt.State, attempt.BrowserToken)
+				challenge, err := identityServiceForTest(repo).ConsumeMemberLogin(ctx, attempt.State, attempt.BrowserToken)
 				results <- consumption{challenge, err}
 			}()
 		}
@@ -69,9 +70,9 @@ func exerciseMemberSessions(t *testing.T, db *sql.DB, repo *store.Store, member 
 		_, err = db.ExecContext(ctx, `UPDATE member_login_attempts SET expires_at = clock_timestamp() - interval '1 second'
 			WHERE state_digest = $1`, otherDigest[:])
 		must(t, err)
-		_, err = repo.ConsumeMemberLogin(ctx, other.State, other.BrowserToken)
+		_, err = identityServiceForTest(repo).ConsumeMemberLogin(ctx, other.State, other.BrowserToken)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_login")
-		_, err = repo.StartMemberLogin(ctx, member.TenantID, issuer)
+		_, err = identityServiceForTest(repo).StartMemberLogin(ctx, member.TenantID, issuer)
 		must(t, err)
 		var oldCount int
 		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM member_login_attempts WHERE state_digest = $1`, otherDigest[:]).Scan(&oldCount))
@@ -90,23 +91,23 @@ func exerciseMemberSessions(t *testing.T, db *sql.DB, repo *store.Store, member 
 		_, err = db.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id, id, user_id)
 			SELECT $1, $2, user_id FROM tenant_members WHERE tenant_id = $3 AND id = $4`, secondTenant, linkedMember, member.TenantID, member.MemberID)
 		must(t, err)
-		_, err = repo.CreateMemberSession(ctx, member.TenantID, issuer, subject, store.MemberSessionProvider{})
+		_, err = identityServiceForTest(repo).CreateMemberSession(ctx, member.TenantID, issuer, subject, identityfixture.MemberSessionProvider{})
 		requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
-		must(t, repo.BindMemberOIDC(ctx, member.TenantID, member.MemberID, issuer, subject))
-		must(t, repo.BindMemberOIDC(ctx, secondTenant, linkedMember, issuer, subject))
-		err = repo.BindMemberOIDC(ctx, deniedTenant, otherMember, issuer, subject)
+		must(t, identityServiceForTest(repo).BindMemberOIDC(ctx, member.TenantID, member.MemberID, issuer, subject))
+		must(t, identityServiceForTest(repo).BindMemberOIDC(ctx, secondTenant, linkedMember, issuer, subject))
+		err = identityServiceForTest(repo).BindMemberOIDC(ctx, deniedTenant, otherMember, issuer, subject)
 		requireDomainError(t, err, http.StatusConflict, "member_identity_conflict")
-		_, err = repo.CreateMemberSession(ctx, deniedTenant, issuer, subject, store.MemberSessionProvider{})
+		_, err = identityServiceForTest(repo).CreateMemberSession(ctx, deniedTenant, issuer, subject, identityfixture.MemberSessionProvider{})
 		requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
-		_, err = repo.CreateMemberSession(ctx, member.TenantID, issuer+"/", subject, store.MemberSessionProvider{})
+		_, err = identityServiceForTest(repo).CreateMemberSession(ctx, member.TenantID, issuer+"/", subject, identityfixture.MemberSessionProvider{})
 		requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
-		_, err = repo.CreateMemberSession(ctx, member.TenantID, issuer, strings.ToLower(subject), store.MemberSessionProvider{})
+		_, err = identityServiceForTest(repo).CreateMemberSession(ctx, member.TenantID, issuer, strings.ToLower(subject), identityfixture.MemberSessionProvider{})
 		requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
-		credential, err := repo.CreateMemberSession(ctx, member.TenantID, issuer, subject, store.MemberSessionProvider{})
+		credential, err := identityServiceForTest(repo).CreateMemberSession(ctx, member.TenantID, issuer, subject, identityfixture.MemberSessionProvider{})
 		must(t, err)
-		other, err := repo.CreateMemberSession(ctx, secondTenant, issuer, subject, store.MemberSessionProvider{})
+		other, err := identityServiceForTest(repo).CreateMemberSession(ctx, secondTenant, issuer, subject, identityfixture.MemberSessionProvider{})
 		must(t, err)
-		active, err := repo.ResolveMemberSession(ctx, other.Token)
+		active, err := identityServiceForTest(repo).ResolveMemberSession(ctx, other.Token)
 		must(t, err)
 		if credential.TenantID != member.TenantID || credential.MemberID != member.MemberID || active.TenantID != secondTenant ||
 			active.MemberID != linkedMember || active.Name != credential.Name || credential.Token == other.Token {
@@ -123,26 +124,26 @@ func exerciseMemberSessions(t *testing.T, db *sql.DB, repo *store.Store, member 
 		if strings.Contains(row, credential.Token) || bytes.Contains(encoded, []byte(credential.Token)) {
 			t.Fatal("member session exposed the raw login token")
 		}
-		must(t, repo.RevokeMemberSession(ctx, credential.Token))
-		must(t, repo.RevokeMemberSession(ctx, credential.Token))
-		_, err = repo.ResolveMemberSession(ctx, credential.Token)
+		must(t, identityServiceForTest(repo).RevokeMemberSession(ctx, credential.Token))
+		must(t, identityServiceForTest(repo).RevokeMemberSession(ctx, credential.Token))
+		_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, credential.Token)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
-		_, err = repo.ResolveMemberSession(ctx, other.Token)
+		_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, other.Token)
 		must(t, err)
 		otherDigest := sha256.Sum256([]byte(other.Token))
 		_, err = db.ExecContext(ctx, `UPDATE member_sessions SET expires_at = clock_timestamp() - interval '1 second'
 			WHERE digest = $1`, otherDigest[:])
 		must(t, err)
-		_, err = repo.ResolveMemberSession(ctx, other.Token)
+		_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, other.Token)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
-		fresh, err := repo.CreateMemberSession(ctx, secondTenant, issuer, subject, store.MemberSessionProvider{})
+		fresh, err := identityServiceForTest(repo).CreateMemberSession(ctx, secondTenant, issuer, subject, identityfixture.MemberSessionProvider{})
 		must(t, err)
 		_, err = db.ExecContext(ctx, `UPDATE tenant_members SET disabled_at = clock_timestamp()
 			WHERE tenant_id = $1 AND id = $2`, secondTenant, linkedMember)
 		must(t, err)
-		_, err = repo.CreateMemberSession(ctx, secondTenant, issuer, subject, store.MemberSessionProvider{})
+		_, err = identityServiceForTest(repo).CreateMemberSession(ctx, secondTenant, issuer, subject, identityfixture.MemberSessionProvider{})
 		requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
-		_, err = repo.ResolveMemberSession(ctx, fresh.Token)
+		_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, fresh.Token)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
 	})
 }

@@ -16,7 +16,7 @@ import (
 func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	collaborator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
@@ -32,7 +32,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		Name: "全景协作组", MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)
-	readGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	readGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "全景查看组", MemberIDs: []string{reader.MemberID, missingHomeMembership.MemberID},
 	})
 	must(t, err)
@@ -283,7 +283,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		}
 	})
 	assertHidden(collaborator)
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, readGroup.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, readGroup.ID, store.UpdateTenantPermissionGroupInput{
 		Name: readGroup.Name, Revision: readGroup.Revision, Active: false, MemberIDs: readGroup.MemberIDs,
 	})
 	must(t, err)

@@ -13,14 +13,15 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 )
 
 func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	repo := store.New(workItemConfigurationHTTPDB(t, ctx))
-	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	repo, identity := newIdentityTestRepository(workItemConfigurationHTTPDB(t, ctx))
+	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "view-title", Name: "关联视图标题验收", AdminLogin: "view-title-admin", AdminName: "视图管理员",
 	})
 	if err != nil {
@@ -29,7 +30,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	authFor := func(memberID string) string {
 		t.Helper()
 		actor := store.Principal{TenantID: tenant.TenantID, MemberID: memberID}
-		credential, err := repo.IssueMemberAccessToken(ctx, actor, memberID, store.IssueMemberAccessTokenInput{Name: "标题验收凭据"})
+		credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, actor), memberID, domainidentity.IssueMemberAccessTokenInput{Name: "标题验收凭据"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,16 +38,16 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	defer server.Close()
 	h := configurationHTTP{t, ctx, server}
-	newReader := func(login, name string) store.TenantMember {
+	newReader := func(login, name string) domainidentity.TenantMember {
 		t.Helper()
-		return configurationHTTPDecode[store.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,
-			store.CreateTenantMemberInput{Kind: "human", Login: login, Name: name}, http.StatusCreated)
+		return configurationHTTPDecode[domainidentity.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,
+			domainidentity.CreateTenantMemberInput{Kind: "human", Login: login, Name: name}, http.StatusCreated)
 	}
 	allowed := newReader("title-reviewer", "评审读者")
 	viewer := newReader("title-viewer", "普通读者")

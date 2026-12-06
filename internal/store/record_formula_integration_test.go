@@ -142,7 +142,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	if len(metadata.Types) != 1 || slices.ContainsFunc(metadata.Types[0].Fields, func(field store.Field) bool { return field.ID == "chain" || field.ID == "private" }) {
 		t.Fatalf("formula references a restricted field in a schema: %+v", metadata)
 	}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
 	application, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "报价读取", Visibility: "private", Scopes: scopes})
 	must(t, err)
@@ -221,8 +221,8 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	actor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: "公式参与人", MemberIDs: []string{actor.MemberID}})
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: "公式参与人", MemberIDs: []string{actor.MemberID}})
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, admin, "公式回执空间")
 	must(t, err)
@@ -290,7 +290,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	second := publish()
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, configuration.Revision, second.Revision)
 	must(t, err)
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Revision: group.Revision, Name: group.Name, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)

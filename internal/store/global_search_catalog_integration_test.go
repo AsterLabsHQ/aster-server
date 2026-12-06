@@ -45,16 +45,16 @@ func assertSearchCatalogReference(t *testing.T, item searchfixture.SearchItem, w
 func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "目录读取许可", MemberIDs: []string{reader.MemberID},
 	})
 	must(t, err)
-	protectedType, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	protectedType, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "目录受限类型", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)
@@ -157,7 +157,7 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	must(t, repo.RemoveSpaceMember(ctx, admin, project.SpaceID, reader.MemberID))
 	assertSearchItemIDs(t, views(reader, panorama.Name), 0)
 	assertSearchItemIDs(t, views(reader, shared.Name), 1, shared.ID)
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: false, MemberIDs: []string{reader.MemberID},
 	})
 	must(t, err)

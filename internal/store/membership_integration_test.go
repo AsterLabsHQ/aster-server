@@ -16,12 +16,12 @@ func exerciseProjectMembership(t *testing.T, db *sql.DB, repo *store.Store, admi
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{TemplateID: "software", Name: "成员协作测试"})
 	must(t, err)
-	me, err := repo.Me(ctx, admin)
+	me, err := identityServiceForTest(repo).Me(ctx, identitySubjectForTest(admin))
 	must(t, err)
 	if me.ID != admin.MemberID || me.Name == "" {
 		t.Fatalf("incorrect identity: %+v", me)
 	}
-	_, err = repo.Me(ctx, store.Principal{TenantID: "outside", MemberID: admin.MemberID})
+	_, err = identityServiceForTest(repo).Me(ctx, identitySubjectForTest(store.Principal{TenantID: "outside", MemberID: admin.MemberID}))
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.ProjectMembers(ctx, editor, project.ID)
 	requireStatus(t, err, http.StatusNotFound)

@@ -234,9 +234,9 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "等价测试权限组", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)

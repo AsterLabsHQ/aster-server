@@ -14,6 +14,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 )
 
@@ -29,15 +30,15 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	repo := store.New(workItemConfigurationHTTPDB(t, ctx))
-	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	repo, identity := newIdentityTestRepository(workItemConfigurationHTTPDB(t, ctx))
+	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "panorama-scope", Name: "全景视图容量验收", AdminLogin: "panorama-owner", AdminName: "视图管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	owner := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
-	member, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
+	member, err := identity.CreateTenantMember(ctx, identityTestSubject(t, owner), owner.RequestID, domainidentity.CreateTenantMemberInput{
 		Kind: "human", Name: "发布协调员", Login: "panorama-coordinator",
 	})
 	if err != nil {
@@ -46,7 +47,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	auth := func(memberID string) string {
 		t.Helper()
 		actor := store.Principal{TenantID: owner.TenantID, MemberID: memberID}
-		token, err := repo.IssueMemberAccessToken(ctx, actor, memberID, store.IssueMemberAccessTokenInput{Name: "saved Panorama acceptance"})
+		token, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, actor), memberID, domainidentity.IssueMemberAccessTokenInput{Name: "saved Panorama acceptance"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +114,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		}
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeLimit))
-	if err := api.Register(handler, repo, api.Config{}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

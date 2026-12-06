@@ -15,6 +15,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
@@ -23,8 +24,8 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo := store.New(db)
-	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	repo, identity := newIdentityTestRepository(db)
+	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "view-defaults", Name: "交付视图验收", AdminLogin: "view-defaults-admin", AdminName: "视图管理员",
 	})
 	if err != nil {
@@ -33,7 +34,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	authFor := func(memberID string) string {
 		t.Helper()
 		actor := store.Principal{TenantID: tenant.TenantID, MemberID: memberID}
-		credential, err := repo.IssueMemberAccessToken(ctx, actor, memberID, store.IssueMemberAccessTokenInput{Name: "视图验收凭据"})
+		credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, actor), memberID, domainidentity.IssueMemberAccessTokenInput{Name: "视图验收凭据"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,17 +42,17 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	defer server.Close()
 	h := configurationHTTP{t, ctx, server}
-	reader := configurationHTTPDecode[store.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,
-		store.CreateTenantMemberInput{Kind: "human", Name: "视图读者", Login: "view-defaults-reader"}, http.StatusCreated)
+	reader := configurationHTTPDecode[domainidentity.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,
+		domainidentity.CreateTenantMemberInput{Kind: "human", Name: "视图读者", Login: "view-defaults-reader"}, http.StatusCreated)
 	member := authFor(reader.ID)
-	collaborator := configurationHTTPDecode[store.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,
-		store.CreateTenantMemberInput{Kind: "human", Name: "视图协作者", Login: "view-defaults-collaborator"}, http.StatusCreated)
+	collaborator := configurationHTTPDecode[domainidentity.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,
+		domainidentity.CreateTenantMemberInput{Kind: "human", Name: "视图协作者", Login: "view-defaults-collaborator"}, http.StatusCreated)
 	collaboratorAuth := authFor(collaborator.ID)
 
 	const spaces, projects, templates = "/open/v1/spaces", "/open/v1/projects", "/open/v1/templates"

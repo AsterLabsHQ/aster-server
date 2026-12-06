@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
@@ -22,7 +23,7 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const issuer, subject = "https://identity.example.test/users", "profile-lifecycle"
-	member, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Profile lifecycle", Issuer: issuer, Subject: subject})
+	member, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, identityfixture.CreateTenantMemberInput{Kind: identityfixture.MemberKindHuman, Name: "Profile lifecycle", Issuer: issuer, Subject: subject})
 	must(t, err)
 	var userID string
 	must(t, db.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, member.ID).Scan(&userID))
@@ -78,7 +79,7 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 		t.Fatal("a real profile write did not advance updated_at")
 	}
 
-	_, err = repo.CreateMemberSession(ctx, admin.TenantID, issuer, "wrong-subject", store.MemberSessionProvider{})
+	_, err = identityServiceForTest(repo).CreateMemberSession(ctx, admin.TenantID, issuer, "wrong-subject", identityfixture.MemberSessionProvider{})
 	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
 	_, err = db.ExecContext(ctx, `CREATE FUNCTION fail_account_login_update() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN RAISE EXCEPTION 'test login persistence failure'; END;
@@ -86,7 +87,7 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 		CREATE TRIGGER reject_account_login_update BEFORE UPDATE OF last_login_at ON users FOR EACH ROW
 		EXECUTE FUNCTION fail_account_login_update()`)
 	must(t, err)
-	if _, err := repo.CreateMemberSession(ctx, admin.TenantID, issuer, subject, store.MemberSessionProvider{}); err == nil {
+	if _, err := identityServiceForTest(repo).CreateMemberSession(ctx, admin.TenantID, issuer, subject, identityfixture.MemberSessionProvider{}); err == nil {
 		t.Fatal("session establishment succeeded with a rejected account update")
 	}
 	var count int
@@ -99,9 +100,9 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `DROP TRIGGER reject_account_login_update ON users`)
 	must(t, err)
 
-	credential, err := repo.CreateMemberSession(ctx, admin.TenantID, issuer, subject, store.MemberSessionProvider{})
+	credential, err := identityServiceForTest(repo).CreateMemberSession(ctx, admin.TenantID, issuer, subject, identityfixture.MemberSessionProvider{})
 	must(t, err)
-	_, err = repo.ResolveMemberSession(ctx, credential.Token)
+	_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, credential.Token)
 	must(t, err)
 	digest := sha256.Sum256([]byte(credential.Token))
 	var loginTime time.Time
@@ -121,9 +122,9 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("successful login did not atomically update last use without a profile revision: %v %v %v %v %d",
 			bindingCreatedAt, bindingUpdatedAt, bindingLastUsedAt, memberLastLogin, revision)
 	}
-	_, err = repo.SetTenantMemberActive(ctx, admin, member.ID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, member.ID, false)
 	must(t, err)
-	_, err = repo.CreateMemberSession(ctx, admin.TenantID, issuer, subject, store.MemberSessionProvider{})
+	_, err = identityServiceForTest(repo).CreateMemberSession(ctx, admin.TenantID, issuer, subject, identityfixture.MemberSessionProvider{})
 	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
 	_, disabledUpdate, lastLogin := readTimestamps()
 	if !lastLogin.Valid || !lastLogin.Time.Equal(loginTime) || !disabledUpdate.Equal(profileUpdate) {
@@ -139,22 +140,22 @@ func TestAccountAndBindingSessionRevocationOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	other := otherTenantAdmin(t, db)
 	const issuer, primary, extra = "https://identity.example.test/account-lifecycle", "primary-subject", "extra-subject"
-	input := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Account lifecycle", Issuer: issuer, Subject: primary}
-	member, err := repo.CreateTenantMember(ctx, admin, input)
+	input := identityfixture.CreateTenantMemberInput{Kind: identityfixture.MemberKindHuman, Name: "Account lifecycle", Issuer: issuer, Subject: primary}
+	member, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, input)
 	must(t, err)
-	_, err = repo.CreateTenantMember(ctx, other, input)
+	_, err = identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(other), other.RequestID, input)
 	must(t, err)
-	must(t, repo.BindMemberOIDC(ctx, admin.TenantID, member.ID, issuer, extra))
+	must(t, identityServiceForTest(repo).BindMemberOIDC(ctx, admin.TenantID, member.ID, issuer, extra))
 
-	login := func(tenant, subject string) store.MemberSessionCredential {
+	login := func(tenant, subject string) identityfixture.MemberSessionCredential {
 		t.Helper()
-		credential, err := repo.CreateMemberSession(ctx, tenant, issuer, subject, store.MemberSessionProvider{})
+		credential, err := identityServiceForTest(repo).CreateMemberSession(ctx, tenant, issuer, subject, identityfixture.MemberSessionProvider{})
 		must(t, err)
 		return credential
 	}
-	assertRejected := func(credential store.MemberSessionCredential) {
+	assertRejected := func(credential identityfixture.MemberSessionCredential) {
 		t.Helper()
-		_, err := repo.ResolveMemberSession(ctx, credential.Token)
+		_, err := identityServiceForTest(repo).ResolveMemberSession(ctx, credential.Token)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
 	}
 	first, second, unrelated := login(admin.TenantID, primary), login(other.TenantID, primary), login(admin.TenantID, extra)
@@ -163,11 +164,11 @@ func TestAccountAndBindingSessionRevocationOnPostgres(t *testing.T) {
 	must(t, err)
 	assertRejected(first)
 	assertRejected(second)
-	_, err = repo.ResolveMemberSession(ctx, unrelated.Token)
+	_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, unrelated.Token)
 	must(t, err)
-	_, err = repo.CreateMemberSession(ctx, admin.TenantID, issuer, primary, store.MemberSessionProvider{})
+	_, err = identityServiceForTest(repo).CreateMemberSession(ctx, admin.TenantID, issuer, primary, identityfixture.MemberSessionProvider{})
 	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
-	err = repo.BindMemberOIDC(ctx, admin.TenantID, member.ID, issuer, primary)
+	err = identityServiceForTest(repo).BindMemberOIDC(ctx, admin.TenantID, member.ID, issuer, primary)
 	requireDomainError(t, err, http.StatusConflict, "member_identity_revoked")
 	_, err = db.ExecContext(ctx, `UPDATE member_oidc_identities SET revoked_at = NULL WHERE (issuer, subject) = ($1, $2)`, issuer, primary)
 	must(t, err)
@@ -181,7 +182,7 @@ func TestAccountAndBindingSessionRevocationOnPostgres(t *testing.T) {
 	assertRejected(first)
 	assertRejected(second)
 	assertRejected(unrelated)
-	_, err = repo.CreateMemberSession(ctx, other.TenantID, issuer, primary, store.MemberSessionProvider{})
+	_, err = identityServiceForTest(repo).CreateMemberSession(ctx, other.TenantID, issuer, primary, identityfixture.MemberSessionProvider{})
 	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
 	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'active', suspended_at = NULL
 		WHERE id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary)

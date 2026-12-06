@@ -7,6 +7,9 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"ones.local/backend/internal/domain/identity"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
 
@@ -96,7 +99,8 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 		return prototypeProjectConfig{}, err
 	}
 	repo := newBenchStore(db)
-	created, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	identities := identity.NewService(platformdb.NewTxManager(db))
+	created, err := identities.CreateTenant(ctx, identity.CreateTenantInput{
 		Slug:       "bench-proto-tmp",
 		Name:       "Bench Prototype",
 		AdminLogin: "benchproto",

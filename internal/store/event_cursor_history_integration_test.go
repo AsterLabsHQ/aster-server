@@ -13,7 +13,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
 	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: "事件游标历史验证", Visibility: "private", Scopes: scopes})
 	must(t, err)

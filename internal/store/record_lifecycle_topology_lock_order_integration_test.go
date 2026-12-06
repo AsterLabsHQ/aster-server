@@ -29,7 +29,7 @@ func TestWorkItemArchiveAndTenantSuspensionLockOrderOnPostgres(t *testing.T) {
 			must(t, err)
 			_, err = repo.SetProjectMember(ctx, admin, project.ID, operator.MemberID, "admin")
 			must(t, err)
-			must(t, repo.GrantTenantAdmin(ctx, operator.TenantID, operator.MemberID))
+			must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, operator.TenantID, operator.MemberID))
 			item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "当前活动的工作项"}, "")
 			must(t, err)
 			revision := lifecycleFixtureRevision(t, repo, operator, project.ID, item.ID)
@@ -51,7 +51,7 @@ func TestWorkItemArchiveAndTenantSuspensionLockOrderOnPostgres(t *testing.T) {
 			suspend := func() <-chan error {
 				result := make(chan error, 1)
 				go func() {
-					_, err := repo.SetTenantMemberActive(ctx, admin, operator.MemberID, false)
+					_, err := identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, operator.MemberID, false)
 					result <- err
 				}()
 				return result

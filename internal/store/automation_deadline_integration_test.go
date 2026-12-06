@@ -60,7 +60,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	create.PreviewHash = creation.PreviewHash
 	project, err := createProjectInOwnSpace(repo, ctx, admin, create)
 	must(t, err)
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "期限执行身份", Scopes: scopes})
 	must(t, err)

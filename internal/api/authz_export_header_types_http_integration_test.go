@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -19,7 +20,7 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 		publicField, hiddenField, selector         = "export-header-value", "export-header-secret", "export-header-option"
 		publicRelation, hiddenSource, hiddenTarget = "visible-relation", "hidden-source", "hidden-target"
 	)
-	group := authzWorldResult(world.repo.CreateTenantPermissionGroup(world.ctx, world.admin, store.CreateTenantPermissionGroupInput{
+	group := authzWorldResult(world.identity.CreateTenantPermissionGroup(world.ctx, identityTestSubject(t, world.admin), world.admin.RequestID, domainidentity.CreateTenantPermissionGroupInput{
 		Name: "导出表头私有类型", MemberIDs: []string{world.admin.MemberID},
 	})).require(t)
 	publish := func(change func(*store.ProjectDefinition)) {

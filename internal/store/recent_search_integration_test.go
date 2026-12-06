@@ -32,7 +32,7 @@ func assertRecentSearchIDs(t *testing.T, items []searchfixture.RecentSearchItem,
 func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	project := newSearchAcceptanceProject(t, repo, admin, "最近访问权限项目", sampleProjectDefinition())
@@ -40,7 +40,7 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, admin, project.SpaceID, member.MemberID, "member")
 	must(t, err)
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "最近访问视图组", MemberIDs: []string{member.MemberID},
 	})
 	must(t, err)
@@ -157,7 +157,7 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	must(t, repo.RemoveSpaceMember(ctx, admin, project.SpaceID, member.MemberID))
 	assertRecentSearchIDs(t, recent(member), record.ID, board.ID, restricted.ID, private.ID)
 	requireStatus(t, repo.RecordRecentSearchItem(ctx, member, panoramaRef), http.StatusNotFound)
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: false, MemberIDs: []string{member.MemberID},
 	})
 	must(t, err)

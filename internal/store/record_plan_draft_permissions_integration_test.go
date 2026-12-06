@@ -121,7 +121,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	origin := store.RecordPlanScheduleInput{Direction: "forward", AnchorDate: day}
 	_, err = repo.PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, publisher.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, publisher.MemberID))
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, publisher.MemberID, "admin")
 	must(t, err)
 	preview, err := repo.PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)

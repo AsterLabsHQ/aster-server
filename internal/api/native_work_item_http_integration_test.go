@@ -23,6 +23,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"ones.local/backend/internal/api"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
@@ -31,12 +32,12 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	db := nativeHTTPTestDB(t, ctx)
-	repo := store.New(db)
+	repo, identity := newIdentityTestRepository(db)
 	principal := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	if err := repo.GrantTenantAdmin(ctx, principal.TenantID, principal.MemberID); err != nil {
+	if err := identity.GrantTenantAdmin(ctx, principal.TenantID, principal.MemberID); err != nil {
 		t.Fatal(err)
 	}
-	credential, err := repo.IssueMemberAccessToken(ctx, principal, principal.MemberID, store.IssueMemberAccessTokenInput{
+	credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, principal), principal.MemberID, domainidentity.IssueMemberAccessTokenInput{
 		Name: "Native work item HTTP fixture",
 	})
 	if err != nil {
@@ -46,7 +47,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	var accessLogs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&accessLogs, nil)).With("service", "ones", "component", "api")
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10*time.Second), kratoshttp.Filter(api.AccessLogFilter(logger)))
-	if err := api.Register(handler, repo, api.Config{OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

@@ -14,39 +14,40 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "organization-groups"}
 	foreign := permissionGroupFixture(t, db, repo, owner)
 	inherited := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	explicit := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	outside := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	must(t, repo.GrantTenantAdmin(ctx, foreign.TenantID, foreign.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, foreign.TenantID, foreign.MemberID))
 
-	empty, err := repo.OrganizationDirectory(ctx, owner)
+	empty, err := identityServiceForTest(repo).OrganizationDirectory(ctx, identitySubjectForTest(owner))
 	must(t, err)
 	if empty.Revision != 0 || empty.Departments == nil || len(empty.Departments) != 0 {
 		t.Fatalf("unexpected empty directory: %+v", empty)
 	}
-	_, err = repo.OrganizationDirectory(ctx, inherited)
+	_, err = identityServiceForTest(repo).OrganizationDirectory(ctx, identitySubjectForTest(inherited))
 	requireStatus(t, err, http.StatusForbidden)
-	definitions := []store.OrganizationDepartmentInput{
+	definitions := []identityfixture.OrganizationDepartmentInput{
 		{Key: "review", Name: "审核部", Active: true, MemberIDs: []string{}},
 		{Key: "review-west", Name: "西区审核组", ParentKey: "review", Active: true, MemberIDs: []string{"zhou", "lin"}},
 		{Key: "support", Name: "交付部", Active: true, MemberIDs: []string{}},
 	}
-	input := store.OrganizationDirectoryInput{Revision: 0, Departments: definitions}
-	directory, err := repo.ReplaceOrganizationDirectory(ctx, owner, input)
+	input := identityfixture.OrganizationDirectoryInput{Revision: 0, Departments: definitions}
+	directory, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, input)
 	must(t, err)
 	if directory.Revision != 1 || len(directory.Departments) != 3 {
 		t.Fatalf("directory was not published: %+v", directory)
 	}
-	deptID := func(directory store.OrganizationDirectory, key string) string {
+	deptID := func(directory identityfixture.OrganizationDirectory, key string) string {
 		t.Helper()
 		for _, department := range directory.Departments {
 			if department.Key == key {
@@ -61,20 +62,20 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	}
 	parentID, childID := deptID(directory, "review"), deptID(directory, "review-west")
 	input.Revision = directory.Revision
-	unchanged, err := repo.ReplaceOrganizationDirectory(ctx, owner, input)
+	unchanged, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, input)
 	must(t, err)
 	if unchanged.Revision != directory.Revision || deptID(unchanged, "review") != parentID {
 		t.Fatalf("no-op replaced IDs or advanced revision: %+v", unchanged)
 	}
-	_, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: 0, Departments: definitions})
+	_, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: 0, Departments: definitions})
 	requireDomainError(t, err, http.StatusConflict, "stale_organization_directory_revision")
 	cycle := slices.Clone(definitions)
 	cycle[0].ParentKey = "review-west"
-	_, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: cycle})
+	_, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: cycle})
 	requireStatus(t, err, http.StatusBadRequest)
 
-	foreignDirectory, err := repo.ReplaceOrganizationDirectory(ctx, foreign, store.OrganizationDirectoryInput{
-		Departments: []store.OrganizationDepartmentInput{{Key: "review", Name: "其他租户审核部", Active: true, MemberIDs: []string{}}},
+	foreignDirectory, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(foreign), foreign.RequestID, identityfixture.OrganizationDirectoryInput{
+		Departments: []identityfixture.OrganizationDepartmentInput{{Key: "review", Name: "其他租户审核部", Active: true, MemberIDs: []string{}}},
 	})
 	must(t, err)
 	foreignIDs := []string{deptID(foreignDirectory, "review")}
@@ -108,7 +109,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 		Name: "审核权限", MemberIDs: []string{explicit.MemberID}, DepartmentIDs: &parentGrant,
 	})
 	must(t, err)
-	globalGroup, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{Name: "租户审核组", DepartmentIDs: &parentGrant})
+	globalGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "租户审核组", DepartmentIDs: &parentGrant})
 	must(t, err)
 	group, err = repo.UpdateSpaceUserGroup(ctx, owner, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: "审核权限（已改名）", Revision: group.Revision, Active: true, MemberIDs: group.MemberIDs,
@@ -117,7 +118,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	if !slices.Equal(group.DepartmentIDs, parentGrant) || !slices.Equal(group.MemberIDs, []string{explicit.MemberID}) {
 		t.Fatalf("omitted departmentIds changed direct members or department grant: %+v", group)
 	}
-	_, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: definitions[2:]})
+	_, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: definitions[2:]})
 	requireDomainError(t, err, http.StatusConflict, "organization_department_in_use")
 
 	groups := []string{group.ID}
@@ -207,7 +208,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 
 	transferred := slices.Clone(definitions)
 	transferred[1].ParentKey = "support"
-	directory, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: transferred})
+	directory, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: transferred})
 	must(t, err)
 	if directory.Revision != 2 || deptID(directory, "review-west") != childID {
 		t.Fatalf("reparenting altered child identity: %+v", directory)
@@ -227,18 +228,18 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	if len(group.DepartmentIDs) != 0 || !slices.Equal(group.MemberIDs, []string{explicit.MemberID}) {
 		t.Fatalf("clearing departments changed the direct roster: %+v", group)
 	}
-	directory, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: definitions})
+	directory, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: definitions})
 	must(t, err)
 	assertAccess(inherited, false, true)
 	assertAccess(explicit, true, false)
 	transferredMember := slices.Clone(definitions)
 	transferredMember[1].MemberIDs = []string{outside.MemberID}
 	transferredMember[2].MemberIDs = []string{inherited.MemberID}
-	directory, err = repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{Revision: directory.Revision, Departments: transferredMember})
+	directory, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: transferredMember})
 	must(t, err)
 	assertAccess(inherited, false, false)
 	assertAccess(explicit, true, false)
-	globalAfter, err := repo.TenantPermissionGroup(ctx, owner, globalGroup.ID)
+	globalAfter, err := identityServiceForTest(repo).TenantPermissionGroup(ctx, identitySubjectForTest(owner), globalGroup.ID)
 	must(t, err)
 	if globalAfter.Revision != globalGroup.Revision || !slices.Equal(globalAfter.DepartmentIDs, parentGrant) {
 		t.Fatalf("organization move rewrote the group binding: %+v", globalAfter)
@@ -271,20 +272,20 @@ func (tracer organizationGroupLockTracer) TraceQueryEnd(ctx context.Context, _ *
 func TestOrganizationDirectoryAvoidsGroupLockInversionOnPostgres(t *testing.T) {
 	tracer := organizationGroupLockTracer{contended: make(chan struct{}, 1)}
 	db := openProjectModelTestDBWithTracer(t, t.Context(), tracer)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	input := store.OrganizationDirectoryInput{Departments: []store.OrganizationDepartmentInput{
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	input := identityfixture.OrganizationDirectoryInput{Departments: []identityfixture.OrganizationDepartmentInput{
 		{Key: "review", Name: "审核", Active: true, MemberIDs: []string{"zhou"}},
 	}}
-	directory, err := repo.ReplaceOrganizationDirectory(ctx, owner, input)
+	directory, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, input)
 	must(t, err)
 	departmentIDs := []string{directory.Departments[0].ID}
-	first, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{Name: "记录读取", DepartmentIDs: &departmentIDs})
+	first, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "记录读取", DepartmentIDs: &departmentIDs})
 	must(t, err)
-	second, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{Name: "操作检查", DepartmentIDs: &departmentIDs})
+	second, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "操作检查", DepartmentIDs: &departmentIDs})
 	must(t, err)
 	groups := []string{first.ID, second.ID}
 	slices.Sort(groups)
@@ -305,7 +306,7 @@ func TestOrganizationDirectoryAvoidsGroupLockInversionOnPostgres(t *testing.T) {
 	input.Departments[0].MemberIDs = []string{}
 	done := make(chan error, 1)
 	go func() {
-		_, err := repo.ReplaceOrganizationDirectory(ctx, owner, input)
+		_, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, input)
 		done <- err
 	}()
 	select {

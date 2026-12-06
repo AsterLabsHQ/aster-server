@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/xuri/excelize/v2"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 )
 
@@ -20,7 +21,7 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 		relationID    = "__relation.import-protected-relation"
 		genericReason = "此行未导入，部分错误详情当前不可用"
 	)
-	group := authzWorldResult(world.repo.CreateTenantPermissionGroup(world.ctx, world.admin, store.CreateTenantPermissionGroupInput{
+	group := authzWorldResult(world.identity.CreateTenantPermissionGroup(world.ctx, identityTestSubject(t, world.admin), world.admin.RequestID, domainidentity.CreateTenantPermissionGroupInput{
 		Name: "导入目录权限组", MemberIDs: []string{world.admin.MemberID, world.editor.MemberID},
 	})).require(t)
 	draft := world.http.definitionDraft(world.owner, world.project.ID)
@@ -94,7 +95,7 @@ func TestAuthorizationRecordImportRevokedMetadataHTTPOnPostgres(t *testing.T) {
 	queuedPath, queuedHash := prepare()
 	queued := authzImportDecode[store.RecordImportSession](t, apply(queuedPath, queuedHash, "revoked-metadata-queued").
 		query(world.http, world.reader), http.StatusAccepted)
-	authzWorldResult(world.repo.UpdateTenantPermissionGroup(world.ctx, world.admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	authzWorldResult(world.identity.UpdateTenantPermissionGroup(world.ctx, identityTestSubject(t, world.admin), world.admin.RequestID, group.ID, domainidentity.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{world.admin.MemberID},
 	})).require(t)
 

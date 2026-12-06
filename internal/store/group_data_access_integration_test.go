@@ -15,10 +15,10 @@ import (
 func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group := func(name string, members ...string) store.TenantPermissionGroup {
 		t.Helper()
-		result, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: name, MemberIDs: members})
+		result, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: name, MemberIDs: members})
 		must(t, err)
 		return result
 	}
@@ -229,14 +229,14 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	if len(feed.Items) != 1 || feed.Items[0].Resource.ID != asset.ID || feed.Items[0].Type != "work_item.created" {
 		t.Fatalf("customer feed exposed restricted history: %+v", feed.Items)
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, finance.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, finance.ID, store.UpdateTenantPermissionGroupInput{
 		Name: finance.Name, Revision: finance.Revision, Active: true, MemberIDs: []string{"chen"},
 	})
 	must(t, err)
 	fieldValue(zhou, "")
 	_, err = change(zhou, asset, "30")
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, shotTeam.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, shotTeam.ID, store.UpdateTenantPermissionGroupInput{
 		Name: shotTeam.Name, Revision: shotTeam.Revision, Active: false, MemberIDs: []string{"zhou", "lin"},
 	})
 	must(t, err)

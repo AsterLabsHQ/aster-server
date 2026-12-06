@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
@@ -15,17 +16,17 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	first, second, analyst, outsider := member("zhou"), member("chen"), member("lin"), member("fang")
-	permissionGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	permissionGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "团队排期读取权限", MemberIDs: []string{analyst.MemberID},
 	})
 	must(t, err)
-	deptInput := store.OrganizationDirectoryInput{Departments: []store.OrganizationDepartmentInput{
+	deptInput := identityfixture.OrganizationDirectoryInput{Departments: []identityfixture.OrganizationDepartmentInput{
 		{Key: "engineering", Name: "工程部", Active: true, MemberIDs: []string{}},
 		{Key: "feature", Name: "功能组", Active: true, ParentKey: "engineering", MemberIDs: []string{first.MemberID}},
 	}}
-	directory, err := repo.ReplaceOrganizationDirectory(ctx, admin, deptInput)
+	directory, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(admin), admin.RequestID, deptInput)
 	must(t, err)
-	dept := slices.IndexFunc(directory.Departments, func(department store.OrganizationDepartment) bool { return department.Key == "engineering" })
+	dept := slices.IndexFunc(directory.Departments, func(department identityfixture.OrganizationDepartment) bool { return department.Key == "engineering" })
 	if dept < 0 {
 		t.Fatal("engineering department not found")
 	}
@@ -94,8 +95,8 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.PlanningTeams(ctx, analyst, projectOnlySpace.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.ReplaceOrganizationDirectory(ctx, admin, store.OrganizationDirectoryInput{
-		Revision: directory.Revision, Departments: []store.OrganizationDepartmentInput{},
+	_, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(admin), admin.RequestID, identityfixture.OrganizationDirectoryInput{
+		Revision: directory.Revision, Departments: []identityfixture.OrganizationDepartmentInput{},
 	})
 	requireDomainError(t, err, http.StatusConflict, "organization_department_in_use")
 	const workDate = "2026-12-07"
@@ -196,7 +197,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	}
 	deptInput.Revision = directory.Revision
 	deptInput.Departments[1].MemberIDs = []string{first.MemberID, second.MemberID}
-	_, err = repo.ReplaceOrganizationDirectory(ctx, admin, deptInput)
+	_, err = identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(admin), admin.RequestID, deptInput)
 	must(t, err)
 	result = queryChart(analyst)
 	if len(result.Buckets) != 4 {

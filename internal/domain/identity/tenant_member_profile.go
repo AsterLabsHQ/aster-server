@@ -1,4 +1,4 @@
-package store
+package identity
 
 import (
 	"context"
@@ -9,17 +9,9 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5/pgconn"
-)
 
-// TenantMemberProfile contains tenant-managed directory details for one member.
-type TenantMemberProfile struct {
-	Name           *string `json:"name"`
-	EmployeeNo     *string `json:"employeeNo"`
-	JobTitle       *string `json:"jobTitle"`
-	EmploymentType *string `json:"employmentType"`
-	WorkEmail      *string `json:"workEmail"`
-	WorkPhone      *string `json:"workPhone"`
-}
+	"ones.local/backend/internal/authz"
+)
 
 type UpdateTenantMemberProfileInput struct {
 	Revision int64                `json:"revision"`
@@ -68,7 +60,7 @@ func loadTenantMemberProfile(ctx context.Context, db tenantMemberLookup, member 
 	return nil
 }
 
-func (s *Store) UpdateTenantMemberProfile(ctx context.Context, actor Principal, memberID string, input UpdateTenantMemberProfileInput) (TenantMember, error) {
+func (s *Service) UpdateTenantMemberProfile(ctx context.Context, actor authz.Subject, requestID, memberID string, input UpdateTenantMemberProfileInput) (TenantMember, error) {
 	if input.Revision < 1 {
 		return TenantMember{}, invalid("invalid_tenant_member_revision", "请提供有效的成员修订号")
 	}
@@ -76,54 +68,58 @@ func (s *Store) UpdateTenantMemberProfile(ctx context.Context, actor Principal, 
 	if err != nil {
 		return TenantMember{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return TenantMember{}, err
+	if actor.Kind() != authz.Member {
+		return TenantMember{}, tenantAdminRequired()
 	}
-	defer tx.Rollback()
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, true); err != nil {
-		return TenantMember{}, err
-	}
-	if err := requireTenantManagement(ctx, tx, actor); err != nil {
-		return TenantMember{}, err
-	}
-	member, err := loadTenantDirectoryMember(ctx, tx, actor.TenantID, memberID)
-	if err != nil {
-		return TenantMember{}, err
-	}
-	if member.Revision != input.Revision {
-		return TenantMember{}, conflict("tenant_member_revision_conflict", "成员资料已变更，请刷新后重试")
-	}
-	if member.Kind == MemberKindAgent && profile.Name == nil {
-		return TenantMember{}, invalid("invalid_tenant_member_profile", "智能体成员名称不能为空")
-	}
-	if err := loadTenantMemberProfile(ctx, tx, &member); err != nil {
-		return TenantMember{}, err
-	}
-	changed := member.Profile.changedFields(profile)
-	if len(changed) == 0 {
-		return member, tx.Commit()
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE tenant_members
-		SET name = $3, employee_no = $4, job_title = $5, employment_type = $6, work_email = $7, work_phone = $8
-		WHERE (tenant_id, id) = ($1, $2)`, actor.TenantID, member.ID,
-		profile.Name, profile.EmployeeNo, profile.JobTitle, profile.EmploymentType, profile.WorkEmail, profile.WorkPhone)
-	if err != nil {
-		var duplicate *pgconn.PgError
-		if errors.As(err, &duplicate) && duplicate.Code == "23505" && duplicate.ConstraintName == "tenant_members_employee_no_unique" {
-			return TenantMember{}, conflict("tenant_member_employee_no_conflict", "此租户中已存在相同工号")
+	var result TenantMember
+	err = s.tx.WithTx(ctx, nil, func(tx *sql.Tx) error {
+		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), true); err != nil {
+			return err
 		}
-		return TenantMember{}, err
-	}
-	member, err = loadTenantDirectoryMember(ctx, tx, actor.TenantID, member.ID)
-	if err != nil {
-		return TenantMember{}, err
-	}
-	member.Profile = &profile
-	if err := appendTenantMemberAudit(ctx, tx, actor, member, "profile_updated", changed); err != nil {
-		return TenantMember{}, err
-	}
-	return member, tx.Commit()
+		if err := requireTenantManagement(ctx, tx, actor); err != nil {
+			return err
+		}
+		member, err := loadTenantDirectoryMember(ctx, tx, actor.TenantID(), memberID)
+		if err != nil {
+			return err
+		}
+		if member.Revision != input.Revision {
+			return conflict("tenant_member_revision_conflict", "成员资料已变更，请刷新后重试")
+		}
+		if member.Kind == MemberKindAgent && profile.Name == nil {
+			return invalid("invalid_tenant_member_profile", "智能体成员名称不能为空")
+		}
+		if err := loadTenantMemberProfile(ctx, tx, &member); err != nil {
+			return err
+		}
+		changed := member.Profile.changedFields(profile)
+		if len(changed) == 0 {
+			result = member
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE tenant_members
+			SET name = $3, employee_no = $4, job_title = $5, employment_type = $6, work_email = $7, work_phone = $8
+			WHERE (tenant_id, id) = ($1, $2)`, actor.TenantID(), member.ID,
+			profile.Name, profile.EmployeeNo, profile.JobTitle, profile.EmploymentType, profile.WorkEmail, profile.WorkPhone)
+		if err != nil {
+			var duplicate *pgconn.PgError
+			if errors.As(err, &duplicate) && duplicate.Code == "23505" && duplicate.ConstraintName == "tenant_members_employee_no_unique" {
+				return conflict("tenant_member_employee_no_conflict", "此租户中已存在相同工号")
+			}
+			return err
+		}
+		member, err = loadTenantDirectoryMember(ctx, tx, actor.TenantID(), member.ID)
+		if err != nil {
+			return err
+		}
+		member.Profile = &profile
+		if err := appendTenantMemberAudit(ctx, tx, actor, requestID, member, "profile_updated", changed); err != nil {
+			return err
+		}
+		result = member
+		return nil
+	})
+	return result, err
 }
 
 func (before TenantMemberProfile) changedFields(after TenantMemberProfile) []string {
@@ -146,10 +142,10 @@ func (before TenantMemberProfile) changedFields(after TenantMemberProfile) []str
 	return changed
 }
 
-func appendTenantMemberAudit(ctx context.Context, tx *sql.Tx, actor Principal, member TenantMember, action string, changed []string) error {
+func appendTenantMemberAudit(ctx context.Context, tx *sql.Tx, actor authz.Subject, requestID string, member TenantMember, action string, changed []string) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO tenant_member_audit_events
 		(tenant_id, member_id, revision, actor_member_id, request_id, action, changed_fields)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`, member.TenantID, member.ID, member.Revision,
-		actor.MemberID, actor.RequestID, action, changed)
+		actor.MemberID(), requestID, action, changed)
 	return err
 }

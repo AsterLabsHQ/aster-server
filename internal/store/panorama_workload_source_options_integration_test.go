@@ -32,7 +32,7 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 	if blankOptions.ProjectID != blank.ID || blankOptions.ProjectName != blank.Name || blankOptions.ConfigRevision != blankConfig.Revision || len(blankOptions.Types) != 0 {
 		t.Fatalf("a blank project returned unexpected source options or revision: %+v", blankOptions)
 	}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "授权查看保密排期字段", MemberIDs: []string{scheduleReader.MemberID},
 	})
 	must(t, err)
@@ -150,7 +150,7 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 		}) {
 		t.Fatalf("picker did not reflect adopted workflow release: %+v", updated)
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)

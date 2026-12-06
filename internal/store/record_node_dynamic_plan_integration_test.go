@@ -170,7 +170,7 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		t.Fatalf("changing modes lost a previously saved personal schedule: %+v", manual)
 	}
 	switchMode(manual, store.NodeScheduleModeDynamic)
-	_, err = repo.SetTenantMemberActive(ctx, admin, participant.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, participant.MemberID, false)
 	must(t, err)
 	if updated := read(ownerA); updated.Dynamic.ParticipantCount != 0 || updated.Dynamic.TaskEstimateMinutes != 430 ||
 		updated.Dynamic.UnallocatedEstimateMinutes != 90 || updated.Dynamic.AllocatedEstimateMinutes != 510 {

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/testworld/searchfixture"
 )
 
@@ -104,7 +105,7 @@ func TestGlobalSearchRoughPerformanceOnPostgres(t *testing.T) {
 
 func seedRoughSearchBenchmark(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store) (store.Principal, store.Project, store.Project) {
 	t.Helper()
-	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	tenant, err := identityServiceForTest(repo).CreateTenant(ctx, identityfixture.CreateTenantInput{
 		Slug: "search-bench", Name: "搜索容量样本", AdminLogin: "search-bench-admin", AdminName: "搜索容量管理员",
 	})
 	must(t, err)

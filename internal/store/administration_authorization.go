@@ -9,9 +9,7 @@ import (
 )
 
 const (
-	tenantManagePermission            = "tenant.manage"
-	memberAccessTokenManagePermission = "member_access_token.manage"
-	platformManagePermission          = "platform.manage"
+	tenantManagePermission = "tenant.manage"
 )
 
 func tenantAdminRequired() error {

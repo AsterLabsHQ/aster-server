@@ -19,8 +19,8 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	ordinary := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
-	group, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{Name: "可批量编辑", MemberIDs: []string{editor.MemberID}})
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "可批量编辑", MemberIDs: []string{editor.MemberID}})
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, owner, "批量修改验收")
 	must(t, err)

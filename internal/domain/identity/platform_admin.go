@@ -1,0 +1,36 @@
+package identity
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"ones.local/backend/internal/platform/errs"
+)
+
+// GrantPlatformAdmin is a trusted operator command.
+func (s *Service) GrantPlatformAdmin(ctx context.Context, tenantID, memberID string) error {
+	return s.tx.WithTx(ctx, nil, func(tx *sql.Tx) error {
+		if err := lockTenantDirectory(ctx, tx, tenantID, false); err != nil {
+			return err
+		}
+		var userID sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT m.user_id::text
+			FROM tenant_members m
+			LEFT JOIN users u ON u.id = m.user_id
+			WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL
+			AND (m.user_id IS NULL OR u.status = 'active')`,
+			tenantID, memberID).Scan(&userID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errs.Concealed("tenant_member_not_found", "租户成员不存在")
+		}
+		if err != nil {
+			return err
+		}
+		if !userID.Valid || userID.String == "" {
+			return errs.Conflict("member_user_required", "该成员未绑定活跃用户账号，无法授予平台管理员权限")
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO platform_admins (user_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING`, userID.String)
+		return err
+	})
+}

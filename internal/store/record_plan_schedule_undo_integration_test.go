@@ -22,7 +22,7 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "排期撤回", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, scheduler.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, scheduler.MemberID))
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, scheduler.MemberID, "admin")
 	must(t, err)
 

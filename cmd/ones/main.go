@@ -20,6 +20,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
@@ -152,6 +153,8 @@ func run(args []string) (runErr error) {
 		}
 		return processFailure{operation: "connect_postgres", cause: err}
 	}
+	txManager := platformdb.NewTxManager(db)
+	identities := identity.NewService(txManager, identity.WithProjectMemberDeactivation(store.ApplyProjectMemberDeactivation))
 	if requiresRuntimeSchema(command) {
 		if err := store.CheckRuntimeSchema(ctx, db); err != nil {
 			if processContext.Err() != nil {
@@ -160,7 +163,7 @@ func run(args []string) (runErr error) {
 			return processFailure{operation: "check_runtime_schema", cause: err}
 		}
 		if shouldObserveEventBacklog(command) {
-			if _, err := tel.RegisterEventBacklogObserver(newStore(db).EventBacklogSnapshot); err != nil {
+			if _, err := tel.RegisterEventBacklogObserver(newStore(db, identities).EventBacklogSnapshot); err != nil {
 				return processFailure{operation: "register_event_backlog_metrics", cause: err}
 			}
 		}
@@ -173,14 +176,14 @@ func run(args []string) (runErr error) {
 	case "seed-demo":
 		return store.SeedDemo(ctx, db)
 	case "search-reindex":
-		indexed, err := newStore(db).ReindexSearch(processContext, reindexProject)
+		indexed, err := newStore(db, identities).ReindexSearch(processContext, reindexProject)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stdout, "search reindex: projects=%d records=%d catalog=%d\n", indexed.Projects, indexed.Records, indexed.Catalog)
 		return nil
 	case "create-tenant":
-		created, err := newStore(db).CreateTenant(ctx, store.CreateTenantInput{Slug: args[1], Name: args[2], AdminLogin: args[3], AdminName: args[4]})
+		created, err := identities.CreateTenant(ctx, identity.CreateTenantInput{Slug: args[1], Name: args[2], AdminLogin: args[3], AdminName: args[4]})
 		if err != nil {
 			return err
 		}
@@ -188,53 +191,53 @@ func run(args []string) (runErr error) {
 		printPasswordSetup(os.Stdout, created.Setup)
 		return nil
 	case "issue-password-setup":
-		setup, err := newStore(db).OperatorPasswordSetup(ctx, args[1], args[2])
+		setup, err := identities.OperatorPasswordSetup(ctx, args[1], args[2])
 		if err != nil {
 			return err
 		}
 		printPasswordSetup(os.Stdout, setup)
 		return nil
 	case "grant-tenant-admin":
-		return newStore(db).GrantTenantAdmin(ctx, args[1], args[2])
+		return identities.GrantTenantAdmin(ctx, args[1], args[2])
 	case "grant-platform-admin":
-		return newStore(db).GrantPlatformAdmin(ctx, args[1], args[2])
+		return identities.GrantPlatformAdmin(ctx, args[1], args[2])
 	case "import-holidays":
-		return importHolidayCalendarFile(ctx, planning.NewHolidayCalendarService(platformdb.NewTxManager(db)), args[1], args[2], args[3])
+		return importHolidayCalendarFile(ctx, planning.NewHolidayCalendarService(txManager), args[1], args[2], args[3])
 	case "bind-member-oidc":
-		return newStore(db).BindMemberOIDC(ctx, args[1], args[2], args[3], args[4])
+		return identities.BindMemberOIDC(ctx, args[1], args[2], args[3], args[4])
 	case "deliver-events":
-		return deliverEvents(db, openplatform.NewService(platformdb.NewTxManager(db)), cfg)
+		return deliverEvents(db, openplatform.NewService(txManager), cfg)
 	case "relay-events":
-		return runEventRelay(processContext, newStore(db), eventConfig)
+		return runEventRelay(processContext, newStore(db, identities), eventConfig)
 	case "project-events":
-		return runEventProjection(processContext, newStore(db), eventConfig)
+		return runEventProjection(processContext, newStore(db, identities), eventConfig)
 	case "rebuild-event-projection":
-		return rebuildEventProjection(processContext, newStore(db), os.Stdout)
+		return rebuildEventProjection(processContext, newStore(db, identities), os.Stdout)
 	case "inspect-event-pipeline":
-		return inspectEventPipeline(ctx, newStore(db), eventConfig, os.Stdout)
+		return inspectEventPipeline(ctx, newStore(db, identities), eventConfig, os.Stdout)
 	case "run-automation":
-		return runAutomation(newStore(db), cfg.Worker)
+		return runAutomation(newStore(db, identities), cfg.Worker)
 	case "run-workflow-jobs":
-		stopWorkers := startWorkflowJobs(processContext, newStore(db))
+		stopWorkers := startWorkflowJobs(processContext, newStore(db, identities))
 		<-processContext.Done()
 		stopWorkers()
 		return nil
 	default:
-		return serve(db, cfg)
+		return serve(txManager, identities, cfg)
 	}
 }
 
 // The link is the path to append to the address where Ones is served; the secret stays in the
 // fragment, which browsers send neither to the server nor to other sites.
-func printPasswordSetup(output io.Writer, setup store.PasswordSetup) {
+func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 	fmt.Fprintf(output, "login: %s\npassword setup link: /#password-setup=%s\nexpires: %s\n",
 		setup.Login, setup.Token, setup.ExpiresAt.Format(time.RFC3339))
 }
 
-func newStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+2)
+func newStore(db *sql.DB, identities *identity.Service, opts ...store.StoreOption) *store.Store {
+	all := make([]store.StoreOption, 0, len(opts)+3)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
-		store.WithNotificationWriter(notification.Writer()))
+		store.WithNotificationWriter(notification.Writer()), store.WithSpacePermissionGroupMutations(identities))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -326,7 +329,7 @@ func telemetryConfigFromPlatform(role platformconfig.Role, cfg platformconfig.Te
 	}
 }
 
-func serve(db *sql.DB, cfg platformconfig.Config) error {
+func serve(txManager *platformdb.TxManager, identities *identity.Service, cfg platformconfig.Config) error {
 	webhookSigningKey := cfg.Webhook.SigningKey.Bytes()
 	memberLogin, err := loadMemberOIDC(cfg.OIDC, cfg.HTTP.PlainHTTP)
 	if err != nil {
@@ -336,7 +339,6 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 	if err != nil {
 		return err
 	}
-	txManager := platformdb.NewTxManager(db)
 	holidays := planning.NewHolidayCalendarService(txManager)
 	openPlatform := openplatform.NewService(txManager)
 	viewsReader := queryviews.NewService(txManager)
@@ -347,6 +349,7 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
 		WebhookSigningKey: webhookSigningKey,
 		MemberOIDC:        memberLogin,
+		Identity:          identities,
 		HolidayCalendars:  holidays,
 		OpenPlatform:      openPlatform,
 		Views:             viewsReader,
@@ -357,7 +360,8 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
-	repo := newStore(db, store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
+	repo := newStore(txManager.DB(), identities,
+		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}

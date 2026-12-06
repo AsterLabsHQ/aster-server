@@ -218,7 +218,7 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 func installLinkTestApplication(t *testing.T, repo *store.Store, owner store.Principal, project store.Project, name, role string, scopes []string) openplatformfixture.ApplicationInstallationCredential {
 	t.Helper()
 	ctx := t.Context()
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	app, err := openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.CreateApplicationInput{Name: name, Visibility: "private", Scopes: scopes})
 	must(t, err)
 	credential, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})

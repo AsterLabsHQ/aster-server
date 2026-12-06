@@ -79,6 +79,7 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/bench", "internal/api"}:                  "benchmark composition exercises the HTTP adapter",
 	{"internal/api", "internal/api/planning"}:           "HTTP composition root mounts the planning adapter",
 	{"internal/api", "internal/api/openplatform"}:       "HTTP composition root mounts the OpenPlatform adapter",
+	{"internal/api", "internal/api/identity"}:           "HTTP composition root mounts the identity adapter",
 	{"internal/api", "internal/api/views"}:              "HTTP composition root mounts the views read adapter",
 	{"internal/api", "internal/api/search"}:             "HTTP composition root mounts the search read adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/schedule"}:    "HTTP composition root mounts the schedule read adapter",
@@ -91,6 +92,8 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/notificationfixture", "internal/notificationkit"}:     "integration fixtures expose shared notification writer inputs",
 	{"internal/testworld/notificationfixture", "internal/platform/db"}:         "integration fixtures use the domain transaction manager",
 	{"internal/testworld/notificationfixture", "internal/webhook"}:             "integration fixtures use webhook delivery results",
+	{"internal/testworld/identityfixture", "internal/domain/identity"}:         "integration fixtures exercise the identity service",
+	{"internal/testworld/identityfixture", "internal/platform/db"}:             "integration fixtures use the domain transaction manager",
 	{"internal/testworld/openplatformfixture", "internal/domain/openplatform"}: "integration fixtures exercise the OpenPlatform service",
 	{"internal/testworld/openplatformfixture", "internal/platform/db"}:         "integration fixtures use the domain transaction manager",
 	{"internal/testworld/openplatformfixture", "internal/webhook"}:             "integration fixtures share webhook delivery result types",
@@ -194,13 +197,13 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case legacyStorePath:
 		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
-	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/notificationfixture":
+	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
 	case "internal/eventbus", "internal/kafkaevents", "internal/memberoidc", "internal/webhook":
 		return packagePolicy{layer: 1, sql: SQLForbidden}, true
-	case "api", "internal/notificationkit":
+	case "api", "internal/notificationkit", "internal/identitycontract":
 		return packagePolicy{layer: 2, sql: SQLForbidden}, true
 	case "cmd/ones", "internal/api", "internal/bench":
 		return packagePolicy{layer: 5, sql: SQLUnmanaged}, true

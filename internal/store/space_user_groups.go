@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"ones.local/backend/internal/authz"
 )
 
 type SpaceSystemUserGroup struct {
@@ -92,11 +93,18 @@ func (s *Store) CreateSpaceUserGroup(ctx context.Context, actor Principal, space
 		return TenantPermissionGroup{}, err
 	}
 	defer tx.Rollback()
-	if err := requireSpaceUserGroupWrite(ctx, tx, actor, spaceID); err != nil {
+	scope, err := requireSpaceUserGroupWrite(ctx, tx, actor, spaceID)
+	if err != nil {
 		return TenantPermissionGroup{}, err
 	}
-	group, err := createPermissionGroup(ctx, tx, actor, spaceID, name, members, departments)
+	if s.spacePermissionGroupMutations == nil {
+		return TenantPermissionGroup{}, errSpacePermissionGroupMutationsUnavailable
+	}
+	group, err := s.spacePermissionGroupMutations.CreateSpacePermissionGroup(ctx, scope, name, members, departments)
 	if err != nil {
+		return TenantPermissionGroup{}, err
+	}
+	if err := appendSpacePermissionGroupChange(ctx, tx, actor, nil, group); err != nil {
 		return TenantPermissionGroup{}, err
 	}
 	return group, tx.Commit()
@@ -119,7 +127,8 @@ func (s *Store) UpdateSpaceUserGroup(ctx context.Context, actor Principal, space
 		return TenantPermissionGroup{}, err
 	}
 	defer tx.Rollback()
-	if err := requireSpaceUserGroupWrite(ctx, tx, actor, spaceID); err != nil {
+	scope, err := requireSpaceUserGroupWrite(ctx, tx, actor, spaceID)
+	if err != nil {
 		return TenantPermissionGroup{}, err
 	}
 	group, err := loadPermissionGroup(ctx, tx, actor.TenantID, spaceID, groupID, true)
@@ -129,29 +138,45 @@ func (s *Store) UpdateSpaceUserGroup(ctx context.Context, actor Principal, space
 	if input.Revision != group.Revision {
 		return TenantPermissionGroup{}, conflict("stale_permission_group_revision", "权限组已更新，请刷新后重试")
 	}
-	group, err = replacePermissionGroup(ctx, tx, actor, group, name, input.Active, members, departments)
+	group, err = s.replaceSpacePermissionGroup(ctx, scope, actor, group, name, input.Active, members, departments)
 	if err != nil {
 		return TenantPermissionGroup{}, err
 	}
 	return group, tx.Commit()
 }
 
-func requireSpaceUserGroupWrite(ctx context.Context, tx *sql.Tx, actor Principal, spaceID string) error {
+func requireSpaceUserGroupWrite(ctx context.Context, tx *sql.Tx, actor Principal, spaceID string) (authz.Context, error) {
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return err
+		return authz.Context{}, err
 	}
-	_, err := requireSpaceAdmin(ctx, tx, actor, spaceID, true)
-	return err
+	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, true); err != nil {
+		return authz.Context{}, err
+	}
+	return spacePermissionGroupScope(tx, actor, spaceID)
 }
 
-func appendPermissionGroupChange(ctx context.Context, tx *sql.Tx, actor Principal, before *TenantPermissionGroup, group TenantPermissionGroup) error {
-	if group.SpaceID == "" {
-		eventType := "tenant.permission_group_updated"
-		if before == nil {
-			eventType = "tenant.permission_group_created"
-		}
-		return appendPermissionGroupEvent(ctx, tx, actor, group, eventType)
+func spacePermissionGroupScope(tx *sql.Tx, actor Principal, spaceID string) (authz.Context, error) {
+	subject, err := actor.AuthorizationSubject()
+	if err != nil {
+		return authz.Context{}, err
 	}
+	return authz.NewSpaceContext(tx, subject, actor.TenantID, spaceID, "space.manage")
+}
+
+var errSpacePermissionGroupMutationsUnavailable = errors.New("identity permission group mutations unavailable")
+
+func (s *Store) replaceSpacePermissionGroup(ctx context.Context, scope authz.Context, actor Principal, before TenantPermissionGroup, name string, active bool, members, departments []string) (TenantPermissionGroup, error) {
+	if s.spacePermissionGroupMutations == nil {
+		return TenantPermissionGroup{}, errSpacePermissionGroupMutationsUnavailable
+	}
+	group, err := s.spacePermissionGroupMutations.ReplaceSpacePermissionGroup(ctx, scope, before, name, active, members, departments)
+	if err != nil || group.Revision == before.Revision {
+		return group, err
+	}
+	return group, appendSpacePermissionGroupChange(ctx, scope.Transaction(), actor, &before, group)
+}
+
+func appendSpacePermissionGroupChange(ctx context.Context, tx *sql.Tx, actor Principal, before *TenantPermissionGroup, group TenantPermissionGroup) error {
 	eventType := "space.user_group_updated"
 	if before == nil {
 		eventType = "space.user_group_created"
@@ -164,8 +189,12 @@ func appendPermissionGroupChange(ctx context.Context, tx *sql.Tx, actor Principa
 
 var errSpaceUserGroupLocksBusy = errors.New("space user groups are locked")
 
-func removeMemberFromSpaceUserGroups(ctx context.Context, tx *sql.Tx, actor Principal, spaceID, memberID string) error {
+func (s *Store) removeMemberFromSpaceUserGroups(ctx context.Context, tx *sql.Tx, actor Principal, spaceID, memberID string) error {
 	groups, err := lockSpaceUserGroups(ctx, tx, actor.TenantID, spaceID, memberID)
+	if err != nil {
+		return err
+	}
+	scope, err := spacePermissionGroupScope(tx, actor, spaceID)
 	if err != nil {
 		return err
 	}
@@ -178,7 +207,7 @@ func removeMemberFromSpaceUserGroups(ctx context.Context, tx *sql.Tx, actor Prin
 			continue
 		}
 		members := slices.DeleteFunc(slices.Clone(group.MemberIDs), func(id string) bool { return id == memberID })
-		if _, err := replacePermissionGroup(ctx, tx, actor, group, group.Name, group.Active, members, nil); err != nil {
+		if _, err := s.replaceSpacePermissionGroup(ctx, scope, actor, group, group.Name, group.Active, members, nil); err != nil {
 			return err
 		}
 	}

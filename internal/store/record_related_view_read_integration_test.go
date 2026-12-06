@@ -16,7 +16,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, relationID, fieldSlot = "children", "local-edge", "deliveries"
 	view := store.ProjectDetailRelatedView{ID: viewID, Name: "交付和缺陷", Sources: []store.ProjectDetailRelatedViewSource{
 		{ID: "local-a", Name: "待跟踪缺陷", RelationID: relationID, Direction: "outbound",

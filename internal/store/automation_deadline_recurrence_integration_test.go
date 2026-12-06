@@ -32,7 +32,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "日期循环验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	installed := installLinkTestApplication(t, repo, admin, project, "循环日期执行者", "editor", scopes)
 	server := memberAPI(t, repo, admin)
@@ -312,7 +312,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "节点循环日期验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	installed := installLinkTestApplication(t, repo, admin, project, "节点循环执行者", "editor", scopes)
 	location, err := time.LoadLocation("America/New_York")

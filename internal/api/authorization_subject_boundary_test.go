@@ -9,18 +9,23 @@ import (
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/authz"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 )
 
 type resolvedSubjectHTTPStore struct {
 	testStore
+	identityapi.Service
 	member, installation store.Principal
-	session              store.MemberSession
+	session              domainidentity.MemberSession
 }
 
-func (s *resolvedSubjectHTTPStore) ResolveMemberAccessToken(context.Context, string) (store.Principal, error) {
-	return s.member, nil
+func (s *resolvedSubjectHTTPStore) ResolveMemberAccessToken(context.Context, string) (authz.Subject, error) {
+	// The typed port cannot represent malformed member coordinates.
+	subject, _ := s.member.AuthorizationSubject()
+	return subject, nil
 }
 
 func (s *resolvedSubjectHTTPStore) ResolveApplicationToken(_ context.Context, token string) (authz.InstallationBearer, error) {
@@ -33,7 +38,7 @@ func (s *resolvedSubjectHTTPStore) ResolveApplicationToken(_ context.Context, to
 	return bearer, nil
 }
 
-func (s *resolvedSubjectHTTPStore) ResolveMemberSession(context.Context, string) (store.MemberSession, error) {
+func (s *resolvedSubjectHTTPStore) ResolveMemberSession(context.Context, string) (domainidentity.MemberSession, error) {
 	return s.session, nil
 }
 
@@ -56,7 +61,7 @@ func TestAuthorizationHTTPRejectsMismatchedCredentialSubjects(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			data := &resolvedSubjectHTTPStore{member: test.actor, installation: test.actor}
 			server := kratoshttp.NewServer()
-			if err := Register(server, data, Config{OpenPlatform: testOpenPlatform(data)}); err != nil {
+			if err := Register(server, data, Config{Identity: data, OpenPlatform: testOpenPlatform(data)}); err != nil {
 				t.Fatal(err)
 			}
 			req := httptest.NewRequest(http.MethodGet, "/open/v1/projects", nil)
@@ -83,16 +88,16 @@ func TestAuthorizationHTTPPreservesPathCSRFAndSessionOrdering(t *testing.T) {
 	data := &resolvedSubjectHTTPStore{
 		member:       store.Principal{TenantID: "tenant", MemberID: "member"},
 		installation: store.Principal{TenantID: "tenant", AppID: "app", InstallationID: "install"},
-		session:      store.MemberSession{TenantID: "tenant", MemberID: "member"},
+		session:      domainidentity.MemberSession{TenantID: "tenant", MemberID: "member"},
 	}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{OpenPlatform: testOpenPlatform(data)}); err != nil {
+	if err := Register(server, data, Config{Identity: data, OpenPlatform: testOpenPlatform(data)}); err != nil {
 		t.Fatal(err)
 	}
 	const invalidPath = "/open/v1/tenant/members/invalid%20member/access-tokens"
 	const memberPath = "/open/v1/tenant/members/member/access-tokens"
-	const sessionToken = store.MemberSessionTokenPrefix + "fixture-session"
-	cookie := &http.Cookie{Name: (service{secureCookies: true}).sessionCookieName(), Value: sessionToken}
+	const sessionToken = domainidentity.MemberSessionTokenPrefix + "fixture-session"
+	cookie := &http.Cookie{Name: identityapi.SessionCookieName(true), Value: sessionToken}
 	for _, test := range []struct {
 		name, path, bearer, code string
 		session, csrf            bool
@@ -114,7 +119,7 @@ func TestAuthorizationHTTPPreservesPathCSRFAndSessionOrdering(t *testing.T) {
 				req.AddCookie(cookie)
 			}
 			if test.csrf {
-				req.Header.Set("X-CSRF-Token", memberSessionCSRF(sessionToken))
+				req.Header.Set("X-CSRF-Token", identityapi.MemberSessionCSRF(sessionToken))
 			}
 			response := httptest.NewRecorder()
 			server.ServeHTTP(response, req)

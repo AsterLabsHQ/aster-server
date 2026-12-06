@@ -23,7 +23,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
 	must(t, err)
-	privateGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	privateGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "私有计划上级", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)

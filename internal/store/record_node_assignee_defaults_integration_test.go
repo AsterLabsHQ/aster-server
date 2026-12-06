@@ -150,7 +150,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	}
 	assertRoster(child.Items[0].ID, "intake", owner.MemberID)
 	assertRoster(child.Items[0].ID, "verify", "zhou")
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	installation := installLinkTestApplication(t, repo, owner, project, "节点默认执行者", "editor",
 		[]string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
 	_, err = repo.PutAutomationRule(ctx, owner, project.ID, "spawn-delivery", store.AutomationRuleInput{

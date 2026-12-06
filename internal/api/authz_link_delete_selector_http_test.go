@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
@@ -15,7 +16,7 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	const protectedSelector = "unlink-selector"
 	const restrictedRelation, publicRelation = "unlink-restricted", "unlink-public"
-	group := authzWorldResult(world.repo.CreateTenantPermissionGroup(world.ctx, world.admin, store.CreateTenantPermissionGroupInput{
+	group := authzWorldResult(world.identity.CreateTenantPermissionGroup(world.ctx, identityTestSubject(t, world.admin), world.admin.RequestID, domainidentity.CreateTenantPermissionGroupInput{
 		Name: "解除关联分类权限", MemberIDs: []string{world.admin.MemberID, world.editor.MemberID},
 	})).require(t)
 	draft := world.http.definitionDraft(world.owner, world.project.ID)
@@ -85,8 +86,8 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	}
 
 	captureAuthzWorld(t, "authorized remove of an absent restricted edge", remove(world.reader, restricted), http.StatusNoContent, 1)
-	group = authzWorldResult(world.repo.UpdateTenantPermissionGroup(world.ctx, world.admin, group.ID,
-		store.UpdateTenantPermissionGroupInput{Name: group.Name, Revision: group.Revision, Active: true,
+	group = authzWorldResult(world.identity.UpdateTenantPermissionGroup(world.ctx, identityTestSubject(t, world.admin), world.admin.RequestID, group.ID,
+		domainidentity.UpdateTenantPermissionGroupInput{Name: group.Name, Revision: group.Revision, Active: true,
 			MemberIDs: []string{world.admin.MemberID}})).require(t)
 	memberDenied := authzImportProblem(t, remove(world.reader, restricted), http.StatusForbidden, "record_field_read_forbidden")
 	appDenied := authzImportProblem(t, remove(appWriter, restricted), http.StatusForbidden, "record_field_read_forbidden")
@@ -105,8 +106,8 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 		t.Fatal("the failed command must retain the edge, visible only to the authorized reader")
 	}
 
-	authzWorldResult(world.repo.UpdateTenantPermissionGroup(world.ctx, world.admin, group.ID,
-		store.UpdateTenantPermissionGroupInput{Name: group.Name, Revision: group.Revision, Active: true,
+	authzWorldResult(world.identity.UpdateTenantPermissionGroup(world.ctx, identityTestSubject(t, world.admin), world.admin.RequestID, group.ID,
+		domainidentity.UpdateTenantPermissionGroupInput{Name: group.Name, Revision: group.Revision, Active: true,
 			MemberIDs: []string{world.admin.MemberID, world.editor.MemberID}})).require(t)
 	current := authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, target.ID)).require(t)
 	archived := authzWorldResult(world.repo.SetRecordArchived(world.ctx, world.admin, world.project.ID, target.ID, current.WorkItemRevision, true)).require(t)

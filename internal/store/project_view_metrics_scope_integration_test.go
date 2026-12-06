@@ -21,7 +21,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 
 	space, err := repo.CreateSpace(ctx, admin, "项目视图度量范围")
 	must(t, err)
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "度量金额组", MemberIDs: []string{finance.MemberID},
 	})
 	must(t, err)

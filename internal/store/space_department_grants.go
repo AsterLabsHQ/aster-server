@@ -95,7 +95,7 @@ func (s *Store) replaceSpaceDepartmentGrants(ctx context.Context, actor Principa
 		return SpaceDepartmentGrants{}, err
 	}
 	defer tx.Rollback()
-	if err := requireSpaceUserGroupWrite(ctx, tx, actor, spaceID); err != nil {
+	if _, err := requireSpaceUserGroupWrite(ctx, tx, actor, spaceID); err != nil {
 		return SpaceDepartmentGrants{}, err
 	}
 	current, err := readSpaceDepartmentGrants(ctx, tx, actor.TenantID, spaceID)

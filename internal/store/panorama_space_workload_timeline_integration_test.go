@@ -15,7 +15,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	const selected, other = "chen", "zhou"
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: "排期数据查看者", MemberIDs: []string{viewer.MemberID}})
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: "排期数据查看者", MemberIDs: []string{viewer.MemberID}})
 	must(t, err)
 	policy := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	createSpace := func(name string, readable bool) (store.Space, int64) {

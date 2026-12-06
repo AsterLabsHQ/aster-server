@@ -18,7 +18,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, slot, priorityKey, labelsKey, privateKey = "following", "delivery", "peer-priority", "peer-labels", "private-note"
 	leaf := func(key, kind, operator, value string) store.CrossSpaceRelatedViewFilter {
 		filter := store.CrossSpaceRelatedViewFilter{FieldKey: key, FieldKind: kind, Operator: operator}

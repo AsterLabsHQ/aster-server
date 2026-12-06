@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
@@ -19,14 +20,14 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "profile-first-tenant"}
 	otherAdmin := otherTenantAdmin(t, db)
 	otherAdmin.RequestID = "profile-second-tenant"
-	identity := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Global Account", Nickname: " Global Nickname ", Issuer: "https://profiles.example.test", Subject: "shared-account"}
-	local, err := repo.CreateTenantMember(ctx, admin, identity)
+	identity := identityfixture.CreateTenantMemberInput{Kind: identityfixture.MemberKindHuman, Name: "Global Account", Nickname: " Global Nickname ", Issuer: "https://profiles.example.test", Subject: "shared-account"}
+	local, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, identity)
 	must(t, err)
-	_, err = repo.CreateTenantMember(ctx, otherAdmin, identity)
+	_, err = identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(otherAdmin), otherAdmin.RequestID, identity)
 	requireDomainError(t, err, http.StatusConflict, "existing_account_profile")
 	joining := identity
 	joining.Nickname = ""
-	foreign, err := repo.CreateTenantMember(ctx, otherAdmin, joining)
+	foreign, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(otherAdmin), otherAdmin.RequestID, joining)
 	must(t, err)
 	if local.ID == foreign.ID || local.Revision != 1 || foreign.Revision != 1 || local.Status != "active" || local.JoinedAt == nil || local.LastLoginAt != nil {
 		t.Fatalf("invalid newly provisioned memberships: local=%+v foreign=%+v", local, foreign)
@@ -42,17 +43,17 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	}
 
 	value := func(value string) *string { return &value }
-	firstProfile := store.TenantMemberProfile{
+	firstProfile := identityfixture.TenantMemberProfile{
 		Name: value(" Studio Member "), EmployeeNo: value("E-101"), JobTitle: value("Supervisor"),
 		EmploymentType: value("employee"), WorkEmail: value("studio-private@example.test"), WorkPhone: value("+852 5555 0101"),
 	}
-	secondProfile := store.TenantMemberProfile{
+	secondProfile := identityfixture.TenantMemberProfile{
 		Name: value("Vendor Member"), EmployeeNo: value("E-101"),
 		WorkEmail: value("vendor-private@example.test"), WorkPhone: value("+852 5555 0102"),
 	}
-	update := func(actor store.Principal, member store.TenantMember, profile store.TenantMemberProfile) (store.TenantMember, error) {
+	update := func(actor store.Principal, member identityfixture.TenantMember, profile identityfixture.TenantMemberProfile) (identityfixture.TenantMember, error) {
 		t.Helper()
-		return repo.UpdateTenantMemberProfile(ctx, actor, member.ID, store.UpdateTenantMemberProfileInput{Revision: member.Revision, Profile: &profile})
+		return identityServiceForTest(repo).UpdateTenantMemberProfile(ctx, identitySubjectForTest(actor), actor.RequestID, member.ID, identityfixture.UpdateTenantMemberProfileInput{Revision: member.Revision, Profile: &profile})
 	}
 	updated, err := update(admin, local, firstProfile)
 	must(t, err)
@@ -63,20 +64,20 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	}
 	for _, entry := range []struct {
 		actor  store.Principal
-		member store.TenantMember
+		member identityfixture.TenantMember
 		email  string
 		phone  string
 	}{
 		{admin, updated, *firstProfile.WorkEmail, *firstProfile.WorkPhone},
 		{otherAdmin, otherUpdated, *secondProfile.WorkEmail, *secondProfile.WorkPhone},
 	} {
-		detail, err := repo.TenantMember(ctx, entry.actor, entry.member.ID)
+		detail, err := identityServiceForTest(repo).TenantMember(ctx, identitySubjectForTest(entry.actor), entry.member.ID)
 		must(t, err)
 		if detail.Name != entry.member.Name || detail.Profile == nil || detail.Profile.EmployeeNo == nil || *detail.Profile.EmployeeNo != "E-101" ||
 			detail.Profile.WorkEmail == nil || *detail.Profile.WorkEmail != entry.email || detail.Profile.WorkPhone == nil || *detail.Profile.WorkPhone != entry.phone {
 			t.Fatalf("incorrect scoped member profile: %+v", detail)
 		}
-		listed, err := repo.TenantMembers(ctx, entry.actor)
+		listed, err := identityServiceForTest(repo).TenantMembers(ctx, identitySubjectForTest(entry.actor))
 		must(t, err)
 		seen := false
 		for _, m := range listed {
@@ -102,16 +103,16 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	}
 	otherIdentity := identity
 	otherIdentity.Subject = "another-account"
-	duplicate, err := repo.CreateTenantMember(ctx, admin, otherIdentity)
+	duplicate, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, otherIdentity)
 	must(t, err)
 	_, err = update(admin, duplicate, secondProfile)
 	requireDomainError(t, err, http.StatusConflict, "tenant_member_employee_no_conflict")
 
-	login, err := repo.CreateMemberSession(ctx, admin.TenantID, identity.Issuer, identity.Subject, store.MemberSessionProvider{})
+	login, err := identityServiceForTest(repo).CreateMemberSession(ctx, admin.TenantID, identity.Issuer, identity.Subject, identityfixture.MemberSessionProvider{})
 	must(t, err)
-	loggedIn, err := repo.TenantMember(ctx, admin, local.ID)
+	loggedIn, err := identityServiceForTest(repo).TenantMember(ctx, identitySubjectForTest(admin), local.ID)
 	must(t, err)
-	foreignAfterLogin, err := repo.TenantMember(ctx, otherAdmin, foreign.ID)
+	foreignAfterLogin, err := identityServiceForTest(repo).TenantMember(ctx, identitySubjectForTest(otherAdmin), foreign.ID)
 	must(t, err)
 	if login.Name != updated.Name || loggedIn.LastLoginAt == nil || foreignAfterLogin.LastLoginAt != nil ||
 		loggedIn.Revision != updated.Revision || !loggedIn.UpdatedAt.Equal(*updated.UpdatedAt) {

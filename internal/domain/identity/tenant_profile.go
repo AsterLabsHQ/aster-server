@@ -1,10 +1,12 @@
-package store
+package identity
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"time"
+
+	"ones.local/backend/internal/authz"
 )
 
 type TenantProfile struct {
@@ -15,17 +17,21 @@ type TenantProfile struct {
 	UpdatedAt *time.Time `json:"updatedAt"`
 }
 
-func (s *Store) TenantProfile(ctx context.Context, actor Principal) (TenantProfile, error) {
-	if actor.IsApplication() {
+func (s *Service) TenantProfile(ctx context.Context, actor authz.Subject) (TenantProfile, error) {
+	switch actor.Kind() {
+	case authz.Member:
+	case authz.Installation, authz.Delegated:
 		return TenantProfile{}, applicationOperationForbidden()
+	default:
+		return TenantProfile{}, tenantMembershipRequired()
 	}
 	var profile TenantProfile
-	err := s.db.QueryRowContext(ctx, `SELECT tenant.id, tenant.name, COALESCE(tenant.slug,''), tenant.created_at, tenant.updated_at
+	err := s.tx.DB().QueryRowContext(ctx, `SELECT tenant.id, tenant.name, COALESCE(tenant.slug,''), tenant.created_at, tenant.updated_at
 		FROM tenant_members member JOIN tenants tenant ON tenant.id = member.tenant_id
-		WHERE (member.tenant_id, member.id) = ($1,$2) AND member.disabled_at IS NULL`, actor.TenantID, actor.MemberID).
+		WHERE (member.tenant_id, member.id) = ($1,$2) AND member.disabled_at IS NULL`, actor.TenantID(), actor.MemberID()).
 		Scan(&profile.ID, &profile.Name, &profile.Slug, &profile.CreatedAt, &profile.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return TenantProfile{}, &Error{Code: "tenant_membership_required", Message: "需要组织成员权限", Status: 403}
+		return TenantProfile{}, tenantMembershipRequired()
 	}
 	if err != nil {
 		return TenantProfile{}, err

@@ -1,4 +1,4 @@
-package store
+package identity
 
 import (
 	"context"
@@ -6,6 +6,9 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/errs"
 )
 
 const (
@@ -29,12 +32,16 @@ type MemberLoginChallenge struct {
 }
 
 func invalidMemberLogin() error {
-	return &Error{Code: "invalid_member_login", Message: "登录请求无效或已过期", Status: 401}
+	return errs.Unauthorized("invalid_member_login", "登录请求无效或已过期")
 }
 
-func (s *Store) StartMemberLogin(ctx context.Context, tenantID, issuer string) (MemberLoginAttempt, error) {
+func (s *Service) StartMemberLogin(ctx context.Context, tenantID, issuer string) (MemberLoginAttempt, error) {
 	if tenantID == "" || !validMemberOIDCIssuer(issuer) {
 		return MemberLoginAttempt{}, invalidMemberLogin()
+	}
+	db := s.tx.DB()
+	if db == nil {
+		return MemberLoginAttempt{}, platformdb.ErrNilDB
 	}
 	attempt := MemberLoginAttempt{
 		State: newOpaqueCredential(memberLoginStatePrefix), BrowserToken: newOpaqueCredential(memberLoginBrowserPrefix),
@@ -42,7 +49,7 @@ func (s *Store) StartMemberLogin(ctx context.Context, tenantID, issuer string) (
 	}
 	stateDigest := sha256.Sum256([]byte(attempt.State))
 	browserDigest := sha256.Sum256([]byte(attempt.BrowserToken))
-	err := s.db.QueryRowContext(ctx, `WITH expired_attempts AS (
+	err := db.QueryRowContext(ctx, `WITH expired_attempts AS (
 		SELECT state_digest FROM member_login_attempts WHERE expires_at <= statement_timestamp()
 		ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
 	), clean_attempts AS (
@@ -68,14 +75,18 @@ func (s *Store) StartMemberLogin(ctx context.Context, tenantID, issuer string) (
 	return attempt, nil
 }
 
-func (s *Store) ConsumeMemberLogin(ctx context.Context, state, browser string) (MemberLoginChallenge, error) {
+func (s *Service) ConsumeMemberLogin(ctx context.Context, state, browser string) (MemberLoginChallenge, error) {
 	if !validOpaqueCredential(state, memberLoginStatePrefix) || !validOpaqueCredential(browser, memberLoginBrowserPrefix) {
 		return MemberLoginChallenge{}, invalidMemberLogin()
 	}
 	stateDigest := sha256.Sum256([]byte(state))
 	browserDigest := sha256.Sum256([]byte(browser))
+	db := s.tx.DB()
+	if db == nil {
+		return MemberLoginChallenge{}, platformdb.ErrNilDB
+	}
 	var challenge MemberLoginChallenge
-	err := s.db.QueryRowContext(ctx, `DELETE FROM member_login_attempts WHERE state_digest = $1 AND browser_digest = $2
+	err := db.QueryRowContext(ctx, `DELETE FROM member_login_attempts WHERE state_digest = $1 AND browser_digest = $2
 		AND expires_at > statement_timestamp() RETURNING tenant_id, issuer, nonce, pkce_verifier`, stateDigest[:], browserDigest[:]).
 		Scan(&challenge.TenantID, &challenge.Issuer, &challenge.Nonce, &challenge.PKCEVerifier)
 	if errors.Is(err, sql.ErrNoRows) {

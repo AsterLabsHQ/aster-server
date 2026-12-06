@@ -37,7 +37,7 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	must(t, err)
 	_, err = repo.ListAutomationRules(ctx, member, project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	scopes := []string{"events:read", "work_items:read", "work_items:write"}
 	install := func(name, role string, approved []string) string {

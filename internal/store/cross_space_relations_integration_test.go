@@ -16,7 +16,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	sourceAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	targetAdmin := store.Principal{TenantID: sourceAdmin.TenantID, MemberID: "zhou"}
 	source, err := repo.CreateSpace(ctx, sourceAdmin, "需求空间")
@@ -25,7 +25,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, targetAdmin, target.ID, sourceAdmin.MemberID, "member")
 	must(t, err)
-	group, err := repo.CreateTenantPermissionGroup(ctx, sourceAdmin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(sourceAdmin), sourceAdmin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "保密交付", MemberIDs: []string{"chen"},
 	})
 	must(t, err)
@@ -65,7 +65,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
-	group, err = repo.UpdateTenantPermissionGroup(ctx, sourceAdmin, group.ID, store.UpdateTenantPermissionGroupInput{
+	group, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(sourceAdmin), sourceAdmin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{"chen", sourceAdmin.MemberID},
 	})
 	must(t, err)
@@ -99,7 +99,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, relation.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
-	_, err = repo.UpdateTenantPermissionGroup(ctx, sourceAdmin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(sourceAdmin), sourceAdmin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{"chen", sourceAdmin.MemberID, targetAdmin.MemberID},
 	})
 	must(t, err)

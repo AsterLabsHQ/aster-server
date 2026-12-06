@@ -35,8 +35,8 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	zhouMember, err := repo.SetTenantMemberLogin(ctx, admin, editor.MemberID, "zhou.dev@example.com")
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	zhouMember, err := identityServiceForTest(repo).SetTenantMemberLogin(ctx, identitySubjectForTest(admin), editor.MemberID, "zhou.dev@example.com")
 	must(t, err)
 	if zhouMember.Name == "" {
 		t.Fatal("expected demo member zhou to have a display name")
@@ -286,7 +286,7 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	space, err := repo.CreateSpace(ctx, admin, "导入父子层级空间")
 	must(t, err)
@@ -417,8 +417,8 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	editor2 := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	adminGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	adminGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "导入权限机密组", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)

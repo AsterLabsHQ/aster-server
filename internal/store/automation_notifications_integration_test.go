@@ -197,7 +197,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	if page := inbox(zhou); len(page.Items) != 1 {
 		t.Fatalf("revoked automation delivered another notification: %+v", page)
 	}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "交付信息读取组", MemberIDs: []string{chen.MemberID},
 	})
 	must(t, err)
@@ -215,7 +215,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	if marked != 0 {
 		t.Fatalf("batch read bypassed the active work-item permission group: %d", marked)
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{chen.MemberID, zhou.MemberID},
 	})
 	must(t, err)

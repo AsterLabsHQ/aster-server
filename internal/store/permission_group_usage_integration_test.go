@@ -9,12 +9,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newIdentityStoreForTest(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	spaceAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	projectAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
@@ -32,7 +33,7 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 		Name: "采购组", MemberIDs: []string{ordinary.MemberID},
 	})
 	must(t, err)
-	alternate, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{
+	alternate, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "映射到全局组", MemberIDs: []string{ordinary.MemberID},
 	})
 	must(t, err)
@@ -255,8 +256,8 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	}
 
 	inherited := store.Principal{TenantID: owner.TenantID, MemberID: "fang"}
-	directory, err := repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{
-		Departments: []store.OrganizationDepartmentInput{{Key: "group-review", Name: "权限配置复核", Active: true,
+	directory, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{
+		Departments: []identityfixture.OrganizationDepartmentInput{{Key: "group-review", Name: "权限配置复核", Active: true,
 			MemberIDs: []string{inherited.MemberID}}},
 	})
 	must(t, err)

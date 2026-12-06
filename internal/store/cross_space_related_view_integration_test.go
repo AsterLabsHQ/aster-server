@@ -19,7 +19,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
 	const viewID, fieldID, restrictedID = "peer-view", "delivery-field", "reviewer-only-peer-view"
 	space, err := repo.CreateSpace(ctx, admin, "跨空间视图来源")

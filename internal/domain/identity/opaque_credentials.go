@@ -1,4 +1,4 @@
-package store
+package identity
 
 import (
 	"crypto/rand"

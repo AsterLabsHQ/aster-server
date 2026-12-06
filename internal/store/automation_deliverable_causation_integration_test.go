@@ -49,7 +49,7 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "自动化事件项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	installation := installLinkTestApplication(t, repo, admin, project, "事件执行身份", "editor",
 		[]string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
 	const ruleID = "one-generation"

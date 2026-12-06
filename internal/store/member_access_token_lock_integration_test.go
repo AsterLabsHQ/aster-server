@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestMemberAccessTokenRevocationAndSuspensionLockOrderOnPostgres(t *testing.T) {
@@ -18,7 +19,7 @@ func TestMemberAccessTokenRevocationAndSuspensionLockOrderOnPostgres(t *testing.
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	createAgent := func(t *testing.T, ctx context.Context, name string) store.Principal {
 		t.Helper()
-		member, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Kind: store.MemberKindAgent, Name: name})
+		member, err := identityServiceForTest(repo).CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, identityfixture.CreateTenantMemberInput{Kind: identityfixture.MemberKindAgent, Name: name})
 		must(t, err)
 		return store.Principal{TenantID: member.TenantID, MemberID: member.ID}
 	}
@@ -34,8 +35,8 @@ func TestMemberAccessTokenRevocationAndSuspensionLockOrderOnPostgres(t *testing.
 			defer cancel()
 			operator := createAgent(t, ctx, "Token administrator")
 			target := createAgent(t, ctx, "Token owner")
-			must(t, repo.GrantTenantAdmin(ctx, operator.TenantID, operator.MemberID))
-			token, err := repo.IssueMemberAccessToken(ctx, admin, target.MemberID, store.IssueMemberAccessTokenInput{Name: "automation"})
+			must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, operator.TenantID, operator.MemberID))
+			token, err := identityServiceForTest(repo).IssueMemberAccessToken(ctx, identitySubjectForTest(admin), target.MemberID, identityfixture.IssueMemberAccessTokenInput{Name: "automation"})
 			must(t, err)
 
 			barrier, err := db.BeginTx(ctx, nil)
@@ -55,14 +56,14 @@ func TestMemberAccessTokenRevocationAndSuspensionLockOrderOnPostgres(t *testing.
 			revoke := func() <-chan error {
 				result := make(chan error, 1)
 				go func() {
-					result <- repo.RevokeMemberAccessToken(ctx, operator, target.MemberID, token.ID)
+					result <- identityServiceForTest(repo).RevokeMemberAccessToken(ctx, identitySubjectForTest(operator), target.MemberID, token.ID)
 				}()
 				return result
 			}
 			suspend := func() <-chan error {
 				result := make(chan error, 1)
 				go func() {
-					_, err := repo.SetTenantMemberActive(ctx, admin, operator.MemberID, false)
+					_, err := identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, operator.MemberID, false)
 					result <- err
 				}()
 				return result
@@ -114,7 +115,7 @@ func TestMemberAccessTokenRevocationAndSuspensionLockOrderOnPostgres(t *testing.
 			} else {
 				requireDomainError(t, <-revoked, http.StatusForbidden, "tenant_admin_required")
 			}
-			tokens, err := repo.MemberAccessTokens(ctx, admin, target.MemberID)
+			tokens, err := identityServiceForTest(repo).MemberAccessTokens(ctx, identitySubjectForTest(admin), target.MemberID)
 			must(t, err)
 			if len(tokens) != 1 || tokens[0].ID != token.ID || (tokens[0].RevokedAt != nil) != test.revokeFirst {
 				t.Fatalf("the token does not reflect the authorization lock order: %+v", tokens)

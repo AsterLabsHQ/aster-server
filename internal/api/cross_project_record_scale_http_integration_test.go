@@ -15,6 +15,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
@@ -31,23 +32,23 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo := store.New(db)
+	repo, identity := newIdentityTestRepository(db)
 	platform := newOpenPlatformTestService(db)
-	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "record-query-scale", Name: "查询容量验收", AdminLogin: "scale-admin", AdminName: "配置管理员",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	admin := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
-	member, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{
+	member, err := identity.CreateTenantMember(ctx, identityTestSubject(t, admin), admin.RequestID, domainidentity.CreateTenantMemberInput{
 		Kind: "human", Name: "项目查询成员", Login: "scale-reader",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	memberActor := store.Principal{TenantID: admin.TenantID, MemberID: member.ID}
-	memberToken, err := repo.IssueMemberAccessToken(ctx, memberActor, member.ID, store.IssueMemberAccessTokenInput{Name: "HTTP scale acceptance"})
+	memberToken, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, memberActor), member.ID, domainidentity.IssueMemberAccessTokenInput{Name: "HTTP scale acceptance"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +108,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	}
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeTimeout))
-	if err := api.Register(handler, repo, api.Config{OpenPlatform: platform}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: platform}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

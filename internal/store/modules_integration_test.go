@@ -18,11 +18,11 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	otherTenant := permissionGroupFixture(t, db, repo, admin)
 	grouped := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	ungrouped := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "模块入口权限", MemberIDs: []string{grouped.MemberID},
 	})
 	must(t, err)
-	foreignGroup, err := repo.CreateTenantPermissionGroup(ctx, otherTenant, store.CreateTenantPermissionGroupInput{Name: "异租户模块入口权限"})
+	foreignGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(otherTenant), otherTenant.RequestID, store.CreateTenantPermissionGroupInput{Name: "异租户模块入口权限"})
 	must(t, err)
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "模块权限", TemplateID: "software"})
 	must(t, err)
@@ -79,7 +79,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	if !reflect.DeepEqual(cloned.Modules, config.Modules) {
 		t.Fatalf("template instantiation did not retain group visibility: %+v", cloned.Modules)
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: false, MemberIDs: group.MemberIDs,
 	})
 	must(t, err)

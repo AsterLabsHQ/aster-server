@@ -26,10 +26,10 @@ func TestConditionalVisibilityOnPostgres(t *testing.T) {
 func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	makeGroup := func(name string, members ...string) store.TenantPermissionGroup {
 		t.Helper()
-		group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: name, MemberIDs: members})
+		group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: name, MemberIDs: members})
 		must(t, err)
 		return group
 	}
@@ -210,7 +210,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	if len(current.Items) != 1 || current.Items[0].Resource.ID != shot.ID {
 		t.Fatalf("customer feed did not recheck current audience: %+v", current.Items)
 	}
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, review.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, review.ID, store.UpdateTenantPermissionGroupInput{
 		Name: review.Name, Revision: review.Revision, Active: true, MemberIDs: []string{"chen"},
 	})
 	must(t, err)

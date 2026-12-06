@@ -24,7 +24,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		_, err := repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "财务工作项的类型权限组", MemberIDs: []string{reader.MemberID},
 	})
 	must(t, err)

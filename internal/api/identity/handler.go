@@ -1,0 +1,186 @@
+// Package identity implements the HTTP adapter for tenant members and credentials.
+package identity
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	"ones.local/backend/internal/authz"
+	domain "ones.local/backend/internal/domain/identity"
+)
+
+// Service is the Identity operations required by the HTTP adapter.
+type Service interface {
+	Me(context.Context, authz.Subject) (domain.Member, error)
+	ResolveMemberAccessToken(context.Context, string) (authz.Subject, error)
+	MemberAccessTokens(context.Context, authz.Subject, string) ([]domain.MemberAccessToken, error)
+	IssueMemberAccessToken(context.Context, authz.Subject, string, domain.IssueMemberAccessTokenInput) (domain.IssuedMemberAccessToken, error)
+	RevokeMemberAccessToken(context.Context, authz.Subject, string, string) error
+	PasswordLogin(context.Context, domain.PasswordLoginInput) (domain.MemberSessionCredential, error)
+	ChangePassword(context.Context, authz.Subject, string, string, string) error
+	SetTenantMemberLogin(context.Context, authz.Subject, string, string) (domain.TenantMember, error)
+	IssuePasswordSetup(context.Context, authz.Subject, string) (domain.PasswordSetup, error)
+	PasswordSetupInvitation(context.Context, string) (domain.PasswordSetupInvitation, error)
+	CompletePasswordSetup(context.Context, string, string) (domain.MemberSessionCredential, error)
+	StartMemberLogin(context.Context, string, string) (domain.MemberLoginAttempt, error)
+	ConsumeMemberLogin(context.Context, string, string) (domain.MemberLoginChallenge, error)
+	CreateMemberSession(context.Context, string, string, string, domain.MemberSessionProvider) (domain.MemberSessionCredential, error)
+	ResolveMemberSession(context.Context, string) (domain.MemberSession, error)
+	RevokeMemberSession(context.Context, string) error
+	RevokeMemberProviderSession(context.Context, string, domain.MemberSessionProvider, string) error
+	TenantProfile(context.Context, authz.Subject) (domain.TenantProfile, error)
+	TenantMembers(context.Context, authz.Subject) ([]domain.TenantMember, error)
+	TenantMember(context.Context, authz.Subject, string) (domain.TenantMember, error)
+	CreateTenantMember(context.Context, authz.Subject, string, domain.CreateTenantMemberInput) (domain.TenantMember, error)
+	UpdateTenantMemberProfile(context.Context, authz.Subject, string, string, domain.UpdateTenantMemberProfileInput) (domain.TenantMember, error)
+	SetTenantMemberActive(context.Context, authz.Subject, string, string, bool) (domain.TenantMember, error)
+	OrganizationDirectory(context.Context, authz.Subject) (domain.OrganizationDirectory, error)
+	ReplaceOrganizationDirectory(context.Context, authz.Subject, string, domain.OrganizationDirectoryInput) (domain.OrganizationDirectory, error)
+	TenantPermissionGroups(context.Context, authz.Subject) ([]domain.TenantPermissionGroupSummary, error)
+	TenantPermissionGroup(context.Context, authz.Subject, string) (domain.TenantPermissionGroup, error)
+	CreateTenantPermissionGroup(context.Context, authz.Subject, string, domain.CreateTenantPermissionGroupInput) (domain.TenantPermissionGroup, error)
+	UpdateTenantPermissionGroup(context.Context, authz.Subject, string, string, domain.UpdateTenantPermissionGroupInput) (domain.TenantPermissionGroup, error)
+}
+
+var _ Service = (*domain.Service)(nil)
+
+// Hooks connect the adapter to request validation and access reporting.
+type Hooks struct {
+	ReadJSON                func(kratoshttp.Context, int64, func([]byte) error, any) bool
+	JSONBodyLimit           int64
+	ValidateObject          func([]byte) error
+	ValidateObjectMembers   func([]byte, bool, func(string, json.RawMessage) error, ...string) error
+	ReadPermissionGroupJSON func(kratoshttp.Context, any) bool
+	ValidIdentifier         func(string) bool
+	LimitRequestBody        func(kratoshttp.Context, int64) io.ReadCloser
+	RequestID               func(kratoshttp.Context) (string, error)
+	WriteError              func(kratoshttp.Context, int, string, string) error
+	WriteOAuthError         func(kratoshttp.Context, int, string, string) error
+	ReportError             func(kratoshttp.Context, string, error) error
+	ObserveErrorCode        func(context.Context, string)
+	ObserveMember           func(context.Context, string, string)
+	LogFailure              func(context.Context, string, string, error)
+}
+
+type Handler struct {
+	service       Service
+	memberOIDC    MemberOIDC
+	secureCookies bool
+	hooks         Hooks
+}
+
+func NewHandler(service Service, memberOIDC MemberOIDC, secureCookies bool, hooks Hooks) *Handler {
+	return &Handler{service: service, memberOIDC: memberOIDC, secureCookies: secureCookies, hooks: hooks}
+}
+
+// Route pairs the HTTP contract entry with its raw or authorized handler.
+type Route struct {
+	Entry      authz.HTTPEntry
+	Raw        kratoshttp.HandlerFunc
+	Authorized func(ctx kratoshttp.Context, subject authz.Subject, requestID, sessionToken string) error
+}
+
+var (
+	ErrUnauthenticated = errors.New("invalid or missing authentication credential")
+	errNotConfigured   = errors.New("identity service not configured")
+)
+
+func (h *Handler) Routes() []Route {
+	raw := func(method, path string, credentials authz.CredentialSet, handler kratoshttp.HandlerFunc) Route {
+		return Route{
+			Entry: authz.HTTPEntry{Method: method, Path: path, Credentials: credentials},
+			Raw:   handler,
+		}
+	}
+	gated := func(method, path string, credentials authz.CredentialSet, handler func(kratoshttp.Context, authz.Subject, string, string) error) Route {
+		return Route{
+			Entry: authz.HTTPEntry{Method: method, Path: path, Credentials: credentials},
+			Authorized: func(ctx kratoshttp.Context, subject authz.Subject, requestID, sessionToken string) error {
+				if h.service == nil {
+					return h.hooks.ReportError(ctx, requestID, errNotConfigured)
+				}
+				return handler(ctx, subject, requestID, sessionToken)
+			},
+		}
+	}
+	ignoreSessionToken := func(handler func(kratoshttp.Context, authz.Subject, string) error) func(kratoshttp.Context, authz.Subject, string, string) error {
+		return func(ctx kratoshttp.Context, subject authz.Subject, requestID, _ string) error {
+			return handler(ctx, subject, requestID)
+		}
+	}
+	member := func(method, path string, handler func(kratoshttp.Context, authz.Subject, string) error) Route {
+		return gated(method, path, authz.MemberCredentials, ignoreSessionToken(handler))
+	}
+	session := func(method, path string, handler func(kratoshttp.Context, authz.Subject, string) error) Route {
+		return gated(method, path, authz.CredentialMemberSession, ignoreSessionToken(handler))
+	}
+	return []Route{
+		raw(http.MethodGet, "/open/v1/auth/oidc/start", authz.CredentialAnonymous, h.startMemberLogin),
+		raw(http.MethodGet, MemberOIDCCallbackPath, authz.CredentialOIDCBrowserExchange, h.completeMemberLogin),
+		raw(http.MethodPost, "/open/v1/auth/oidc/backchannel-logout", authz.CredentialOIDCLogoutToken, h.logoutMemberProviderSession),
+		raw(http.MethodGet, "/open/v1/auth/methods", authz.CredentialAnonymous, h.signInMethods),
+		raw(http.MethodGet, "/open/v1/auth/session", authz.CredentialMemberSession, h.memberSession),
+		raw(http.MethodPost, "/open/v1/auth/session", authz.CredentialPassword, h.passwordLogin),
+		raw(http.MethodPost, "/open/v1/auth/password-setup:inspect", authz.CredentialPasswordSetupToken, h.inspectPasswordSetup),
+		raw(http.MethodPost, "/open/v1/auth/password-setup:complete", authz.CredentialPasswordSetupToken, h.completePasswordSetup),
+		gated(http.MethodPut, "/open/v1/me/password", authz.CredentialMemberSession, h.changePassword),
+		raw(http.MethodDelete, "/open/v1/auth/session", authz.CredentialAnonymous|authz.CredentialMemberSession, h.logoutMemberSession),
+		member(http.MethodGet, "/open/v1/tenant", h.tenantProfile),
+		member(http.MethodGet, "/open/v1/tenant/members", h.tenantMembers),
+		member(http.MethodPost, "/open/v1/tenant/members", h.createTenantMember),
+		member(http.MethodGet, "/open/v1/tenant/members/{memberId}", h.tenantMember),
+		member(http.MethodPut, "/open/v1/tenant/members/{memberId}/profile", h.updateTenantMemberProfile),
+		member(http.MethodPut, "/open/v1/tenant/members/{memberId}/active", h.setTenantMemberActive),
+		member(http.MethodPut, "/open/v1/tenant/members/{memberId}/login", h.setTenantMemberLogin),
+		session(http.MethodPost, "/open/v1/tenant/members/{memberId}/password-setup", h.issuePasswordSetup),
+		member(http.MethodGet, "/open/v1/tenant/members/{memberId}/access-tokens", h.memberAccessTokens),
+		session(http.MethodPost, "/open/v1/tenant/members/{memberId}/access-tokens", h.issueMemberAccessToken),
+		member(http.MethodDelete, "/open/v1/tenant/members/{memberId}/access-tokens/{tokenId}", h.revokeMemberAccessToken),
+		member(http.MethodGet, "/open/v1/tenant/organization-directory", h.organizationDirectory),
+		member(http.MethodPut, "/open/v1/tenant/organization-directory", h.replaceOrganizationDirectory),
+		member(http.MethodGet, "/open/v1/tenant/permission-groups", h.tenantPermissionGroups),
+		member(http.MethodPost, "/open/v1/tenant/permission-groups", h.createTenantPermissionGroup),
+		member(http.MethodGet, "/open/v1/tenant/permission-groups/{groupId}", h.tenantPermissionGroup),
+		member(http.MethodPut, "/open/v1/tenant/permission-groups/{groupId}", h.updateTenantPermissionGroup),
+	}
+}
+
+func (h *Handler) Me(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	if h.service == nil {
+		return h.hooks.ReportError(ctx, requestID, errNotConfigured)
+	}
+	member, err := h.service.Me(ctx, subject)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, member)
+}
+
+func readJSON[T any](h *Handler, ctx kratoshttp.Context) (T, bool) {
+	return readJSONWithValidator[T](h, ctx, h.hooks.JSONBodyLimit, h.hooks.ValidateObject)
+}
+
+func readJSONWithValidator[T any](h *Handler, ctx kratoshttp.Context, limit int64, validator func([]byte) error) (T, bool) {
+	var input T
+	if !h.hooks.ReadJSON(ctx, limit, validator, &input) {
+		var zero T
+		return zero, false
+	}
+	return input, true
+}
+
+type itemList[T any] struct {
+	Items []T `json:"items"`
+}
+
+func listItems[T any](ctx kratoshttp.Context, items []T) error {
+	if items == nil {
+		items = []T{}
+	}
+	return ctx.JSON(http.StatusOK, itemList[T]{Items: items})
+}

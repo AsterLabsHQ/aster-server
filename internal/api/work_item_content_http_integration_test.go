@@ -14,6 +14,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
@@ -39,8 +40,8 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo := store.New(db)
-	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	repo, identity := newIdentityTestRepository(db)
+	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "content-production", Name: "动画制作验收", AdminLogin: "studio-admin", AdminName: "制作管理员",
 	})
 	if err != nil {
@@ -48,8 +49,8 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	}
 	authFor := func(memberID string) string {
 		t.Helper()
-		token, err := repo.IssueMemberAccessToken(ctx, store.Principal{TenantID: tenant.TenantID, MemberID: memberID}, memberID,
-			store.IssueMemberAccessTokenInput{Name: "content production acceptance"})
+		token, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, store.Principal{TenantID: tenant.TenantID, MemberID: memberID}), memberID,
+			domainidentity.IssueMemberAccessTokenInput{Name: "content production acceptance"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,15 +58,15 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	defer server.Close()
 	h := configurationHTTP{t, ctx, server}
 
-	member := configurationHTTPDecode[store.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,
-		store.CreateTenantMemberInput{Kind: "human", Name: "制作成员", Login: "studio-artist"}, http.StatusCreated)
+	member := configurationHTTPDecode[domainidentity.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", admin,
+		domainidentity.CreateTenantMemberInput{Kind: "human", Name: "制作成员", Login: "studio-artist"}, http.StatusCreated)
 	artist := authFor(member.ID)
 	space := configurationHTTPDecode[store.Space](h, http.MethodPost, "/open/v1/spaces", admin,
 		map[string]string{"name": "短片制作"}, http.StatusCreated)

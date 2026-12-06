@@ -11,6 +11,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	contract "ones.local/backend/api"
+	identityapi "ones.local/backend/internal/api/identity"
 	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
@@ -18,6 +19,7 @@ import (
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
@@ -29,35 +31,6 @@ import (
 
 type Store interface {
 	Ping(context.Context) error
-	Me(context.Context, store.Principal) (store.Member, error)
-	ResolveMemberAccessToken(context.Context, string) (store.Principal, error)
-	MemberAccessTokens(context.Context, store.Principal, string) ([]store.MemberAccessToken, error)
-	IssueMemberAccessToken(context.Context, store.Principal, string, store.IssueMemberAccessTokenInput) (store.IssuedMemberAccessToken, error)
-	RevokeMemberAccessToken(context.Context, store.Principal, string, string) error
-	PasswordLogin(context.Context, store.PasswordLoginInput) (store.MemberSessionCredential, error)
-	ChangePassword(context.Context, store.Principal, string, string, string) error
-	SetTenantMemberLogin(context.Context, store.Principal, string, string) (store.TenantMember, error)
-	IssuePasswordSetup(context.Context, store.Principal, string) (store.PasswordSetup, error)
-	PasswordSetupInvitation(context.Context, string) (store.PasswordSetupInvitation, error)
-	CompletePasswordSetup(context.Context, string, string) (store.MemberSessionCredential, error)
-	StartMemberLogin(context.Context, string, string) (store.MemberLoginAttempt, error)
-	ConsumeMemberLogin(context.Context, string, string) (store.MemberLoginChallenge, error)
-	CreateMemberSession(context.Context, string, string, string, store.MemberSessionProvider) (store.MemberSessionCredential, error)
-	ResolveMemberSession(context.Context, string) (store.MemberSession, error)
-	RevokeMemberSession(context.Context, string) error
-	RevokeMemberProviderSession(context.Context, string, store.MemberSessionProvider, string) error
-	TenantProfile(context.Context, store.Principal) (store.TenantProfile, error)
-	TenantMembers(context.Context, store.Principal) ([]store.TenantMember, error)
-	TenantMember(context.Context, store.Principal, string) (store.TenantMember, error)
-	CreateTenantMember(context.Context, store.Principal, store.CreateTenantMemberInput) (store.TenantMember, error)
-	UpdateTenantMemberProfile(context.Context, store.Principal, string, store.UpdateTenantMemberProfileInput) (store.TenantMember, error)
-	SetTenantMemberActive(context.Context, store.Principal, string, bool) (store.TenantMember, error)
-	OrganizationDirectory(context.Context, store.Principal) (store.OrganizationDirectory, error)
-	ReplaceOrganizationDirectory(context.Context, store.Principal, store.OrganizationDirectoryInput) (store.OrganizationDirectory, error)
-	TenantPermissionGroups(context.Context, store.Principal) ([]store.TenantPermissionGroupSummary, error)
-	TenantPermissionGroup(context.Context, store.Principal, string) (store.TenantPermissionGroup, error)
-	CreateTenantPermissionGroup(context.Context, store.Principal, store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error)
-	UpdateTenantPermissionGroup(context.Context, store.Principal, string, store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error)
 	TenantWorkCalendar(context.Context, store.Principal) (store.TenantWorkCalendar, error)
 	UpdateTenantWorkCalendar(context.Context, store.Principal, store.TenantWorkCalendar) (store.TenantWorkCalendar, error)
 	PreviewTenantWorkCalendar(context.Context, store.Principal, store.WorkCalendarPreviewInput) (store.WorkCalendarPreview, error)
@@ -391,6 +364,7 @@ type Config struct {
 	WebhookSigningKey []byte
 	// MemberOIDC is nil when people sign in with local logins only.
 	MemberOIDC MemberOIDC
+	Identity   identityapi.Service
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
@@ -430,6 +404,7 @@ type service struct {
 	search           searchapi.Reader
 	secureCookies    bool
 	memberOIDC       MemberOIDC
+	identity         identityapi.Service
 	webhookKey       []byte
 	openPlatform     openplatformapi.Service
 	notifications    notificationapi.Service
@@ -448,6 +423,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		search:           cfg.Search,
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,
+		identity:         cfg.Identity,
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
 		openPlatform:     cfg.OpenPlatform,
 		notifications:    cfg.Notifications,
@@ -481,10 +457,10 @@ func (s service) authorizeAuthenticated(
 		if err == nil {
 			subject, err = authenticated.actor.AuthorizationSubject()
 			if err != nil || !subject.MatchesCredential(authenticated.credential) {
-				err = errUnauthenticated
+				err = identityapi.ErrUnauthenticated
 			}
 		}
-		if errors.Is(err, errUnauthenticated) {
+		if errors.Is(err, identityapi.ErrUnauthenticated) {
 			ctx.Response().Header().Set("WWW-Authenticate", "Bearer")
 			return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "a valid session or bearer credential is required")
 		}
@@ -498,7 +474,7 @@ func (s service) authorizeAuthenticated(
 			return writeError(ctx, http.StatusForbidden, "application_operation_forbidden", "this operation requires a member identity")
 		}
 		if !isReadMethod(ctx.Request().Method) && authenticated.credential == authz.CredentialMemberSession &&
-			!validSessionCSRF(ctx.Request(), authenticated.sessionToken) {
+			!identityapi.ValidSessionCSRF(ctx.Request(), authenticated.sessionToken) {
 			return writeError(ctx, http.StatusForbidden, "csrf_token_required", "supply the current session CSRF token")
 		}
 		for name, values := range ctx.Vars() {
@@ -514,7 +490,15 @@ func (s service) authorizeAuthenticated(
 	}
 }
 
-var errUnauthenticated = errors.New("invalid or missing authentication credential")
+func isReadMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+}
+
+// MemberOIDC is the verified member login provider used by the identity adapter.
+type MemberOIDC = identityapi.MemberOIDC
+
+// MemberOIDCCallbackPath is the public member login callback route.
+const MemberOIDCCallbackPath = identityapi.MemberOIDCCallbackPath
 
 type authenticatedHTTPRequest struct {
 	actor                   store.Principal
@@ -526,11 +510,11 @@ type authenticatedHTTPRequest struct {
 func (s service) authenticate(ctx context.Context, request *http.Request) (authenticatedHTTPRequest, error) {
 	values := request.Header.Values("Authorization")
 	if len(values) == 0 {
-		cookies := request.CookiesNamed(s.sessionCookieName())
+		cookies := request.CookiesNamed(identityapi.SessionCookieName(s.secureCookies))
 		if len(cookies) != 1 {
-			return authenticatedHTTPRequest{}, errUnauthenticated
+			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 		}
-		session, err := s.readMemberSession(ctx, cookies[0].Value)
+		session, err := identityapi.ReadMemberSession(ctx, s.identity, cookies[0].Value)
 		if err != nil {
 			return authenticatedHTTPRequest{}, err
 		}
@@ -541,21 +525,31 @@ func (s service) authenticate(ctx context.Context, request *http.Request) (authe
 		}, nil
 	}
 	if len(values) != 1 {
-		return authenticatedHTTPRequest{}, errUnauthenticated
+		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 	}
 	scheme, token, ok := strings.Cut(values[0], " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		return authenticatedHTTPRequest{}, errUnauthenticated
+		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 	}
 	var authenticated authenticatedHTTPRequest
 	var err error
 	switch {
-	case strings.HasPrefix(token, store.MemberAccessTokenPrefix):
+	case strings.HasPrefix(token, domainidentity.MemberAccessTokenPrefix):
+		if s.identity == nil {
+			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
+		}
 		authenticated.credential = authz.CredentialMemberToken
-		authenticated.actor, err = s.storage.ResolveMemberAccessToken(ctx, token)
+		subject, resolutionErr := s.identity.ResolveMemberAccessToken(ctx, token)
+		err = resolutionErr
+		if err == nil {
+			if subject.Kind() != authz.Member {
+				return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
+			}
+			authenticated.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
+		}
 	case strings.HasPrefix(token, domainopenplatform.ApplicationTokenPrefix):
 		if s.openPlatform == nil {
-			return authenticatedHTTPRequest{}, errUnauthenticated
+			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 		}
 		authenticated.credential = authz.CredentialInstallationToken
 		authenticated.installationTokenDigest = sha256.Sum256([]byte(token))
@@ -564,14 +558,14 @@ func (s service) authenticate(ctx context.Context, request *http.Request) (authe
 		if err == nil {
 			authenticated.actor, err = store.PrincipalFromInstallationBearer(bearer)
 			if err != nil {
-				return authenticatedHTTPRequest{}, errUnauthenticated
+				return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 			}
 		}
 	default:
-		return authenticatedHTTPRequest{}, errUnauthenticated
+		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 	}
 	if public, ok := errs.As(err); ok && public.Status == http.StatusUnauthorized {
-		return authenticatedHTTPRequest{}, errUnauthenticated
+		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 	}
 	return authenticated, err
 }

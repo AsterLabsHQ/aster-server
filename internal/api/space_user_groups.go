@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/store"
 )
 
@@ -25,7 +26,7 @@ func (s service) spaceUserGroup(ctx kratoshttp.Context, actor store.Principal) e
 }
 
 func (s service) createSpaceUserGroup(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readPermissionGroupCreate(ctx)
+	input, ok := identityapi.ReadPermissionGroupCreate(ctx, readPermissionGroupJSON, writeError)
 	if !ok {
 		return nil
 	}
@@ -37,7 +38,7 @@ func (s service) createSpaceUserGroup(ctx kratoshttp.Context, actor store.Princi
 }
 
 func (s service) updateSpaceUserGroup(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readPermissionGroupUpdate(ctx)
+	input, ok := identityapi.ReadPermissionGroupUpdate(ctx, readPermissionGroupJSON, writeError)
 	if !ok {
 		return nil
 	}

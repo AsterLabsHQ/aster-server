@@ -7,23 +7,27 @@ import (
 	"testing"
 	"time"
 
+	identityapi "ones.local/backend/internal/api/identity"
+	"ones.local/backend/internal/authz"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 )
 
 type tenantProfileTestStore struct {
 	applicationHTTPTestStore
-	profile store.TenantProfile
+	identityapi.Service
+	profile domainidentity.TenantProfile
 	calls   int
 }
 
-func (s *tenantProfileTestStore) TenantProfile(_ context.Context, actor store.Principal) (store.TenantProfile, error) {
-	s.actor = actor
+func (s *tenantProfileTestStore) TenantProfile(_ context.Context, actor authz.Subject) (domainidentity.TenantProfile, error) {
+	s.actor = store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID()}
 	s.calls++
 	return s.profile, nil
 }
 
 func TestCurrentTenantProfileTransport(t *testing.T) {
-	data := &tenantProfileTestStore{profile: store.TenantProfile{ID: "tenant", Name: "工作区"}}
+	data := &tenantProfileTestStore{profile: domainidentity.TenantProfile{ID: "tenant", Name: "工作区"}}
 	server := testServer(t, data)
 	const path = "/open/v1/tenant"
 	for _, denied := range []struct {

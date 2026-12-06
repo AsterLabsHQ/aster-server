@@ -63,7 +63,7 @@ func TestHolidayCalendarTransportAndValidation(t *testing.T) {
 			next.ServeHTTP(response, request)
 		})
 	}))
-	if err := Register(server, fixtureMemberStore{Store: repo}, Config{HolidayCalendars: holidays}); err != nil {
+	if err := Register(server, repo, Config{Identity: testIdentity(repo), HolidayCalendars: holidays}); err != nil {
 		t.Fatal(err)
 	}
 

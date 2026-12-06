@@ -14,7 +14,7 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 	repo := store.New(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	choose := func(id, key, name string) store.ProjectField {
 		return store.ProjectField{ID: id, Key: key, Name: name, Kind: "select", Options: []store.Option{{ID: id + "-ready", Label: "发布就绪"}, {ID: id + "-later", Label: "未就绪"}}}
 	}

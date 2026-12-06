@@ -9,16 +9,18 @@ import (
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	identityapi "ones.local/backend/internal/api/identity"
 	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/api/openplatform"
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 )
 
-const testToken = store.MemberAccessTokenPrefix + "test-only-key-not-for-deployment"
+const testToken = domainidentity.MemberAccessTokenPrefix + "test-only-key-not-for-deployment"
 
 type testStore struct {
 	Store
@@ -229,8 +231,9 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	scheduleReader, _ := data.(scheduleapi.Reader)
 	searchReader, _ := data.(searchapi.Reader)
 	notifications, _ := data.(notificationapi.Service)
-	if err := Register(server, fixtureMemberStore{Store: data}, Config{
-		OpenPlatform: testOpenPlatform(data), Views: viewsReader, Schedule: scheduleReader, Search: searchReader, Notifications: notifications,
+	if err := Register(server, data, Config{
+		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data), Views: viewsReader,
+		Schedule: scheduleReader, Search: searchReader, Notifications: notifications,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -275,11 +278,18 @@ func signedInTestServer(t *testing.T, data Store) *kratoshttp.Server {
 	}))
 }
 
-type fixtureMemberStore struct{ Store }
+// Most handler tests drive the route with a fixture PAT. Endpoints in the
+// identity service still use the test's own port implementation.
+func testIdentity(data Store) identityapi.Service {
+	identity, _ := data.(identityapi.Service)
+	return fixtureMemberIdentity{Service: identity}
+}
 
-func (fixtureMemberStore) ResolveMemberAccessToken(_ context.Context, token string) (store.Principal, error) {
+type fixtureMemberIdentity struct{ identityapi.Service }
+
+func (fixtureMemberIdentity) ResolveMemberAccessToken(_ context.Context, token string) (authz.Subject, error) {
 	if token != testToken {
-		return store.Principal{}, &store.Error{Code: "invalid_member_access_token", Message: "invalid member access token", Status: http.StatusUnauthorized}
+		return authz.Subject{}, &store.Error{Code: "invalid_member_access_token", Message: "invalid member access token", Status: http.StatusUnauthorized}
 	}
-	return store.Principal{TenantID: "tenant", MemberID: "member"}, nil
+	return authz.NewMemberSubject("tenant", "member")
 }

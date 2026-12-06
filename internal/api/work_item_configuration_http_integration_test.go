@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/store"
 )
@@ -30,8 +31,8 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo := store.New(db)
-	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+	repo, identity := newIdentityTestRepository(db)
+	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "delivery-acceptance", Name: "软件交付组织", AdminLogin: "delivery-admin", AdminName: "交付管理员",
 	})
 	if err != nil {
@@ -41,7 +42,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	authFor := func(memberID string) string {
 		t.Helper()
 		principal := store.Principal{TenantID: admin.TenantID, MemberID: memberID}
-		issued, err := repo.IssueMemberAccessToken(ctx, principal, memberID, store.IssueMemberAccessTokenInput{Name: "HTTP acceptance"})
+		issued, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, principal), memberID, domainidentity.IssueMemberAccessTokenInput{Name: "HTTP acceptance"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -49,7 +50,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	}
 	adminAuth := authFor(admin.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -68,16 +69,16 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	if slices.ContainsFunc(catalog.Items, func(template store.Template) bool { return template.SpaceID != "" }) {
 		t.Fatal("fresh tenant contained a tenant-authored published template")
 	}
-	createMember := func(name, login string) store.TenantMember {
+	createMember := func(name, login string) domainidentity.TenantMember {
 		t.Helper()
-		return configurationHTTPDecode[store.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", adminAuth,
-			store.CreateTenantMemberInput{Kind: "human", Name: name, Login: login}, http.StatusCreated)
+		return configurationHTTPDecode[domainidentity.TenantMember](h, http.MethodPost, "/open/v1/tenant/members", adminAuth,
+			domainidentity.CreateTenantMemberInput{Kind: "human", Name: name, Login: login}, http.StatusCreated)
 	}
 	member := createMember("研发协作者", "delivery-editor")
 	memberAuth := authFor(member.ID)
 	outsiderAuth := authFor(createMember("空间外成员", "delivery-outsider").ID)
 	reviewGroup := configurationHTTPDecode[store.TenantPermissionGroup](h, http.MethodPost, "/open/v1/tenant/permission-groups", adminAuth,
-		store.CreateTenantPermissionGroupInput{Name: "保密交付评审组", MemberIDs: []string{admin.MemberID}}, http.StatusCreated)
+		domainidentity.CreateTenantPermissionGroupInput{Name: "保密交付评审组", MemberIDs: []string{admin.MemberID}}, http.StatusCreated)
 	createSpace := func(name string) store.Space {
 		t.Helper()
 		return configurationHTTPDecode[store.Space](h, http.MethodPost, spaces, adminAuth, map[string]string{"name": name}, http.StatusCreated)

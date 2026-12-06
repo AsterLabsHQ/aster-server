@@ -17,7 +17,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	first, second, analyst, outsider := member("zhou"), member("chen"), member("lin"), member("fang")
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "跨项目排期分析", MemberIDs: []string{analyst.MemberID},
 	})
 	must(t, err)
@@ -228,7 +228,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	}
 	assertBucket(reserved, allowed.ID, first.MemberID, 1, "0", "0")
 	drill.Cursor = page.NextCursor
-	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)
@@ -237,7 +237,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	_, err = repo.SetTenantMemberActive(ctx, admin, second.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, second.MemberID, false)
 	must(t, err)
 	if slices.ContainsFunc(metrics(first).Buckets, func(bucket store.PanoramaMetricBucket) bool {
 		return len(bucket.Keys) == 2 && bucket.Keys[0] != nil && *bucket.Keys[0] == allowed.ID && bucket.Keys[1] != nil && *bucket.Keys[1] == second.MemberID

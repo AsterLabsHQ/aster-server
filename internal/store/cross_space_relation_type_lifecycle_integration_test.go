@@ -21,7 +21,7 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, targetAdmin, target.ID, sourceAdmin.MemberID, "member")
 	must(t, err)
-	group, err := repo.CreateTenantPermissionGroup(ctx, sourceAdmin, store.CreateTenantPermissionGroupInput{
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(sourceAdmin), sourceAdmin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "可见交付类型", MemberIDs: []string{sourceAdmin.MemberID},
 	})
 	must(t, err)
@@ -108,7 +108,7 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 	assertBlocked()
 
 	// A reader without the type permission cannot distinguish a disabled endpoint.
-	_, err = repo.UpdateTenantPermissionGroup(ctx, sourceAdmin, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(sourceAdmin), sourceAdmin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true,
 	})
 	must(t, err)

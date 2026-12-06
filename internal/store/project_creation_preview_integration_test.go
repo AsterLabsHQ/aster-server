@@ -13,12 +13,12 @@ import (
 func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store, owner, editor, foreign store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	space, err := repo.CreateSpace(ctx, owner, "建项预检空间")
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "member")
 	must(t, err)
-	group, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{Name: "建项预检审核组"})
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "建项预检审核组"})
 	must(t, err)
 	identity, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "建项预检模板", SpaceID: space.ID, DraftOnly: true,
@@ -97,7 +97,7 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	input.TemplateRevision = second.Revision
 	active, err := previewProjectInOwnSpace(repo, ctx, owner, input)
 	must(t, err)
-	group, err = repo.UpdateTenantPermissionGroup(ctx, owner, group.ID, store.UpdateTenantPermissionGroupInput{
+	group, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
@@ -107,7 +107,7 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	input.PreviewHash = ""
 	active, err = previewProjectInOwnSpace(repo, ctx, owner, input)
 	must(t, err)
-	_, err = repo.UpdateTenantPermissionGroup(ctx, owner, group.ID, store.UpdateTenantPermissionGroupInput{
+	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: false, MemberIDs: group.MemberIDs,
 	})
 	must(t, err)

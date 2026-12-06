@@ -15,7 +15,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	const highRows, tied, pinned, missing = "chen", "fang", "zhou", "lin"
-	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: "排期排序观察", MemberIDs: []string{viewer.MemberID}})
+	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{Name: "排期排序观察", MemberIDs: []string{viewer.MemberID}})
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, admin, "节点排期筛选")
 	must(t, err)

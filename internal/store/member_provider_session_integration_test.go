@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/identityfixture"
 )
 
 func TestMemberProviderSessionLogoutOnPostgres(t *testing.T) {
@@ -25,21 +26,21 @@ func TestMemberProviderSessionLogoutOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id, id, user_id)
 		SELECT $1, $2, user_id FROM tenant_members WHERE (tenant_id,id)=($3,$4)`, otherTenant, "shared-member", actor.TenantID, actor.MemberID)
 	must(t, err)
-	must(t, repo.BindMemberOIDC(ctx, actor.TenantID, actor.MemberID, issuer, subject))
-	must(t, repo.BindMemberOIDC(ctx, actor.TenantID, actor.MemberID, otherIssuer, subject))
+	must(t, identityServiceForTest(repo).BindMemberOIDC(ctx, actor.TenantID, actor.MemberID, issuer, subject))
+	must(t, identityServiceForTest(repo).BindMemberOIDC(ctx, actor.TenantID, actor.MemberID, otherIssuer, subject))
 
-	create := func(tenant, issuing string, provider store.MemberSessionProvider) store.MemberSessionCredential {
-		credential, err := repo.CreateMemberSession(ctx, tenant, issuing, subject, provider)
+	create := func(tenant, issuing string, provider identityfixture.MemberSessionProvider) identityfixture.MemberSessionCredential {
+		credential, err := identityServiceForTest(repo).CreateMemberSession(ctx, tenant, issuing, subject, provider)
 		must(t, err)
 		return credential
 	}
-	provider := store.MemberSessionProvider{ClientID: "ones-client", SessionID: "opaque-provider-session"}
+	provider := identityfixture.MemberSessionProvider{ClientID: "ones-client", SessionID: "opaque-provider-session"}
 	primary := create(actor.TenantID, issuer, provider)
 	crossTenant := create(otherTenant, issuer, provider)
-	newSID := create(actor.TenantID, issuer, store.MemberSessionProvider{ClientID: provider.ClientID, SessionID: "fresh-sid"})
-	newClient := create(actor.TenantID, issuer, store.MemberSessionProvider{ClientID: "other-client", SessionID: provider.SessionID})
+	newSID := create(actor.TenantID, issuer, identityfixture.MemberSessionProvider{ClientID: provider.ClientID, SessionID: "fresh-sid"})
+	newClient := create(actor.TenantID, issuer, identityfixture.MemberSessionProvider{ClientID: "other-client", SessionID: provider.SessionID})
 	newIssuer := create(actor.TenantID, otherIssuer, provider)
-	noSID := create(actor.TenantID, issuer, store.MemberSessionProvider{ClientID: provider.ClientID})
+	noSID := create(actor.TenantID, issuer, identityfixture.MemberSessionProvider{ClientID: provider.ClientID})
 	sessionDigest := sha256.Sum256([]byte(primary.Token))
 	var rowJSON string
 	must(t, db.QueryRowContext(ctx, `SELECT to_jsonb(member_sessions)::text FROM member_sessions WHERE digest = $1`, sessionDigest[:]).Scan(&rowJSON))
@@ -47,32 +48,32 @@ func TestMemberProviderSessionLogoutOnPostgres(t *testing.T) {
 		t.Fatal("local session retained a raw provider SID or cookie")
 	}
 
-	must(t, repo.RevokeMemberProviderSession(ctx, issuer, provider, "unmatched-subject"))
-	_, err = repo.ResolveMemberSession(ctx, primary.Token)
+	must(t, identityServiceForTest(repo).RevokeMemberProviderSession(ctx, issuer, provider, "unmatched-subject"))
+	_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, primary.Token)
 	must(t, err)
 	anotherLocal := create(actor.TenantID, issuer, provider)
-	must(t, repo.RevokeMemberProviderSession(ctx, issuer, provider, subject))
-	for _, credential := range []store.MemberSessionCredential{primary, crossTenant, anotherLocal} {
-		_, err = repo.ResolveMemberSession(ctx, credential.Token)
+	must(t, identityServiceForTest(repo).RevokeMemberProviderSession(ctx, issuer, provider, subject))
+	for _, credential := range []identityfixture.MemberSessionCredential{primary, crossTenant, anotherLocal} {
+		_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, credential.Token)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
 	}
-	for _, credential := range []store.MemberSessionCredential{newSID, newClient, newIssuer, noSID} {
-		_, err = repo.ResolveMemberSession(ctx, credential.Token)
+	for _, credential := range []identityfixture.MemberSessionCredential{newSID, newClient, newIssuer, noSID} {
+		_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, credential.Token)
 		must(t, err)
 	}
 	var revokedAt time.Time
 	must(t, db.QueryRowContext(ctx, `SELECT revoked_at FROM member_sessions WHERE digest = $1`, sessionDigest[:]).Scan(&revokedAt))
-	must(t, repo.RevokeMemberProviderSession(ctx, issuer, provider, subject))
+	must(t, identityServiceForTest(repo).RevokeMemberProviderSession(ctx, issuer, provider, subject))
 	var repeatedAt time.Time
 	must(t, db.QueryRowContext(ctx, `SELECT revoked_at FROM member_sessions WHERE digest = $1`, sessionDigest[:]).Scan(&repeatedAt))
 	if !repeatedAt.Equal(revokedAt) {
 		t.Fatal("replayed logout changed the original revocation time")
 	}
-	_, err = repo.CreateMemberSession(ctx, otherTenant, issuer, subject, provider)
+	_, err = identityServiceForTest(repo).CreateMemberSession(ctx, otherTenant, issuer, subject, provider)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_login")
 
 	t.Run("callback first and logout revokes the newly committed session", func(t *testing.T) {
-		provider := store.MemberSessionProvider{ClientID: provider.ClientID, SessionID: "sid-created-before-logout"}
+		provider := identityfixture.MemberSessionProvider{ClientID: provider.ClientID, SessionID: "sid-created-before-logout"}
 		blocker, err := db.BeginTx(ctx, nil)
 		must(t, err)
 		defer blocker.Rollback()
@@ -80,16 +81,18 @@ func TestMemberProviderSessionLogoutOnPostgres(t *testing.T) {
 		must(t, blocker.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM tenant_members
 			WHERE (tenant_id,id)=($1,$2) FOR UPDATE`, actor.TenantID, actor.MemberID).Scan(&blockerPID))
 
-		var credential store.MemberSessionCredential
+		var credential identityfixture.MemberSessionCredential
 		callback := make(chan error, 1)
 		go func() {
 			var err error
-			credential, err = repo.CreateMemberSession(ctx, actor.TenantID, issuer, subject, provider)
+			credential, err = identityServiceForTest(repo).CreateMemberSession(ctx, actor.TenantID, issuer, subject, provider)
 			callback <- err
 		}()
 		callbackPID := waitForProviderSessionBlocker(t, ctx, db, blockerPID, callback)
 		logout := make(chan error, 1)
-		go func() { logout <- repo.RevokeMemberProviderSession(ctx, issuer, provider, subject) }()
+		go func() {
+			logout <- identityServiceForTest(repo).RevokeMemberProviderSession(ctx, issuer, provider, subject)
+		}()
 		waitForProviderSessionBlocker(t, ctx, db, callbackPID, logout)
 		must(t, blocker.Commit())
 		select {
@@ -104,12 +107,12 @@ func TestMemberProviderSessionLogoutOnPostgres(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
-		_, err = repo.ResolveMemberSession(ctx, credential.Token)
+		_, err = identityServiceForTest(repo).ResolveMemberSession(ctx, credential.Token)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
 	})
 
 	t.Run("logout first and callback waits for committed cancellation", func(t *testing.T) {
-		provider := store.MemberSessionProvider{ClientID: provider.ClientID, SessionID: "sid-before-first-local-session"}
+		provider := identityfixture.MemberSessionProvider{ClientID: provider.ClientID, SessionID: "sid-before-first-local-session"}
 		blocker, err := db.BeginTx(ctx, nil)
 		must(t, err)
 		defer blocker.Rollback()
@@ -119,11 +122,11 @@ func TestMemberProviderSessionLogoutOnPostgres(t *testing.T) {
 		must(t, blocker.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&blockerPID))
 
 		logout := make(chan error, 1)
-		go func() { logout <- repo.RevokeMemberProviderSession(ctx, issuer, provider, "") }()
+		go func() { logout <- identityServiceForTest(repo).RevokeMemberProviderSession(ctx, issuer, provider, "") }()
 		logoutPID := waitForProviderSessionBlocker(t, ctx, db, blockerPID, logout)
 		callback := make(chan error, 1)
 		go func() {
-			_, err := repo.CreateMemberSession(ctx, otherTenant, issuer, subject, provider)
+			_, err := identityServiceForTest(repo).CreateMemberSession(ctx, otherTenant, issuer, subject, provider)
 			callback <- err
 		}()
 		waitForProviderSessionBlocker(t, ctx, db, logoutPID, callback)

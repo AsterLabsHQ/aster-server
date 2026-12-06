@@ -1,4 +1,4 @@
-package store
+package identity
 
 import (
 	"cmp"
@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"maps"
 	"slices"
+
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 const (
@@ -66,11 +68,15 @@ func invalidOrganizationReportingLines(message string) error {
 }
 
 func readOrganizationReportingLines(ctx context.Context, tx *sql.Tx, tenantID string) ([]OrganizationReportingLine, error) {
-	return queryRows(ctx, tx, func(row scanner) (OrganizationReportingLine, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT member_id, manager_id FROM tenant_member_reporting_lines WHERE tenant_id=$1 ORDER BY member_id COLLATE "C"`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (OrganizationReportingLine, error) {
 		var line OrganizationReportingLine
 		err := row.Scan(&line.MemberID, &line.ManagerID)
 		return line, err
-	}, `SELECT member_id, manager_id FROM tenant_member_reporting_lines WHERE tenant_id=$1 ORDER BY member_id COLLATE "C"`, tenantID)
+	})
 }
 
 func validateOrganizationReportingMembers(ctx context.Context, tx *sql.Tx, tenantID string, previous, desired []OrganizationReportingLine) error {
@@ -102,12 +108,12 @@ func validateOrganizationReportingMembers(ctx context.Context, tx *sql.Tx, tenan
 func lockOrganizationReportingProjects(ctx context.Context, tx *sql.Tx, tenantID string) error {
 	// Reporting permissions can change in any project. Release all acquired locks
 	// and retry if an existing project writer is holding a conflicting lock.
-	_, err := queryRows(ctx, tx, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	}, `SELECT project.id FROM projects project WHERE project.tenant_id=$1
+	rows, err := tx.QueryContext(ctx, `SELECT project.id FROM projects project WHERE project.tenant_id=$1
 		ORDER BY project.id COLLATE "C" FOR UPDATE OF project NOWAIT`, tenantID)
+	if err != nil {
+		return organizationDirectoryLockError(err)
+	}
+	_, err = platformdb.ScanRows(rows, scanOrganizationScopeID)
 	return organizationDirectoryLockError(err)
 }
 

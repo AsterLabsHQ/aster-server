@@ -123,7 +123,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	if readFlow(admin).Revision != initial.Revision {
 		t.Fatal("a rejected role edit advanced the work item revision")
 	}
-	_, err = repo.SetTenantMemberActive(ctx, admin, viewer.MemberID, false)
+	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, viewer.MemberID, false)
 	must(t, err)
 
 	assigned, err := set(admin, "intake", "developer", start.LinkedRoleRevisions["developer"], admin.MemberID, developer.MemberID)

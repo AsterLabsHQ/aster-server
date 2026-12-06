@@ -11,41 +11,45 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	identityapi "ones.local/backend/internal/api/identity"
+	"ones.local/backend/internal/authz"
+	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 )
 
 type tenantDirectoryResponseStore struct {
 	Store
+	identityapi.Service
 	createdAt time.Time
 	targetID  string
-	principal store.Principal
-	input     store.CreateTenantMemberInput
-	profile   store.UpdateTenantMemberProfileInput
+	principal authz.Subject
+	input     domainidentity.CreateTenantMemberInput
+	profile   domainidentity.UpdateTenantMemberProfileInput
 }
 
-func (s *tenantDirectoryResponseStore) TenantMembers(_ context.Context, actor store.Principal) ([]store.TenantMember, error) {
-	return []store.TenantMember{{ID: "old-member", TenantID: actor.TenantID, Kind: store.MemberKindAgent, Name: "Legacy", Active: true, Status: "active", Revision: 1}}, nil
+func (s *tenantDirectoryResponseStore) TenantMembers(_ context.Context, actor authz.Subject) ([]domainidentity.TenantMember, error) {
+	return []domainidentity.TenantMember{{ID: "old-member", TenantID: actor.TenantID(), Kind: domainidentity.MemberKindAgent, Name: "Legacy", Active: true, Status: "active", Revision: 1}}, nil
 }
 
-func (s *tenantDirectoryResponseStore) TenantMember(_ context.Context, actor store.Principal, memberID string) (store.TenantMember, error) {
+func (s *tenantDirectoryResponseStore) TenantMember(_ context.Context, actor authz.Subject, memberID string) (domainidentity.TenantMember, error) {
 	s.targetID, s.principal = memberID, actor
 	if memberID != "new-member" {
-		return store.TenantMember{}, &store.Error{Code: "tenant_member_not_found", Status: http.StatusNotFound}
+		return domainidentity.TenantMember{}, &store.Error{Code: "tenant_member_not_found", Status: http.StatusNotFound}
 	}
-	return store.TenantMember{
-		ID: memberID, TenantID: actor.TenantID, Kind: store.MemberKindHuman, Name: "New", Active: true, Status: "active", Revision: 1,
-		CreatedAt: &s.createdAt, UpdatedAt: &s.createdAt, JoinedAt: &s.createdAt, Profile: &store.TenantMemberProfile{},
+	return domainidentity.TenantMember{
+		ID: memberID, TenantID: actor.TenantID(), Kind: domainidentity.MemberKindHuman, Name: "New", Active: true, Status: "active", Revision: 1,
+		CreatedAt: &s.createdAt, UpdatedAt: &s.createdAt, JoinedAt: &s.createdAt, Profile: &domainidentity.TenantMemberProfile{},
 	}, nil
 }
 
-func (s *tenantDirectoryResponseStore) CreateTenantMember(ctx context.Context, actor store.Principal, input store.CreateTenantMemberInput) (store.TenantMember, error) {
+func (s *tenantDirectoryResponseStore) CreateTenantMember(ctx context.Context, actor authz.Subject, _ string, input domainidentity.CreateTenantMemberInput) (domainidentity.TenantMember, error) {
 	s.input = input
 	member, err := s.TenantMember(ctx, actor, "new-member")
 	member.Profile = nil
 	return member, err
 }
 
-func (s *tenantDirectoryResponseStore) SetTenantMemberActive(ctx context.Context, actor store.Principal, memberID string, active bool) (store.TenantMember, error) {
+func (s *tenantDirectoryResponseStore) SetTenantMemberActive(ctx context.Context, actor authz.Subject, _ string, memberID string, active bool) (domainidentity.TenantMember, error) {
 	member, err := s.TenantMember(ctx, actor, memberID)
 	if err == nil && !active {
 		disabledAt := s.createdAt.Add(time.Hour)
@@ -56,7 +60,7 @@ func (s *tenantDirectoryResponseStore) SetTenantMemberActive(ctx context.Context
 	return member, err
 }
 
-func (s *tenantDirectoryResponseStore) UpdateTenantMemberProfile(ctx context.Context, actor store.Principal, memberID string, input store.UpdateTenantMemberProfileInput) (store.TenantMember, error) {
+func (s *tenantDirectoryResponseStore) UpdateTenantMemberProfile(ctx context.Context, actor authz.Subject, _ string, memberID string, input domainidentity.UpdateTenantMemberProfileInput) (domainidentity.TenantMember, error) {
 	member, err := s.TenantMember(ctx, actor, memberID)
 	s.profile = input
 	if err == nil && input.Profile != nil {
@@ -72,7 +76,8 @@ func (s *tenantDirectoryResponseStore) UpdateTenantMemberProfile(ctx context.Con
 func TestTenantMemberDirectoryResponse(t *testing.T) {
 	data := &tenantDirectoryResponseStore{createdAt: time.Date(2026, time.November, 28, 1, 2, 3, 0, time.UTC)}
 	server := kratoshttp.NewServer()
-	if err := Register(server, fixtureMemberStore{Store: data}, Config{
+	if err := Register(server, data, Config{
+		Identity:   testIdentity(data),
 		MemberOIDC: &testMemberOIDC{},
 	}); err != nil {
 		t.Fatal(err)
@@ -131,7 +136,7 @@ func TestTenantMemberDirectoryResponse(t *testing.T) {
 	profile := map[string]any{"name": nil, "employeeNo": nil, "jobTitle": nil, "employmentType": nil, "workEmail": nil, "workPhone": nil}
 	expected["profile"] = profile
 	checkMember(send(http.MethodGet, detailPath, "", true, http.StatusOK))
-	if data.targetID != "new-member" || data.principal.TenantID != "tenant" || data.principal.MemberID != "member" {
+	if data.targetID != "new-member" || data.principal.TenantID() != "tenant" || data.principal.MemberID() != "member" {
 		t.Fatalf("unexpected tenant member authorization or lookup: %+v", data.principal)
 	}
 	profile["name"], profile["workEmail"] = "Tenant name", "private@example.test"

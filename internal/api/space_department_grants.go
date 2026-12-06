@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/store"
 )
 
@@ -25,7 +26,7 @@ func (s service) replaceSpaceDepartmentGrants(ctx kratoshttp.Context, actor stor
 	if !ok {
 		return nil
 	}
-	if input.Revision < 0 || !validPermissionGroupDepartmentIDs(input.AdminDepartmentIDs) || !validPermissionGroupDepartmentIDs(input.MemberDepartmentIDs) {
+	if input.Revision < 0 || !identityapi.ValidPermissionGroupDepartmentIDs(input.AdminDepartmentIDs) || !identityapi.ValidPermissionGroupDepartmentIDs(input.MemberDepartmentIDs) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_space_department_grants", "supply a nonnegative revision and at most 1000 distinct canonical lowercase department UUIDs per group")
 	}
 	grants, err := s.storage.ReplaceSpaceDepartmentGrants(ctx, actor, ctx.Vars().Get("spaceId"), input)

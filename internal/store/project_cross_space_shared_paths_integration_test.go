@@ -10,7 +10,7 @@ import (
 
 func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo := newIdentityStoreForTest(openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	otherAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	source, err := repo.CreateSpace(ctx, admin, "需求空间")
