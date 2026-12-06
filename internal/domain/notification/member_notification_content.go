@@ -1,13 +1,15 @@
-package store
+package notification
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"slices"
 	"strings"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/notificationkit"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 type notificationRecordReference struct {
@@ -17,7 +19,7 @@ type notificationRecordReference struct {
 
 type memberNotificationContentSource struct {
 	id             string
-	template       NotificationTemplate
+	template       notificationkit.NotificationTemplate
 	record         notificationRecordReference
 	title          string
 	number         string
@@ -30,10 +32,10 @@ type memberNotificationContentSource struct {
 	ruleName       string
 	actorName      string
 	role           string
-	restrictedNode *ProjectWorkflowNode
+	restrictedNode *notificationNode
 }
 
-var memberNotificationContentQuery = `SELECT notification.id, automation.notification_template,
+const memberNotificationContentQuery = `SELECT notification.id, automation.notification_template,
 	r.project_id, r.id, r.title, ` + recordDisplayCodeSQL + `,
 	COALESCE(record_kind.name, r.type_id), COALESCE(status.item->>'name', r.status),
 	COALESCE(CASE WHEN automation.source_node_id IS NOT NULL THEN
@@ -80,9 +82,9 @@ var memberNotificationContentQuery = `SELECT notification.id, automation.notific
 	LEFT JOIN tenant_members op_member ON (op_member.tenant_id, op_member.id) = (origin.tenant_id, origin.actor_member_id)
 	LEFT JOIN users op_user ON op_user.id = op_member.user_id
 	LEFT JOIN applications op_app ON op_app.id = origin.actor_application_id
-	WHERE notification.kind = 'automation_work_item' AND notification.id = ANY($3::text[]) AND ` + memberNotificationVisibility
+	WHERE notification.kind = 'automation_work_item' AND notification.id = ANY($3::text[]) AND `
 
-func scanMemberNotificationContentSource(row scanner) (memberNotificationContentSource, error) {
+func scanMemberNotificationContentSource(row platformdb.RowScanner) (memberNotificationContentSource, error) {
 	var source memberNotificationContentSource
 	var template, node []byte
 	err := row.Scan(&source.id, &template, &source.record.projectID, &source.record.recordID, &source.title, &source.number,
@@ -92,12 +94,12 @@ func scanMemberNotificationContentSource(row scanner) (memberNotificationContent
 		err = json.Unmarshal(template, &source.template)
 	}
 	if err == nil && len(node) != 0 {
-		err = json.Unmarshal(node, &source.restrictedNode)
+		source.restrictedNode, err = decodeNotificationNode(node)
 	}
 	return source, err
 }
 
-func renderMemberNotificationContents(ctx context.Context, tx *sql.Tx, actor Principal, items []MemberNotification) error {
+func (s *Service) renderMemberNotificationContents(ctx context.Context, tx *sql.Tx, actor authz.Subject, items []MemberNotification) error {
 	selected := make([]string, 0, len(items))
 	for _, item := range items {
 		if item.Kind == "automation_work_item" {
@@ -107,16 +109,27 @@ func renderMemberNotificationContents(ctx context.Context, tx *sql.Tx, actor Pri
 	if len(selected) == 0 {
 		return nil
 	}
-	sources, err := queryRows(ctx, tx, scanMemberNotificationContentSource, memberNotificationContentQuery,
-		actor.TenantID, actor.MemberID, selected)
+	visibility := memberNotificationVisibilityStart +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) +
+		memberNotificationVisibilityDeleted +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
+	rows, err := tx.QueryContext(ctx, memberNotificationContentQuery+visibility,
+		actor.TenantID(), actor.MemberID(), selected)
 	if err != nil {
 		return err
 	}
-	fieldValues, err := loadMemberNotificationFields(ctx, tx, actor, sources)
+	sources, err := platformdb.ScanRows(rows, scanMemberNotificationContentSource)
 	if err != nil {
 		return err
 	}
-	byID := indexBy(sources, func(source memberNotificationContentSource) string { return source.id })
+	fieldValues, err := s.loadMemberNotificationFields(ctx, tx, actor, sources)
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]memberNotificationContentSource, len(sources))
+	for _, source := range sources {
+		byID[source.id] = source
+	}
 	for i := range items {
 		item := &items[i]
 		source, exists := byID[item.ID]
@@ -125,9 +138,7 @@ func renderMemberNotificationContents(ctx context.Context, tx *sql.Tx, actor Pri
 		}
 		link := &NotificationLink{ProjectID: source.record.projectID, WorkItemID: source.record.recordID}
 		if source.restrictedNode != nil {
-			access := newRecordAccess(tx, actor, source.record.projectID)
-			access.projectEditor = source.role == "editor"
-			visible, err := memberNotificationNodeLinkVisible(ctx, access, source.record.recordID, *source.restrictedNode)
+			visible, err := s.collaborators.Inbox.NodeLinkVisible(ctx, tx, actor, source.record.projectID, source.record.recordID, source.role, source.restrictedNode.raw)
 			if err != nil {
 				return err
 			}
@@ -140,8 +151,8 @@ func renderMemberNotificationContents(ctx context.Context, tx *sql.Tx, actor Pri
 		if source.nodeID != "" {
 			link.NodeID, link.NodeAttempt = source.nodeID, source.nodeAttempt
 		}
-		content, err := source.template.render(func(ref string) string {
-			return source.resolve(ref, fieldValues[source.record])
+		content, err := source.template.Render(func(ref string) string {
+			return source.resolve(ref, fieldValues[source.record.projectID][source.record.recordID])
 		}, link)
 		if err != nil {
 			return err
@@ -180,21 +191,14 @@ func (source memberNotificationContentSource) resolve(ref string, fields map[str
 	}
 }
 
-type notificationFieldProjection struct {
-	record   notificationRecordReference
-	typeID   string
-	admin    bool
-	field    Field
-	readable bool
-	value    json.RawMessage
-}
-
 // Load live ACLs for the selected page across all projects in one query.
 // A retired binding is absent here and never renders its stored value.
-var memberNotificationFieldQuery = `WITH selected AS MATERIALIZED (
+const memberNotificationFieldQueryStart = `WITH selected AS MATERIALIZED (
 	SELECT DISTINCT r.tenant_id, r.project_id, r.id
 	` + memberNotificationFrom + `
-	WHERE notification.id = ANY($3::text[]) AND notification.kind = 'automation_work_item' AND ` + memberNotificationVisibility + `
+	WHERE notification.id = ANY($3::text[]) AND notification.kind = 'automation_work_item' AND `
+
+const memberNotificationFieldQueryFields = `
 )
 SELECT r.project_id, r.id, r.type_id, recipient.role = 'admin', field.id, field.kind, field.formula,
 	can_read.allowed, CASE WHEN can_read.allowed AND field.kind <> 'formula' THEN r.attributes->field.id END
@@ -203,124 +207,71 @@ JOIN records r ON (r.tenant_id, r.project_id, r.id) = (selected.tenant_id, selec
 JOIN project_members recipient ON (recipient.tenant_id, recipient.project_id, recipient.member_id) = (r.tenant_id, r.project_id, $2)
 JOIN field_defs field ON (field.tenant_id, field.project_id, field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 CROSS JOIN LATERAL (
-	SELECT ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(2), authzsql.Ref("recipient.role = 'admin'")) + ` AS allowed
+	SELECT CASE WHEN `
+
+const memberNotificationFieldQueryAllowed = ` THEN true ELSE false END AS allowed
 	OFFSET 0
 ) can_read`
 
-func scanNotificationFieldProjection(row scanner) (notificationFieldProjection, error) {
-	var entry notificationFieldProjection
+func scanNotificationFieldProjection(row platformdb.RowScanner) (notificationkit.FieldProjection, error) {
+	var entry notificationkit.FieldProjection
 	var formula, value []byte
-	err := row.Scan(&entry.record.projectID, &entry.record.recordID, &entry.typeID, &entry.admin,
-		&entry.field.ID, &entry.field.Kind, &formula, &entry.readable, &value)
-	entry.value = value
-	if err == nil && len(formula) > 0 {
-		err = json.Unmarshal(formula, &entry.field.Formula)
-	}
+	err := row.Scan(&entry.ProjectID, &entry.RecordID, &entry.TypeID, &entry.Admin, &entry.FieldID, &entry.Kind, &formula, &entry.Readable, &value)
+	entry.Formula, entry.Value = formula, value
 	return entry, err
 }
 
-type notificationProjectFields struct {
-	admin     bool
-	byType    map[string][]Field
-	records   map[string]*recordFormulaProjectionRow
-	requested map[string]bool
-}
-
-func loadMemberNotificationFields(ctx context.Context, tx *sql.Tx, actor Principal,
+func (s *Service) loadMemberNotificationFields(ctx context.Context, tx *sql.Tx, actor authz.Subject,
 	sources []memberNotificationContentSource,
-) (map[notificationRecordReference]map[string]string, error) {
-	projects := make(map[string]*notificationProjectFields)
+) (map[string]map[string]map[string]string, error) {
+	requested := make(map[string]map[string]bool)
 	selected := make([]string, 0, len(sources))
 	for _, source := range sources {
-		ids := source.template.fieldIDs()
+		ids := source.template.FieldIDs()
 		if len(ids) == 0 {
 			continue
 		}
 		selected = append(selected, source.id)
 		projectID := source.record.projectID
-		if projects[projectID] == nil {
-			projects[projectID] = &notificationProjectFields{
-				byType: make(map[string][]Field), records: make(map[string]*recordFormulaProjectionRow), requested: make(map[string]bool),
-			}
+		if requested[projectID] == nil {
+			requested[projectID] = make(map[string]bool)
 		}
 		for _, id := range ids {
-			projects[projectID].requested[id] = true
+			requested[projectID][id] = true
 		}
 	}
 	if len(selected) == 0 {
 		return nil, nil
 	}
-	entries, err := queryRows(ctx, tx, scanNotificationFieldProjection, memberNotificationFieldQuery, actor.TenantID, actor.MemberID, selected)
+	visibility := memberNotificationVisibilityStart +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) +
+		memberNotificationVisibilityDeleted +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
+	statement := memberNotificationFieldQueryStart + visibility + memberNotificationFieldQueryFields +
+		authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(2), authzsql.Ref("recipient.role = 'admin'")) +
+		memberNotificationFieldQueryAllowed
+	rows, err := tx.QueryContext(ctx, statement, actor.TenantID(), actor.MemberID(), selected)
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range entries {
-		project := projects[entry.record.projectID]
-		project.admin = entry.admin
-		record := project.records[entry.record.recordID]
-		if record == nil {
-			record = &recordFormulaProjectionRow{
-				id: entry.record.recordID, typeID: entry.typeID, values: make(map[string]json.RawMessage), readable: make(map[string]bool),
-			}
-			project.records[record.id] = record
-		}
-		if fields := project.byType[record.typeID]; !slices.ContainsFunc(fields, func(field Field) bool { return field.ID == entry.field.ID }) {
-			project.byType[record.typeID] = append(fields, entry.field)
-		}
-		if entry.readable {
-			record.readable[entry.field.ID] = true
-			record.values[entry.field.ID] = entry.value
-		}
+	entries, err := platformdb.ScanRows(rows, scanNotificationFieldProjection)
+	if err != nil {
+		return nil, err
 	}
-	result := make(map[notificationRecordReference]map[string]string)
-	for projectID, project := range projects {
-		access := newRecordAccess(tx, actor, projectID)
-		access.admin = project.admin
-		projectValues, err := project.render(ctx, access)
-		if err != nil {
-			return nil, err
-		}
-		for recordID, values := range projectValues {
-			result[notificationRecordReference{projectID: projectID, recordID: recordID}] = values
-		}
-	}
-	return result, nil
+	return s.collaborators.Inbox.ProjectFields(ctx, tx, actor, entries, requested)
 }
 
-func (project notificationProjectFields) render(ctx context.Context, access recordAccess) (map[string]map[string]string, error) {
-	var requested []string
-	for id := range project.requested {
-		requested = append(requested, id)
+type notificationNode struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	raw  json.RawMessage
+}
+
+func decodeNotificationNode(raw []byte) (*notificationNode, error) {
+	var node *notificationNode
+	err := json.Unmarshal(raw, &node)
+	if node != nil {
+		node.raw = raw
 	}
-	rows := make([]recordFormulaProjectionRow, 0, len(project.records))
-	for _, record := range project.records {
-		rows = append(rows, *record)
-	}
-	// Reuse record projection's related-record rollup checks. For ordinary
-	// fields, this makes no further database calls.
-	formulaFields, rollups, err := access.prepareFormulaRows(ctx, rows, project.byType, &requested)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[string]map[string]string, len(rows))
-	for _, row := range rows {
-		fields := make(map[string]string, len(requested))
-		for id, raw := range row.values {
-			if project.requested[id] {
-				fields[id] = notificationFieldText(raw)
-			}
-		}
-		for _, field := range formulaFields[row.typeID] {
-			if field.Formula != nil {
-				delete(fields, field.ID)
-			}
-		}
-		for id, value := range evaluateFormulaFieldValues(formulaFields[row.typeID], row.values, row.canRead, rollups[row.id]) {
-			if project.requested[id] {
-				fields[id] = notificationFieldText(encodeFormulaValue(value, false))
-			}
-		}
-		result[row.id] = fields
-	}
-	return result, nil
+	return node, err
 }

@@ -117,6 +117,7 @@ func (s *Store) PreviewRecordWorkflowMigration(ctx context.Context, actor Princi
 }
 
 func (s *Store) ApplyRecordWorkflowMigration(ctx context.Context, actor Principal, projectID string, input RecordWorkflowMigrationInput, previewHash string) (RecordWorkflowMigrationResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if err := validateRecordWorkflowMigrationInput(input, true); err != nil {
 		return RecordWorkflowMigrationResult{}, err
 	}

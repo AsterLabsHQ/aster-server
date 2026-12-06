@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -89,13 +90,11 @@ func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	channelConfig, err := store.WithNotificationChannels(bytes.Repeat([]byte{3}, 32), "https://workspace.example.test/projects/{projectId}/items/{workItemId}")
-	must(t, err)
-	repo := store.New(db, channelConfig, store.WithTestNotificationChannelEndpointValidator(func(_ context.Context, _ string) error { return nil }))
+	repo, channels := store.NewTestNotificationChannelStore(t, db, bytes.Repeat([]byte{3}, 32), "https://workspace.example.test/projects/{projectId}/items/{workItemId}", func(context.Context, string) error { return nil })
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "公共后代汇总通知")
 	must(t, err)
-	channel, err := repo.CreateSpaceNotificationChannel(ctx, admin, space.ID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, space.ID, notificationfixture.CreateNotificationChannelInput{
 		Name: "后代统计", Kind: "webhook", EndpointURL: "https://receiver.example.test/hook",
 	})
 	must(t, err)
@@ -155,13 +154,13 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 	}
 	checkDelivery := func(title, sum string) {
 		t.Helper()
-		var deliveries []store.NotificationContent
-		processed, err := repo.RunNextNotificationChannelDelivery(ctx, channelContentSender(func(item store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+		var deliveries []notificationfixture.NotificationContent
+		processed, err := channels.RunNextNotificationChannelDelivery(ctx, channelContentSender(func(item notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 			deliveries = append(deliveries, item)
 			return openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusNoContent}
 		}))
 		must(t, err)
-		want := []store.NotificationContentField{{Label: "金额", Value: sum}, {Label: "已有公式", Value: "***"}}
+		want := []notificationfixture.NotificationContentField{{Label: "金额", Value: sum}, {Label: "已有公式", Value: "***"}}
 		if !processed || len(deliveries) != 1 || deliveries[0].Title != title ||
 			!slices.Equal(deliveries[0].Paragraphs, []string{"后代 2"}) || !slices.Equal(deliveries[0].Fields, want) {
 			t.Fatalf("channel delivered the wrong public formula results: %+v", deliveries)

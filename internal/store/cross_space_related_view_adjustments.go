@@ -14,6 +14,7 @@ func (s *Store) PreviewCrossSpaceRelatedViewAttach(ctx context.Context, actor Pr
 
 func (s *Store) ConfirmCrossSpaceRelatedViewAttach(ctx context.Context, actor Principal, projectID, recordID string,
 	guard CrossSpaceRelatedViewGuard, targets []RelatedViewAttachTarget, previewHash string) ([]CrossSpaceRecordLink, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if len(previewHash) != sha256.Size*2 {
 		return nil, staleRelatedViewAttachPreview()
 	}

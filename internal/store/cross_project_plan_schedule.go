@@ -131,6 +131,7 @@ func (s *Store) PreviewCrossProjectPlanSchedule(ctx context.Context, actor Princ
 }
 
 func (s *Store) ApplyCrossProjectPlanSchedule(ctx context.Context, actor Principal, input ApplyCrossProjectPlanScheduleInput) (CrossProjectPlanScheduleApplyResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	request, projects, err := normalizeCrossProjectPlanScheduleInput(input.CrossProjectPlanScheduleInput)
 	if err != nil {
 		return CrossProjectPlanScheduleApplyResult{}, err

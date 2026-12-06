@@ -83,9 +83,14 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/api", "internal/api/search"}:             "HTTP composition root mounts the search read adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/schedule"}:    "HTTP composition root mounts the schedule read adapter",
 	{"internal/query/schedule", "internal/query/views"}: "schedule view reuses read-only tree view projection",
+	{"internal/api", "internal/api/notification"}:       "HTTP composition root mounts the notification adapter",
 }
 
 var buildToolEdges = map[packagePair]string{
+	{"internal/testworld/notificationfixture", "internal/domain/notification"}: "integration fixtures exercise the notification service",
+	{"internal/testworld/notificationfixture", "internal/notificationkit"}:     "integration fixtures expose shared notification writer inputs",
+	{"internal/testworld/notificationfixture", "internal/platform/db"}:         "integration fixtures use the domain transaction manager",
+	{"internal/testworld/notificationfixture", "internal/webhook"}:             "integration fixtures use webhook delivery results",
 	{"internal/testworld/openplatformfixture", "internal/domain/openplatform"}: "integration fixtures exercise the OpenPlatform service",
 	{"internal/testworld/openplatformfixture", "internal/platform/db"}:         "integration fixtures use the domain transaction manager",
 	{"internal/testworld/openplatformfixture", "internal/webhook"}:             "integration fixtures share webhook delivery result types",
@@ -189,13 +194,13 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case legacyStorePath:
 		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
-	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture":
+	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/notificationfixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
 	case "internal/eventbus", "internal/kafkaevents", "internal/memberoidc", "internal/webhook":
 		return packagePolicy{layer: 1, sql: SQLForbidden}, true
-	case "api":
+	case "api", "internal/notificationkit":
 		return packagePolicy{layer: 2, sql: SQLForbidden}, true
 	case "cmd/ones", "internal/api", "internal/bench":
 		return packagePolicy{layer: 5, sql: SQLUnmanaged}, true

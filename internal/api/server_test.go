@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/api/openplatform"
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
@@ -227,7 +228,10 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	viewsReader, _ := data.(viewsapi.Reader)
 	scheduleReader, _ := data.(scheduleapi.Reader)
 	searchReader, _ := data.(searchapi.Reader)
-	if err := Register(server, fixtureMemberStore{Store: data}, Config{OpenPlatform: testOpenPlatform(data), Views: viewsReader, Schedule: scheduleReader, Search: searchReader}); err != nil {
+	notifications, _ := data.(notificationapi.Service)
+	if err := Register(server, fixtureMemberStore{Store: data}, Config{
+		OpenPlatform: testOpenPlatform(data), Views: viewsReader, Schedule: scheduleReader, Search: searchReader, Notifications: notifications,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return server

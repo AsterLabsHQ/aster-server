@@ -149,6 +149,7 @@ type ProjectContentInput struct {
 }
 
 func (s *Store) PublishConfig(ctx context.Context, principal Principal, projectID string, input ProjectContentInput) (ProjectConfig, error) {
+	ctx = s.withNotificationWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ProjectConfig{}, err
@@ -256,6 +257,7 @@ func (s *Store) Templates(ctx context.Context, principal Principal) ([]Template,
 }
 
 func (s *Store) CreateProject(ctx context.Context, principal Principal, input CreateProjectInput) (Project, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if err := normalizeProjectCreation(&input); err != nil {
 		return Project{}, err
 	}

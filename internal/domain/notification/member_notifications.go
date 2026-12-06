@@ -1,4 +1,4 @@
-package store
+package notification
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,48 +15,19 @@ import (
 	"ones.local/backend/internal/authz"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/eventkit"
+	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/errs"
 )
 
-type MemberNotification struct {
-	ID           string                   `json:"id"`
-	Kind         string                   `json:"kind"`
-	SpaceID      string                   `json:"spaceId,omitempty"`
-	RequestID    string                   `json:"requestId,omitempty"`
-	Status       string                   `json:"status,omitempty"`
-	ProjectID    string                   `json:"projectId,omitempty"`
-	RecordID     string                   `json:"recordId,omitempty"`
-	ImportID     string                   `json:"importId,omitempty"`
-	EventType    string                   `json:"eventType,omitempty"`
-	Content      *NotificationContent     `json:"content,omitempty"`
-	TriggerActor *MemberNotificationActor `json:"triggerActor,omitempty"`
-	SourceRule   *MemberNotificationRule  `json:"sourceRule,omitempty"`
-	Actionable   bool                     `json:"actionable"`
-	CreatedAt    time.Time                `json:"createdAt"`
-	LatestAt     time.Time                `json:"latestAt"`
-	MergeCount   int                      `json:"mergeCount"`
-	ReadAt       *time.Time               `json:"readAt,omitempty"`
-}
-
-type MemberNotificationQuery struct {
-	UnreadOnly bool
-	Limit      int
-	Cursor     string
-	ProjectID  string
-	Kind       string
-}
-
-type MemberNotificationPage struct {
-	Items       []MemberNotification `json:"items"`
-	NextCursor  string               `json:"nextCursor,omitempty"`
-	UnreadCount int64                `json:"unreadCount"`
-}
+var validInboxIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
 	COALESCE(access.request_id,''), COALESCE(request.status, CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.status END, ''), COALESCE(notification_project.id,''),
 	COALESCE(r.id::text,''), COALESCE(followed.event_type,CASE
-		WHEN mention.notification_id IS NOT NULL THEN '` + recordCommentMentionedEvent + `'
-		WHEN review_issue.notification_id IS NOT NULL THEN '` + recordReviewIssueRaisedEvent + `'
-		WHEN record_import.notification_id IS NOT NULL THEN '` + recordImportCompletedEvent + `' END,''),
+		WHEN mention.notification_id IS NOT NULL THEN '` + eventkit.RecordCommentMentionedEvent + `'
+		WHEN review_issue.notification_id IS NOT NULL THEN '` + eventkit.RecordReviewIssueRaisedEvent + `'
+		WHEN record_import.notification_id IS NOT NULL THEN '` + eventkit.RecordImportCompletedEvent + `' END,''),
 	COALESCE(notification.kind='space_access_review' AND request.status='pending',false),
 	notification.created_at, notification.latest_at, notification.merge_count, notification.read_at,
 	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL OR review_issue.notification_id IS NOT NULL THEN r.title END,''), r.archived_at IS NOT NULL,
@@ -117,7 +89,7 @@ const memberNotificationFrom = ` FROM member_notifications notification
 // the same active configuration and effective membership as request review.
 // Result notifications belong to the applicant even after space access ends.
 // Work item notifications apply the current recipient's project and record ACL.
-var memberNotificationVisibility = `(notification.tenant_id,notification.recipient_member_id)=($1,$2)
+const memberNotificationVisibilityStart = `(notification.tenant_id,notification.recipient_member_id)=($1,$2)
 	AND (access.space_id IS NULL OR EXISTS (SELECT 1 FROM active_spaces space
 		WHERE (space.tenant_id,space.id)=(access.tenant_id,access.space_id)))
 	AND ((notification.kind='space_access_result' AND request.applicant_member_id=notification.recipient_member_id)
@@ -134,11 +106,12 @@ var memberNotificationVisibility = `(notification.tenant_id,notification.recipie
 				OR notification.kind='followed_work_item'
 				OR (notification.kind='comment_mention' AND mentioned_comment.id IS NOT NULL)
 				OR (notification.kind='review_issue' AND review_issue.notification_id IS NOT NULL))
-				AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `)
+				AND `
+const memberNotificationVisibilityDeleted = `)
 			OR (notification.kind='followed_work_item' AND followed.event_type='work_item.deleted'
-				AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
+				AND `
 
-func scanMemberNotification(row scanner) (MemberNotification, error) {
+func scanMemberNotification(row platformdb.RowScanner) (MemberNotification, error) {
 	var item MemberNotification
 	var readAt sql.NullTime
 	var commentID, recordTitle, digestTitle, importFileName string
@@ -172,30 +145,30 @@ func scanMemberNotification(row scanner) (MemberNotification, error) {
 	return item, err
 }
 
-func (s *Store) MemberNotifications(ctx context.Context, actor Principal,
+func (s *Service) MemberNotifications(ctx context.Context, actor authz.Subject,
 	query MemberNotificationQuery,
 ) (MemberNotificationPage, error) {
-	if actor.IsApplication() {
-		return MemberNotificationPage{}, applicationOperationForbidden()
+	if actor.Kind() != authz.Member {
+		return MemberNotificationPage{}, errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
 	}
 	if err := validateMemberNotificationFilter(query.ProjectID, query.Kind); err != nil {
 		return MemberNotificationPage{}, err
 	}
-	limit, err := recordPageLimit(query.Limit)
+	limit, err := memberNotificationPageLimit(query.Limit)
 	if err != nil {
 		return MemberNotificationPage{}, err
 	}
 	scope := memberNotificationCursorScope(actor, query)
-	position, err := decodeRecordHistoryPosition(query.Cursor, scope)
+	position, err := decodeMemberNotificationPosition(query.Cursor, scope)
 	if err != nil {
-		return MemberNotificationPage{}, invalid("invalid_cursor", "成员通知的分页标识无效")
+		return MemberNotificationPage{}, errs.Invalid("invalid_cursor", "成员通知的分页标识无效")
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := s.tx.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return MemberNotificationPage{}, err
 	}
 	defer tx.Rollback()
-	authorization, err := authorizeMemberNotification(ctx, tx, actor, memberNotificationReadPermission)
+	authorization, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, memberNotificationReadPermission)
 	if err != nil {
 		return MemberNotificationPage{}, err
 	}
@@ -204,8 +177,12 @@ func (s *Store) MemberNotifications(ctx context.Context, actor Principal,
 	if err != nil {
 		return MemberNotificationPage{}, err
 	}
-	items, err := queryRows(ctx, authorization.Transaction(), scanMemberNotification, `SELECT `+memberNotificationColumns+
-		memberNotificationFrom+` WHERE `+memberNotificationVisibility+memberNotificationFilter+`
+	visibility := memberNotificationVisibilityStart +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) +
+		memberNotificationVisibilityDeleted +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
+	rows, err := authorization.Transaction().QueryContext(ctx, `SELECT `+memberNotificationColumns+
+		memberNotificationFrom+` WHERE `+visibility+memberNotificationFilter+`
 			AND (NOT $5::boolean OR notification.read_at IS NULL)
 			AND ($6::timestamptz IS NULL OR (notification.latest_at,notification.id)<($6,$7))
 		ORDER BY notification.latest_at DESC,notification.id DESC LIMIT $8`, authorization.TenantID(), authorization.Subject().MemberID(),
@@ -213,43 +190,47 @@ func (s *Store) MemberNotifications(ctx context.Context, actor Principal,
 	if err != nil {
 		return MemberNotificationPage{}, err
 	}
+	items, err := platformdb.ScanRows(rows, scanMemberNotification)
+	if err != nil {
+		return MemberNotificationPage{}, err
+	}
 	page := MemberNotificationPage{Items: items, UnreadCount: unreadCount}
 	if len(items) > limit {
 		page.Items = items[:limit]
 		last := page.Items[limit-1]
-		raw, err := json.Marshal(recordHistoryPosition{Scope: scope, At: &last.LatestAt, ID: last.ID})
+		raw, err := json.Marshal(memberNotificationPosition{Scope: scope, At: &last.LatestAt, ID: last.ID})
 		if err != nil {
 			return MemberNotificationPage{}, err
 		}
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
 	}
-	if err := renderMemberNotifications(ctx, tx, actor, page.Items); err != nil {
+	if err := s.renderMemberNotifications(ctx, tx, actor, page.Items); err != nil {
 		return MemberNotificationPage{}, err
 	}
 	return page, tx.Commit()
 }
 
-func memberNotificationCursorScope(actor Principal, query MemberNotificationQuery) string {
-	parts := []string{"member_notifications", actor.TenantID, actor.MemberID, query.ProjectID, query.Kind, strconv.FormatBool(query.UnreadOnly)}
+func memberNotificationCursorScope(actor authz.Subject, query MemberNotificationQuery) string {
+	parts := []string{"member_notifications", actor.TenantID(), actor.MemberID(), query.ProjectID, query.Kind, strconv.FormatBool(query.UnreadOnly)}
 	digest := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return base64.RawURLEncoding.EncodeToString(digest[:])
 }
 
-func (s *Store) MarkMemberNotificationRead(ctx context.Context, actor Principal,
+func (s *Service) MarkMemberNotificationRead(ctx context.Context, actor authz.Subject,
 	notificationID string,
 ) (MemberNotification, error) {
-	if actor.IsApplication() {
-		return MemberNotification{}, applicationOperationForbidden()
+	if actor.Kind() != authz.Member {
+		return MemberNotification{}, errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
 	}
-	if !configIdentifier.MatchString(notificationID) {
+	if !validInboxIdentifier.MatchString(notificationID) {
 		return MemberNotification{}, memberNotificationMissing()
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	tx, err := s.tx.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return MemberNotification{}, err
 	}
 	defer tx.Rollback()
-	authorization, err := authorizeMemberNotification(ctx, tx, actor, memberNotificationAckPermission)
+	authorization, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, memberNotificationAckPermission)
 	if err != nil {
 		return MemberNotification{}, err
 	}
@@ -262,8 +243,12 @@ func (s *Store) MarkMemberNotificationRead(ctx context.Context, actor Principal,
 	}
 	// Read again after any concurrent mark waits so a retry returns the
 	// persisted first timestamp even when its own update matched no rows.
+	visibility := memberNotificationVisibilityStart +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) +
+		memberNotificationVisibilityDeleted +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
 	item, err := scanMemberNotification(authorization.Transaction().QueryRowContext(ctx, `SELECT `+memberNotificationColumns+
-		memberNotificationFrom+` WHERE `+memberNotificationVisibility+
+		memberNotificationFrom+` WHERE `+visibility+
 		` AND notification.id=$3 AND `+memberNotificationScopeLocks,
 		authorization.TenantID(), authorization.Subject().MemberID(), notificationID, scopes.projects, scopes.spaces))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -273,25 +258,25 @@ func (s *Store) MarkMemberNotificationRead(ctx context.Context, actor Principal,
 		return MemberNotification{}, err
 	}
 	items := []MemberNotification{item}
-	if err := renderMemberNotifications(ctx, tx, actor, items); err != nil {
+	if err := s.renderMemberNotifications(ctx, tx, actor, items); err != nil {
 		return MemberNotification{}, err
 	}
 	return items[0], tx.Commit()
 }
 
-func (s *Store) MarkAllMemberNotificationsRead(ctx context.Context, actor Principal, projectID string) (int64, error) {
-	if actor.IsApplication() {
-		return 0, applicationOperationForbidden()
+func (s *Service) MarkAllMemberNotificationsRead(ctx context.Context, actor authz.Subject, projectID string) (int64, error) {
+	if actor.Kind() != authz.Member {
+		return 0, errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
 	}
 	if err := validateMemberNotificationFilter(projectID, ""); err != nil {
 		return 0, err
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	tx, err := s.tx.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	authorization, err := authorizeMemberNotification(ctx, tx, actor, memberNotificationAckPermission)
+	authorization, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, memberNotificationAckPermission)
 	if err != nil {
 		return 0, err
 	}
@@ -319,28 +304,39 @@ func lockMemberNotificationWrite(ctx context.Context, authorization authz.Contex
 	tenantID, memberID := authorization.TenantID(), authorization.Subject().MemberID()
 	// Match member deactivation's order (tenant, projects, spaces). These shared
 	// source locks keep records, project rosters and space review policy stable.
-	var err error
-	scopes.projects, err = queryRows(ctx, tx, scanMemberNotificationScopeID, `SELECT project.id FROM projects project
+	visibility := memberNotificationVisibilityStart +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) +
+		memberNotificationVisibilityDeleted +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
+	rows, err := tx.QueryContext(ctx, `SELECT project.id FROM projects project
 		WHERE project.tenant_id=$1 AND ($4::text='' OR project.id=$4) AND project_scope_is_active(project.tenant_id,project.id)
-		AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
+		AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+visibility+`
 			AND notification_project.id=project.id AND `+memberNotificationWriteSelection+`)
 		ORDER BY project.id COLLATE "C" FOR SHARE OF project`, tenantID, memberID, notificationID, projectID)
 	if err != nil {
 		return scopes, err
 	}
+	scopes.projects, err = platformdb.ScanRows(rows, scanMemberNotificationScopeID)
+	if err != nil {
+		return scopes, err
+	}
 	if projectID == "" {
-		scopes.spaces, err = queryRows(ctx, tx, scanMemberNotificationScopeID, `SELECT space.id FROM spaces space
-		WHERE space.tenant_id=$1 AND space.deleted_at IS NULL AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
+		rows, err = tx.QueryContext(ctx, `SELECT space.id FROM spaces space
+		WHERE space.tenant_id=$1 AND space.deleted_at IS NULL AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+visibility+`
 			AND notification.kind='space_access_review' AND access.space_id=space.id
 			AND `+memberNotificationWriteSelection+`)
 		ORDER BY space.id COLLATE "C" FOR SHARE OF space`, tenantID, memberID, notificationID)
+		if err != nil {
+			return scopes, err
+		}
+		scopes.spaces, err = platformdb.ScanRows(rows, scanMemberNotificationScopeID)
 	}
 	if err != nil || len(scopes.projects) == 0 {
 		return scopes, err
 	}
 	// Use the same policy groups as a work-item write, including groups of
 	// related record types. Acquire all applicable groups before header locks.
-	_, err = queryRows(ctx, tx, scanMemberNotificationScopeID, `SELECT g.id FROM tenant_permission_groups g
+	rows, err = tx.QueryContext(ctx, `SELECT g.id FROM tenant_permission_groups g
 		WHERE g.tenant_id=$1 AND EXISTS (SELECT 1`+memberNotificationFrom+`
 			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 			JOIN projects project ON (project.tenant_id,project.id)=(r.tenant_id,r.project_id)
@@ -348,15 +344,18 @@ func lockMemberNotificationWrite(ctx context.Context, authorization authz.Contex
 				AND notification.kind IN ('automation_work_item','followed_work_item','comment_mention','review_issue') AND `+memberNotificationWriteSelection+`
 				AND r.project_id=ANY($4::text[]) AND recipient.role<>'admin'
 				AND (g.space_id IS NULL OR g.space_id=project.space_id)
-				AND g.id=ANY(kind.read_group_ids || `+recordAudienceGroupIDsSQL+`))
+				AND g.id=ANY(kind.read_group_ids || `+authzsql.RecordAudienceGroupIDsSQL+`))
 		ORDER BY g.id FOR SHARE OF g`, tenantID, memberID, notificationID, scopes.projects)
 	if err != nil {
 		return scopes, err
 	}
-	return scopes, lockMemberNotificationRecipients(ctx, tx, tenantID, scopes.projects, []string{memberID})
+	if _, err := platformdb.ScanRows(rows, scanMemberNotificationScopeID); err != nil {
+		return scopes, err
+	}
+	return scopes, LockMemberNotificationRecipientsTx(ctx, tx, tenantID, scopes.projects, []string{memberID})
 }
 
-func scanMemberNotificationScopeID(row scanner) (string, error) {
+func scanMemberNotificationScopeID(row platformdb.RowScanner) (string, error) {
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -368,8 +367,12 @@ const memberNotificationScopeLocks = `(notification_project.id IS NULL OR notifi
 func markVisibleMemberNotificationsRead(ctx context.Context, authorization authz.Context, notificationID, projectID string,
 	scopes memberNotificationWriteScopes,
 ) (int64, error) {
+	visibility := memberNotificationVisibilityStart +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) +
+		memberNotificationVisibilityDeleted +
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
 	result, err := authorization.Transaction().ExecContext(ctx, `WITH target AS MATERIALIZED (
-		SELECT notification.id`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
+		SELECT notification.id`+memberNotificationFrom+` WHERE `+visibility+`
 			AND ($3::text='' OR notification.id=$3) AND ($6::text='' OR notification_project.id=$6)
 			AND notification.read_at IS NULL AND `+memberNotificationScopeLocks+`
 		ORDER BY notification.id COLLATE "C" FOR UPDATE OF notification
@@ -384,5 +387,41 @@ func markVisibleMemberNotificationsRead(ctx context.Context, authorization authz
 }
 
 func memberNotificationMissing() error {
-	return missing("member_notification_not_found", "通知不存在或无法访问")
+	return errs.NotFound("member_notification_not_found", "通知不存在或无法访问")
+}
+
+type memberNotificationPosition struct {
+	Scope string     `json:"scope"`
+	At    *time.Time `json:"at"`
+	ID    string     `json:"id"`
+}
+
+func decodeMemberNotificationPosition(cursor, scope string) (memberNotificationPosition, error) {
+	if cursor == "" {
+		return memberNotificationPosition{}, nil
+	}
+	invalidCursor := errs.Invalid("invalid_cursor", "成员通知的分页标识无效")
+	if len(cursor) > 512 {
+		return memberNotificationPosition{}, invalidCursor
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return memberNotificationPosition{}, invalidCursor
+	}
+	var position memberNotificationPosition
+	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.At == nil || position.At.IsZero() ||
+		!validInboxIdentifier.MatchString(position.ID) {
+		return memberNotificationPosition{}, invalidCursor
+	}
+	return position, nil
+}
+
+func memberNotificationPageLimit(limit int) (int, error) {
+	if limit == 0 {
+		return 50, nil
+	}
+	if limit < 1 || limit > 100 {
+		return 0, errs.Invalid("invalid_limit", "每页工作项数量须为 1 至 100")
+	}
+	return limit, nil
 }

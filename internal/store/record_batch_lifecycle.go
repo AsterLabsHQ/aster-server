@@ -114,6 +114,7 @@ func (s *Store) PreviewRecordBatchLifecycle(ctx context.Context, actor Principal
 }
 
 func (s *Store) ApplyRecordBatchLifecycle(ctx context.Context, actor Principal, projectID string, input RecordBatchLifecycleInput) (RecordBatchLifecycleResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if actor.IsApplication() {
 		return RecordBatchLifecycleResult{}, applicationOperationForbidden()
 	}

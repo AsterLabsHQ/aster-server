@@ -5,11 +5,12 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo, notifications := store.NewTestNotificationStore(t, openProjectModelTestDB(t, ctx))
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	nodeOwner := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	retained := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -96,8 +97,8 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 			}
 			verifyInbox := func(member store.Principal, want map[string]string) {
 				t.Helper()
-				inbox, err := repo.MemberNotifications(ctx, member,
-					store.MemberNotificationQuery{ProjectID: project.ID, Kind: "automation_work_item"})
+				inbox, err := notifications.MemberNotifications(ctx, openPlatformSubject(member),
+					notificationfixture.MemberNotificationQuery{ProjectID: project.ID, Kind: "automation_work_item"})
 				must(t, err)
 				if len(inbox.Items) != len(want) {
 					t.Fatalf("unexpected notifications for %s: %+v", member.MemberID, inbox.Items)

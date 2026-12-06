@@ -10,6 +10,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/store"
 )
 
@@ -110,20 +112,21 @@ func TestMetricDigestScheduleTransport(t *testing.T) {
 
 type metricDigestHTTPStore struct {
 	memberNotificationHTTPStore
-	content   store.NotificationContent
-	detailID  string
-	chart     store.MetricChartRef
-	detailErr error
-	exportErr error
+	content     notification.NotificationContent
+	detailID    string
+	chart       store.MetricChartRef
+	exportActor store.Principal
+	detailErr   error
+	exportErr   error
 }
 
-func (s *metricDigestHTTPStore) MemberMetricDigest(_ context.Context, actor store.Principal, notificationID string) (store.NotificationContent, error) {
+func (s *metricDigestHTTPStore) MemberMetricDigest(_ context.Context, actor authz.Subject, notificationID string) (notification.NotificationContent, error) {
 	s.actor, s.detailID = actor, notificationID
 	return s.content, s.detailErr
 }
 
 func (s *metricDigestHTTPStore) ExportMetricChartCSV(_ context.Context, actor store.Principal, ref store.MetricChartRef) (store.RecordExportResult, error) {
-	s.actor, s.chart = actor, ref
+	s.exportActor, s.chart = actor, ref
 	return store.RecordExportResult{CSV: []byte("row_count,metric:effort\n1,-9007199254740993.01\n"), Count: 1}, s.exportErr
 }
 
@@ -135,16 +138,16 @@ func TestMemberMetricDigestTransport(t *testing.T) {
 	server := testServer(t, data)
 	scheduled := time.Date(2026, time.December, 1, 1, 0, 0, 0, time.UTC)
 	metric, count := "-9007199254740993.01", "1"
-	data.content = store.NotificationContent{Title: "Weekly report", MetricDigest: &store.MetricDigestContent{
+	data.content = notification.NotificationContent{Title: "Weekly report", MetricDigest: &notification.MetricDigestContent{
 		ScheduledFor: scheduled,
-		Charts: []store.MetricDigestChart{
+		Charts: []notification.MetricDigestChart{
 			{Available: true, Name: "Delivery", Chart: &store.MetricChartRef{Kind: "project_view", ChartID: testMetricChartID,
 				ProjectID: "delivery", ViewID: "release"}, Columns: []string{"row_count", "metric:effort"}, Rows: [][]*string{{&count, &metric}}},
 			{Available: false, Name: "Unavailable"},
 		},
 	}}
-	data.page.Items = []store.MemberNotification{{ID: id, Kind: "metric_digest", ProjectID: "delivery",
-		Content: &store.NotificationContent{Title: "Weekly report", DigestURL: detail}, MergeCount: 1,
+	data.page.Items = []notification.MemberNotification{{ID: id, Kind: "metric_digest", ProjectID: "delivery",
+		Content: &notification.NotificationContent{Title: "Weekly report", DigestURL: detail}, MergeCount: 1,
 		CreatedAt: scheduled, LatestAt: scheduled}}
 	sendPanoramaMetricRequest(t, server, http.MethodGet, detail, "", "", http.StatusUnauthorized)
 	sendPanoramaMetricRequest(t, server, http.MethodGet, detail, "", oauthTestAccessToken, http.StatusForbidden)
@@ -158,7 +161,7 @@ func TestMemberMetricDigestTransport(t *testing.T) {
 		t.Fatalf("inbox returned the wrong digest summary: %s", body)
 	}
 	result := sendPanoramaMetricRequest(t, server, http.MethodGet, detail, "", testToken, http.StatusOK)
-	if body := result.Body.String(); data.detailID != id || data.actor.MemberID == "" || data.actor.IsApplication() ||
+	if body := result.Body.String(); data.detailID != id || data.actor.MemberID() == "" || data.actor.Kind() != authz.Member ||
 		!strings.Contains(body, `"metricDigest":{"scheduledFor":"2026-12-01T01:00:00Z"`) ||
 		!strings.Contains(body, `"rows":[["1","-9007199254740993.01"]]`) ||
 		!strings.Contains(body, `{"available":false,"name":"Unavailable"}`) {
@@ -192,7 +195,7 @@ func TestMetricChartCSVTransport(t *testing.T) {
 	} {
 		response := sendPanoramaMetricRequest(t, server, http.MethodPost, path, `{"chart":`+chart.body+`}`, chart.token, http.StatusOK)
 		header := response.Header()
-		if data.chart.Kind != chart.kind || data.actor.IsApplication() != (chart.token == oauthTestAccessToken) ||
+		if data.chart.Kind != chart.kind || data.exportActor.IsApplication() != (chart.token == oauthTestAccessToken) ||
 			header.Get("Content-Type") != "text/csv; charset=utf-8" || header.Get("X-Content-Type-Options") != "nosniff" ||
 			header.Get("Content-Disposition") != `attachment; filename="metric-chart.csv"` || header.Get("X-Exported-Rows") != "1" ||
 			response.Body.String() != "row_count,metric:effort\n1,-9007199254740993.01\n" {

@@ -4,16 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"time"
+	"ones.local/backend/internal/notificationkit"
 )
 
 const maxMetricChartSnapshots = 12
 
-type MetricChartSnapshotSummary struct {
-	ID            string    `json:"id"`
-	CapturedAt    time.Time `json:"capturedAt"`
-	ChartRevision int64     `json:"chartRevision"`
-}
+type MetricChartSnapshotSummary = notificationkit.MetricChartSnapshotSummary
 
 type MetricChartSnapshotResult struct {
 	Buckets []PanoramaMetricBucket  `json:"buckets"`

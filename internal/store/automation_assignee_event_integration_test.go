@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	retained := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
@@ -76,7 +77,7 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 		t.Fatalf("assignment event did not drive the notification rule: %+v", runs.Items)
 	}
 	for _, member := range []store.Principal{admin, retained, removed, assignee} {
-		inbox, err := repo.MemberNotifications(ctx, member, store.MemberNotificationQuery{})
+		inbox, err := notifications.MemberNotifications(ctx, openPlatformSubject(member), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
 		if member != assignee {
 			if len(inbox.Items) != 0 {
@@ -84,7 +85,7 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 			}
 			continue
 		}
-		if !slices.ContainsFunc(inbox.Items, func(item store.MemberNotification) bool {
+		if !slices.ContainsFunc(inbox.Items, func(item notificationfixture.MemberNotification) bool {
 			return item.RecordID == record.ID && item.Content != nil && item.Content.Title == "请处理 初稿"
 		}) {
 			t.Fatalf("new assignee did not receive the rendered notice: %+v", inbox)

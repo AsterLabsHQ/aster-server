@@ -10,18 +10,20 @@ import (
 	"syscall"
 	"time"
 
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
 	platformconfig "ones.local/backend/internal/platform/config"
-	"ones.local/backend/internal/store"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/webhook"
 )
 
-func readNotificationChannelOption(signingKey []byte, urlTemplate string) (store.StoreOption, error) {
-	option, err := store.WithNotificationChannels(signingKey, urlTemplate)
+func readNotificationChannelConfig(signingKey []byte, urlTemplate string) (notification.ChannelConfig, error) {
+	config, err := notification.NewChannelConfig(signingKey, urlTemplate)
 	if err != nil {
-		return nil, operatorInputError("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE must be a trusted HTTPS URL template with projectId and workItemId")
+		return notification.ChannelConfig{}, operatorInputError("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE must be a trusted HTTPS URL template with projectId and workItemId")
 	}
-	return option, nil
+	return config, nil
 }
 
 func deliverEvents(db *sql.DB, platform *openplatform.Service, cfg platformconfig.Config) error {
@@ -29,7 +31,7 @@ func deliverEvents(db *sql.DB, platform *openplatform.Service, cfg platformconfi
 	if len(key) == 0 {
 		return operatorInputError("ONES_WEBHOOK_SIGNING_KEY is required to deliver events")
 	}
-	channelOption, err := readNotificationChannelOption(key, cfg.Webhook.NotificationWorkItemURLTemplate)
+	channelConfig, err := readNotificationChannelConfig(key, cfg.Webhook.NotificationWorkItemURLTemplate)
 	if err != nil {
 		return err
 	}
@@ -43,15 +45,15 @@ func deliverEvents(db *sql.DB, platform *openplatform.Service, cfg platformconfi
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	data := newStore(db, channelOption)
+	channels := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, planningRegionalHolidayReader)
 	client := webhook.NewClient()
-	channelSender := store.NewNotificationChannelSender()
+	channelSender := notification.NewNotificationChannelSender()
 	for ctx.Err() == nil {
 		attempt, cancel := context.WithTimeout(ctx, attemptTimeout)
 		webhookWorked, webhookErr := platform.DeliverNextWebhook(attempt, client, key)
 		cancel()
 		attempt, cancel = context.WithTimeout(ctx, attemptTimeout)
-		channelWorked, channelErr := data.RunNextNotificationChannelDelivery(attempt, channelSender)
+		channelWorked, channelErr := channels.RunNextNotificationChannelDelivery(attempt, channelSender)
 		cancel()
 		if webhookErr == nil && channelErr == nil && (webhookWorked || channelWorked) {
 			continue

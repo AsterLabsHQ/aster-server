@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	notificationapi "ones.local/backend/internal/api/notification"
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/store"
 )
 
@@ -20,67 +23,69 @@ const (
 
 type notificationChannelHTTPStore struct {
 	applicationHTTPTestStore
-	actor      store.Principal
+	notificationapi.Service
+	actor      authz.Subject
+	requestID  string
 	scopeID    string
 	channelID  string
 	calls      int
 	deletedRev int64
-	create     store.CreateNotificationChannelInput
-	update     store.UpdateNotificationChannelInput
-	result     store.NotificationChannelResult
-	choices    []store.NotificationChannelChoice
+	create     notification.CreateNotificationChannelInput
+	update     notification.UpdateNotificationChannelInput
+	result     notification.NotificationChannelResult
+	choices    []notification.NotificationChannelChoice
 	err        error
 }
 
-func (s *notificationChannelHTTPStore) capture(actor store.Principal, scopeID, channelID string) {
+func (s *notificationChannelHTTPStore) capture(actor authz.Subject, scopeID, channelID string) {
 	s.actor, s.scopeID, s.channelID = actor, scopeID, channelID
 	s.calls++
 }
 
-func (s *notificationChannelHTTPStore) ListSpaceNotificationChannels(_ context.Context, actor store.Principal,
+func (s *notificationChannelHTTPStore) ListSpaceNotificationChannels(_ context.Context, actor authz.Subject,
 	spaceID string,
-) ([]store.NotificationChannel, error) {
+) ([]notification.NotificationChannel, error) {
 	s.capture(actor, spaceID, "")
 	if s.result.Channel.ID == "" {
 		return nil, s.err
 	}
-	return []store.NotificationChannel{s.result.Channel}, s.err
+	return []notification.NotificationChannel{s.result.Channel}, s.err
 }
 
-func (s *notificationChannelHTTPStore) GetSpaceNotificationChannel(_ context.Context, actor store.Principal,
+func (s *notificationChannelHTTPStore) GetSpaceNotificationChannel(_ context.Context, actor authz.Subject,
 	spaceID, channelID string,
-) (store.NotificationChannel, error) {
+) (notification.NotificationChannel, error) {
 	s.capture(actor, spaceID, channelID)
 	return s.result.Channel, s.err
 }
 
-func (s *notificationChannelHTTPStore) CreateSpaceNotificationChannel(_ context.Context, actor store.Principal,
-	spaceID string, input store.CreateNotificationChannelInput,
-) (store.NotificationChannelResult, error) {
+func (s *notificationChannelHTTPStore) CreateSpaceNotificationChannel(_ context.Context, actor authz.Subject,
+	requestID, spaceID string, input notification.CreateNotificationChannelInput,
+) (notification.NotificationChannelResult, error) {
 	s.capture(actor, spaceID, "")
-	s.create = input
+	s.requestID, s.create = requestID, input
 	return s.result, s.err
 }
 
-func (s *notificationChannelHTTPStore) UpdateSpaceNotificationChannel(_ context.Context, actor store.Principal,
-	spaceID, channelID string, input store.UpdateNotificationChannelInput,
-) (store.NotificationChannelResult, error) {
+func (s *notificationChannelHTTPStore) UpdateSpaceNotificationChannel(_ context.Context, actor authz.Subject,
+	requestID, spaceID, channelID string, input notification.UpdateNotificationChannelInput,
+) (notification.NotificationChannelResult, error) {
 	s.capture(actor, spaceID, channelID)
-	s.update = input
+	s.requestID, s.update = requestID, input
 	return s.result, s.err
 }
 
-func (s *notificationChannelHTTPStore) DeleteSpaceNotificationChannel(_ context.Context, actor store.Principal,
-	spaceID, channelID string, revision int64,
+func (s *notificationChannelHTTPStore) DeleteSpaceNotificationChannel(_ context.Context, actor authz.Subject,
+	requestID, spaceID, channelID string, revision int64,
 ) error {
 	s.capture(actor, spaceID, channelID)
-	s.deletedRev = revision
+	s.requestID, s.deletedRev = requestID, revision
 	return s.err
 }
 
-func (s *notificationChannelHTTPStore) ListProjectNotificationChannels(_ context.Context, actor store.Principal,
+func (s *notificationChannelHTTPStore) ListProjectNotificationChannels(_ context.Context, actor authz.Subject,
 	projectID string,
-) ([]store.NotificationChannelChoice, error) {
+) ([]notification.NotificationChannelChoice, error) {
 	s.capture(actor, projectID, "")
 	return s.choices, s.err
 }
@@ -89,7 +94,7 @@ func TestNotificationChannelTransport(t *testing.T) {
 	const endpoint = "https://push.example.org/receiver-credential"
 	const secret = "whsec_initial"
 	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
-	channel := store.NotificationChannel{
+	channel := notification.NotificationChannel{
 		ID: testNotificationChannelID, SpaceID: "studio", Kind: "webhook", Name: "交付通知", Enabled: true,
 		EndpointHost: "push.example.org", SigningConfigured: true, Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}
@@ -113,13 +118,13 @@ func TestNotificationChannelTransport(t *testing.T) {
 	if !strings.Contains(empty.Body.String(), `"items":[]`) || data.scopeID != "studio" {
 		t.Fatalf("empty channel list or space scope lost: %s", empty.Body)
 	}
-	data.result = store.NotificationChannelResult{Channel: channel, WebhookSecret: secret}
+	data.result = notification.NotificationChannelResult{Channel: channel, WebhookSecret: secret}
 	created := sendPanoramaMetricRequest(t, server, http.MethodPost, spaceNotificationChannelsPath,
 		`{"name":"交付通知","kind":"webhook","endpointUrl":"`+endpoint+`"}`, testToken, http.StatusCreated)
-	var result store.NotificationChannelResult
+	var result notification.NotificationChannelResult
 	if err := json.Unmarshal(created.Body.Bytes(), &result); err != nil || result != data.result ||
 		data.create.EndpointURL != endpoint || data.create.Kind != "webhook" || data.create.Enabled != nil ||
-		data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || strings.Contains(created.Body.String(), "receiver-credential") {
+		data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.requestID == "" || data.requestID != created.Header().Get("X-Request-ID") || strings.Contains(created.Body.String(), "receiver-credential") {
 		t.Fatalf("channel create lost input/default/secret contract: %v %s", err, created.Body)
 	}
 	for _, path := range []string{spaceNotificationChannelsPath, spaceNotificationChannelPath} {
@@ -129,9 +134,9 @@ func TestNotificationChannelTransport(t *testing.T) {
 			t.Fatalf("channel read did not return only redacted data: %s", read.Body)
 		}
 	}
-	data.choices = []store.NotificationChannelChoice{{ID: channel.ID, Kind: channel.Kind, Name: channel.Name}}
+	data.choices = []notification.NotificationChannelChoice{{ID: channel.ID, Kind: channel.Kind, Name: channel.Name}}
 	choices := sendPanoramaMetricRequest(t, server, http.MethodGet, projectNotificationChoicesPath, "", testToken, http.StatusOK)
-	var list itemList[store.NotificationChannelChoice]
+	var list itemList[notification.NotificationChannelChoice]
 	if err := json.Unmarshal(choices.Body.Bytes(), &list); err != nil || len(list.Items) != 1 || list.Items[0] != data.choices[0] ||
 		data.scopeID != "delivery" || strings.Contains(choices.Body.String(), "endpointHost") || strings.Contains(choices.Body.String(), secret) {
 		t.Fatalf("project channel choices lost scope or exposed management metadata: %v %s", err, choices.Body)
@@ -204,7 +209,7 @@ func TestNotificationChannelRejectsInvalidRequests(t *testing.T) {
 func TestFeishuNotificationChannelCredentialsAreWriteOnly(t *testing.T) {
 	const endpoint = "https://open.feishu.cn/open-apis/bot/v2/hook/private-token"
 	const secret = "signing-credential"
-	data := &notificationChannelHTTPStore{result: store.NotificationChannelResult{Channel: store.NotificationChannel{
+	data := &notificationChannelHTTPStore{result: notification.NotificationChannelResult{Channel: notification.NotificationChannel{
 		ID: testNotificationChannelID, SpaceID: "studio", Kind: "feishu_bot", Name: "群机器人",
 		EndpointHost: "open.feishu.cn", SigningConfigured: true, Revision: 1,
 	}}}

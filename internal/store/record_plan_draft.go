@@ -194,6 +194,7 @@ func (s *Store) PreviewRecordPlanDraft(ctx context.Context, actor Principal, pro
 }
 
 func (s *Store) PublishRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input PublishRecordPlanDraftInput) (RecordPlanDraftPublishResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	decoded, err := hex.DecodeString(input.PreviewHash)
 	if !input.valid() || err != nil || len(decoded) != sha256.Size || hex.EncodeToString(decoded) != input.PreviewHash {
 		return RecordPlanDraftPublishResult{}, invalidRecordPlanDraft()

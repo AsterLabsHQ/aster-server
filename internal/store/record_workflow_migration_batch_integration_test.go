@@ -10,9 +10,10 @@ import (
 
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
-func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.Store, owner, editor store.Principal) {
+func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.Store, notifications *notificationfixture.Service, owner, editor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, owner, "批量流程升级空间")
@@ -165,10 +166,10 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 		result.Items[0].Revision != edited.Revision+1 {
 		t.Fatalf("second apply did not skip the migrated record and apply the newly previewed status: %+v", result)
 	}
-	inbox, err := repo.MemberNotifications(ctx, editor, store.MemberNotificationQuery{})
+	inbox, err := notifications.MemberNotifications(ctx, openPlatformSubject(editor), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
 	migrationNotice := func(recordID string) bool {
-		return slices.ContainsFunc(inbox.Items, func(item store.MemberNotification) bool {
+		return slices.ContainsFunc(inbox.Items, func(item notificationfixture.MemberNotification) bool {
 			return item.RecordID == recordID && item.Kind == "followed_work_item" && item.EventType == "work_item.workflow_migrated"
 		})
 	}

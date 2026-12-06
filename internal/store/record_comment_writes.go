@@ -19,6 +19,7 @@ type recordCommentCreateReceipt struct {
 func (s *Store) CreateRecordComment(ctx context.Context, actor Principal, projectID, recordID string,
 	input CreateRecordCommentInput, idempotencyKey string,
 ) (RecordComment, error) {
+	ctx = s.withNotificationWriter(ctx)
 	body, err := normalizeRecordCommentBody(input.Body)
 	if err != nil {
 		return RecordComment{}, err
@@ -92,6 +93,7 @@ func (s *Store) CreateRecordComment(ctx context.Context, actor Principal, projec
 func (s *Store) UpdateRecordComment(ctx context.Context, actor Principal, projectID, recordID, commentID string,
 	input UpdateRecordCommentInput,
 ) (RecordComment, error) {
+	ctx = s.withNotificationWriter(ctx)
 	body, err := normalizeRecordCommentBody(input.Body)
 	if err != nil {
 		return RecordComment{}, err

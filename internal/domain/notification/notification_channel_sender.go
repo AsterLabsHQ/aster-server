@@ -1,4 +1,4 @@
-package store
+package notification
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/webhook"
 )
 
@@ -100,7 +101,7 @@ func feishuMetricDigestSections(digest *MetricDigestContent) []webhook.FeishuNot
 				cells := make([]string, len(row))
 				for i, cell := range row {
 					if cell != nil {
-						cells[i] = feishuMetricDigestText(*cell, maxMetricDigestCellBytes)
+						cells[i] = feishuMetricDigestText(*cell, notificationkit.MaxMetricDigestCellBytes)
 					}
 				}
 				rows = append(rows, strings.Join(cells, " | "))
@@ -110,7 +111,7 @@ func feishuMetricDigestSections(digest *MetricDigestContent) []webhook.FeishuNot
 			}
 			// Quotes and backslashes can double in JSON. Leave room within Feishu's
 			// 20 KiB message limit for ten sections and their separate links.
-			line.Text = trimMetricDigestText(strings.Join(rows, "\n"), 440)
+			line.Text = notificationkit.TrimMetricDigestText(strings.Join(rows, "\n"), 440)
 		}
 		sections = append(sections, line)
 	}
@@ -124,5 +125,5 @@ func feishuMetricDigestText(value string, maxBytes int) string {
 		}
 		return char
 	}, value)
-	return trimMetricDigestText(plain, maxBytes)
+	return notificationkit.TrimMetricDigestText(plain, maxBytes)
 }

@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"slices"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	notificationapi "ones.local/backend/internal/api/notification"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
 	scheduleapi "ones.local/backend/internal/api/schedule"
@@ -162,6 +164,20 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		LogFailure: logRequestFailure,
 	})
 	oauthEntry, oauthHandler := platformHandler.TokenRoute()
+	notificationHandler := notificationapi.NewHandler(svc.notifications, notificationapi.Hooks{
+		ReadJSON: func(ctx kratoshttp.Context, target any, validate func([]byte) error) bool {
+			return readJSONInto(ctx, maxJSONBody, validate, target)
+		},
+		ReadPage: func(ctx kratoshttp.Context, values url.Values, cursorLimit int) (int, string, bool) {
+			page, ok := readRecordPageValues(ctx, values, cursorLimit)
+			return page.Limit, page.Cursor, ok
+		},
+		ValidateObjectProperties: validateObjectProperties,
+		ValidIdentifier:          validIdentifier,
+		RequestHasBody:           requestHasBody,
+		WriteError:               writeError,
+		HandleError:              svc.storeError,
+	})
 	bindings := []authorizationHTTPBinding{
 		raw(http.MethodGet, "/healthz", authz.CredentialAnonymous, svc.health),
 		raw(http.MethodGet, "/open/v1/openapi.yaml", authz.CredentialAnonymous, serveOpenAPI),
@@ -197,6 +213,16 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPut, "/open/v1/tenant/work-calendar", svc.updateTenantWorkCalendar),
 		member(http.MethodPost, "/open/v1/tenant/work-calendar:preview", svc.previewTenantWorkCalendar),
 	}
+	mountNotification := func(routes ...notificationapi.Route) {
+		for _, route := range routes {
+			bindings = append(bindings, authorizationHTTPBinding{
+				entry: route.Entry,
+				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+					return route.Handler(ctx, subject, authenticated.actor.RequestID)
+				}),
+			})
+		}
+	}
 	for _, route := range planningHandler.Routes() {
 		bindings = append(bindings, mountPlanning(route))
 	}
@@ -208,13 +234,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		memberOrInstallation(http.MethodGet, "/open/v1/me", svc.me, nil),
 		mountSearch(searchHandler.RecentSearchItemsRoute()),
 		member(http.MethodPost, "/open/v1/me/recent-items", svc.recordRecentSearchItem),
-		member(http.MethodGet, "/open/v1/me/notifications", svc.memberNotifications),
-		member(http.MethodGet, "/open/v1/me/notifications/unread-count", svc.countUnreadMemberNotifications),
-		member(http.MethodGet, "/open/v1/me/followed-work-items", svc.followedRecords),
-		member(http.MethodPost, "/open/v1/me/notifications/{notificationId}:read", svc.markMemberNotificationRead),
-		member(http.MethodGet, "/open/v1/me/notifications/{notificationId}/metric-digest", svc.memberMetricDigest),
-		member(http.MethodPost, "/open/v1/me/notifications:mark-all-read", svc.markAllMemberNotificationsRead),
 	)
+	mountNotification(notificationHandler.InboxOverviewRoutes()...)
+	bindings = append(bindings, member(http.MethodGet, "/open/v1/me/followed-work-items", svc.followedRecords))
+	mountNotification(notificationHandler.InboxDetailRoutes()...)
 	for _, route := range platformHandler.Routes() {
 		bindings = append(bindings, authorizationHTTPBinding{
 			entry: route.Entry,
@@ -234,7 +257,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			}),
 		})
 	}
-	return append(bindings,
+	bindings = append(bindings,
 		member(http.MethodGet, "/open/v1/my-work", svc.myWork),
 		member(http.MethodGet, "/open/v1/my-work/time-entries", svc.myWorkTime),
 		member(http.MethodGet, "/open/v1/panorama-views", svc.panoramaViews),
@@ -275,11 +298,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/spaces/{spaceId}/workload-timeline:query", svc.querySpaceWorkloadTimeline),
 		member(http.MethodPut, "/open/v1/spaces/{spaceId}/settings", svc.updateSpaceSettings),
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/access-policy", svc.spaceAccessPolicy),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/notification-channels", svc.listSpaceNotificationChannels),
-		member(http.MethodPost, "/open/v1/spaces/{spaceId}/notification-channels", svc.createSpaceNotificationChannel),
-		member(http.MethodGet, "/open/v1/spaces/{spaceId}/notification-channels/{channelId}", svc.getSpaceNotificationChannel),
-		member(http.MethodPatch, "/open/v1/spaces/{spaceId}/notification-channels/{channelId}", svc.updateSpaceNotificationChannel),
-		member(http.MethodDelete, "/open/v1/spaces/{spaceId}/notification-channels/{channelId}", svc.deleteSpaceNotificationChannel),
+	)
+	mountNotification(notificationHandler.SpaceChannelRoutes()...)
+	bindings = append(bindings,
 		member(http.MethodPut, "/open/v1/spaces/{spaceId}/access-policy", svc.replaceSpaceAccessPolicy),
 		member(http.MethodGet, "/open/v1/spaces/{spaceId}/access-requests", svc.spaceAccessRequests),
 		member(http.MethodPost, "/open/v1/spaces/{spaceId}/access-requests", svc.submitSpaceAccessRequest),
@@ -553,7 +574,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-executors", svc.listProjectAutomationExecutors),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/automation-templates/{presetId}:activate", svc.activateProjectAutomationTemplate),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules", svc.listAutomationRules),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/notification-channels", svc.listProjectNotificationChannels),
+	)
+	mountNotification(notificationHandler.ProjectChannelRoute())
+	return append(bindings,
 		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}", svc.getAutomationRule),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/revisions/{revision}", svc.getAutomationRuleRevision),
 		member(http.MethodPut, "/open/v1/projects/{projectId}/automation-rules/{ruleId}", svc.putAutomationRule),

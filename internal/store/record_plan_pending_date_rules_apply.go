@@ -67,6 +67,7 @@ type pendingRecordPlanDateRules struct {
 }
 
 func (s *Store) ApplyRecordPlanPendingDateRules(ctx context.Context, actor Principal, projectID, recordID string, revision PendingDateRuleRevision) error {
+	ctx = s.withNotificationWriter(ctx)
 	if !configIdentifier.MatchString(projectID) || !ValidWorkItemID(recordID) || !revision.Valid() {
 		return invalid("invalid_record_plan_pending_date_rules", "请提供有效的项目、工作项和待办日期规则版本")
 	}

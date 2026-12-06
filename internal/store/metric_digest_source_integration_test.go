@@ -8,14 +8,13 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	config, err := store.WithNotificationChannels(bytes.Repeat([]byte{8}, 32), "https://ones.example/#/projects/{projectId}/records/{workItemId}")
-	must(t, err)
-	repo := store.New(openProjectModelTestDB(t, ctx), config, store.WithTestNotificationChannelEndpointValidator(func(context.Context, string) error { return nil }))
+	repo, channels := store.NewTestNotificationChannelStore(t, openProjectModelTestDB(t, ctx), bytes.Repeat([]byte{8}, 32), "https://ones.example/#/projects/{projectId}/records/{workItemId}", func(context.Context, string) error { return nil })
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	publisher := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	home, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "多来源摘要空间"})
@@ -59,7 +58,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	must(t, err)
 	projectChart, err := repo.CreateProjectViewMetricChart(ctx, admin, home.ID, view.ID, input)
 	must(t, err)
-	channel, err := repo.CreateSpaceNotificationChannel(ctx, admin, home.SpaceID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, home.SpaceID, notificationfixture.CreateNotificationChannelInput{
 		Name: "日报频道", Kind: "feishu_bot", EndpointURL: "https://bot.example/hooks/digest",
 	})
 	must(t, err)
@@ -96,8 +95,8 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 		if !advanced {
 			t.Fatal("expected a due digest")
 		}
-		advanced, err = repo.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(
-			func(_ context.Context, _, _ string, _ []byte, _ string, content store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+		advanced, err = channels.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(
+			func(_ context.Context, _, _ string, _ []byte, _ string, content notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 				if content.MetricDigest == nil || len(content.MetricDigest.Charts) != 3 {
 					t.Fatalf("incomplete digest: %+v", content)
 				}

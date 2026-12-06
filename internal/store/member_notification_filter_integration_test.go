@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	repo, notifications := store.NewTestNotificationStore(t, openProjectModelTestDB(t, ctx))
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	space, err := repo.CreateSpace(ctx, owner, "通知筛选")
@@ -43,7 +44,7 @@ func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 
 	assertUnread := func(projectID, kind string, expected int64) {
 		t.Helper()
-		count, err := repo.CountUnreadMemberNotifications(ctx, recipient, projectID, kind)
+		count, err := notifications.CountUnreadMemberNotifications(ctx, openPlatformSubject(recipient), projectID, kind)
 		must(t, err)
 		if count != expected {
 			t.Fatalf("unexpected unread count for project %q, kind %q: got %d, want %d", projectID, kind, count, expected)
@@ -55,8 +56,8 @@ func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 	assertUnread(secondProject, "comment_mention", 0)
 	assertUnread("", "followed_work_item", 2)
 
-	query := store.MemberNotificationQuery{ProjectID: firstProject, UnreadOnly: true, Limit: 1}
-	page, err := repo.MemberNotifications(ctx, recipient, query)
+	query := notificationfixture.MemberNotificationQuery{ProjectID: firstProject, UnreadOnly: true, Limit: 1}
+	page, err := notifications.MemberNotifications(ctx, openPlatformSubject(recipient), query)
 	must(t, err)
 	if len(page.Items) != 1 || page.UnreadCount != 2 || page.NextCursor == "" || page.Items[0].Kind != "comment_mention" {
 		t.Fatalf("project filter or pagination returned an unexpected page: %+v", page)
@@ -67,16 +68,16 @@ func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 		t.Fatalf("comment source metadata is incorrect: %+v", notice)
 	}
 	query.Cursor = page.NextCursor
-	next, err := repo.MemberNotifications(ctx, recipient, query)
+	next, err := notifications.MemberNotifications(ctx, openPlatformSubject(recipient), query)
 	must(t, err)
 	if len(next.Items) != 1 || next.Items[0].Kind != "followed_work_item" || next.UnreadCount != 2 || next.NextCursor != "" {
 		t.Fatalf("second page did not keep project scope: %+v", next)
 	}
 	query.Kind = "followed_work_item"
-	_, err = repo.MemberNotifications(ctx, recipient, query)
+	_, err = notifications.MemberNotifications(ctx, openPlatformSubject(recipient), query)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
-	marked, err := repo.MarkAllMemberNotificationsRead(ctx, recipient, firstProject)
+	marked, err := notifications.MarkAllMemberNotificationsRead(ctx, openPlatformSubject(recipient), firstProject)
 	must(t, err)
 	if marked != 2 {
 		t.Fatalf("expected two notices marked in one project, got %d", marked)

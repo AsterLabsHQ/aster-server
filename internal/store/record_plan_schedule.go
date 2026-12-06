@@ -77,6 +77,7 @@ func (s *Store) PreviewRecordPlanSchedule(ctx context.Context, actor Principal, 
 }
 
 func (s *Store) ApplyRecordPlanSchedule(ctx context.Context, actor Principal, projectID, recordID string, input ApplyRecordPlanScheduleInput) (RecordPlanScheduleApplyResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	request, err := normalizeRecordPlanScheduleInput(input.RecordPlanScheduleInput)
 	if err != nil {
 		return RecordPlanScheduleApplyResult{}, err

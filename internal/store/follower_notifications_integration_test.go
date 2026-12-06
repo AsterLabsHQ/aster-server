@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	admin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
@@ -33,15 +34,15 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	for _, member := range []store.Principal{owner, admin, viewer} {
 		must(t, repo.SetRecordFollower(ctx, member, project.ID, item.ID, "", true))
 	}
-	inbox := func(member store.Principal) store.MemberNotificationPage {
+	inbox := func(member store.Principal) notificationfixture.MemberNotificationPage {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, member, store.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(member), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
 		return page
 	}
-	findNotice := func(page store.MemberNotificationPage, eventType string) store.MemberNotification {
+	findNotice := func(page notificationfixture.MemberNotificationPage, eventType string) notificationfixture.MemberNotification {
 		t.Helper()
-		index := slices.IndexFunc(page.Items, func(item store.MemberNotification) bool {
+		index := slices.IndexFunc(page.Items, func(item notificationfixture.MemberNotification) bool {
 			return item.Kind == "followed_work_item" && item.EventType == eventType
 		})
 		if index < 0 || page.Items[index].Content == nil {
@@ -116,7 +117,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 		strings.Contains(deleted.Content.Title, title) {
 		t.Fatalf("deleted record details leaked to a follower without recycle access: %+v", page)
 	}
-	marked, err := repo.MarkMemberNotificationRead(ctx, viewer, deleted.ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(viewer), deleted.ID)
 	must(t, err)
 	if marked.ReadAt == nil || marked.RecordID != "" || marked.Content == nil || marked.Content.Link != nil {
 		t.Fatalf("mark-read disagreed with the live deletion projection: %+v", marked)
@@ -139,7 +140,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	if page := inbox(viewer); len(page.Items) != 0 || page.UnreadCount != 0 {
 		t.Fatalf("audience loss did not hide earlier notices: %+v", page)
 	}
-	_, err = repo.MarkMemberNotificationRead(ctx, viewer, stateNotice.ID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(viewer), stateNotice.ID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 	var before, after int
 	viewerNoticeCount := `SELECT count(*) FROM member_follower_notifications WHERE (tenant_id,project_id,record_id,recipient_member_id)=($1,$2,$3,$4)`
@@ -163,7 +164,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	reviewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
@@ -194,11 +195,11 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {reviewer.MemberID}, "observer": {admin.MemberID}},
 	})
 	must(t, err)
-	counts := func(member store.Principal, eventType string) []store.MemberNotification {
+	counts := func(member store.Principal, eventType string) []notificationfixture.MemberNotification {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, member, store.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(member), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
-		return slices.DeleteFunc(page.Items, func(item store.MemberNotification) bool { return item.EventType != eventType })
+		return slices.DeleteFunc(page.Items, func(item notificationfixture.MemberNotification) bool { return item.EventType != eventType })
 	}
 	if notices := counts(viewer, "work_item.roles_changed"); len(notices) != 0 {
 		t.Fatalf("role unrelated to node assignments produced notice: %+v", notices)
@@ -245,7 +246,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	removed := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	follower := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
@@ -285,7 +286,7 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 	must(t, err)
 	_, err = repo.Record(ctx, removed, project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	page, err := repo.MemberNotifications(ctx, follower, store.MemberNotificationQuery{})
+	page, err := notifications.MemberNotifications(ctx, openPlatformSubject(follower), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].EventType != "work_item.roles_changed" || page.Items[0].RecordID != item.ID {
 		t.Fatalf("remaining follower missed removal of the then-visible node owner: %+v", page)

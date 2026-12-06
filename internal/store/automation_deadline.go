@@ -128,6 +128,7 @@ func lockScheduledAutomationProject(ctx context.Context, tx *sql.Tx, queue strin
 // RunNextDeadlineAutomation consumes one due occurrence. Each project command
 // and this worker take the same project lock before acting on its records.
 func (s *Store) RunNextDeadlineAutomation(ctx context.Context, now time.Time) (bool, error) {
+	ctx = s.withNotificationWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err

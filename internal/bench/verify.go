@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"ones.local/backend/internal/domain/notification"
 	platformdb "ones.local/backend/internal/platform/db"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
@@ -198,14 +199,19 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	if len(myWork.Items) == 0 {
 		return errors.New("verify my work returned 0 items")
 	}
-	notifPage, err := repo.MemberNotifications(ctx, m.RestrictedMember, store.MemberNotificationQuery{Limit: 20})
+	notifications := newBenchNotificationService(db)
+	restrictedSubject, err := m.RestrictedMember.AuthorizationSubject()
+	if err != nil {
+		return fmt.Errorf("verify notification member identity: %w", err)
+	}
+	notifPage, err := notifications.MemberNotifications(ctx, restrictedSubject, notification.MemberNotificationQuery{Limit: 20})
 	if err != nil {
 		return fmt.Errorf("verify member notifications: %w", err)
 	}
 	if len(notifPage.Items) == 0 {
 		return errors.New("verify member notifications returned 0 items")
 	}
-	unread, err := repo.CountUnreadMemberNotifications(ctx, m.RestrictedMember, "", "")
+	unread, err := notifications.CountUnreadMemberNotifications(ctx, restrictedSubject, "", "")
 	if err != nil {
 		return fmt.Errorf("verify unread count: %w", err)
 	}
@@ -217,7 +223,11 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	if _, err := repo.MyWork(ctx, m.App, store.MyWorkQuery{Limit: 10}); err == nil {
 		return errors.New("expected app principal to be rejected from MyWork")
 	}
-	if _, err := repo.CountUnreadMemberNotifications(ctx, m.App, "", ""); err == nil {
+	applicationSubject, err := m.App.AuthorizationSubject()
+	if err != nil {
+		return fmt.Errorf("verify notification application identity: %w", err)
+	}
+	if _, err := notifications.CountUnreadMemberNotifications(ctx, applicationSubject, "", ""); err == nil {
 		return errors.New("expected app principal to be rejected from CountUnreadMemberNotifications")
 	}
 	txMgr := platformdb.NewTxManager(db)

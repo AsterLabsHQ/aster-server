@@ -220,6 +220,7 @@ func (scope configScope) enqueueProjectWorkflowUpgrade(ctx context.Context, acto
 }
 
 func (s *Store) RunNextProjectWorkflowUpgrade(ctx context.Context) (bool, error) {
+	ctx = s.withNotificationWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err

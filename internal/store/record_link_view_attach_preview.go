@@ -17,6 +17,7 @@ func (s *Store) PreviewLocalRelatedViewAttach(ctx context.Context, actor Princip
 
 func (s *Store) ConfirmLocalRelatedViewAttach(ctx context.Context, actor Principal, projectID, recordID string,
 	guard RecordLinkViewAttachGuard, recordIDs []string, previewHash string) ([]Link, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if len(previewHash) != sha256.Size*2 {
 		return nil, staleRelatedViewAttachPreview()
 	}

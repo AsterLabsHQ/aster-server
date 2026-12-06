@@ -14,7 +14,7 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	// The rule worker only needs channel metadata. Delivery and secret handling
 	// are exercised independently with a configured sender.
-	repo := store.New(db)
+	repo, channels := store.NewTestNotificationChannelStore(t, db, nil, "", nil)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	inside, err := repo.CreateSpace(ctx, admin, "同空间通知渠道")
 	must(t, err)
@@ -50,21 +50,21 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	spaceAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	_, err = repo.SetSpaceMember(ctx, admin, inside.ID, spaceAdmin.MemberID, "admin")
 	must(t, err)
-	choices, err := repo.ListProjectNotificationChannels(ctx, projectAdmin, project.ID)
+	choices, err := channels.ListProjectNotificationChannels(ctx, openPlatformSubject(projectAdmin), project.ID)
 	must(t, err)
 	if len(choices) != 1 || choices[0].ID != homeChannel {
 		t.Fatalf("direct project administrator did not get precisely the home channel choices: %+v", choices)
 	}
-	_, err = repo.ListSpaceNotificationChannels(ctx, projectAdmin, inside.ID)
+	_, err = channels.ListSpaceNotificationChannels(ctx, openPlatformSubject(projectAdmin), inside.ID)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	managed, err := repo.ListSpaceNotificationChannels(ctx, spaceAdmin, inside.ID)
+	managed, err := channels.ListSpaceNotificationChannels(ctx, openPlatformSubject(spaceAdmin), inside.ID)
 	must(t, err)
 	if len(managed) != 1 || managed[0].ID != homeChannel {
 		t.Fatalf("space administrator did not get the current space channels: %+v", managed)
 	}
-	_, err = repo.ListProjectNotificationChannels(ctx, spaceAdmin, project.ID)
+	_, err = channels.ListProjectNotificationChannels(ctx, openPlatformSubject(spaceAdmin), project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.GetSpaceNotificationChannel(ctx, spaceAdmin, inside.ID, otherChannel)
+	_, err = channels.GetSpaceNotificationChannel(ctx, openPlatformSubject(spaceAdmin), inside.ID, otherChannel)
 	requireDomainError(t, err, http.StatusNotFound, "notification_channel_not_found")
 	input := store.AutomationRuleInput{
 		Name: "通知交付频道", InstallationID: installation.Installation.ID, Enabled: true,
@@ -124,7 +124,7 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 		delivery.AttemptCount != 0 || delivery.NextAttemptAt == nil {
 		t.Fatalf("unexpected initial delivery receipt: %+v", delivery)
 	}
-	must(t, repo.DeleteSpaceNotificationChannel(ctx, admin, inside.ID, homeChannel, 1))
+	must(t, channels.DeleteSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, inside.ID, homeChannel, 1))
 	canceled := run().ChannelDelivery
 	if canceled.ID != delivery.ID || canceled.Status != "canceled" || canceled.NextAttemptAt != nil || canceled.FinishedAt == nil {
 		t.Fatalf("channel deletion did not cancel and retain the pending receipt: %+v", canceled)

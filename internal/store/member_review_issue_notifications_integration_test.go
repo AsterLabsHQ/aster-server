@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	follower := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
@@ -40,9 +41,9 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 			Revision: requireNodeState(t, flow, "review", "active").RaiseReviewIssueRevision, Attempt: 1, Title: "Resolve API error codes", AssigneeIDs: []string{assignee.MemberID},
 		})
 	}
-	inbox := func(recipient store.Principal) store.MemberNotificationPage {
+	inbox := func(recipient store.Principal) notificationfixture.MemberNotificationPage {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, recipient, store.MemberNotificationQuery{ProjectID: project.ID, Kind: "review_issue"})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(recipient), notificationfixture.MemberNotificationQuery{ProjectID: project.ID, Kind: "review_issue"})
 		must(t, err)
 		return page
 	}
@@ -69,9 +70,9 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 	if page := inbox(follower); len(page.Items) != 0 || page.UnreadCount != 0 {
 		t.Fatalf("inbox exposed a now-private issue: %+v", page)
 	}
-	_, err = repo.MarkMemberNotificationRead(ctx, follower, oldFollowerNotice)
+	_, err = notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(follower), oldFollowerNotice)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
-	item, err := repo.MarkMemberNotificationRead(ctx, assignee, inbox(assignee).Items[0].ID)
+	item, err := notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(assignee), inbox(assignee).Items[0].ID)
 	must(t, err)
 	if item.ReadAt == nil || inbox(assignee).UnreadCount != 0 {
 		t.Fatal("visible review notice could not be marked read")

@@ -10,19 +10,18 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
 func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	channelOption, err := store.WithNotificationChannels(bytes.Repeat([]byte{5}, 32), "")
-	must(t, err)
-	repo := store.New(db, channelOption, store.WithTestNotificationChannelEndpointValidator(func(context.Context, string) error { return nil }))
+	repo, channels := store.NewTestNotificationChannelStore(t, db, bytes.Repeat([]byte{5}, 32), "", func(context.Context, string) error { return nil })
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "delete-rule"}
 	project := notificationMergeProject(t, repo, admin, "自动化规则删除", batchWorkflowMigrationConfiguration())
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err := repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	installationID := credential.Installation.ID
@@ -101,7 +100,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	if len(history.Items) != 1 || history.Items[0].SourceRecordID != first.ID || history.Items[0].Status != "succeeded" {
 		t.Fatalf("rule deletion did not retain its only completed run: %+v", history)
 	}
-	inbox, err := repo.MemberNotifications(ctx, editor, store.MemberNotificationQuery{ProjectID: project.ID, Kind: "automation_work_item"})
+	inbox, err := channels.MemberNotifications(ctx, openPlatformSubject(editor), notificationfixture.MemberNotificationQuery{ProjectID: project.ID, Kind: "automation_work_item"})
 	must(t, err)
 	if len(inbox.Items) != 1 || inbox.Items[0].RecordID != first.ID || inbox.Items[0].SourceRule == nil || inbox.Items[0].SourceRule.ID != rule.ID {
 		t.Fatalf("deleted rule lost the previously delivered notification: %+v", inbox)
@@ -167,7 +166,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 		t.Fatal("deleted rule can still open or advance a collection batch")
 	}
 
-	channel, err := repo.CreateSpaceNotificationChannel(ctx, admin, project.SpaceID, store.CreateNotificationChannelInput{
+	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, project.SpaceID, notificationfixture.CreateNotificationChannelInput{
 		Name: "待发送通知", Kind: "webhook", EndpointURL: "https://notifications.example/receiver",
 	})
 	must(t, err)
@@ -188,7 +187,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	if delivery := externalHistory.Items[0].ChannelDelivery; delivery == nil || delivery.Status != "canceled" || delivery.FailureReason != "rule_deleted" {
 		t.Fatalf("deleted rule's channel delivery was not canceled: %+v", delivery)
 	}
-	worked, err = repo.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) openplatformfixture.WebhookDeliveryResult {
+	worked, err = channels.RunNextNotificationChannelDelivery(ctx, deliveryChannelTestSender(func(context.Context, string, string, []byte, string, notificationfixture.NotificationContent) openplatformfixture.WebhookDeliveryResult {
 		t.Fatal("worker tried to send a delivery for a deleted rule")
 		return openplatformfixture.WebhookDeliveryResult{}
 	}))

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -376,7 +377,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -423,13 +424,13 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	must(t, err)
 	drainRecordImports(t, ctx, repo, 10)
 
-	assigneeInbox, err := repo.MemberNotifications(ctx, assignee, store.MemberNotificationQuery{})
+	assigneeInbox, err := notifications.MemberNotifications(ctx, openPlatformSubject(assignee), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
 	if len(assigneeInbox.Items) != 0 || assigneeInbox.UnreadCount != 0 {
 		t.Fatalf("expected zero per-assignee notifications during import, got %+v", assigneeInbox)
 	}
 
-	adminInbox, err := repo.MemberNotifications(ctx, admin, store.MemberNotificationQuery{
+	adminInbox, err := notifications.MemberNotifications(ctx, openPlatformSubject(admin), notificationfixture.MemberNotificationQuery{
 		ProjectID: project.ID,
 		Kind:      "record_import_completed",
 	})
@@ -455,12 +456,12 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	}
 
 	// Mark read works and clears unread count.
-	marked, err := repo.MarkMemberNotificationRead(ctx, admin, notice.ID)
+	marked, err := notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(admin), notice.ID)
 	must(t, err)
 	if marked.ReadAt == nil {
 		t.Fatalf("expected ReadAt to be populated after MarkMemberNotificationRead")
 	}
-	unread, err := repo.CountUnreadMemberNotifications(ctx, admin, project.ID, "record_import_completed")
+	unread, err := notifications.CountUnreadMemberNotifications(ctx, openPlatformSubject(admin), project.ID, "record_import_completed")
 	must(t, err)
 	if unread != 0 {
 		t.Fatalf("expected 0 unread record_import_completed notifications, got %d", unread)
@@ -485,7 +486,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	must(t, err)
 	drainRecordImports(t, ctx, repo, 10)
 
-	assigneeInbox, err = repo.MemberNotifications(ctx, assignee, store.MemberNotificationQuery{
+	assigneeInbox, err = notifications.MemberNotifications(ctx, openPlatformSubject(assignee), notificationfixture.MemberNotificationQuery{
 		Kind: "record_import_completed",
 	})
 	must(t, err)
@@ -515,7 +516,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	if canceled.Status != store.RecordImportStatusCanceled || canceled.SkippedRows != 2 {
 		t.Fatalf("unexpected canceled session: %+v", canceled)
 	}
-	adminInbox, err = repo.MemberNotifications(ctx, admin, store.MemberNotificationQuery{
+	adminInbox, err = notifications.MemberNotifications(ctx, openPlatformSubject(admin), notificationfixture.MemberNotificationQuery{
 		UnreadOnly: true,
 		Kind:       "record_import_completed",
 	})
@@ -540,7 +541,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 		}
 	}
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, assignee.MemberID))
-	assigneeInbox, err = repo.MemberNotifications(ctx, assignee, store.MemberNotificationQuery{
+	assigneeInbox, err = notifications.MemberNotifications(ctx, openPlatformSubject(assignee), notificationfixture.MemberNotificationQuery{
 		Kind: "record_import_completed",
 	})
 	must(t, err)

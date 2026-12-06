@@ -1,0 +1,135 @@
+package notification
+
+import (
+	"net/http"
+	"net/url"
+	"slices"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/authz"
+	domain "ones.local/backend/internal/domain/notification"
+)
+
+func (h *Handler) memberNotifications(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	query, ok := h.readMemberNotificationQuery(ctx)
+	if !ok {
+		return nil
+	}
+	page, err := h.service.MemberNotifications(ctx, subject, query)
+	if err != nil {
+		return h.hooks.HandleError(ctx, requestID, err)
+	}
+	if page.Items == nil {
+		page.Items = []domain.MemberNotification{}
+	}
+	return ctx.JSON(http.StatusOK, page)
+}
+
+func (h *Handler) memberMetricDigest(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	if ctx.Request().URL.RawQuery != "" {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "metric digest reads do not accept query parameters")
+	}
+	content, err := h.service.MemberMetricDigest(ctx, subject, ctx.Vars().Get("notificationId"))
+	if err != nil {
+		return h.hooks.HandleError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, content)
+}
+
+func (h *Handler) readMemberNotificationQuery(ctx kratoshttp.Context) (domain.MemberNotificationQuery, bool) {
+	var query domain.MemberNotificationQuery
+	values, ok := h.readMemberNotificationFilters(ctx, "projectId", "kind", "limit", "cursor", "unreadOnly")
+	if !ok {
+		return query, false
+	}
+	limit, cursor, ok := h.hooks.ReadPage(ctx, values, 512)
+	if !ok {
+		return query, false
+	}
+	if values.Has("cursor") && cursor == "" {
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_cursor", "supply a cursor from a previous inbox page")
+		return query, false
+	}
+	unreadOnly := values.Get("unreadOnly")
+	if values.Has("unreadOnly") && unreadOnly != "true" && unreadOnly != "false" {
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "unreadOnly must be true or false")
+		return query, false
+	}
+	return domain.MemberNotificationQuery{
+		ProjectID: values.Get("projectId"), Kind: values.Get("kind"), UnreadOnly: unreadOnly == "true",
+		Limit: limit, Cursor: cursor,
+	}, true
+}
+
+func (h *Handler) readMemberNotificationFilters(ctx kratoshttp.Context, allowed ...string) (url.Values, bool) {
+	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	if err != nil {
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid inbox query parameters")
+		return nil, false
+	}
+	for key, entries := range values {
+		if len(entries) != 1 || !slices.Contains(allowed, key) {
+			_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "unknown or repeated inbox query parameter")
+			return nil, false
+		}
+	}
+	if values.Has("projectId") && !h.hooks.ValidIdentifier(values.Get("projectId")) {
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply a valid project identifier")
+		return nil, false
+	}
+	if values.Has("kind") && !domain.ValidMemberNotificationKind(values.Get("kind")) {
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply a supported notification kind")
+		return nil, false
+	}
+	return values, true
+}
+
+func (h *Handler) countUnreadMemberNotifications(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	values, ok := h.readMemberNotificationFilters(ctx, "projectId", "kind")
+	if !ok {
+		return nil
+	}
+	count, err := h.service.CountUnreadMemberNotifications(ctx, subject, values.Get("projectId"), values.Get("kind"))
+	if err != nil {
+		return h.hooks.HandleError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, struct {
+		UnreadCount int64 `json:"unreadCount"`
+	}{UnreadCount: count})
+}
+
+func (h *Handler) markMemberNotificationRead(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	if ctx.Request().URL.RawQuery != "" {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "marking this notification read takes no query parameters")
+	}
+	if !h.validateMemberNotificationReadBody(ctx) {
+		return nil
+	}
+	notification, err := h.service.MarkMemberNotificationRead(ctx, subject, ctx.Vars().Get("notificationId"))
+	if err != nil {
+		return h.hooks.HandleError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, notification)
+}
+
+func (h *Handler) markAllMemberNotificationsRead(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	values, ok := h.readMemberNotificationFilters(ctx, "projectId")
+	if !ok || !h.validateMemberNotificationReadBody(ctx) {
+		return nil
+	}
+	marked, err := h.service.MarkAllMemberNotificationsRead(ctx, subject, values.Get("projectId"))
+	if err != nil {
+		return h.hooks.HandleError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, struct {
+		MarkedCount int64 `json:"markedCount"`
+	}{MarkedCount: marked})
+}
+
+func (h *Handler) validateMemberNotificationReadBody(ctx kratoshttp.Context) bool {
+	if !h.hooks.RequestHasBody(ctx.Request()) {
+		return true
+	}
+	_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_request_body", "marking notifications read takes no request body")
+	return false
+}

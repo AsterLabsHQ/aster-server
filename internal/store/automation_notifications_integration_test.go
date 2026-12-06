@@ -9,12 +9,13 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/notificationfixture"
 )
 
 func TestAutomationNotificationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	lin := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	zhou := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
@@ -50,9 +51,9 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 		t.Fatalf("rule failed to persist the notification action: %+v", rule.Action)
 	}
 
-	inbox := func(actor store.Principal) store.MemberNotificationPage {
+	inbox := func(actor store.Principal) notificationfixture.MemberNotificationPage {
 		t.Helper()
-		page, err := repo.MemberNotifications(ctx, actor, store.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, openPlatformSubject(actor), notificationfixture.MemberNotificationQuery{})
 		must(t, err)
 		return page
 	}
@@ -209,7 +210,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, restricted.Revision)
 	must(t, err)
 	assertEmpty(zhou)
-	marked, err := repo.MarkAllMemberNotificationsRead(ctx, zhou, "")
+	marked, err := notifications.MarkAllMemberNotificationsRead(ctx, openPlatformSubject(zhou), "")
 	must(t, err)
 	if marked != 0 {
 		t.Fatalf("batch read bypassed the active work-item permission group: %d", marked)
@@ -229,7 +230,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, zhou.MemberID))
 	assertEmpty(zhou)
-	_, err = repo.MarkMemberNotificationRead(ctx, zhou, notificationID)
+	_, err = notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(zhou), notificationID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 	_, err = repo.Record(ctx, admin, project.ID, source.ID)
 	must(t, err)
@@ -241,7 +242,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo, notifications := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	space, err := repo.CreateSpace(ctx, admin, "排期通知")
@@ -281,7 +282,7 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	advanced, err = repo.RunNextDeadlineAutomation(ctx, when)
 	must(t, err)
-	page, err := repo.MemberNotifications(ctx, recipient, store.MemberNotificationQuery{})
+	page, err := notifications.MemberNotifications(ctx, openPlatformSubject(recipient), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
 	if !advanced || len(page.Items) != 1 || page.Items[0].RecordID != record.ID || page.UnreadCount != 1 {
 		t.Fatalf("scheduled rule did not produce exactly one recipient notification: %+v", page)

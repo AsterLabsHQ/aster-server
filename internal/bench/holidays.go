@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/planning"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
 
@@ -12,9 +15,15 @@ func migrateBenchDB(ctx context.Context, db *sql.DB) error {
 	return store.Migrate(ctx, db, planning.SeedBuiltinHolidayCalendars)
 }
 
+func newBenchNotificationService(db *sql.DB) *notification.Service {
+	return api.NewNotificationService(platformdb.NewTxManager(db), notification.ChannelConfig{}, benchRegionalHolidayReader)
+}
+
 func newBenchStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+1)
-	all = append(all, store.WithRegionalHolidays(benchRegionalHolidayReader))
+	notifications := newBenchNotificationService(db)
+	all := make([]store.StoreOption, 0, len(opts)+3)
+	all = append(all, store.WithRegionalHolidays(benchRegionalHolidayReader), store.WithNotificationWriter(notification.Writer()),
+		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }

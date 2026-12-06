@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"ones.local/backend/internal/notificationkit"
 )
 
 const (
@@ -159,7 +161,7 @@ func (s *Store) RunNextMetricDigestAutomation(ctx context.Context, now time.Time
 		}
 		return false, err
 	}
-	advanced, err := runMetricDigestOccurrence(ctx, tx, rule, date, scheduledFor)
+	advanced, err := s.runMetricDigestOccurrence(ctx, tx, rule, date, scheduledFor)
 	if err != nil {
 		return false, err
 	}
@@ -169,7 +171,7 @@ func (s *Store) RunNextMetricDigestAutomation(ctx context.Context, now time.Time
 	return advanced, nil
 }
 
-func runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, date, scheduledFor time.Time) (bool, error) {
+func (s *Store) runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, date, scheduledFor time.Time) (bool, error) {
 	runID, err := newSystemID()
 	if err != nil {
 		return false, err
@@ -193,10 +195,15 @@ func runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rule automationR
 	err = validateMetricDigestAutomation(rule.Trigger, rule.Conditions, rule.Action)
 	if err == nil {
 		if rule.Action.ChannelID != "" {
-			err = enqueueChannelMetricDigest(ctx, tx, rule, runID)
+			err = s.enqueueChannelMetricDigest(ctx, tx, rule, runID)
 		} else {
 			var count int
-			count, err = enqueueMemberMetricDigest(ctx, tx, rule, runID)
+			enqueue := s.notificationWriter.EnqueueMetricDigestInbox
+			if enqueue == nil {
+				return false, errMissingNotificationWriter
+			}
+			count, err = enqueue(ctx, tx, notificationkit.MetricDigestInboxWrite{TenantID: rule.TenantID, ProjectID: rule.ProjectID,
+				RunID: runID, Recipients: rule.Action.MemberIDs})
 			if err == nil && count == 0 {
 				status, reason = "skipped", "metric_digest_recipients_unavailable"
 			}

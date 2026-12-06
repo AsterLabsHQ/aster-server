@@ -312,6 +312,7 @@ func projectRecordNodeAssignees(ctx context.Context, access recordAccess, record
 
 func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, projectID, recordID, nodeID string,
 	input SetRecordNodeAssigneesInput) (RecordNodeFlow, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if actor.IsApplication() {
 		return RecordNodeFlow{}, applicationOperationForbidden()
 	}

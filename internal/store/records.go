@@ -90,6 +90,7 @@ func (s *Store) CreateWorkItem(ctx context.Context, principal Principal, project
 }
 
 func (s *Store) createRecordCommand(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string, public bool) (Record, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if len(key) > 128 {
 		return Record{}, invalid("invalid_idempotency_key", "幂等键最多 128 字节")
 	}
@@ -831,6 +832,7 @@ func (s *Store) UpdateWorkItem(ctx context.Context, principal Principal, project
 }
 
 func (s *Store) updateRecordCommand(ctx context.Context, principal Principal, projectID, recordID string, update recordUpdate) (Record, error) {
+	ctx = s.withNotificationWriter(ctx)
 	var result Record
 	guardTenant := update.Status != nil && !principal.IsApplication()
 	err := s.writeProjectWithTenantGuard(ctx, principal, projectID, ApplicationScopeWorkItemsWrite, guardTenant, func(tx *sql.Tx, configRevision int64) error {

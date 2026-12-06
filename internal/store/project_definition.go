@@ -152,6 +152,7 @@ func (scope configScope) persistProjectDefinitionDraft(ctx context.Context, draf
 
 func (s *Store) PublishProjectDefinitionDraft(ctx context.Context, actor Principal, projectID string,
 	input PublishProjectDefinitionDraftInput) (ProjectConfig, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if input.Revision < 1 || input.BaseProjectRevision < 1 {
 		return ProjectConfig{}, invalid("invalid_revision", "请提供项目配置及待发布草稿的修订号")
 	}

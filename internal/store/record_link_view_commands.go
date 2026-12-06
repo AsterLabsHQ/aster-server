@@ -38,6 +38,7 @@ func (s *Store) CreateRecordLinkFromView(ctx context.Context, actor Principal, p
 
 func (s *Store) BatchCreateRecordLinksFromView(ctx context.Context, actor Principal, projectID, anchorID string,
 	guard RecordLinkViewAttachGuard, recordIDs []string) ([]Link, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if err := validateRecordLinkViewAttachRequest(anchorID, guard, recordIDs); err != nil {
 		return nil, err
 	}

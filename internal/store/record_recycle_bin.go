@@ -94,6 +94,7 @@ func (s *Store) RecordRecycleBin(ctx context.Context, actor Principal, projectID
 }
 
 func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) error {
+	ctx = s.withNotificationWriter(ctx)
 	return s.writeRecordRecycleBin(ctx, actor, projectID, recordID, revision, func(access recordAccess) error {
 		record, err := access.loadRecordRecycleTarget(ctx, recordID, false)
 		if err != nil {
@@ -119,6 +120,7 @@ func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, re
 }
 
 func (s *Store) RestoreRecordFromRecycleBin(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) (RecordRecycleBinEntry, error) {
+	ctx = s.withNotificationWriter(ctx)
 	var entry RecordRecycleBinEntry
 	err := s.writeRecordRecycleBin(ctx, actor, projectID, recordID, revision, func(access recordAccess) error {
 		record, err := access.loadRecordRecycleTarget(ctx, recordID, true)

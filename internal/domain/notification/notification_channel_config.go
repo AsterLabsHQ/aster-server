@@ -1,4 +1,4 @@
-package store
+package notification
 
 import (
 	"context"
@@ -10,39 +10,51 @@ import (
 	"net/url"
 	"strings"
 
+	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/webhook"
 )
 
-type notificationChannelConfig struct {
+type ChannelConfig struct {
 	aead                   cipher.AEAD
 	signingKey             []byte
 	workItemURL            string
 	validatePublicEndpoint func(context.Context, string) error
 }
 
-// WithNotificationChannels configures the channel vault and public work-item link template.
+// NewChannelConfig configures the channel vault and public work-item link template.
 // The automation process can enqueue without either setting.
-func WithNotificationChannels(signingKey []byte, workItemURLTemplate string) (StoreOption, error) {
-	config := notificationChannelConfig{validatePublicEndpoint: webhook.ValidatePublicEndpoint}
+func NewChannelConfig(signingKey []byte, workItemURLTemplate string) (ChannelConfig, error) {
+	config := ChannelConfig{validatePublicEndpoint: webhook.ValidatePublicEndpoint}
 	if len(signingKey) != 0 {
 		if len(signingKey) != 32 {
-			return nil, errors.New("notification channel signing key must contain 32 bytes")
+			return ChannelConfig{}, errors.New("notification channel signing key must contain 32 bytes")
 		}
 		block, err := aes.NewCipher(deriveNotificationChannelKey(signingKey, "encryption"))
 		if err != nil {
-			return nil, err
+			return ChannelConfig{}, err
 		}
 		config.aead, err = cipher.NewGCMWithRandomNonce(block)
 		if err != nil {
-			return nil, err
+			return ChannelConfig{}, err
 		}
 		config.signingKey = deriveNotificationChannelKey(signingKey, "webhook-signing")
 	}
 	config.workItemURL = strings.TrimSpace(workItemURLTemplate)
 	if config.workItemURL != "" && !validNotificationWorkItemURL(config.workItemURL) {
-		return nil, errors.New("notification work item URL template must be HTTPS and include {projectId} and {workItemId}")
+		return ChannelConfig{}, errors.New("notification work item URL template must be HTTPS and include {projectId} and {workItemId}")
 	}
-	return func(store *Store) { store.channels = config }, nil
+	return config, nil
+}
+
+// WorkItemURL returns the validated link template.
+func (config ChannelConfig) WorkItemURL() string { return config.workItemURL }
+
+// WithEndpointValidator replaces the outbound endpoint resolver on this configuration.
+func (config ChannelConfig) WithEndpointValidator(validate func(context.Context, string) error) ChannelConfig {
+	if validate != nil {
+		config.validatePublicEndpoint = validate
+	}
+	return config
 }
 
 func deriveNotificationChannelKey(master []byte, purpose string) []byte {
@@ -57,7 +69,7 @@ func validNotificationWorkItemURL(pattern string) bool {
 		return false
 	}
 	const project, record = "ones-project-placeholder", "ones-record-placeholder"
-	rendered := notificationWorkItemURL(pattern, project, record)
+	rendered := notificationkit.WorkItemURL(pattern, project, record)
 	parsed, err := url.Parse(rendered)
 	return err == nil && parsed.Scheme == "https" && parsed.Hostname() != "" && parsed.Opaque == "" &&
 		parsed.User == nil &&
@@ -65,18 +77,14 @@ func validNotificationWorkItemURL(pattern string) bool {
 		!strings.ContainsAny(rendered, "{}")
 }
 
-func notificationWorkItemURL(pattern, projectID, recordID string) string {
-	return strings.NewReplacer("{projectId}", url.PathEscape(projectID), "{workItemId}", url.PathEscape(recordID)).Replace(pattern)
-}
-
-func (config notificationChannelConfig) seal(scope notificationChannelScope, field, value string) ([]byte, error) {
+func (config ChannelConfig) seal(scope notificationChannelScope, field, value string) ([]byte, error) {
 	if config.aead == nil {
 		return nil, notificationChannelSigningUnavailable()
 	}
 	return config.aead.Seal(nil, nil, []byte(value), scope.associatedData(field)), nil
 }
 
-func (config notificationChannelConfig) open(scope notificationChannelScope, field string, sealed []byte) ([]byte, error) {
+func (config ChannelConfig) open(scope notificationChannelScope, field string, sealed []byte) ([]byte, error) {
 	if config.aead == nil {
 		return nil, notificationChannelSigningUnavailable()
 	}
@@ -87,7 +95,7 @@ func (config notificationChannelConfig) open(scope notificationChannelScope, fie
 	return value, nil
 }
 
-func (config notificationChannelConfig) deriveWebhookSecret(scope notificationChannelScope, seed []byte) []byte {
+func (config ChannelConfig) deriveWebhookSecret(scope notificationChannelScope, seed []byte) []byte {
 	return webhook.DeriveSecret(config.signingKey, scope.tenantID+"\x00"+scope.spaceID+"\x00"+scope.channelID, seed)
 }
 

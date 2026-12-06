@@ -11,7 +11,7 @@ import (
 func TestAutomationNotificationRecipientSelectorsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo, _ := store.NewTestNotificationStore(t, db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	operator := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	follower := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}

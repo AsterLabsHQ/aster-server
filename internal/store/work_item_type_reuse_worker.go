@@ -15,6 +15,7 @@ const maxWorkItemTypeReuseFailures = 10
 // RunNextWorkItemTypeReuse processes one due link and pins both source and target
 // revisions. Every definition write shares the status and claim transaction.
 func (s *Store) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
+	ctx = s.withNotificationWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err

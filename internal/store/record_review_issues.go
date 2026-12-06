@@ -51,6 +51,7 @@ type RecordReviewIssuePage struct {
 
 func (s *Store) RaiseRecordReviewIssue(ctx context.Context, actor Principal, projectID, recordID, nodeID string,
 	input RaiseRecordReviewIssueInput) (RaisedRecordReviewIssue, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if actor.IsApplication() {
 		return RaisedRecordReviewIssue{}, applicationOperationForbidden()
 	}
