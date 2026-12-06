@@ -1,0 +1,82 @@
+package identity
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
+)
+
+const (
+	tenantManagePermission            = "tenant.manage"
+	memberAccessTokenManagePermission = "member_access_token.manage"
+)
+
+func tenantAdminRequired() error {
+	return errs.Forbidden(errs.CodeTenantAdminRequired, "需要租户管理员权限")
+}
+
+func tenantMembershipRequired() error {
+	return errs.Forbidden("tenant_membership_required", "需要组织成员权限")
+}
+
+func applicationOperationForbidden() error {
+	return errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
+}
+
+func requireTenantMember(ctx context.Context, tx *sql.Tx, subject authz.Subject) error {
+	if subject.Kind() != authz.Member {
+		return applicationOperationForbidden()
+	}
+	var active bool
+	err := tx.QueryRowContext(ctx, `SELECT `+tenantMemberActiveSQL, subject.TenantID(), subject.MemberID()).Scan(&active)
+	if err == nil && !active {
+		return tenantMembershipRequired()
+	}
+	return err
+}
+
+func requireTenantAdmin(ctx context.Context, tx *sql.Tx, subject authz.Subject) error {
+	if subject.Kind() != authz.Member {
+		return tenantAdminRequired()
+	}
+	var allowed bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_admins a
+		JOIN tenant_members m ON (m.tenant_id, m.id) = (a.tenant_id, a.member_id)
+		LEFT JOIN users u ON u.id = m.user_id
+		WHERE a.tenant_id = $1 AND a.member_id = $2 AND m.disabled_at IS NULL
+		AND (m.user_id IS NULL OR u.status = 'active'))`,
+		subject.TenantID(), subject.MemberID()).Scan(&allowed)
+	if err == nil && !allowed {
+		return tenantAdminRequired()
+	}
+	return err
+}
+
+func requireTenantManagement(ctx context.Context, tx *sql.Tx, subject authz.Subject) error {
+	if err := requireTenantAdmin(ctx, tx, subject); err != nil {
+		return err
+	}
+	_, err := authz.NewTenantContext(tx, subject, subject.TenantID(), tenantManagePermission)
+	return err
+}
+
+// Directory writes conflict with the shared lock taken by credential and ACL operations.
+func lockTenantDirectory(ctx context.Context, tx *sql.Tx, tenantID string, exclusive bool) error {
+	var id string
+	var err error
+	if exclusive {
+		err = tx.QueryRowContext(ctx, `SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE`, tenantID).Scan(&id)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT id FROM tenants WHERE id = $1 FOR SHARE`, tenantID).Scan(&id)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return missing("tenant_not_found", "组织不存在或无法访问")
+	}
+	return err
+}
+
+const tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
+	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active'))`
