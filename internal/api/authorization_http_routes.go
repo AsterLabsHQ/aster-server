@@ -8,9 +8,11 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	planningapi "ones.local/backend/internal/api/planning"
+	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
+	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
@@ -101,6 +103,25 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			}),
 		}
 	}
+	searchHandler := searchapi.NewHandler(
+		svc.search,
+		searchapi.WithErrorCodeObserver(captureAccessLogErrorCode),
+		searchapi.WithFailureLogger(logRequestFailure),
+	)
+	mountSearch := func(route searchapi.Route) authorizationHTTPBinding {
+		return authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+				var caller querysearch.Caller
+				if authenticated.credential == authz.CredentialInstallationToken {
+					caller = querysearch.InstallationCaller(subject, authenticated.installationTokenDigest)
+				} else {
+					caller = querysearch.MemberCaller(subject)
+				}
+				return route.Handler(ctx, caller, authenticated.actor.RequestID)
+			}),
+		}
+	}
 
 	projectsRead := []string{store.ApplicationScopeProjectsRead}
 	workItemsRead := []string{store.ApplicationScopeWorkItemsRead}
@@ -165,7 +186,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodGet, "/open/v1/planning-teams/{teamId}", svc.planningTeam),
 		member(http.MethodPut, "/open/v1/planning-teams/{teamId}", svc.updatePlanningTeam),
 		memberOrInstallation(http.MethodGet, "/open/v1/me", svc.me, nil),
-		member(http.MethodGet, "/open/v1/me/recent-items", svc.recentSearchItems),
+		mountSearch(searchHandler.RecentSearchItemsRoute()),
 		member(http.MethodPost, "/open/v1/me/recent-items", svc.recordRecentSearchItem),
 		member(http.MethodGet, "/open/v1/me/notifications", svc.memberNotifications),
 		member(http.MethodGet, "/open/v1/me/notifications/unread-count", svc.countUnreadMemberNotifications),
@@ -428,8 +449,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		mountViews(viewsHandler.QueryProjectViewTreeRoute()),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule", svc.queryProjectViewSchedule, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/records:query", svc.queryRecordsAcrossProjects, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/search", svc.globalSearch, workItemsRead, projectsRead),
-		memberOrInstallation(http.MethodGet, "/open/v1/search:suggest", svc.suggestSearch, workItemsRead, projectsRead),
+		mountSearch(searchHandler.GlobalSearchRoute()),
+		mountSearch(searchHandler.SuggestSearchRoute()),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-update:preview", svc.previewRecordBatchUpdate, workItemsReadWrite),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-update:apply", svc.applyRecordBatchUpdate, workItemsReadWrite),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:preview", svc.previewRecordBatchTransition),

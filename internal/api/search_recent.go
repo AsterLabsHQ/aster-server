@@ -11,10 +11,6 @@ import (
 
 const maxRecentSearchItemBody = 4 << 10
 
-type recentSearchItemsResult struct {
-	Items []store.RecentSearchItem `json:"items"`
-}
-
 func (s service) recordRecentSearchItem(ctx kratoshttp.Context, actor store.Principal) error {
 	if ctx.Request().URL.RawQuery != "" {
 		return writeError(ctx, http.StatusBadRequest, "invalid_query", "send the item reference in the JSON body")
@@ -64,18 +60,4 @@ func validateRecentSearchItemJSON(raw []byte) error {
 		}
 	}
 	return errors.New("invalid recent item reference")
-}
-
-func (s service) recentSearchItems(ctx kratoshttp.Context, actor store.Principal) error {
-	if ctx.Request().URL.RawQuery != "" {
-		return writeError(ctx, http.StatusBadRequest, "invalid_query", "recent items do not accept query parameters")
-	}
-	items, err := s.storage.RecentSearchItems(ctx, actor)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	if items == nil {
-		items = []store.RecentSearchItem{}
-	}
-	return ctx.JSON(http.StatusOK, recentSearchItemsResult{Items: items})
 }

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/authz"
+	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
 )
 
@@ -17,8 +19,9 @@ const recentSearchItemPath = "/open/v1/me/recent-items"
 
 type recentSearchHTTPStore struct {
 	applicationHTTPTestStore
+	caller    querysearch.Caller
 	reports   []store.RecentSearchItemRef
-	items     []store.RecentSearchItem
+	items     []querysearch.RecentSearchItem
 	readCalls int
 	err       error
 }
@@ -29,16 +32,21 @@ func (s *recentSearchHTTPStore) RecordRecentSearchItem(_ context.Context, actor 
 	return s.err
 }
 
-func (s *recentSearchHTTPStore) RecentSearchItems(_ context.Context, actor store.Principal) ([]store.RecentSearchItem, error) {
-	s.actor = actor
+func (s *recentSearchHTTPStore) GlobalSearch(_ context.Context, caller querysearch.Caller, _ querysearch.GlobalSearchInput) (querysearch.GlobalSearchResult, error) {
+	s.caller = caller
+	return querysearch.GlobalSearchResult{Groups: []querysearch.SearchGroup{}}, s.err
+}
+
+func (s *recentSearchHTTPStore) RecentSearchItems(_ context.Context, caller querysearch.Caller) ([]querysearch.RecentSearchItem, error) {
+	s.caller = caller
 	s.readCalls++
 	return s.items, s.err
 }
 
-func (s *recentSearchHTTPStore) SuggestSearch(_ context.Context, actor store.Principal, query string) (store.GlobalSearchResult, error) {
-	s.actor = actor
-	result := store.GlobalSearchResult{Groups: []store.SearchGroup{}}
-	if !actor.IsApplication() && strings.TrimSpace(query) == "" {
+func (s *recentSearchHTTPStore) SuggestSearch(_ context.Context, caller querysearch.Caller, query string) (querysearch.GlobalSearchResult, error) {
+	s.caller = caller
+	result := querysearch.GlobalSearchResult{Groups: []querysearch.SearchGroup{}}
+	if caller.Subject.Kind() != authz.Installation && strings.TrimSpace(query) == "" {
 		result.RecentItems = &s.items
 	}
 	return result, s.err
@@ -84,13 +92,15 @@ func TestRecentSearchItemsHTTPTransport(t *testing.T) {
 		t.Fatalf("empty recent reads must return a list: %d %s", res.Code, res.Body)
 	}
 	at := time.Date(2026, time.December, 2, 4, 0, 0, 0, time.UTC)
-	repo.items = []store.RecentSearchItem{{SearchItem: store.SearchItem{
+	repo.items = []querysearch.RecentSearchItem{{SearchItem: querysearch.SearchItem{
 		Kind: "view", ID: "panorama-view", SpaceID: "space", Title: "All items",
 		APIPath: "/open/v1/panorama-views/panorama-view", MatchedScopes: []string{},
-		Snippet: store.SearchSnippet{Highlights: []store.SearchHighlight{}},
+		Snippet: querysearch.SearchSnippet{Highlights: []querysearch.SearchHighlight{}},
 	}, AccessedAt: at}}
 	res = doRecentSearchRequest(server, http.MethodGet, recentSearchItemPath, testToken, "")
-	var decoded recentSearchItemsResult
+	var decoded struct {
+		Items []querysearch.RecentSearchItem `json:"items"`
+	}
 	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &decoded) != nil ||
 		len(decoded.Items) != 1 || !decoded.Items[0].AccessedAt.Equal(at) || decoded.Items[0].ID != "panorama-view" ||
 		decoded.Items[0].APIPath != "/open/v1/panorama-views/panorama-view" {
@@ -150,7 +160,7 @@ func TestRecentSearchItemTransportRejectsInvalidAndApplicationCalls(t *testing.T
 }
 
 func TestBlankSearchSuggestionTransportsRecentItems(t *testing.T) {
-	repo := &recentSearchHTTPStore{items: []store.RecentSearchItem{}}
+	repo := &recentSearchHTTPStore{items: []querysearch.RecentSearchItem{}}
 	server := testServer(t, repo)
 	for _, trial := range []struct {
 		query, token, want string

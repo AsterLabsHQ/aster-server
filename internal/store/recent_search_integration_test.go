@@ -9,9 +9,10 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/searchfixture"
 )
 
-func assertRecentSearchIDs(t *testing.T, items []store.RecentSearchItem, want ...string) {
+func assertRecentSearchIDs(t *testing.T, items []searchfixture.RecentSearchItem, want ...string) {
 	t.Helper()
 	ids := make([]string, 0, len(items))
 	for index, item := range items {
@@ -61,9 +62,9 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "最近访问看板"})
 	must(t, err)
 
-	recent := func(actor store.Principal) []store.RecentSearchItem {
+	recent := func(actor store.Principal) []searchfixture.RecentSearchItem {
 		t.Helper()
-		items, err := repo.RecentSearchItems(ctx, actor)
+		items, err := recentSearchItems(repo, ctx, actor)
 		must(t, err)
 		return items
 	}
@@ -122,12 +123,12 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	}
 	assertRecentSearchIDs(t, recent(admin))
 
-	suggest, err := repo.SuggestSearch(ctx, member, " 　\t ")
+	suggest, err := suggestSearch(repo, ctx, member, " 　\t ")
 	must(t, err)
 	if len(suggest.Groups) != 0 || suggest.RecentItems == nil || !reflect.DeepEqual(*suggest.RecentItems, items) {
 		t.Fatalf("blank suggestion did not return the same recent items: %+v", suggest)
 	}
-	suggest, err = repo.SuggestSearch(ctx, member, record.Title)
+	suggest, err = suggestSearch(repo, ctx, member, record.Title)
 	must(t, err)
 	if suggest.RecentItems != nil || len(searchWorkItemGroup(t, suggest).Items) != 1 {
 		t.Fatalf("nonblank suggestion returned history instead of title candidates: %+v", suggest)
@@ -140,14 +141,14 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	mixed.MemberID = member.MemberID
 	for _, actor := range []store.Principal{app, mixed} {
 		requireDomainError(t, repo.RecordRecentSearchItem(ctx, actor, recordRef), http.StatusForbidden, "application_operation_forbidden")
-		_, err = repo.RecentSearchItems(ctx, actor)
+		_, err = recentSearchItems(repo, ctx, actor)
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	}
 	missingMember := store.Principal{TenantID: member.TenantID}
 	requireDomainError(t, repo.RecordRecentSearchItem(ctx, missingMember, recordRef), http.StatusForbidden, "tenant_membership_required")
-	_, err = repo.RecentSearchItems(ctx, missingMember)
+	_, err = recentSearchItems(repo, ctx, missingMember)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
-	suggest, err = repo.SuggestSearch(ctx, app, "")
+	suggest, err = suggestSearch(repo, ctx, app, "")
 	must(t, err)
 	if len(suggest.Groups) != 0 || suggest.RecentItems != nil {
 		t.Fatalf("application received member history: %+v", suggest)
@@ -174,7 +175,7 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	assertRecentSearchIDs(t, recent(member), record.ID, private.ID)
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, member.MemberID))
 	assertRecentSearchIDs(t, recent(member))
-	suggest, err = repo.SuggestSearch(ctx, member, "")
+	suggest, err = suggestSearch(repo, ctx, member, "")
 	must(t, err)
 	if len(suggest.Groups) != 0 || suggest.RecentItems == nil || len(*suggest.RecentItems) != 0 {
 		t.Fatalf("empty history after revocation revealed hidden slots: %+v", suggest)
@@ -221,7 +222,7 @@ func TestRecentSearchItemsConcurrencyKeepsTheLatestHundredOnPostgres(t *testing.
 		must(t, err)
 	}
 
-	items, err := repo.RecentSearchItems(ctx, member)
+	items, err := recentSearchItems(repo, ctx, member)
 	must(t, err)
 	var persistedCount int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM search_recent_items WHERE (tenant_id,member_id)=($1,$2)`,
@@ -242,7 +243,7 @@ func TestRecentSearchItemsConcurrencyKeepsTheLatestHundredOnPostgres(t *testing.
 			t.Fatalf("wrong access retention for fixture %d: retained=%t", index, seen[ref.ID])
 		}
 	}
-	items, err = repo.RecentSearchItems(ctx, admin)
+	items, err = recentSearchItems(repo, ctx, admin)
 	must(t, err)
 	assertRecentSearchIDs(t, items, refs[0].ID)
 }

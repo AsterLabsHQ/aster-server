@@ -18,6 +18,7 @@ import (
 
 	"ones.local/backend/internal/api"
 	domain "ones.local/backend/internal/domain/openplatform"
+	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -80,7 +81,7 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 		return "Bearer " + token.Token
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{OpenPlatform: platform, Views: api.NewViewsReader(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{OpenPlatform: platform, Views: api.NewViewsReader(db), Search: api.NewSearchReader(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -241,9 +242,9 @@ func TestAuthorizationWorkItemHTTPNoninterferenceOnPostgres(t *testing.T) {
 	}
 	search := func(text string, match []string) testworld.Query {
 		return world.query(http.MethodPost, world.reader, "groups.0.nextCursor", func(cursor string) (string, any) {
-			input := store.GlobalSearchInput{Query: text, Categories: []string{store.SearchWorkItems}, ProjectIDs: []string{world.project.ID}, MatchScopes: match, Limit: 1}
+			input := querysearch.GlobalSearchInput{Query: text, Categories: []string{querysearch.SearchWorkItems}, ProjectIDs: []string{world.project.ID}, MatchScopes: match, Limit: 1}
 			if cursor != "" {
-				input.Cursors = map[string]string{store.SearchWorkItems: cursor}
+				input.Cursors = map[string]string{querysearch.SearchWorkItems: cursor}
 			}
 			return "/open/v1/search", input
 		})

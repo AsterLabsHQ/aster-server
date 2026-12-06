@@ -12,31 +12,39 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/authz"
+	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
 )
 
 type globalSearchHTTPStore struct {
 	applicationHTTPTestStore
-	searchInput  store.GlobalSearchInput
+	caller       querysearch.Caller
+	searchInput  querysearch.GlobalSearchInput
 	suggestQuery string
 	searchCalls  int
 	suggestCalls int
 	err          error
 }
 
-func (s *globalSearchHTTPStore) GlobalSearch(_ context.Context, actor store.Principal, input store.GlobalSearchInput) (store.GlobalSearchResult, error) {
-	s.actor, s.searchInput = actor, input
+func (s *globalSearchHTTPStore) GlobalSearch(_ context.Context, caller querysearch.Caller, input querysearch.GlobalSearchInput) (querysearch.GlobalSearchResult, error) {
+	s.caller, s.searchInput = caller, input
 	s.searchCalls++
 	total := 3
-	return store.GlobalSearchResult{Groups: []store.SearchGroup{{
-		Category: "work_items", Items: []store.SearchItem{}, Total: &total, TotalIsLowerBound: true, NextCursor: "next-key",
+	return querysearch.GlobalSearchResult{Groups: []querysearch.SearchGroup{{
+		Category: "work_items", Items: []querysearch.SearchItem{}, Total: &total, TotalIsLowerBound: true, NextCursor: "next-key",
 	}}}, s.err
 }
 
-func (s *globalSearchHTTPStore) SuggestSearch(_ context.Context, actor store.Principal, query string) (store.GlobalSearchResult, error) {
-	s.actor, s.suggestQuery = actor, query
+func (s *globalSearchHTTPStore) SuggestSearch(_ context.Context, caller querysearch.Caller, query string) (querysearch.GlobalSearchResult, error) {
+	s.caller, s.suggestQuery = caller, query
 	s.suggestCalls++
-	return store.GlobalSearchResult{Groups: []store.SearchGroup{}}, s.err
+	return querysearch.GlobalSearchResult{Groups: []querysearch.SearchGroup{}}, s.err
+}
+
+func (s *globalSearchHTTPStore) RecentSearchItems(_ context.Context, caller querysearch.Caller) ([]querysearch.RecentSearchItem, error) {
+	s.caller = caller
+	return []querysearch.RecentSearchItem{}, s.err
 }
 
 func TestGlobalSearchHTTPTransport(t *testing.T) {
@@ -60,7 +68,7 @@ func TestGlobalSearchHTTPTransport(t *testing.T) {
 		date := time.Date(2026, month, 1, 0, 0, 0, 0, time.UTC)
 		return &date
 	}
-	want := store.GlobalSearchInput{
+	want := querysearch.GlobalSearchInput{
 		Query: keyword, Categories: []string{"work_items"}, SpaceIDs: []string{"space"}, ProjectIDs: []string{"project"},
 		TypeIDs: []string{"issue"}, CreatorIDs: []string{"creator"}, ParticipantIDs: []string{"participant"},
 		CreatedFrom: instant(time.January), CreatedTo: instant(time.March),
@@ -69,7 +77,7 @@ func TestGlobalSearchHTTPTransport(t *testing.T) {
 		Limit: 4, Cursors: map[string]string{"work_items": "previous-cursor"},
 	}
 	if res.Code != http.StatusOK || !reflect.DeepEqual(repo.searchInput, want) ||
-		repo.actor.TenantID != "tenant" || repo.actor.MemberID != "member" {
+		repo.caller.Subject.TenantID() != "tenant" || repo.caller.Subject.MemberID() != "member" {
 		t.Fatalf("search input or identity did not reach storage: %d %s %+v", res.Code, res.Body, repo.searchInput)
 	}
 	for _, field := range []string{`"groups":[`, `"category":"work_items"`, `"items":[]`, `"total":3`,
@@ -79,7 +87,7 @@ func TestGlobalSearchHTTPTransport(t *testing.T) {
 		}
 	}
 	entry := decodeSingleAccessLog(t, &output)
-	if entry["route"] != "/open/v1/search" || entry["request_id"] != repo.actor.RequestID ||
+	if entry["route"] != "/open/v1/search" || entry["request_id"] != res.Header().Get("X-Request-ID") ||
 		strings.Contains(output.String(), keyword) || strings.Contains(output.String(), "previous-cursor") {
 		t.Fatalf("search access log leaked input or lost request correlation: %s", &output)
 	}
@@ -147,9 +155,9 @@ func TestSuggestSearchHTTPTransportAndApplicationIdentity(t *testing.T) {
 		{"", ""}, {"?q=", ""}, {"?q=%E6%8E%A5%E5%8F%A3+private-suggest-keyword", "接口 private-suggest-keyword"},
 	} {
 		res := request(trial.params, oauthTestAccessToken)
-		if res.Code != http.StatusOK || repo.suggestQuery != trial.query || !repo.actor.IsApplication() ||
-			repo.actor.TenantID != "installed-tenant" || repo.actor.InstallationID != "installation" {
-			t.Fatalf("suggestion storage received invalid identity or query: %d %s / %+v", res.Code, res.Body, repo.actor)
+		if res.Code != http.StatusOK || repo.suggestQuery != trial.query || repo.caller.Subject.Kind() != authz.Installation ||
+			repo.caller.Subject.TenantID() != "installed-tenant" || repo.caller.Subject.InstallationID() != "installation" {
+			t.Fatalf("suggestion storage received invalid identity or query: %d %s / %+v", res.Code, res.Body, repo.caller)
 		}
 		entry := decodeSingleAccessLog(t, &output)
 		if entry["route"] != "/open/v1/search:suggest" || entry["actor_kind"] != "application" ||

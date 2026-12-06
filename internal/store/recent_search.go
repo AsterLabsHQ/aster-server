@@ -4,16 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
-	"time"
+	"strconv"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
 	recentSearchLimit         = 100
 	recentSearchLockNamespace = 397815014
-	recentItemReadPermission  = "recent_item.read"
 	recentItemMarkPermission  = "recent_item.mark"
 )
 
@@ -21,11 +20,6 @@ type RecentSearchItemRef struct {
 	Kind      string `json:"kind"`
 	ID        string `json:"id"`
 	ProjectID string `json:"projectId,omitempty"`
-}
-
-type RecentSearchItem struct {
-	SearchItem
-	AccessedAt time.Time `json:"accessedAt"`
 }
 
 func (ref RecentSearchItemRef) validate() error {
@@ -48,6 +42,21 @@ func (ref RecentSearchItemRef) validate() error {
 		}
 	}
 	return badRef
+}
+
+func searchTenantContext(tx *sql.Tx, actor Principal, permissionID string) (authz.Context, error) {
+	subject, err := actor.AuthorizationSubject()
+	if err != nil {
+		if actor.IsApplication() {
+			return authz.Context{}, invalidApplicationToken()
+		}
+		return authz.Context{}, tenantMembershipRequired()
+	}
+	scope, err := authz.NewTenantContext(tx, subject, actor.TenantID, permissionID)
+	if errors.Is(err, authz.ErrSubjectNotAllowed) {
+		return authz.Context{}, applicationOperationForbidden()
+	}
+	return scope, err
 }
 
 func (s *Store) RecordRecentSearchItem(ctx context.Context, actor Principal, ref RecentSearchItemRef) error {
@@ -77,9 +86,9 @@ func (s *Store) RecordRecentSearchItem(ctx context.Context, actor Principal, ref
 	if err := lockRecentSearchMember(ctx, scope, actor); err != nil {
 		return err
 	}
-	query := newRecentSearchQuery(scope)
-	candidates := query.recentSearchTarget(ref)
-	visibility := query.recentSearchVisibility(candidates, ref.Kind)
+	query := newRecentSearchMarkQuery(scope)
+	candidates := query.target(ref)
+	visibility := query.visibility(candidates, ref.Kind)
 	target, err := lockRecentSearchTarget(ctx, scope, visibility, query.args, ref)
 	if err != nil {
 		return err
@@ -242,94 +251,87 @@ func recentSearchItemMissing() error {
 	return missing("recent_item_not_found", "最近访问对象不存在或无法访问")
 }
 
-func (s *Store) RecentSearchItems(ctx context.Context, actor Principal) ([]RecentSearchItem, error) {
-	if actor.IsApplication() {
-		return nil, applicationOperationForbidden()
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	scope, err := searchTenantContext(tx, actor, recentItemReadPermission)
-	if err != nil {
-		return nil, err
-	}
-	if err := requireTenantMember(ctx, scope.Transaction(), actor); err != nil {
-		return nil, err
-	}
-	items, err := readRecentSearchItems(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
-	return items, tx.Commit()
+type recentSearchMarkQuery struct {
+	tenant string
+	member string
+	args   []any
 }
 
-// The caller has checked the member's identity in this transaction.
-func readRecentSearchItems(ctx context.Context, scope authz.Context) ([]RecentSearchItem, error) {
-	query := newRecentSearchQuery(scope)
-	candidates := `SELECT tenant_id,project_id,object_kind,object_id,'title','',5,true
-		FROM search_recent_items WHERE (tenant_id,member_id)=($1,$2)`
-	updatedAt, timeJoin := query.workItemSearchTimestamp("item")
-	statement := query.recentSearchVisibility(candidates, "") + `
-		SELECT item.object_kind,item.object_id,item.project_id,item.space_id,item.owner_kind,item.owner_id,
-			item.title,item.type_id,item.status,item.status_category,item.archived,item.created_at,` + updatedAt + `,recent.accessed_at
-		FROM recent_search_visible item` + timeJoin + `
-		JOIN search_recent_items recent
-			ON (recent.tenant_id,recent.member_id,recent.object_kind,recent.object_id)=($1,$2,item.object_kind,item.object_id)
-			AND recent.project_id IS NOT DISTINCT FROM NULLIF(item.project_id,'')
-		ORDER BY recent.accessed_at DESC,item.object_kind COLLATE "C",item.project_id COLLATE "C",item.object_id COLLATE "C"
-		LIMIT ` + query.bind(recentSearchLimit)
-	items, err := queryRows(ctx, scope.Transaction(), scanRecentSearchItem, statement, query.args...)
-	return sliceOrEmpty(items), err
-}
-
-func scanRecentSearchItem(row scanner) (RecentSearchItem, error) {
-	item := RecentSearchItem{}
-	if err := row.Scan(&item.Kind, &item.ID, &item.ProjectID, &item.SpaceID, &item.OwnerKind, &item.OwnerID,
-		&item.Title, &item.TypeID, &item.Status, &item.StatusCategory, &item.Archived,
-		&item.CreatedAt, &item.UpdatedAt, &item.AccessedAt); err != nil {
-		return RecentSearchItem{}, err
-	}
-	item.CreatedAt, item.UpdatedAt, item.AccessedAt = item.CreatedAt.UTC(), item.UpdatedAt.UTC(), item.AccessedAt.UTC()
-	item.APIPath = item.resourceAPIPath(false)
-	item.MatchedScopes = []string{}
-	item.Snippet.Highlights = []SearchHighlight{}
-	return item, nil
-}
-
-func newRecentSearchQuery(scope authz.Context) globalSearchSQL {
-	query := globalSearchSQL{input: GlobalSearchInput{IncludeCompleted: true, IncludeArchived: true}, titleOnly: true}
+func newRecentSearchMarkQuery(scope authz.Context) recentSearchMarkQuery {
+	query := recentSearchMarkQuery{}
 	query.tenant = query.bind(scope.TenantID())
 	query.member = query.bind(scope.Subject().MemberID())
 	return query
 }
 
-func (q *globalSearchSQL) recentSearchTarget(ref RecentSearchItemRef) string {
+func (q *recentSearchMarkQuery) bind(value any) string {
+	q.args = append(q.args, value)
+	return "$" + strconv.Itoa(len(q.args))
+}
+
+func (q *recentSearchMarkQuery) target(ref RecentSearchItemRef) string {
 	id, project := q.bind(ref.ID), q.bind(ref.ProjectID)
 	if ref.Kind == "dashboard" {
-		return `SELECT board.tenant_id,board.project_id,'dashboard',board.id::text,'title','',5,true
+		return `SELECT board.tenant_id,board.project_id,'dashboard',board.id::text
 			FROM metric_boards board WHERE (board.tenant_id,board.id)=($1,` + id + `::uuid)
 				AND (` + project + `::text='' OR board.project_id=` + project + `::text)`
 	}
-	return `SELECT $1::text,NULLIF(` + project + `::text,''),` + q.bind(ref.Kind) + `::text,` + id + `::text,'title','',5,true`
+	return `SELECT $1::text,NULLIF(` + project + `::text,''),` + q.bind(ref.Kind) + `::text,` + id + `::text`
 }
 
-func (q *globalSearchSQL) recentSearchVisibility(candidates, kind string) string {
-	scopes := q.projectScopes("")
+func (q *recentSearchMarkQuery) visibility(candidates, kind string) string {
+	scopes := `search_authorized_projects AS NOT MATERIALIZED (
+			SELECT p.tenant_id,p.id,p.space_id,member.role='admin' AS admin
+			FROM project_members member JOIN active_projects p ON (p.tenant_id,p.id)=(member.tenant_id,member.project_id)
+			WHERE member.tenant_id=` + q.tenant + ` AND member.member_id=` + q.member + `
+		),
+		search_projects AS NOT MATERIALIZED (SELECT * FROM search_authorized_projects WHERE true)`
+
 	var visible string
 	switch kind {
 	case "work_item":
-		visible = q.workItemRows()
+		visible = `WITH scoped_work_item_hits AS MATERIALIZED (
+			SELECT hit.*,scope.space_id,scope.admin
+			FROM matched_search_targets hit
+			JOIN search_projects scope ON (scope.tenant_id,scope.id)=(hit.tenant_id,hit.project_id)
+			WHERE hit.object_kind='work_item'
+		)
+		SELECT hit.object_kind,hit.object_id,r.project_id,hit.space_id
+		FROM scoped_work_item_hits hit
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(hit.tenant_id,hit.project_id,
+			CASE WHEN pg_input_is_valid(hit.object_id,'uuid') THEN hit.object_id::uuid END)
+			AND r.deleted_at IS NULL
+		LEFT JOIN entity_types visible_type ON (visible_type.tenant_id,visible_type.project_id,visible_type.id)
+			=(r.tenant_id,r.project_id,r.type_id)
+		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
+			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
+		WHERE (hit.admin OR (visible_type.id IS NOT NULL AND ` + authzsql.TypeVisible(authzsql.Table("r"), authzsql.Table("visible_type"), authzsql.Ref(q.member)) + `))`
 	case "view":
-		visible = q.catalogRows(SearchViews)
+		visible = `SELECT hit.object_kind,hit.object_id,scope.id,scope.space_id
+			FROM matched_search_targets hit
+			JOIN search_projects scope ON (scope.tenant_id,scope.id)=(hit.tenant_id,hit.project_id)
+			JOIN project_views ON (project_views.tenant_id,project_views.project_id,project_views.id)
+				=(scope.tenant_id,scope.id,hit.object_id)` + projectViewGrantJoinSQL(q.member) + `
+			WHERE hit.object_kind='view' AND ` + savedViewAccessibleSQL(q.member, "scope.admin") + ` AND ` + savedViewTypeVisibleSQL(q.member, "scope.admin") + `
+			UNION ALL
+			SELECT hit.object_kind,hit.object_id,''::text,v.space_id
+			FROM matched_search_targets hit
+			JOIN panorama_views v ON (v.tenant_id,v.id)=(hit.tenant_id,hit.object_id)` + panoramaViewMemberJoinsSQL(q.member) + `
+			WHERE hit.object_kind='view' AND hit.project_id IS NULL AND ` + panoramaViewVisibilitySQL(q.member)
 	case "dashboard":
-		visible = q.metricBoardCatalogRows(false)
-	default:
-		visible = strings.Join([]string{q.workItemRows(), q.catalogRows(SearchViews), q.metricBoardCatalogRows(false)}, " UNION ALL ")
+		visible = `SELECT hit.object_kind,hit.object_id,COALESCE(b.project_id,''),b.space_id
+			FROM matched_search_targets hit
+			JOIN metric_boards b ON b.tenant_id=hit.tenant_id
+				AND b.id=CASE WHEN hit.object_kind='dashboard' AND pg_input_is_valid(hit.object_id,'uuid') THEN hit.object_id::uuid END
+				AND b.project_id IS NOT DISTINCT FROM hit.project_id
+			LEFT JOIN search_projects scope ON (scope.tenant_id,scope.id,scope.space_id)=(b.tenant_id,b.project_id,b.space_id)
+			LEFT JOIN active_spaces space ON b.project_id IS NULL AND (space.tenant_id,space.id)=(b.tenant_id,b.space_id)
+			LEFT JOIN space_effective_members member ON (member.tenant_id,member.space_id,member.member_id)=(space.tenant_id,space.id,` + q.member + `)` +
+			metricBoardGrantJoinSQL(q.member) + `
+			WHERE hit.object_kind='dashboard' AND (scope.id IS NOT NULL OR member.member_id IS NOT NULL)
+				AND ` + metricBoardVisibilitySQL(q.member, "COALESCE(scope.admin,member.role='admin',false)")
 	}
 	return `WITH ` + scopes + `,
-		matched_search_fragments(tenant_id,project_id,object_kind,object_id,fragment_kind,fragment_id,score,direct) AS (` + candidates + `),
-		recent_search_visible(object_kind,object_id,project_id,space_id,owner_kind,owner_id,title,type_id,status,status_category,
-			archived,created_at,updated_at,fragment_kind,fragment_id,score,direct,document_project_id) AS (` + visible + `)`
+		matched_search_targets(tenant_id,project_id,object_kind,object_id) AS (` + candidates + `),
+		recent_search_visible(object_kind,object_id,project_id,space_id) AS (` + visible + `)`
 }

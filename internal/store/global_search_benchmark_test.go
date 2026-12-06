@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/searchfixture"
 )
 
 const (
@@ -95,7 +96,7 @@ func TestGlobalSearchRoughPerformanceOnPostgres(t *testing.T) {
 		{name: "search_description_first_page", query: "连通依赖证据", targetMs: 400},
 		{name: "search_comment_first_page", query: "检索批注意见", targetMs: 400},
 		{name: "search_dense_first_page", query: "容量密集", targetMs: 400},
-		{name: "search_dense_work_items_only", query: "容量密集", categories: []string{store.SearchWorkItems}, targetMs: 400},
+		{name: "search_dense_work_items_only", query: "容量密集", categories: []string{searchfixture.SearchWorkItems}, targetMs: 400},
 	} {
 		measureRoughSearch(t, ctx, repo, reader, scenario)
 	}
@@ -284,7 +285,7 @@ func explainRoughSearch(t *testing.T, ctx context.Context, db *sql.DB, repo *sto
 	t.Helper()
 	trace.queries = nil
 	trace.capture = true
-	_, err := repo.GlobalSearch(ctx, reader, store.GlobalSearchInput{Query: "容量密集", Categories: []string{store.SearchWorkItems}})
+	_, err := globalSearch(repo, ctx, reader, searchfixture.GlobalSearchInput{Query: "容量密集", Categories: []string{searchfixture.SearchWorkItems}})
 	trace.capture = false
 	if err != nil {
 		var failure *store.Error
@@ -359,12 +360,12 @@ func measureRoughSearch(t *testing.T, ctx context.Context, repo *store.Store, re
 	timeoutCount := 0
 	for index := range warmups + samples {
 		start := time.Now()
-		var result store.GlobalSearchResult
+		var result searchfixture.GlobalSearchResult
 		var err error
 		if scenario.suggest {
-			result, err = repo.SuggestSearch(ctx, reader, scenario.query)
+			result, err = suggestSearch(repo, ctx, reader, scenario.query)
 		} else {
-			result, err = repo.GlobalSearch(ctx, reader, store.GlobalSearchInput{Query: scenario.query, Categories: scenario.categories})
+			result, err = globalSearch(repo, ctx, reader, searchfixture.GlobalSearchInput{Query: scenario.query, Categories: scenario.categories})
 		}
 		elapsed := time.Since(start)
 		sample := roughSearchSample{ElapsedMs: roughSearchMilliseconds(elapsed), Outcome: "ok"}
@@ -516,8 +517,8 @@ func TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres(t *testing.T) {
 		} {
 			planTrace.queries = nil
 			planTrace.capture = true
-			_, err := repo.GlobalSearch(ctx, probe.actor, store.GlobalSearchInput{
-				Query: probe.query, Categories: []string{store.SearchWorkItems},
+			_, err := globalSearch(repo, ctx, probe.actor, searchfixture.GlobalSearchInput{
+				Query: probe.query, Categories: []string{searchfixture.SearchWorkItems},
 			})
 			planTrace.capture = false
 			must(t, err)
@@ -535,8 +536,8 @@ func TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres(t *testing.T) {
 		var lower bool
 		for i := range warmups + samples {
 			start := time.Now()
-			res, err := repo.GlobalSearch(ctx, actor, store.GlobalSearchInput{
-				Query: query, Categories: []string{store.SearchWorkItems},
+			res, err := globalSearch(repo, ctx, actor, searchfixture.GlobalSearchInput{
+				Query: query, Categories: []string{searchfixture.SearchWorkItems},
 			})
 			elapsed := time.Since(start)
 			if err != nil {

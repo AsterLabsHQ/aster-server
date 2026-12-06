@@ -5,9 +5,10 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/searchfixture"
 )
 
-func catalogSearchGroup(t *testing.T, result store.GlobalSearchResult, category string) store.SearchGroup {
+func catalogSearchGroup(t *testing.T, result searchfixture.GlobalSearchResult, category string) searchfixture.SearchGroup {
 	t.Helper()
 	for _, group := range result.Groups {
 		if group.Category == category {
@@ -15,12 +16,12 @@ func catalogSearchGroup(t *testing.T, result store.GlobalSearchResult, category 
 		}
 	}
 	t.Fatalf("missing search group %q in %+v", category, result.Groups)
-	return store.SearchGroup{}
+	return searchfixture.SearchGroup{}
 }
 
-func searchCatalogTitle(t *testing.T, repo *store.Store, actor store.Principal, category, title string) store.SearchGroup {
+func searchCatalogTitle(t *testing.T, repo *store.Store, actor store.Principal, category, title string) searchfixture.SearchGroup {
 	t.Helper()
-	result, err := repo.GlobalSearch(t.Context(), actor, store.GlobalSearchInput{Query: title, Categories: []string{category}})
+	result, err := globalSearch(repo, t.Context(), actor, searchfixture.GlobalSearchInput{Query: title, Categories: []string{category}})
 	must(t, err)
 	return catalogSearchGroup(t, result, category)
 }
@@ -29,7 +30,7 @@ type searchCatalogReference struct {
 	kind, projectID, spaceID, ownerKind, ownerID, path string
 }
 
-func assertSearchCatalogReference(t *testing.T, item store.SearchItem, want searchCatalogReference) {
+func assertSearchCatalogReference(t *testing.T, item searchfixture.SearchItem, want searchCatalogReference) {
 	t.Helper()
 	got := searchCatalogReference{
 		kind: item.Kind, projectID: item.ProjectID, spaceID: item.SpaceID,
@@ -92,9 +93,9 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	})
 	must(t, err)
 
-	views := func(actor store.Principal, title string) store.SearchGroup {
+	views := func(actor store.Principal, title string) searchfixture.SearchGroup {
 		t.Helper()
-		return searchCatalogTitle(t, repo, actor, store.SearchViews, title)
+		return searchCatalogTitle(t, repo, actor, searchfixture.SearchViews, title)
 	}
 	projectPath := "/open/v1/projects/" + project.ID
 	privateHit := views(reader, private.Name)
@@ -120,19 +121,19 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 		kind: "view", spaceID: project.SpaceID, ownerKind: "space", ownerID: project.SpaceID,
 		path: "/open/v1/panorama-views/" + panorama.ID,
 	})
-	scoped, err := repo.GlobalSearch(ctx, reader, store.GlobalSearchInput{
-		Query: panorama.Name, Categories: []string{store.SearchViews}, ProjectIDs: []string{project.ID},
+	scoped, err := globalSearch(repo, ctx, reader, searchfixture.GlobalSearchInput{
+		Query: panorama.Name, Categories: []string{searchfixture.SearchViews}, ProjectIDs: []string{project.ID},
 	})
 	must(t, err)
-	assertSearchItemIDs(t, catalogSearchGroup(t, scoped, store.SearchViews), 0)
+	assertSearchItemIDs(t, catalogSearchGroup(t, scoped, searchfixture.SearchViews), 0)
 
-	request := store.GlobalSearchInput{
-		Query: query, Categories: []string{store.SearchViews, store.SearchProjects}, Limit: 1,
+	request := searchfixture.GlobalSearchInput{
+		Query: query, Categories: []string{searchfixture.SearchViews, searchfixture.SearchProjects}, Limit: 1,
 		SpaceIDs: []string{project.SpaceID},
 	}
-	first, err := repo.GlobalSearch(ctx, reader, request)
+	first, err := globalSearch(repo, ctx, reader, request)
 	must(t, err)
-	firstViews, firstProjects := catalogSearchGroup(t, first, store.SearchViews), catalogSearchGroup(t, first, store.SearchProjects)
+	firstViews, firstProjects := catalogSearchGroup(t, first, searchfixture.SearchViews), catalogSearchGroup(t, first, searchfixture.SearchProjects)
 	if firstViews.Total == nil || *firstViews.Total != 4 || firstViews.TotalIsLowerBound ||
 		len(firstViews.Items) != 1 || firstViews.NextCursor == "" {
 		t.Fatalf("view count or cursor escaped the current permission set: %+v", firstViews)
@@ -143,15 +144,15 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 		firstProjects.Items[0].APIPath != projectPath+"/workspace" || firstProjects.NextCursor != "" {
 		t.Fatalf("wrong project grouping or identity: %+v", firstProjects)
 	}
-	request.Cursors = map[string]string{store.SearchViews: firstViews.NextCursor}
-	more, err := repo.GlobalSearch(ctx, reader, request)
+	request.Cursors = map[string]string{searchfixture.SearchViews: firstViews.NextCursor}
+	more, err := globalSearch(repo, ctx, reader, request)
 	must(t, err)
-	moreViews := catalogSearchGroup(t, more, store.SearchViews)
+	moreViews := catalogSearchGroup(t, more, searchfixture.SearchViews)
 	if len(moreViews.Items) != 1 || moreViews.Items[0].ID == firstViews.Items[0].ID ||
 		moreViews.Total == nil || *moreViews.Total != 4 {
 		t.Fatalf("view cursor did not advance its own category: %+v", moreViews)
 	}
-	assertSearchItemIDs(t, catalogSearchGroup(t, more, store.SearchProjects), 1, project.ID)
+	assertSearchItemIDs(t, catalogSearchGroup(t, more, searchfixture.SearchProjects), 1, project.ID)
 
 	must(t, repo.RemoveSpaceMember(ctx, admin, project.SpaceID, reader.MemberID))
 	assertSearchItemIDs(t, views(reader, panorama.Name), 0)
@@ -170,7 +171,7 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	assertSearchItemIDs(t, views(reader, shared.Name), 1, shared.ID)
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))
 	assertSearchItemIDs(t, views(reader, private.Name), 0)
-	assertSearchItemIDs(t, searchCatalogTitle(t, repo, reader, store.SearchProjects, project.Name), 0)
+	assertSearchItemIDs(t, searchCatalogTitle(t, repo, reader, searchfixture.SearchProjects, project.Name), 0)
 }
 
 func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *testing.T) {
@@ -213,9 +214,9 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	must(t, err)
 	assertCatalogSearchTitle(t, db, admin.TenantID, "", "chart", boardChart.ID, boardChart.Name)
 
-	charts := func(actor store.Principal, title string) store.SearchGroup {
+	charts := func(actor store.Principal, title string) searchfixture.SearchGroup {
 		t.Helper()
-		return searchCatalogTitle(t, repo, actor, store.SearchCharts, title)
+		return searchCatalogTitle(t, repo, actor, searchfixture.SearchCharts, title)
 	}
 	projectHit := charts(reader, viewChart.Name)
 	assertSearchItemIDs(t, projectHit, 1, viewChart.ID)
@@ -240,10 +241,10 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	credential := installLinkTestApplication(t, repo, admin, project, "指标目录应用", "viewer", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 	for _, name := range []string{view.Name, panorama.Name} {
-		assertSearchItemIDs(t, searchCatalogTitle(t, repo, app, store.SearchViews, name), 0)
+		assertSearchItemIDs(t, searchCatalogTitle(t, repo, app, searchfixture.SearchViews, name), 0)
 	}
 	projectApp := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeProjectsRead})
-	appProject := searchCatalogTitle(t, repo, projectApp, store.SearchProjects, project.Name)
+	appProject := searchCatalogTitle(t, repo, projectApp, searchfixture.SearchProjects, project.Name)
 	assertSearchItemIDs(t, appProject, 1, project.ID)
 	if appProject.Items[0].APIPath != "/open/v1/projects" {
 		t.Fatalf("project search returned a member-only link to an application: %+v", appProject.Items[0])
@@ -255,12 +256,12 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 		path: "/open/v1/metric-boards/" + board.ID,
 	})
 	for _, actor := range []store.Principal{reader, app} {
-		result, err := repo.GlobalSearch(ctx, actor, store.GlobalSearchInput{
-			Query: boardChart.Name, Categories: []string{store.SearchCharts},
+		result, err := globalSearch(repo, ctx, actor, searchfixture.GlobalSearchInput{
+			Query: boardChart.Name, Categories: []string{searchfixture.SearchCharts},
 			ProjectIDs: []string{project.ID}, SpaceIDs: []string{project.SpaceID},
 		})
 		must(t, err)
-		group := catalogSearchGroup(t, result, store.SearchCharts)
+		group := catalogSearchGroup(t, result, searchfixture.SearchCharts)
 		assertSearchItemIDs(t, group, 1, boardChart.ID)
 		assertSearchCatalogReference(t, group.Items[0], searchCatalogReference{
 			kind: "chart", projectID: project.ID, spaceID: project.SpaceID, ownerKind: "metric_board", ownerID: board.ID,
@@ -281,11 +282,11 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	must(t, err)
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 1, panoramaChart.ID)
 
-	wrongProject, err := repo.GlobalSearch(ctx, app, store.GlobalSearchInput{
-		Query: boardChart.Name, Categories: []string{store.SearchCharts}, ProjectIDs: []string{source.ID},
+	wrongProject, err := globalSearch(repo, ctx, app, searchfixture.GlobalSearchInput{
+		Query: boardChart.Name, Categories: []string{searchfixture.SearchCharts}, ProjectIDs: []string{source.ID},
 	})
 	must(t, err)
-	assertSearchItemIDs(t, catalogSearchGroup(t, wrongProject, store.SearchCharts), 0)
+	assertSearchItemIDs(t, catalogSearchGroup(t, wrongProject, searchfixture.SearchCharts), 0)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, source.ID))
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 0)
 

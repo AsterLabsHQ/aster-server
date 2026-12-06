@@ -1,16 +1,20 @@
-package store
+// Package search provides read-only global search, search suggestions, and
+// recent search item queries under L4 SQLReadOnly boundaries.
+package search
 
 import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
 )
 
 const (
@@ -23,10 +27,38 @@ const (
 	searchMaxPageSize   = 100
 	searchTotalCap      = 1000
 	searchSuggestLimit  = 5
+	recentSearchLimit   = 100
+
+	globalSearchQueryPermission   = "global_search.query"
+	globalSearchSuggestPermission = "global_search.suggest"
+	recentItemReadPermission      = "recent_item.read"
 )
 
-var searchCategories = []string{SearchWorkItems, SearchViews, SearchCharts, SearchProjects}
-var searchMatchScopes = []string{"title", "description", "comment"}
+var (
+	searchCategories  = []string{SearchWorkItems, SearchViews, SearchCharts, SearchProjects}
+	searchMatchScopes = []string{"title", "description", "comment"}
+	configIdentifier  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+)
+
+// Caller identifies the authenticated principal executing a search query.
+// For application installations, InstallationTokenDigest holds the SHA-256
+// digest of the presented bearer token so the query re-verifies live token,
+// installation, application, and scope grants inside its read snapshot.
+type Caller struct {
+	Subject                 authz.Subject
+	InstallationTokenDigest [32]byte
+}
+
+// MemberCaller wraps a member subject for search queries.
+func MemberCaller(subject authz.Subject) Caller {
+	return Caller{Subject: subject}
+}
+
+// InstallationCaller wraps an application installation subject and the SHA-256
+// digest of its presented bearer credential.
+func InstallationCaller(subject authz.Subject, tokenDigest [32]byte) Caller {
+	return Caller{Subject: subject, InstallationTokenDigest: tokenDigest}
+}
 
 type GlobalSearchInput struct {
 	Query            string            `json:"query"`
@@ -89,6 +121,11 @@ type SearchHighlight struct {
 	End   int `json:"end"`
 }
 
+type RecentSearchItem struct {
+	SearchItem
+	AccessedAt time.Time `json:"accessedAt"`
+}
+
 func (item SearchItem) resourceAPIPath(application bool) string {
 	id := url.PathEscape(item.ID)
 	project := "/open/v1/projects/" + url.PathEscape(item.ProjectID)
@@ -126,11 +163,11 @@ func (item SearchItem) resourceAPIPath(application bool) string {
 
 func normalizeGlobalSearchInput(input *GlobalSearchInput, suggest bool) error {
 	if !utf8.ValidString(input.Query) || strings.ContainsRune(input.Query, 0) || utf8.RuneCountInString(input.Query) > searchMaxQueryRunes {
-		return invalid("invalid_search_query", "搜索词最多 200 个字符")
+		return errs.Invalid("invalid_search_query", "搜索词最多 200 个字符")
 	}
 	input.Query = normalizeSearchText(input.Query)
 	if utf8.RuneCountInString(input.Query) > searchMaxQueryRunes || (input.Query == "" && !suggest) {
-		return invalid("invalid_search_query", "请输入 1 至 200 个字符作为搜索词")
+		return errs.Invalid("invalid_search_query", "请输入 1 至 200 个字符作为搜索词")
 	}
 	var err error
 	input.Categories, err = normalizeSearchChoices(input.Categories, searchCategories)
@@ -143,7 +180,7 @@ func normalizeGlobalSearchInput(input *GlobalSearchInput, suggest bool) error {
 	}
 	for _, ids := range []*[]string{&input.SpaceIDs, &input.ProjectIDs, &input.TypeIDs, &input.CreatorIDs, &input.ParticipantIDs} {
 		if !validDefinitionIDs(*ids, 200) {
-			return invalid("invalid_search_filter", "每组筛选最多提供 200 个有效且不重复的标识")
+			return errs.Invalid("invalid_search_filter", "每组筛选最多提供 200 个有效且不重复的标识")
 		}
 		*ids = slices.Sorted(slices.Values(*ids))
 	}
@@ -152,13 +189,13 @@ func normalizeGlobalSearchInput(input *GlobalSearchInput, suggest bool) error {
 			if *boundary != nil {
 				utc := (*boundary).UTC()
 				if utc.IsZero() || utc.Year() < 1 || utc.Year() > 9999 {
-					return invalid("invalid_search_range", "时间范围须使用有效的日期时间")
+					return errs.Invalid("invalid_search_range", "时间范围须使用有效的日期时间")
 				}
 				*boundary = &utc
 			}
 		}
 		if *pair[0] != nil && *pair[1] != nil && (*pair[0]).After(**pair[1]) {
-			return invalid("invalid_search_range", "时间范围的起点须早于或等于终点")
+			return errs.Invalid("invalid_search_range", "时间范围的起点须早于或等于终点")
 		}
 	}
 	for category, cursor := range input.Cursors {
@@ -170,9 +207,23 @@ func normalizeGlobalSearchInput(input *GlobalSearchInput, suggest bool) error {
 		input.Limit = 20
 	}
 	if input.Limit < 1 || input.Limit > searchMaxPageSize {
-		return invalid("invalid_search_limit", "每个分类须返回 1 至 100 个结果")
+		return errs.Invalid("invalid_search_limit", "每个分类须返回 1 至 100 个结果")
 	}
 	return nil
+}
+
+func validDefinitionIDs(ids []string, limit int) bool {
+	if len(ids) > limit {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !configIdentifier.MatchString(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
 }
 
 func normalizeSearchChoices(values, allowed []string) ([]string, error) {
@@ -186,7 +237,7 @@ func normalizeSearchChoices(values, allowed []string) ([]string, error) {
 		}
 	}
 	if len(matched) != len(values) {
-		return nil, invalid("invalid_search_filter", "请选择有效且不重复的分类与匹配范围")
+		return nil, errs.Invalid("invalid_search_filter", "请选择有效且不重复的分类与匹配范围")
 	}
 	return matched, nil
 }
@@ -238,5 +289,5 @@ func encodeSearchPosition(position searchPosition) (string, error) {
 }
 
 func invalidSearchCursor() error {
-	return invalid("invalid_search_cursor", "搜索条件或游标无效，请重新搜索")
+	return errs.Invalid("invalid_search_cursor", "搜索条件或游标无效，请重新搜索")
 }

@@ -26,6 +26,7 @@ import (
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/telemetry"
+	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 )
@@ -336,6 +337,7 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 	holidays := planning.NewHolidayCalendarService(txManager)
 	openPlatform := openplatform.NewService(txManager)
 	viewsReader := queryviews.NewService(txManager)
+	searchReader := querysearch.NewService(txManager)
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
 		WebhookSigningKey: webhookSigningKey,
@@ -343,6 +345,7 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 		HolidayCalendars:  holidays,
 		OpenPlatform:      openPlatform,
 		Views:             viewsReader,
+		Search:            searchReader,
 	}
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),

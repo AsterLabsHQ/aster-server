@@ -125,7 +125,7 @@ func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 					t.Fatalf("recent timestamp changed inconsistently with commit order: before %s after %s", before, after)
 				}
 				requireDomainError(t, mark(), http.StatusNotFound, "recent_item_not_found")
-				items, err := repo.RecentSearchItems(ctx, member)
+				items, err := recentSearchItems(repo, ctx, member)
 				must(t, err)
 				assertRecentSearchIDs(t, items)
 			})
@@ -169,7 +169,7 @@ func TestRecentSearchMarkSharesSessionIssuanceLockOrderOnPostgres(t *testing.T) 
 	must(t, pin.Commit())
 	must(t, <-login)
 	must(t, <-marked)
-	items, err := repo.RecentSearchItems(ctx, member)
+	items, err := recentSearchItems(repo, ctx, member)
 	must(t, err)
 	assertRecentSearchIDs(t, items, record.ID)
 }
