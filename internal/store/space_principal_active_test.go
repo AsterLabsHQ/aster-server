@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/identityfixture"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
@@ -104,9 +105,9 @@ func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 	}
 	_, err = repo.PanoramaView(ctx, member, view.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.QuerySpaceWorkloadTimeline(ctx, member, project.SpaceID, store.PanoramaWorkloadTimelineInput{
+	_, err = querySpaceWorkloadTimeline(repo, ctx, member, project.SpaceID, panoramafixture.WorkloadTimelineInput{
 		Scope: "team", MemberIDs: []string{owner.MemberID},
-		DateRange: store.PanoramaMetricDateRange{StartDate: "2026-02-10", EndDate: "2026-02-10"},
+		DateRange: panoramafixture.MetricDateRange{StartDate: "2026-02-10", EndDate: "2026-02-10"},
 	})
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	_, err = repo.ReplaceSpaceAccessPolicy(ctx, member, inheritedSpace.ID, store.ReplaceSpaceAccessPolicyInput{

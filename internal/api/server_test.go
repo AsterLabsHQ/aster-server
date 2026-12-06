@@ -13,6 +13,7 @@ import (
 	identityapi "ones.local/backend/internal/api/identity"
 	notificationapi "ones.local/backend/internal/api/notification"
 	"ones.local/backend/internal/api/openplatform"
+	panoramaapi "ones.local/backend/internal/api/panorama"
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
@@ -231,11 +232,12 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	viewsReader, _ := data.(viewsapi.Reader)
 	scheduleReader, _ := data.(scheduleapi.Reader)
 	searchReader, _ := data.(searchapi.Reader)
+	panoramaReader, _ := data.(panoramaapi.Reader)
 	automations, _ := data.(automationapi.Service)
 	notifications, _ := data.(notificationapi.Service)
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data), Views: viewsReader,
-		Schedule: scheduleReader, Search: searchReader, Automation: automations, Notifications: notifications,
+		Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, Automation: automations, Notifications: notifications,
 	}); err != nil {
 		t.Fatal(err)
 	}

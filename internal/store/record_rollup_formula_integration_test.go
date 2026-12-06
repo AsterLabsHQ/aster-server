@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestRecordRollupFormulasOnPostgres(t *testing.T) {
@@ -155,7 +156,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 		}}}},
 	})
 	must(t, err)
-	panorama, err := repo.QueryPanoramaView(ctx, member, view.ID, store.PanoramaViewQueryInput{})
+	panorama, err := queryPanoramaView(repo, ctx, member, view.ID, panoramafixture.ViewQueryInput{})
 	must(t, err)
 	if len(panorama.Items) != 2 {
 		t.Fatalf("panorama did not return both formula records: %+v", panorama)

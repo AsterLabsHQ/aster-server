@@ -15,6 +15,7 @@ import (
 
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
+	querypanorama "ones.local/backend/internal/query/panorama"
 	"ones.local/backend/internal/store"
 )
 
@@ -30,7 +31,8 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	repo, identity := newIdentityTestRepository(workItemConfigurationHTTPDB(t, ctx))
+	db := workItemConfigurationHTTPDB(t, ctx)
+	repo, identity := newIdentityTestRepository(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "panorama-scope", Name: "全景视图容量验收", AdminLogin: "panorama-owner", AdminName: "视图管理员",
 	})
@@ -114,7 +116,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		}
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeLimit))
-	if err := api.Register(handler, repo, api.Config{Identity: identity}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, Panorama: api.NewPanoramaReader(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -171,16 +173,16 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 			view.Revision, reloaded.Revision, reloaded.Columns[0].OperationsKind)
 	}
 
-	baseQuery := store.PanoramaViewQueryInput{Search: "容量发布", Limit: 100}
-	read := func(step string, ordered []expectedRecord, pages int) (store.PanoramaViewQueryInput, store.PanoramaReadRevision) {
+	baseQuery := querypanorama.ViewQueryInput{Search: "容量发布", Limit: 100}
+	read := func(step string, ordered []expectedRecord, pages int) (querypanorama.ViewQueryInput, querypanorama.ReadRevision) {
 		t.Helper()
 		query, continuation := baseQuery, baseQuery
-		var revision store.PanoramaReadRevision
+		var revision querypanorama.ReadRevision
 		for pageIndex := range pages {
 			begin := pageIndex * baseQuery.Limit
 			end := min(begin+baseQuery.Limit, len(ordered))
 			start := time.Now()
-			page := configurationHTTPDecode[store.PanoramaViewPage](h, http.MethodPost, queryPath, editorAuth, query, http.StatusOK)
+			page := configurationHTTPDecode[querypanorama.ViewPage](h, http.MethodPost, queryPath, editorAuth, query, http.StatusOK)
 			t.Logf("saved Panorama %s page %d (%d rows): %v", step, pageIndex+1, len(page.Items), time.Since(start))
 			if pageIndex == 0 {
 				revision = page.ViewRevision

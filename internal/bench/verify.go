@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/domain/notification"
 	platformdb "ones.local/backend/internal/platform/db"
+	querypanorama "ones.local/backend/internal/query/panorama"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
@@ -149,7 +150,12 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	}
 
 	// 5. Panorama view query & 2D metrics
-	panPage, err := repo.QueryPanoramaView(ctx, m.RestrictedMember, m.PanoramaViewID, store.PanoramaViewQueryInput{Limit: 20})
+	txMgr := platformdb.NewTxManager(db)
+	restrictedSubject, err := m.RestrictedMember.AuthorizationSubject()
+	if err != nil {
+		return fmt.Errorf("verify panorama member identity: %w", err)
+	}
+	panPage, err := querypanorama.NewService(txMgr).QueryPanoramaView(ctx, restrictedSubject, m.PanoramaViewID, querypanorama.ViewQueryInput{Limit: 20})
 	if err != nil {
 		return fmt.Errorf("verify panorama view query: %w", err)
 	}
@@ -200,10 +206,6 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 		return errors.New("verify my work returned 0 items")
 	}
 	notifications := newBenchNotificationService(db)
-	restrictedSubject, err := m.RestrictedMember.AuthorizationSubject()
-	if err != nil {
-		return fmt.Errorf("verify notification member identity: %w", err)
-	}
 	notifPage, err := notifications.MemberNotifications(ctx, restrictedSubject, notification.MemberNotificationQuery{Limit: 20})
 	if err != nil {
 		return fmt.Errorf("verify member notifications: %w", err)
@@ -230,6 +232,5 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	if _, err := notifications.CountUnreadMemberNotifications(ctx, applicationSubject, "", ""); err == nil {
 		return errors.New("expected app principal to be rejected from CountUnreadMemberNotifications")
 	}
-	txMgr := platformdb.NewTxManager(db)
 	return verifyBenchTreeViews(ctx, repo, queryviews.NewService(txMgr), queryschedule.NewService(txMgr), m)
 }

@@ -1,16 +1,108 @@
-package store
+package panorama
 
 import (
-	"errors"
+	"encoding/base64"
+	"encoding/json"
 	"testing"
+	"time"
+
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
 )
 
+func intPtr(value int) *int { return &value }
+
+func assertPanoramaError(t *testing.T, err error, code string) {
+	t.Helper()
+	if !errs.HasCode(err, code) {
+		t.Fatalf("expected error code %q, got %v", code, err)
+	}
+}
+
+func TestPanoramaRecordReadRevisionFollowsEffectiveState(t *testing.T) {
+	view := storedPanoramaView{ID: "portfolio", Sort: "title_asc"}
+	visible := []panoramaRecordReadSource{{ProjectID: "project", TypeID: "task"}}
+	revision := func() ReadRevision {
+		t.Helper()
+		got, err := panoramaRecordReadRevision("scope", view, visible, ViewOperations{}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	initial := revision()
+	view.Sources = []viewSource{{ProjectID: "hidden", TypeID: "task"}}
+	if len(initial) != 64 || revision() != initial {
+		t.Fatal("raw view changes altered the effective read revision")
+	}
+	visible[0].Mappings = []panoramaRecordReadMapping{{ColumnID: "label", FieldID: "title", Kind: "text"}}
+	if revision() == initial {
+		t.Fatal("effective source mapping did not alter the read revision")
+	}
+}
+
+func TestPanoramaRecordCursorOmitsDatabaseRevisions(t *testing.T) {
+	const workItem = "019232bc-0080-7000-8002-000000000001"
+	row := panoramaQueryRow{}
+	row.item.ID, row.item.CreatedAt = workItem, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	order := panoramaQueryOrderFor("created_asc")
+	raw, err := encodePanoramaViewCursor("scope", "state", order, row, "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]json.RawMessage
+	if err := json.Unmarshal(data, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire["viewRevision"] != nil || wire["configRevision"] != nil {
+		t.Fatalf("cursor contains a database revision: %s", data)
+	}
+	cursor, err := decodePanoramaViewCursor(raw, "scope", "state", order)
+	if err != nil || cursor.ID != workItem {
+		t.Fatalf("round-trip cursor = %+v, %v", cursor, err)
+	}
+	if _, err := decodePanoramaViewCursor(raw, "scope", "changed", order); !errs.HasCode(err, "stale_query_cursor") {
+		t.Fatalf("expected stale_query_cursor, got %v", err)
+	}
+}
+
+func TestPanoramaWorkloadTimelinePrunesOnlyKnownDisjointPlanParts(t *testing.T) {
+	const monday, tuesday, wednesday = "2026-12-07", "2026-12-08", "2026-12-09"
+	window := MetricDateRange{StartDate: tuesday, EndDate: tuesday}
+	outside := itemSchedule{DueDate: monday, EstimateMinutes: intPtr(10)}
+	inside := itemSchedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: intPtr(20)}
+	unknown := itemSchedule{DueDate: wednesday, EstimateMinutes: intPtr(10)}
+	rows := []panoramaMetricObjectRow{
+		{personalWorkloadSchedules: []itemSchedule{outside, inside}},
+		{personalWorkloadSchedules: []itemSchedule{unknown, inside}},
+	}
+	if err := allocatePanoramaWorkloadTimelineRows(t.Context(), defaultTenantWorkCalendar(), rows, window); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].allocatedMinutes == nil || *rows[0].allocatedMinutes != "20" || rows[1].allocatedMinutes != nil {
+		t.Fatalf("wrong timeline allocation with disjoint or potentially overlapping incomplete estimates: %+v", rows)
+	}
+	if len(rows[0].personalWorkloadSchedules) != 2 || rows[0].personalWorkloadSchedules[0].DueDate != outside.DueDate {
+		t.Fatal("timeline allocation changed the original projected schedule components")
+	}
+	if err := allocatePanoramaMetricObjects(t.Context(), defaultTenantWorkCalendar(), rows, &window); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].allocatedMinutes != nil {
+		t.Fatal("timeline pruning changed the original metric allocator")
+	}
+}
+
 func TestPanoramaWorkloadTimelineUsesActualSegments(t *testing.T) {
-	input := PanoramaWorkloadTimelineInput{DateRange: PanoramaMetricDateRange{StartDate: "2026-12-08", EndDate: "2026-12-09"}}
+	input := WorkloadTimelineInput{DateRange: MetricDateRange{StartDate: "2026-12-08", EndDate: "2026-12-09"}}
 	alloc, estimate, minutes, zero := "0", 60, 30, 0
 	row := panoramaWorkloadTimelineRow{kind: "node", panoramaMetricObjectRow: panoramaMetricObjectRow{
-		EstimateMinutes: &estimate, AllocatedMinutes: &alloc, personalWorkloadHasResidual: true,
-		personalWorkloadSchedules: []Schedule{
+		estimateMinutes: &estimate, allocatedMinutes: &alloc, personalWorkloadHasResidual: true,
+		personalWorkloadSchedules: []itemSchedule{
 			{StartDate: "2026-12-07", DueDate: "2026-12-07", EstimateMinutes: &minutes},
 			{StartDate: "2026-12-10", DueDate: "2026-12-10", EstimateMinutes: &minutes},
 			{StartDate: "2026-12-07", DueDate: "2026-12-10", EstimateMinutes: &zero},
@@ -21,7 +113,7 @@ func TestPanoramaWorkloadTimelineUsesActualSegments(t *testing.T) {
 		t.Fatalf("a disjoint workload acquired a false segment from its envelope: %+v, %v, %v", segments, scheduled, err)
 	}
 	row.personalWorkloadHasResidual = false
-	row.personalWorkloadSchedules = []Schedule{
+	row.personalWorkloadSchedules = []itemSchedule{
 		{StartDate: "2026-12-07", DueDate: "2026-12-08", EstimateMinutes: &minutes},
 		{StartDate: "2026-12-07", DueDate: "2026-12-08", EstimateMinutes: &minutes},
 		{StartDate: "2026-12-09", DueDate: "2026-12-09"},
@@ -38,7 +130,7 @@ func TestPanoramaWorkloadTimelineUsesActualSegments(t *testing.T) {
 
 	input.IncludeUnscheduled = true
 	_, _, err = panoramaWorkloadTimelineSegments(t.Context(), input, row, 1)
-	assertPanoramaTimelineError(t, err, "panorama_workload_timeline_limit")
+	assertPanoramaError(t, err, "panorama_workload_timeline_limit")
 	segments, scheduled, err = panoramaWorkloadTimelineSegments(t.Context(), input, row, 2)
 	if err != nil || !scheduled || len(segments) != 2 || segments[1].EstimatedMinutes != nil || segments[1].DisplayStartDate != "2026-12-09" {
 		t.Fatalf("dated-only segment did not survive the incomplete option: %+v, %v, %v", segments, scheduled, err)
@@ -46,12 +138,14 @@ func TestPanoramaWorkloadTimelineUsesActualSegments(t *testing.T) {
 }
 
 func TestPanoramaWorkloadTimelineIncludesOnlyRelevantIncompleteSegments(t *testing.T) {
-	input := PanoramaWorkloadTimelineInput{IncludeUnscheduled: true,
-		DateRange: PanoramaMetricDateRange{StartDate: "2026-12-08", EndDate: "2026-12-09"}}
+	input := WorkloadTimelineInput{
+		IncludeUnscheduled: true,
+		DateRange:          MetricDateRange{StartDate: "2026-12-08", EndDate: "2026-12-09"},
+	}
 	minutes := 30
 	row := panoramaWorkloadTimelineRow{kind: "node", panoramaMetricObjectRow: panoramaMetricObjectRow{
 		personalWorkloadHasResidual: true, personalWorkloadResidualSynthetic: true,
-		personalWorkloadSchedules: []Schedule{
+		personalWorkloadSchedules: []itemSchedule{
 			{DueDate: "2026-12-07", EstimateMinutes: &minutes},
 			{StartDate: "2026-12-10", EstimateMinutes: &minutes},
 			{DueDate: "2026-12-08", EstimateMinutes: &minutes},
@@ -68,23 +162,25 @@ func TestPanoramaWorkloadTimelineIncludesOnlyRelevantIncompleteSegments(t *testi
 }
 
 func TestPanoramaWorkloadTimelinePageSummariesAndState(t *testing.T) {
-	input := PanoramaWorkloadTimelineInput{Limit: 1, IncludeUnscheduled: true,
-		DateRange: PanoramaMetricDateRange{StartDate: "2026-12-07", EndDate: "2026-12-09"}}
+	input := WorkloadTimelineInput{
+		Limit: 1, IncludeUnscheduled: true,
+		DateRange: MetricDateRange{StartDate: "2026-12-07", EndDate: "2026-12-09"},
+	}
 	calendar := defaultTenantWorkCalendar()
 	calendar.Revision = 2
-	calendar.Rules = []WorkCalendarRule{{Date: "2026-12-08", Working: false}}
-	revision := PanoramaReadRevision("fixture-read-revision")
+	calendar.Rules = []workCalendarRule{{Date: "2026-12-08", Working: false}}
+	revision := ReadRevision("fixture-read-revision")
 	sources := []panoramaQuerySource{{project: Project{ID: "project", Name: "Project"}}}
 	minutes := 60
 	item := func(member, id, start string, allocated *string) panoramaWorkloadTimelineRow {
 		return panoramaWorkloadTimelineRow{kind: "subtask", panoramaMetricObjectRow: panoramaMetricObjectRow{
-			RecordID: id, ParentRecordID: "parent", MemberID: member, ProjectID: "project", EstimateMinutes: &minutes,
-			PlannedStartDate: start, PlannedDueDate: start, AllocatedMinutes: allocated,
+			recordID: id, parentRecordID: "parent", memberID: member, projectID: "project", estimateMinutes: &minutes,
+			plannedStartDate: start, plannedDueDate: start, allocatedMinutes: allocated,
 		}}
 	}
 	first, second, third := "0.333333333333", "0.666666666667", "2"
 	unscheduled := item("a", "item-a-unscheduled", "", nil)
-	unscheduled.EstimateMinutes = nil
+	unscheduled.estimateMinutes = nil
 	unscheduled.workloadUnscheduled = true
 	rows := []panoramaWorkloadTimelineRow{
 		item("b", "item-b", "2026-12-07", &third),
@@ -94,9 +190,9 @@ func TestPanoramaWorkloadTimelinePageSummariesAndState(t *testing.T) {
 		item("a", "item-a-first", "2026-12-07", &first),
 	}
 	labels := map[string]string{"a": "A", "b": "B"}
-	render := func(query PanoramaWorkloadTimelineInput, scope, state string) (WorkloadTimelinePage, error) {
+	render := func(query WorkloadTimelineInput, scope, state string) (WorkloadTimelinePage, error) {
 		t.Helper()
-		return renderPanoramaWorkloadTimeline(t.Context(), query, PanoramaReadRevision(string(revision)+state), sources, rows, labels, calendar, scope)
+		return renderPanoramaWorkloadTimeline(t.Context(), query, ReadRevision(string(revision)+state), sources, rows, labels, calendar, scope)
 	}
 	page, err := render(input, "scope", "authorization")
 	if err != nil || len(page.Items) != 1 || page.Items[0].RecordID != "item-a-first" || page.NextCursor == "" {
@@ -131,30 +227,25 @@ func TestPanoramaWorkloadTimelinePageSummariesAndState(t *testing.T) {
 		t.Fatalf("unscheduled workload must be opt-in: %+v, %v", filtered, err)
 	}
 	_, err = render(input, "different query", "authorization")
-	assertPanoramaTimelineError(t, err, "invalid_cursor")
+	assertPanoramaError(t, err, "invalid_cursor")
 	_, err = render(input, "scope", "updated authorization")
-	assertPanoramaTimelineError(t, err, "stale_query_cursor")
+	assertPanoramaError(t, err, "stale_query_cursor")
 
 	labels["b"] = "Changed B"
 	_, err = render(input, "scope", "authorization")
-	assertPanoramaTimelineError(t, err, "stale_query_cursor")
-}
-
-func assertPanoramaTimelineError(t *testing.T, err error, code string) {
-	t.Helper()
-	var domain *Error
-	if !errors.As(err, &domain) || domain.Code != code {
-		t.Fatalf("expected %s, got %v", code, err)
-	}
+	assertPanoramaError(t, err, "stale_query_cursor")
 }
 
 func TestPanoramaWorkloadRevisionFollowsEffectiveSourcesAndPreferences(t *testing.T) {
-	actor := Principal{TenantID: "tenant", MemberID: "member"}
-	input := PanoramaWorkloadTimelineInput{Scope: "personal"}
-	sources := []panoramaQuerySource{{source: PanoramaViewSource{ProjectID: "project", TypeID: "task"}, configRevision: 4}}
-	read := func(requested, effective PanoramaWorkloadTimelineInput) (string, PanoramaReadRevision) {
+	subject, err := authz.NewMemberSubject("tenant", "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := WorkloadTimelineInput{Scope: "personal"}
+	sources := []panoramaQuerySource{{source: viewSource{ProjectID: "project", TypeID: "task"}, configRevision: 4}}
+	read := func(requested, effective WorkloadTimelineInput) (string, ReadRevision) {
 		t.Helper()
-		scope, revision, err := panoramaWorkloadTimelineFingerprints(actor, "view", sources, requested, effective)
+		scope, revision, err := panoramaWorkloadTimelineFingerprints(subject, "view", sources, requested, effective)
 		if err != nil {
 			t.Fatal(err)
 		}

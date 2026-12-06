@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
@@ -44,9 +45,9 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	setPublished := func(actor store.Principal, id string, revision store.PanoramaSettingsRevision, published bool) (store.PanoramaWorkloadNavigationPublication, error) {
 		return repo.SetPanoramaWorkloadNavigation(ctx, actor, id, store.PanoramaWorkloadNavigationPublication{Revision: revision, Published: published})
 	}
-	nav := func(systemIDs, personalIDs []string) store.PanoramaWorkloadNavigation {
+	nav := func(systemIDs, personalIDs []string) panoramafixture.WorkloadNavigation {
 		t.Helper()
-		page, err := repo.PanoramaWorkloadNavigation(ctx, reader, space.ID)
+		page, err := panoramaWorkloadNavigation(repo, ctx, reader, space.ID)
 		must(t, err)
 		system := make([]string, 0, len(page.System))
 		personal := make([]string, 0, len(page.Personal))
@@ -67,12 +68,12 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	pin, err := repo.PinPanoramaWorkloadView(ctx, reader, central.ID)
 	must(t, err)
 	nav(nil, []string{central.ID})
-	_, err = repo.PanoramaWorkloadNavigation(ctx, outsider, space.ID)
+	_, err = panoramaWorkloadNavigation(repo, ctx, outsider, space.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = setPublished(reader, central.ID, central.Revision, true)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 	app := store.Principal{TenantID: admin.TenantID, AppID: "workload-navigation-app"}
-	_, err = repo.PanoramaWorkloadNavigation(ctx, app, space.ID)
+	_, err = panoramaWorkloadNavigation(repo, ctx, app, space.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = setPublished(app, central.ID, central.Revision, true)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")

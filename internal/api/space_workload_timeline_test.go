@@ -8,16 +8,19 @@ import (
 	"strings"
 	"testing"
 
+	panoramaapi "ones.local/backend/internal/api/panorama"
 	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	querypanorama "ones.local/backend/internal/query/panorama"
 )
 
 type spaceWorkloadTimelineHTTPStore struct {
 	testStore
-	actor   store.Principal
+	panoramaapi.Reader
+	subject authz.Subject
 	spaceID string
-	input   *store.PanoramaWorkloadTimelineInput
-	page    store.WorkloadTimelinePage
+	input   *querypanorama.WorkloadTimelineInput
+	page    querypanorama.WorkloadTimelinePage
 	err     error
 }
 
@@ -25,10 +28,10 @@ func (s *spaceWorkloadTimelineHTTPStore) ResolveApplicationToken(ctx context.Con
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *spaceWorkloadTimelineHTTPStore) QuerySpaceWorkloadTimeline(_ context.Context, actor store.Principal, spaceID string,
-	input store.PanoramaWorkloadTimelineInput,
-) (store.WorkloadTimelinePage, error) {
-	s.actor, s.spaceID, s.input = actor, spaceID, &input
+func (s *spaceWorkloadTimelineHTTPStore) QuerySpaceWorkloadTimeline(_ context.Context, subject authz.Subject, spaceID string,
+	input querypanorama.WorkloadTimelineInput,
+) (querypanorama.WorkloadTimelinePage, error) {
+	s.subject, s.spaceID, s.input = subject, spaceID, &input
 	return s.page, s.err
 }
 
@@ -38,12 +41,12 @@ func TestSpaceWorkloadTimelineTransport(t *testing.T) {
 	const scope = `"scope":"team",`
 	const roster = `"teamIds":["` + testPlanningTeamID + `"],"memberIds":["member-a"],`
 	const valid = `{` + scope + roster + dates + `,"useViewDefaults":false,"includeDirectSubtasks":false,"includeNodeTasks":true,"includeUnscheduled":true,"onlyScheduledMembers":true,"memberSort":"allocated_minutes_desc","nodeFilters":[{"projectId":"project","typeId":"t","nodeIds":["review"]}],"search":"Release","limit":45,"cursor":"continue"}`
-	data := &spaceWorkloadTimelineHTTPStore{page: store.WorkloadTimelinePage{
+	data := &spaceWorkloadTimelineHTTPStore{page: querypanorama.WorkloadTimelinePage{
 		CalendarRevision: 2,
-		DateRange:        store.PanoramaMetricDateRange{StartDate: "2026-11-30", EndDate: "2026-11-30"},
-		Days:             []store.WorkCalendarDay{{Date: "2026-11-30", Working: true}},
-		Members:          []store.PanoramaWorkloadTimelineMember{},
-		Items:            []store.PanoramaWorkloadTimelineItem{},
+		DateRange:        querypanorama.MetricDateRange{StartDate: "2026-11-30", EndDate: "2026-11-30"},
+		Days:             []querypanorama.WorkCalendarDay{{Date: "2026-11-30", Working: true}},
+		Members:          []querypanorama.WorkloadTimelineMember{},
+		Items:            []querypanorama.WorkloadTimelineItem{},
 		NextCursor:       "next-page",
 	}}
 	server := testServer(t, data)
@@ -71,21 +74,24 @@ func TestSpaceWorkloadTimelineTransport(t *testing.T) {
 		strings.Replace(valid, `"includeDirectSubtasks":false`, `"includeDirectSubtasks":true`, 1),
 	} {
 		data.input = nil
-		data.err = &store.Error{Status: http.StatusBadRequest, Code: "invalid_panorama_workload_timeline"}
+		data.err = errs.New(http.StatusBadRequest, "invalid_panorama_workload_timeline", "")
 		response := sendPanoramaMetricRequest(t, server, http.MethodPost, path, wrongScope, testToken, http.StatusBadRequest)
 		if data.input == nil || !strings.Contains(response.Body.String(), `"code":"invalid_panorama_workload_timeline"`) {
 			t.Fatalf("invalid space scope or incompatible options lost the domain error: %s", response.Body)
 		}
 	}
-	for _, issue := range []store.Error{
-		{Status: http.StatusBadRequest, Code: "panorama_workload_source_limit"},
-		{Status: http.StatusBadRequest, Code: "invalid_panorama_workload_node_filters"},
-		{Status: http.StatusNotFound, Code: "planning_team_unavailable"},
-		{Status: http.StatusConflict, Code: "stale_query_cursor"},
+	for _, issue := range []struct {
+		status int
+		code   string
+	}{
+		{http.StatusBadRequest, "panorama_workload_source_limit"},
+		{http.StatusBadRequest, "invalid_panorama_workload_node_filters"},
+		{http.StatusNotFound, "planning_team_unavailable"},
+		{http.StatusConflict, "stale_query_cursor"},
 	} {
-		data.err = &issue
-		response := sendPanoramaMetricRequest(t, server, http.MethodPost, path, valid, testToken, issue.Status)
-		if !strings.Contains(response.Body.String(), `"code":"`+issue.Code+`"`) {
+		data.err = errs.New(issue.status, issue.code, "")
+		response := sendPanoramaMetricRequest(t, server, http.MethodPost, path, valid, testToken, issue.status)
+		if !strings.Contains(response.Body.String(), `"code":"`+issue.code+`"`) {
 			t.Fatalf("space timeline hid a store error: %s", response.Body)
 		}
 	}
@@ -94,13 +100,13 @@ func TestSpaceWorkloadTimelineTransport(t *testing.T) {
 	input := data.input
 	if input == nil || input.Scope != "team" || input.UseViewDefaults || input.IncludeDirectSubtasks ||
 		!input.IncludeNodeTasks || !input.IncludeUnscheduled || !input.OnlyScheduledMembers || data.spaceID != "production" ||
-		data.actor.MemberID != "member" || input.Search != "Release" || input.Limit != 45 || input.Cursor != "continue" ||
+		data.subject.MemberID() != "member" || input.Search != "Release" || input.Limit != 45 || input.Cursor != "continue" ||
 		!slices.Equal(input.TeamIDs, []string{testPlanningTeamID}) || !slices.Equal(input.MemberIDs, []string{"member-a"}) ||
 		input.MemberSort != "allocated_minutes_desc" || len(input.NodeFilters) != 1 ||
 		!slices.Equal(input.NodeFilters[0].NodeIDs, []string{"review"}) {
 		t.Fatalf("valid space timeline lost roster, filters or options: %+v", input)
 	}
-	var page store.WorkloadTimelinePage
+	var page querypanorama.WorkloadTimelinePage
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || strings.Contains(response.Body.String(), `"viewRevision"`) || page.CalendarRevision != 2 ||
 		len(page.Days) != 1 || page.NextCursor != "next-page" {
 		t.Fatalf("ad hoc query lost the shared timeline shape or zero view revision: %v %s", err, response.Body)

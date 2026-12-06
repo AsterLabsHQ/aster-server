@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	querypanorama "ones.local/backend/internal/query/panorama"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -70,11 +71,11 @@ func TestAuthorizationPanoramaProtectedFieldMappingHTTPNoninterferenceOnPostgres
 	observeRows := func(auth, label string, protected bool) []testworld.Response {
 		t.Helper()
 		query := world.query(http.MethodPost, auth, "nextCursor", func(cursor string) (string, any) {
-			return queryPath, store.PanoramaViewQueryInput{Limit: 1, Cursor: cursor}
+			return queryPath, querypanorama.ViewQueryInput{Limit: 1, Cursor: cursor}
 		})
 		pages := captureAuthzWorld(t, label, query, http.StatusOK, 1)
 		var response struct {
-			Items []store.PanoramaViewItem `json:"items"`
+			Items []querypanorama.ViewItem `json:"items"`
 		}
 		if err := json.Unmarshal(pages[0].Body, &response); err != nil || len(response.Items) != 1 ||
 			response.Items[0].Record.ID != record.ID || response.Items[0].DisplayValues[publicColumn.ID] != "7" {

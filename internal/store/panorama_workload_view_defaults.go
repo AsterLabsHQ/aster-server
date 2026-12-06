@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 )
 
 type PanoramaWorkloadTimelineDefaults struct {
@@ -104,4 +106,66 @@ func panoramaReadableWorkloadDefaults(ctx context.Context, tx *sql.Tx, actor Pri
 		projectIDs = panoramaWorkloadTimelineProjectIDs(sources)
 	}
 	return panoramaWorkloadTimelineDefaultsAvailable(ctx, tx, actor, view.SpaceID, projectIDs, *defaults)
+}
+
+func normalizePanoramaWorkloadTimelinePreferences(input *PanoramaWorkloadTimelineDefaults) error {
+	if input.Scope == "" {
+		input.Scope = "personal"
+	}
+	if input.Scope != "personal" && input.Scope != "team" {
+		return invalid("invalid_panorama_workload_timeline", "请选择个人或团队工作量")
+	}
+	if input.TeamIDs != nil {
+		if input.Scope != "team" || len(input.TeamIDs) == 0 || !validDefinitionIDs(input.TeamIDs, maxPanoramaMetricTeams) ||
+			slices.ContainsFunc(input.TeamIDs, func(id string) bool { return !validPlanningTeamID(id) }) {
+			return invalid("invalid_panorama_workload_timeline", "团队时间表须选择 1 至 20 个不同且有效的规划团队标识")
+		}
+		input.TeamIDs = slices.Sorted(slices.Values(input.TeamIDs))
+	}
+	if input.MemberIDs != nil {
+		if input.Scope != "team" || len(input.MemberIDs) == 0 || !validDefinitionIDs(input.MemberIDs, 100) {
+			return invalid("invalid_panorama_workload_timeline", "团队时间表须选择 1 至 100 个不同且有效的成员标识")
+		}
+		input.MemberIDs = slices.Sorted(slices.Values(input.MemberIDs))
+	}
+	switch input.MemberSort {
+	case "", "allocated_minutes_asc", "allocated_minutes_desc", "scheduled_work_items_asc", "scheduled_work_items_desc":
+	default:
+		return invalid("invalid_panorama_workload_timeline", "请选择有效的排期人员排序方式")
+	}
+	filters, err := normalizePanoramaWorkloadTimelineNodeFilters(input.NodeFilters)
+	if err != nil {
+		return err
+	}
+	input.NodeFilters = filters
+	return nil
+}
+
+func panoramaWorkloadDefaultsUnavailable() error {
+	return conflict("panorama_workload_defaults_unavailable", "当前无法使用已保存的排期设置，请手动选择人员范围或更新视图设置")
+}
+
+func panoramaWorkloadTimelineProjectIDs(sources []panoramaQuerySource) []string {
+	projects := make(map[string]bool)
+	for _, source := range sources {
+		projects[source.access.projectID] = true
+	}
+	return slices.Sorted(maps.Keys(projects))
+}
+
+func validatePanoramaWorkloadQuerySources(filters []PanoramaWorkloadTimelineNodeFilter, sources []panoramaQuerySource, saved bool) error {
+	if len(filters) == 0 {
+		return nil
+	}
+	readable := make([]PanoramaViewSource, 0, len(sources))
+	for _, source := range sources {
+		readable = append(readable, source.source)
+	}
+	if validatePanoramaWorkloadTimelineNodeFilterSources(filters, readable) {
+		return nil
+	}
+	if saved {
+		return panoramaWorkloadDefaultsUnavailable()
+	}
+	return invalid("invalid_panorama_workload_node_filters", "节点筛选须使用本次查询中可访问的来源")
 }

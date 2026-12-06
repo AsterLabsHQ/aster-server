@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/panoramafixture"
 )
 
 func TestPanoramaViewQueryOnPostgres(t *testing.T) {
@@ -97,9 +98,9 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	}
 	view, err := repo.CreatePanoramaView(ctx, owner, settings)
 	must(t, err)
-	query := func(actor store.Principal, input store.PanoramaViewQueryInput) store.PanoramaViewPage {
+	query := func(actor store.Principal, input panoramafixture.ViewQueryInput) panoramafixture.ViewPage {
 		t.Helper()
-		page, err := repo.QueryPanoramaView(ctx, actor, view.ID, input)
+		page, err := queryPanoramaView(repo, ctx, actor, view.ID, input)
 		must(t, err)
 		return page
 	}
@@ -128,7 +129,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 		var actual []string
 		cursor := ""
 		for range len(expected) {
-			page := query(viewer, store.PanoramaViewQueryInput{Limit: 1, Cursor: cursor})
+			page := query(viewer, panoramafixture.ViewQueryInput{Limit: 1, Cursor: cursor})
 			if len(page.Items) != 1 {
 				t.Fatalf("sort %s skipped a row after cursor %q: %+v", sort, cursor, page)
 			}
@@ -164,10 +165,10 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 		must(t, err)
 		checkOrder(sort)
 	}
-	if items := query(other, store.PanoramaViewQueryInput{}).Items; len(items) != 0 {
+	if items := query(other, panoramafixture.ViewQueryInput{}).Items; len(items) != 0 {
 		t.Fatalf("home-space membership made source records visible: %+v", items)
 	}
-	if items := query(viewer, store.PanoramaViewQueryInput{Search: " EC "}).Items; len(items) != 3 {
+	if items := query(viewer, panoramafixture.ViewQueryInput{Search: " EC "}).Items; len(items) != 3 {
 		t.Fatalf("expected three globally matching rows, got %+v", items)
 	}
 	secondDraft.Workflows[0].Statuses[0].Name = "当前新版待处理"
@@ -176,19 +177,19 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, second.ID, secondConfig.Revision, renamed.Revision)
 	must(t, err)
-	if items := query(viewer, store.PanoramaViewQueryInput{Search: "Alpha"}).Items; len(items) != 1 || items[0].StatusName != "待处理" {
+	if items := query(viewer, panoramafixture.ViewQueryInput{Search: "Alpha"}).Items; len(items) != 1 || items[0].StatusName != "待处理" {
 		t.Fatalf("existing status label was not read from the pinned workflow: %+v", items)
 	}
-	cursor := query(viewer, store.PanoramaViewQueryInput{Limit: 1}).NextCursor
+	cursor := query(viewer, panoramafixture.ViewQueryInput{Limit: 1}).NextCursor
 	if cursor == "" {
 		t.Fatal("fixture did not produce cursor")
 	}
-	_, err = repo.QueryPanoramaView(ctx, other, view.ID, store.PanoramaViewQueryInput{Cursor: cursor})
+	_, err = queryPanoramaView(repo, ctx, other, view.ID, panoramafixture.ViewQueryInput{Cursor: cursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, viewer.MemberID))
-	_, err = repo.QueryPanoramaView(ctx, viewer, view.ID, store.PanoramaViewQueryInput{Cursor: cursor})
+	_, err = queryPanoramaView(repo, ctx, viewer, view.ID, panoramafixture.ViewQueryInput{Cursor: cursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	if items := query(viewer, store.PanoramaViewQueryInput{}).Items; len(items) != 3 {
+	if items := query(viewer, panoramafixture.ViewQueryInput{}).Items; len(items) != 3 {
 		t.Fatalf("revoked source still returned records: %+v", items)
 	}
 
@@ -198,7 +199,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, first.ID, config.Revision, published.Revision)
 	must(t, err)
-	if items := query(viewer, store.PanoramaViewQueryInput{}).Items; len(items) != 0 {
+	if items := query(viewer, panoramafixture.ViewQueryInput{}).Items; len(items) != 0 {
 		t.Fatalf("newly restricted saved filter still selected a source: %+v", items)
 	}
 }
