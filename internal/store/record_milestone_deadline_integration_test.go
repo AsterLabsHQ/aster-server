@@ -128,7 +128,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	if !view.Milestone || !view.CanReadNodeTasks || view.CanReadPersonalPlan || node(plan(editor, root.ID), "ship").CanEditMilestoneDue {
 		t.Fatalf("milestone owner should read its tasks without gaining full plan editing access: %+v", view)
 	}
-	_, err = repo.GetRecordNodePersonalPlan(ctx, editor, project.ID, root.ID, "ship")
+	_, err = store.PlanningForTest(repo).GetRecordNodePersonalPlan(ctx, editor, project.ID, root.ID, "ship")
 	requireDomainError(t, err, http.StatusNotFound, "node_personal_plan_not_found")
 	_, err = repo.Record(ctx, editor, project.ID, hidden.ID)
 	requireStatus(t, err, http.StatusNotFound)

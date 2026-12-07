@@ -5,8 +5,12 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/planningkit"
 )
 
 const createWorkTimeEntryOperation = "create_work_time_entry"
@@ -129,6 +133,154 @@ func AppendWorkTimeEntryOutboxTx(ctx context.Context, tx *sql.Tx, subject authz.
 	return appendEvent(ctx, tx, workTimePrincipal(subject, requestID), projectID, eventType,
 		eventResource{Type: "work_time_entry", ID: entryID, Revision: revision},
 		map[string]string{"workItemId": recordID})
+}
+
+// PlanningActor converts a legacy Principal into a planningkit.Actor preserving
+// verified subject and installation bearer proofs.
+func PlanningActor(principal Principal) planningkit.Actor {
+	subject, _ := principal.AuthorizationSubject()
+	bearer, _ := principal.InstallationBearer()
+	return planningkit.Actor{
+		Subject:   subject,
+		Bearer:    bearer,
+		RequestID: principal.RequestID,
+	}
+}
+
+// PrincipalFromPlanningActor converts a planningkit.Actor back into a legacy
+// Principal for transaction-bound read collaborators and event emission.
+func PrincipalFromPlanningActor(actor planningkit.Actor) Principal {
+	if actor.IsApplication() {
+		if principal, err := PrincipalFromInstallationBearer(actor.Bearer); err == nil {
+			principal.RequestID = actor.RequestID
+			return principal
+		}
+		return Principal{
+			TenantID:       actor.TenantID(),
+			MemberID:       actor.MemberID(),
+			AppID:          actor.ApplicationID(),
+			InstallationID: actor.InstallationID(),
+			RequestID:      actor.RequestID,
+		}
+	}
+	if actor.Kind() == authz.Member {
+		return Principal{
+			TenantID:  actor.TenantID(),
+			MemberID:  actor.MemberID(),
+			RequestID: actor.RequestID,
+		}
+	}
+	return Principal{RequestID: actor.RequestID}
+}
+
+// AppendPlanningProjectEventTx appends a project-scoped audit and outbox event
+// inside the caller's write transaction.
+func AppendPlanningProjectEventTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {
+	return appendEvent(ctx, tx, PrincipalFromPlanningActor(actor), projectID, eventType,
+		eventResource{Type: resourceType, ID: resourceID, Revision: revision}, details)
+}
+
+// VerifyCrossProjectDateRuleBindingEndpointTx verifies that a peer project plan
+// activity endpoint exists, is published, and satisfies the actor's update
+// policy inside tx without performing any SQL writes.
+func VerifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
+	return projectCrossProjectDateRuleBindingVersion(ctx, tx, PrincipalFromPlanningActor(actor), endpoint, write)
+}
+
+// LoadRecordNodePersonalPlanContextTx authorizes and loads read-only work-item,
+// workflow-node, editability, baseline, and dynamic-allocation callbacks inside tx.
+func LoadRecordNodePersonalPlanContextTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, recordID, nodeID string, write bool) (planningkit.PersonalPlanContext, error) {
+	principal := PrincipalFromPlanningActor(actor)
+	var access recordAccess
+	var err error
+	if write {
+		access, err = loadRecordWriteAccess(ctx, tx, principal, projectID)
+		if err != nil {
+			return planningkit.PersonalPlanContext{}, err
+		}
+	} else {
+		var revision int64
+		access, revision, err = authorizeRecordResourceRead(ctx, tx, principal, projectID, "record_node_personal_plan.read")
+		if err != nil {
+			return planningkit.PersonalPlanContext{}, err
+		}
+		if revision == 0 {
+			return planningkit.PersonalPlanContext{}, conflict("project_unpublished", "项目尚未发布工作项配置")
+		}
+	}
+	scope, err := loadRecordManualNodeAccess(ctx, access, recordID, nodeID, false)
+	if err != nil {
+		return planningkit.PersonalPlanContext{}, err
+	}
+	record, flow, node := scope.record, scope.flow, scope.node
+	isOwner := scope.eligible[access.memberID()]
+	owners := slices.Sorted(maps.Keys(scope.eligible))
+	workItemRevision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
+	if err != nil {
+		return planningkit.PersonalPlanContext{}, err
+	}
+	return planningkit.PersonalPlanContext{
+		ConfiguredMode:   effectiveNodeScheduleMode(node),
+		RecordRevision:   record.Revision,
+		WorkItemRevision: planningkit.WorkItemRevision(workItemRevision),
+		Owners:           owners,
+		IsOwner:          isOwner,
+		CanChangeMode: func(ctx context.Context, phase string) (bool, error) {
+			if access.actor.IsApplication() || (!access.admin && !access.projectEditor) || (!access.admin && !isOwner) ||
+				!recordNodeAssigneePhaseEditable(node, record, *flow, phase, true) {
+				return false, nil
+			}
+			action, err := access.loadRecordActionAccess(ctx, recordID)
+			if err != nil {
+				return false, err
+			}
+			return action.allows(ctx, access, record, action.policy.Update, access.writing)
+		},
+		LoadNodeBaseline: func(ctx context.Context) (*planningkit.Schedule, error) {
+			settings, err := loadRecordPlanSettings(ctx, access.tx, access.actor.TenantID, access.projectID, recordID)
+			if err != nil {
+				return nil, err
+			}
+			return toPlanningKitSchedule(recordNodePlanBaseline(settings, nodeID)), nil
+		},
+		ProjectDynamic: func(ctx context.Context, baseline *planningkit.Schedule, owners []string) (*planningkit.Schedule, *planningkit.Schedule, planningkit.RecordNodeDynamicPlan, error) {
+			summary, own, dynamic, err := projectRecordNodeDynamicPlan(ctx, access, recordID, nodeID, fromPlanningKitSchedule(baseline), owners)
+			if err != nil {
+				return nil, nil, planningkit.RecordNodeDynamicPlan{}, err
+			}
+			return toPlanningKitSchedule(summary), toPlanningKitSchedule(own), planningkit.RecordNodeDynamicPlan(dynamic), nil
+		},
+	}, nil
+}
+
+func toPlanningKitSchedule(schedule *Schedule) *planningkit.Schedule {
+	if schedule == nil {
+		return nil
+	}
+	converted := &planningkit.Schedule{
+		StartDate: schedule.StartDate,
+		DueDate:   schedule.DueDate,
+	}
+	if schedule.EstimateMinutes != nil {
+		minutes := *schedule.EstimateMinutes
+		converted.EstimateMinutes = &minutes
+	}
+	return converted
+}
+
+func fromPlanningKitSchedule(schedule *planningkit.Schedule) *Schedule {
+	if schedule == nil {
+		return nil
+	}
+	converted := &Schedule{
+		StartDate: schedule.StartDate,
+		DueDate:   schedule.DueDate,
+	}
+	if schedule.EstimateMinutes != nil {
+		minutes := *schedule.EstimateMinutes
+		converted.EstimateMinutes = &minutes
+	}
+	return converted
 }
 
 func authorizeWorkTimeEntryWrite(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string) (recordAccess, error) {

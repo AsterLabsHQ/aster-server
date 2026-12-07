@@ -11,20 +11,22 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 )
 
 type projectCrossProjectDateRuleBindingsTestStore struct {
 	testStore
 	actor          store.Principal
+	planningActor  planningkit.Actor
 	project        string
 	readCalls      int
 	replaceCalls   int
 	createCalls    int
 	previewCalls   int
 	err            error
-	state          store.ProjectCrossProjectDateRuleBindings
-	replace        store.ReplaceProjectCrossProjectDateRuleBindingsInput
+	state          planningkit.ProjectCrossProjectDateRuleBindings
+	replace        planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput
 	createRequest  store.CreateProjectInput
 	previewRequest store.CreateProjectInput
 }
@@ -33,14 +35,14 @@ func (s *projectCrossProjectDateRuleBindingsTestStore) ResolveApplicationToken(c
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *projectCrossProjectDateRuleBindingsTestStore) ProjectCrossProjectDateRuleBindings(_ context.Context, actor store.Principal, projectID string) (store.ProjectCrossProjectDateRuleBindings, error) {
-	s.actor, s.project = actor, projectID
+func (s *projectCrossProjectDateRuleBindingsTestStore) ProjectCrossProjectDateRuleBindings(_ context.Context, actor planningkit.Actor, projectID string) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+	s.planningActor, s.project = actor, projectID
 	s.readCalls++
 	return s.state, s.err
 }
 
-func (s *projectCrossProjectDateRuleBindingsTestStore) ReplaceProjectCrossProjectDateRuleBindings(_ context.Context, actor store.Principal, projectID string, input store.ReplaceProjectCrossProjectDateRuleBindingsInput) (store.ProjectCrossProjectDateRuleBindings, error) {
-	s.actor, s.project, s.replace = actor, projectID, input
+func (s *projectCrossProjectDateRuleBindingsTestStore) ReplaceProjectCrossProjectDateRuleBindings(_ context.Context, actor planningkit.Actor, projectID string, input planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+	s.planningActor, s.project, s.replace = actor, projectID, input
 	s.replaceCalls++
 	return s.state, s.err
 }
@@ -96,7 +98,7 @@ func TestProjectCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 	}
 	read := request(http.MethodGet, testToken, "")
 	if read.Code != http.StatusOK || read.Header().Get("Cache-Control") != "no-store" || data.readCalls != 1 ||
-		data.actor.MemberID != "member" || data.project != "project" || strings.Contains(read.Body.String(), "peer-root") ||
+		data.planningActor.MemberID() != "member" || data.project != "project" || strings.Contains(read.Body.String(), "peer-root") ||
 		!strings.Contains(read.Body.String(), `"unavailable":[{"workflowId":"work","key":"upstream"}]`) {
 		t.Fatalf("unexpected binding read: %d %s", read.Code, read.Body)
 	}

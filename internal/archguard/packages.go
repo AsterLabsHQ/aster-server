@@ -84,6 +84,7 @@ var sameLayerEdges = map[packagePair]string{
 	{"cmd/ones", "internal/bench"}:                         "process composition exposes benchmark commands",
 	{"internal/bench", "internal/api"}:                     "benchmark composition exercises the HTTP adapter",
 	{"internal/api", "internal/api/planning"}:              "HTTP composition root mounts the planning adapter",
+	{"internal/planningkit", "internal/authz"}:             "planning contracts carry authenticated subjects and installation proof",
 	{"internal/api", "internal/api/openplatform"}:          "HTTP composition root mounts the OpenPlatform adapter",
 	{"internal/api", "internal/api/identity"}:              "HTTP composition root mounts the identity adapter",
 	{"internal/api", "internal/api/views"}:                 "HTTP composition root mounts the views adapter",
@@ -144,6 +145,7 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/metricsfixture", "internal/authz"}:                    "integration fixtures construct metrics query callers",
 	{"internal/testworld/metricsfixture", "internal/notificationkit"}:          "integration fixtures share metric chart reference types",
 	{"internal/testworld/planningfixture", "internal/domain/planning"}:         "integration fixtures exercise the planning service",
+	{"internal/testworld/planningfixture", "internal/planningkit"}:             "integration fixtures share planning transaction contracts",
 	{"internal/testworld/planningfixture", "internal/platform/db"}:             "integration fixtures use the domain transaction manager",
 	{"internal/testworld/planningfixture", "internal/authz"}:                   "integration fixtures construct planning subjects",
 	{"internal/testworld/reviewfixture", "internal/domain/review"}:             "integration fixtures exercise the review service",
@@ -264,7 +266,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
 	case "internal/eventbus", "internal/kafkaevents", "internal/memberoidc", "internal/webhook":
 		return packagePolicy{layer: 1, sql: SQLForbidden}, true
-	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit", "internal/importexportkit", "internal/definitionkit", "internal/reviewkit", "internal/searchkit", "internal/viewskit":
+	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit", "internal/importexportkit", "internal/definitionkit", "internal/planningkit", "internal/reviewkit", "internal/searchkit", "internal/viewskit":
 		return packagePolicy{layer: 2, sql: SQLForbidden}, true
 	case "cmd/ones", "internal/api", "internal/bench":
 		return packagePolicy{layer: 5, sql: SQLUnmanaged}, true

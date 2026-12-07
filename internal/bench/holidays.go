@@ -11,6 +11,7 @@ import (
 	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainviews "ones.local/backend/internal/domain/views"
+	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
@@ -26,14 +27,15 @@ func newBenchNotificationService(db *sql.DB) *notification.Service {
 func newBenchStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
 	notifications := newBenchNotificationService(db)
 	crossSpace := api.NewCrossSpaceService(db)
-	all := make([]store.StoreOption, 0, len(opts)+7)
+	all := make([]store.StoreOption, 0, len(opts)+8)
 	all = append(all, store.WithRegionalHolidays(benchRegionalHolidayReader), store.WithNotificationWriter(notification.Writer()),
 		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx),
 		store.WithCrossSpaceHooks(crossSpace.Hooks()),
 		store.WithReviewWriter(review.Writer()),
 		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
 		store.WithSearchWriter(domainsearch.Writer()),
-		store.WithViewsWriter(domainviews.Writer()))
+		store.WithViewsWriter(domainviews.Writer()),
+		store.WithPlanningWriter(planning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }

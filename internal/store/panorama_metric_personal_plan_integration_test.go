@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/metricsfixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
@@ -62,18 +63,19 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	manual, manualItem := createSource("手动排期", store.NodeScheduleModePerPerson, true)
 	dynamic, dynamicItem := createSource("动态排期", store.NodeScheduleModeDynamic, false)
 	minutes := func(value int) *int { return &value }
-	readPlan := func(actor store.Principal, project store.Project, item store.Record) store.RecordNodePersonalPlan {
+	planning := store.PlanningForTest(repo)
+	readPlan := func(actor store.Principal, project store.Project, item store.Record) planningfixture.RecordNodePersonalPlan {
 		t.Helper()
-		plan, err := repo.GetRecordNodePersonalPlan(ctx, actor, project.ID, item.ID, "intake")
+		plan, err := planning.GetRecordNodePersonalPlan(ctx, actor, project.ID, item.ID, "intake")
 		must(t, err)
 		return plan
 	}
 	writeManual := func(actor store.Principal, item store.Record, estimate int, start, due string) {
 		t.Helper()
 		plan := readPlan(actor, manual, item)
-		_, err := repo.UpdateRecordNodePersonalPlan(ctx, actor, manual.ID, item.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
+		_, err := planning.UpdateRecordNodePersonalPlan(ctx, actor, manual.ID, item.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
 			RecordRevision: plan.RecordRevision, Revision: plan.Revision, ScheduleSet: true,
-			Schedule: &store.Schedule{StartDate: start, DueDate: due, EstimateMinutes: minutes(estimate)},
+			Schedule: &planningfixture.Schedule{StartDate: start, DueDate: due, EstimateMinutes: minutes(estimate)},
 		})
 		must(t, err)
 	}
@@ -102,7 +104,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	participantTask := createTask(dynamic, dynamicItem, "intake", "open-task", participant.MemberID, 60)
 	createTask(dynamic, dynamicItem, "intake", "private-task", second.MemberID, 800)
 	createTask(manual, manualItem, "build", "open-task", participant.MemberID, 500)
-	_, err = repo.GetRecordNodePersonalPlan(ctx, participant, manual.ID, manualItem.ID, "build")
+	_, err = planning.GetRecordNodePersonalPlan(ctx, participant, manual.ID, manualItem.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "node_personal_plan_not_found")
 	refs := []store.PanoramaViewRecordRef{{ProjectID: manual.ID, RecordID: manualItem.ID}, {ProjectID: dynamic.ID, RecordID: dynamicItem.ID}}
 	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
@@ -185,7 +187,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	must(t, err)
 	assertChart(first, 2, "210", "156")
 	plan := readPlan(admin, manual, manualItem)
-	_, err = repo.UpdateRecordNodePersonalPlan(ctx, admin, manual.ID, manualItem.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
+	_, err = planning.UpdateRecordNodePersonalPlan(ctx, admin, manual.ID, manualItem.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
 		RecordRevision: plan.RecordRevision, Revision: plan.Revision, Mode: store.NodeScheduleModeNodeTotal,
 	})
 	must(t, err)

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
@@ -41,9 +42,10 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		RoleAssignments: map[string][]string{"lead": {ownerA.MemberID, ownerB.MemberID, ownerC.MemberID}},
 	}, "")
 	must(t, err)
-	read := func(as store.Principal) store.RecordNodePersonalPlan {
+	planning := store.PlanningForTest(repo)
+	read := func(as store.Principal) planningfixture.RecordNodePersonalPlan {
 		t.Helper()
-		plan, err := repo.GetRecordNodePersonalPlan(ctx, as, project.ID, item.ID, "intake")
+		plan, err := planning.GetRecordNodePersonalPlan(ctx, as, project.ID, item.ID, "intake")
 		must(t, err)
 		return plan
 	}
@@ -139,17 +141,17 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		store.SetRecordTaskNodeInput{BindingRevision: x.BindingRevision, NodeID: "intake"})
 	must(t, err)
 
-	switchMode := func(from store.RecordNodePersonalPlan, mode string) store.RecordNodePersonalPlan {
+	switchMode := func(from planningfixture.RecordNodePersonalPlan, mode string) planningfixture.RecordNodePersonalPlan {
 		t.Helper()
-		result, err := repo.UpdateRecordNodePersonalPlan(ctx, ownerA, project.ID, item.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
+		result, err := planning.UpdateRecordNodePersonalPlan(ctx, ownerA, project.ID, item.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
 			RecordRevision: from.RecordRevision, Revision: from.Revision, Mode: mode,
 		})
 		must(t, err)
 		return result
 	}
 	dynamic := read(ownerA)
-	_, err = repo.UpdateRecordNodePersonalPlan(ctx, ownerA, project.ID, item.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
-		RecordRevision: dynamic.RecordRevision, Revision: dynamic.Revision, ScheduleSet: true, Schedule: &store.Schedule{EstimateMinutes: &total},
+	_, err = planning.UpdateRecordNodePersonalPlan(ctx, ownerA, project.ID, item.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
+		RecordRevision: dynamic.RecordRevision, Revision: dynamic.Revision, ScheduleSet: true, Schedule: &planningfixture.Schedule{EstimateMinutes: &total},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "node_personal_plan_edit_forbidden")
 	manual := switchMode(dynamic, store.NodeScheduleModePerPerson)
@@ -157,8 +159,8 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		t.Fatalf("dynamic projection was stored as personal planning: %+v", manual)
 	}
 	minutes := 45
-	manual, err = repo.UpdateRecordNodePersonalPlan(ctx, ownerA, project.ID, item.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
-		RecordRevision: manual.RecordRevision, Revision: manual.Revision, ScheduleSet: true, Schedule: &store.Schedule{EstimateMinutes: &minutes},
+	manual, err = planning.UpdateRecordNodePersonalPlan(ctx, ownerA, project.ID, item.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
+		RecordRevision: manual.RecordRevision, Revision: manual.Revision, ScheduleSet: true, Schedule: &planningfixture.Schedule{EstimateMinutes: &minutes},
 	})
 	must(t, err)
 	dynamic = switchMode(manual, store.NodeScheduleModeDynamic)

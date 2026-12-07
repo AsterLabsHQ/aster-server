@@ -10,6 +10,7 @@ import (
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/metricsfixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
@@ -73,12 +74,14 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	schedule := func(start, due string, minutes int) store.Schedule {
 		return store.Schedule{StartDate: start, DueDate: due, EstimateMinutes: &minutes}
 	}
+	planning := store.PlanningForTest(repo)
 	setManual := func(actor store.Principal, value store.Schedule) {
 		t.Helper()
-		plan, err := repo.GetRecordNodePersonalPlan(ctx, actor, allowed.ID, item.ID, "intake")
+		plan, err := planning.GetRecordNodePersonalPlan(ctx, actor, allowed.ID, item.ID, "intake")
 		must(t, err)
-		_, err = repo.UpdateRecordNodePersonalPlan(ctx, actor, allowed.ID, item.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
-			RecordRevision: plan.RecordRevision, Revision: plan.Revision, ScheduleSet: true, Schedule: &value,
+		_, err = planning.UpdateRecordNodePersonalPlan(ctx, actor, allowed.ID, item.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
+			RecordRevision: plan.RecordRevision, Revision: plan.Revision, ScheduleSet: true,
+			Schedule: &planningfixture.Schedule{StartDate: value.StartDate, DueDate: value.DueDate, EstimateMinutes: value.EstimateMinutes},
 		})
 		must(t, err)
 	}

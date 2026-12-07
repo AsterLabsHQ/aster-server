@@ -4,8 +4,13 @@ import (
 	"context"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/testworld/planningfixture"
 )
+
+func init() {
+	defaultTestPlanningWriter = planningfixture.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx))
+}
 
 // PlanningServiceForTest composes the extracted planning domain alongside a Store test fixture.
 func PlanningServiceForTest(repo *Store) *planningfixture.Service {
@@ -16,7 +21,15 @@ func PlanningServiceForTest(repo *Store) *planningfixture.Service {
 		LookupIdempotency:         LookupWorkTimeIdempotencyTx,
 		SaveIdempotency:           SaveWorkTimeIdempotencyTx,
 		AppendWorkTimeEntryOutbox: AppendWorkTimeEntryOutboxTx,
-	})
+	},
+		planningfixture.WithProjectEvents(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx)),
+		planningfixture.WithDateRuleBindingsCollaborators(planningfixture.DateRuleBindingsCollaborators{
+			VerifyEndpoint: VerifyCrossProjectDateRuleBindingEndpointTx,
+		}),
+		planningfixture.WithPersonalPlanCollaborators(planningfixture.PersonalPlanCollaborators{
+			LoadContext: LoadRecordNodePersonalPlanContextTx,
+		}),
+	)
 }
 
 // PlanningSubjectForTest converts a Store fixture principal into an authz.Subject.
@@ -24,12 +37,22 @@ func PlanningSubjectForTest(principal Principal) authz.Subject {
 	return planningfixture.Subject(principal.TenantID, principal.MemberID, principal.AppID, principal.InstallationID)
 }
 
+// PlanningActorForTest converts a Store fixture principal into a planningkit.Actor.
+func PlanningActorForTest(principal Principal) planningkit.Actor {
+	subject, err := principal.AuthorizationSubject()
+	if principal.IsApplication() && err != nil {
+		subject = planningfixture.Subject(principal.TenantID, principal.MemberID, principal.AppID, principal.InstallationID)
+	}
+	bearer, _ := principal.InstallationBearer()
+	return planningkit.Actor{Subject: subject, Bearer: bearer, RequestID: principal.RequestID}
+}
+
 // PlanningTestHarness adapts a Store fixture principal to the extracted planningfixture.Service for integration tests.
 type PlanningTestHarness struct {
 	Service *planningfixture.Service
 }
 
-// PlanningForTest constructs a PlanningTestHarness backed by repo's database and work-time collaborators.
+// PlanningForTest constructs a PlanningTestHarness backed by repo's database and planning collaborators.
 func PlanningForTest(repo *Store) PlanningTestHarness {
 	return PlanningTestHarness{Service: PlanningServiceForTest(repo)}
 }
@@ -84,4 +107,20 @@ func (h PlanningTestHarness) UpdateWorkTimeEntry(ctx context.Context, actor Prin
 
 func (h PlanningTestHarness) VoidWorkTimeEntry(ctx context.Context, actor Principal, projectID, recordID, entryID string, revision int64) (planningfixture.WorkTimeEntry, error) {
 	return h.Service.VoidWorkTimeEntry(ctx, PlanningSubjectForTest(actor), actor.RequestID, projectID, recordID, entryID, revision)
+}
+
+func (h PlanningTestHarness) ProjectCrossProjectDateRuleBindings(ctx context.Context, actor Principal, projectID string) (planningfixture.ProjectCrossProjectDateRuleBindings, error) {
+	return h.Service.ProjectCrossProjectDateRuleBindings(ctx, PlanningActorForTest(actor), projectID)
+}
+
+func (h PlanningTestHarness) ReplaceProjectCrossProjectDateRuleBindings(ctx context.Context, actor Principal, projectID string, input planningfixture.ReplaceProjectCrossProjectDateRuleBindingsInput) (planningfixture.ProjectCrossProjectDateRuleBindings, error) {
+	return h.Service.ReplaceProjectCrossProjectDateRuleBindings(ctx, PlanningActorForTest(actor), projectID, input)
+}
+
+func (h PlanningTestHarness) GetRecordNodePersonalPlan(ctx context.Context, actor Principal, projectID, recordID, nodeID string) (planningfixture.RecordNodePersonalPlan, error) {
+	return h.Service.GetRecordNodePersonalPlan(ctx, PlanningActorForTest(actor), projectID, recordID, nodeID)
+}
+
+func (h PlanningTestHarness) UpdateRecordNodePersonalPlan(ctx context.Context, actor Principal, projectID, recordID, nodeID string, input planningfixture.UpdateRecordNodePersonalPlanInput) (planningfixture.RecordNodePersonalPlan, error) {
+	return h.Service.UpdateRecordNodePersonalPlan(ctx, PlanningActorForTest(actor), projectID, recordID, nodeID, input)
 }

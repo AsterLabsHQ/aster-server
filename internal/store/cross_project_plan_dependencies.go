@@ -6,13 +6,11 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/planningkit"
 )
 
-type CrossProjectPlanEndpoint struct {
-	ProjectID    string `json:"projectId"`
-	RootRecordID string `json:"rootRecordId"`
-	ActivityID   string `json:"activityId"`
-}
+type CrossProjectPlanEndpoint = planningkit.CrossProjectPlanEndpoint
 
 type CrossProjectPlanDependency struct {
 	ID             string                   `json:"id"`

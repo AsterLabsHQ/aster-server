@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/viewskit"
@@ -20,6 +21,7 @@ type Store struct {
 	db                 *sql.DB
 	notificationIntent notificationIntentReader
 	notificationWriter notificationkit.Writer
+	planningWriter     planningkit.DateRuleBindingsWriter
 	regionalHolidays   RegionalHolidayReader
 	reviewWriter       reviewkit.Writer
 	searchWriter       searchkit.Writer
@@ -30,7 +32,7 @@ type Store struct {
 type StoreOption func(*Store)
 
 func New(db *sql.DB, options ...StoreOption) *Store {
-	store := &Store{db: db, viewsWriter: defaultTestViewsWriter}
+	store := &Store{db: db, viewsWriter: defaultTestViewsWriter, planningWriter: defaultTestPlanningWriter}
 	for _, option := range options {
 		option(store)
 	}

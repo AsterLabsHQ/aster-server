@@ -31,6 +31,7 @@ import (
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainviews "ones.local/backend/internal/domain/views"
 	"ones.local/backend/internal/kafkaevents"
+	"ones.local/backend/internal/planningkit"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/telemetry"
@@ -255,13 +256,14 @@ func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 }
 
 func newStore(db *sql.DB, hooks crossspacekit.Hooks, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+6)
+	all := make([]store.StoreOption, 0, len(opts)+8)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
 		store.WithNotificationWriter(notification.Writer()), store.WithCrossSpaceHooks(hooks),
 		store.WithReviewWriter(review.Writer()),
 		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
 		store.WithSearchWriter(domainsearch.Writer()),
-		store.WithViewsWriter(domainviews.Writer()))
+		store.WithViewsWriter(domainviews.Writer()),
+		store.WithPlanningWriter(planning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
