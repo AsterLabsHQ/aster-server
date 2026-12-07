@@ -63,6 +63,23 @@ func requireSpaceAdmin(ctx context.Context, tx *sql.Tx, actor Actor, spaceID str
 	return requireScopedSpaceAdmin(ctx, tx, actor, spaceID, "space.manage", write)
 }
 
+func requireSpaceAdminPair(ctx context.Context, tx *sql.Tx, actor Actor, sourceID, targetID string, write bool) (Space, error) {
+	if write && targetID < sourceID {
+		target, err := requireSpaceAdmin(ctx, tx, actor, targetID, true)
+		if err != nil {
+			return Space{}, err
+		}
+		if _, err := requireSpaceAdmin(ctx, tx, actor, sourceID, true); err != nil {
+			return Space{}, err
+		}
+		return target, nil
+	}
+	if _, err := requireSpaceAdmin(ctx, tx, actor, sourceID, write); err != nil {
+		return Space{}, err
+	}
+	return requireSpaceAdmin(ctx, tx, actor, targetID, write)
+}
+
 func requireScopedSpaceAdmin(ctx context.Context, tx *sql.Tx, actor Actor, spaceID, permissionID string, write bool) (Space, error) {
 	if actor.Kind() == authz.Delegated {
 		return Space{}, &Error{Status: 401, Code: "invalid_token", Message: "应用访问令牌无效或已过期"}

@@ -9,6 +9,15 @@ import (
 	"ones.local/backend/internal/viewskit"
 )
 
+// The caller holds the project lock and commits the batch result.
+func publishStagedProjectTemplateUpgrade(ctx context.Context, scope configScope, actor Actor, draft ProjectDefinitionDraft) (ProjectConfig, error) {
+	_, role, err := manageProjectConfiguration(ctx, scope.tx, actor, scope.project, true)
+	if err != nil {
+		return ProjectConfig{}, err
+	}
+	return scope.publishProjectDefinitionDraft(ctx, actor, role, draft, PublishProjectDefinitionDraftInput{}, true)
+}
+
 func staleProjectTemplateUpgradeDraft() error {
 	return conflict("stale_project_template_upgrade_draft", "模板升级基于的项目配置或共享视图已变化，请重新生成升级草稿")
 }

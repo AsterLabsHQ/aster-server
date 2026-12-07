@@ -21,12 +21,30 @@ var builtinProjectTemplates = []builtinProjectTemplate{
 	{id: "content", name: "内容制作", description: "镜头、资产和制作任务，包含角色与道具关联"},
 }
 
+func builtinTemplates(runtime ConfigRuntime) []Template {
+	templates := make([]Template, len(builtinProjectTemplates))
+	for i, definition := range builtinProjectTemplates {
+		templates[i] = definition.metadata(runtime)
+	}
+	return templates
+}
+
 func findBuiltinProjectTemplate(id string) (builtinProjectTemplate, bool) {
 	index := slices.IndexFunc(builtinProjectTemplates, func(template builtinProjectTemplate) bool { return template.id == id })
 	if index < 0 {
 		return builtinProjectTemplate{}, false
 	}
 	return builtinProjectTemplates[index], true
+}
+
+func (template builtinProjectTemplate) metadata(runtime ConfigRuntime) Template {
+	return Template{
+		ID:                  template.id,
+		Name:                template.name,
+		Description:         template.description,
+		Revision:            1,
+		SampleDataAvailable: runtime.TemplateOffersSamples(template.id),
+	}
 }
 
 func (template builtinProjectTemplate) contents(runtime ConfigRuntime) (projectTemplateContents, error) {
