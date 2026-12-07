@@ -29,7 +29,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 			{ID: "amount", Key: "amount", Name: "内部金额", Kind: "number"}},
 	})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "viewer")
 	must(t, err)
 	create := func(title, sealed string) store.Record {
 		t.Helper()

@@ -86,7 +86,7 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 		Name: "权限汇总工作台", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()

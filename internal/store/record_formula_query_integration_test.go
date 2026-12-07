@@ -53,7 +53,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "公式筛选和排序验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "editor")
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
@@ -231,7 +231,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	sibling, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "公式查询游标隔离", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, sibling.ID, reader.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), sibling.ID, reader.MemberID, "editor")
 	must(t, err)
 	_, err = queryRecords(repo, ctx, reader, sibling.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")

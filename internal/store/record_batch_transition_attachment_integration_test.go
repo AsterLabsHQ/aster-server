@@ -24,7 +24,7 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "批量流转附件表单", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, qa.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, qa.MemberID, "editor")
 	must(t, err)
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)

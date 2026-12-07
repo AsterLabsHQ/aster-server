@@ -1,5 +1,5 @@
-// Package definitionfixture composes the production space governance services
-// for integration tests without making their packages depend on Definition.
+// Package definitionfixture composes the production space and project governance
+// services for integration tests without making their packages depend on Definition.
 package definitionfixture
 
 import (
@@ -7,13 +7,31 @@ import (
 
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
+	domainsearch "ones.local/backend/internal/domain/search"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
 type (
 	Actor                               = definition.Actor
+	Option                              = definition.Option
 	Service                             = definition.Service
+	Project                             = definition.Project
 	ProjectBusinessLineAccess           = definition.ProjectBusinessLineAccess
+	ProjectEventAppender                = definition.ProjectEventAppender
+	ProjectMemberWorkItemCleanup        = definition.ProjectMemberWorkItemCleanup
+	ProjectRecycleBinEntry              = definition.ProjectRecycleBinEntry
+	ProjectRecycleBinPage               = definition.ProjectRecycleBinPage
+	ProjectMember                       = definition.ProjectMember
+	ProjectPermissionPreviewInput       = definition.ProjectPermissionPreviewInput
+	ProjectPermissionPreview            = definition.ProjectPermissionPreview
+	ProjectPermissionModule             = definition.ProjectPermissionModule
+	ProjectPermissionDecision           = definition.ProjectPermissionDecision
+	ProjectRecordPermissionPreview      = definition.ProjectRecordPermissionPreview
+	ProjectPermissionField              = definition.ProjectPermissionField
+	ProjectConfigurationAuditQuery      = definition.ProjectConfigurationAuditQuery
+	ProjectConfigurationAuditEntry      = definition.ProjectConfigurationAuditEntry
+	ProjectConfigurationAuditPage       = definition.ProjectConfigurationAuditPage
+	ProjectConfigurationAuditDetail     = definition.ProjectConfigurationAuditDetail
 	SpaceMember                         = definition.SpaceMember
 	Member                              = definition.Member
 	SpaceSettings                       = definition.SpaceSettings
@@ -44,14 +62,21 @@ type (
 	ReplaceBusinessLineNodeGrantsInput  = definition.ReplaceBusinessLineNodeGrantsInput
 )
 
-func New(conn *sql.DB, access ProjectBusinessLineAccess) *Service {
+func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Service {
 	tx := platformdb.NewTxManager(conn)
-	return definition.NewService(tx,
+	all := make([]Option, 0, len(options)+3)
+	all = append(all,
 		definition.WithSpacePermissionGroupMutations(identity.NewService(tx)),
-		definition.WithProjectBusinessLineAccess(access))
+		definition.WithProjectBusinessLineAccess(access),
+		definition.WithSearchWriter(domainsearch.Writer()),
+	)
+	all = append(all, options...)
+	return definition.NewService(tx, all...)
 }
 
 var (
 	AppendSpaceEventTx               = definition.AppendSpaceEventTx
 	AppendNotificationChannelAuditTx = definition.AppendNotificationChannelAuditTx
+	WithProjectEventAppender         = definition.WithProjectEventAppender
+	WithProjectMemberWorkItemCleanup = definition.WithProjectMemberWorkItemCleanup
 )

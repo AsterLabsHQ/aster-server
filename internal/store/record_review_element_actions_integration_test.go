@@ -21,7 +21,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "评审要素裁剪"})
 	must(t, err)
 	for _, actor := range []store.Principal{owner, trimmer, other} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 

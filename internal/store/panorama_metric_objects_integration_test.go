@@ -35,9 +35,9 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "viewer")
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, assignee.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, assignee.MemberID, "editor")
 		must(t, err)
 		return project
 	}
@@ -181,11 +181,11 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	if seenNodes[firstParent.ID] != "120" || seenNodes[secondParent.ID] != "45" {
 		t.Fatalf("published estimates did not reconcile with the nodes: %+v", seenNodes)
 	}
-	must(t, repo.RemoveProjectMember(ctx, admin, second.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), second.ID, reader.MemberID))
 	_, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, nodeDrill)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 	assertTotal(query(reader, nodes), 4, "120", "1")
-	_, err = repo.SetProjectMember(ctx, admin, second.ID, reader.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), second.ID, reader.MemberID, "viewer")
 	must(t, err)
 	flow, err := repo.RecordNodeFlow(ctx, admin, first.ID, firstParent.ID)
 	must(t, err)

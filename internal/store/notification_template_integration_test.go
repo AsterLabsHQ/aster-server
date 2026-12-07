@@ -30,7 +30,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, recipient.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, recipient.MemberID, "editor")
 		must(t, err)
 		config, err := repo.Config(ctx, admin, project.ID)
 		must(t, err)
@@ -108,7 +108,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 	marked, err := notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(recipient), visible[first.ID].ID)
 	must(t, err)
 	requireValue(marked, first, "***")
-	must(t, repo.RemoveProjectMember(ctx, admin, first.ID, recipient.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), first.ID, recipient.MemberID))
 	if visible := inbox(); len(visible) != 1 || visible[second.ID].ID == "" {
 		t.Fatalf("project membership revocation did not hide an existing notification: %+v", visible)
 	}

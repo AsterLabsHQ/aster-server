@@ -26,9 +26,9 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "表单联动", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	create := func(kind, owner, title string) store.Record {
 		t.Helper()

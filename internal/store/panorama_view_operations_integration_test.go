@@ -41,7 +41,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 		release := publishDefinitionFixture(t, repo, owner, space.ID, draft)
 		result, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, owner, result.ID, reader.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), result.ID, reader.MemberID, "viewer")
 		must(t, err)
 		return result
 	}
@@ -166,7 +166,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	revoke := panoramafixture.ViewQueryInput{SortColumnID: "second-only", Limit: 1}
 	revoke.Cursor = query(revoke).NextCursor
-	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), second.ID, reader.MemberID))
 	_, err = queryPanoramaView(repo, ctx, reader, view.ID, revoke)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	detail, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(reader), view.ID)

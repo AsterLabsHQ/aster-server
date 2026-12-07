@@ -69,7 +69,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 	}, release.Revision)
 	must(t, err)
 	for _, id := range []string{reader.MemberID, finance.MemberID, assignee} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, id, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, id, "viewer")
 		must(t, err)
 	}
 	makeIssue := func(title, line string, owners []string, amount, eligible, sealed string) store.Record {

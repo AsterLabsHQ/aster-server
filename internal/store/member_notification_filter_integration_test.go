@@ -24,7 +24,7 @@ func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 			Name: name, SpaceID: space.ID,
 		}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, recipient.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, recipient.MemberID, "viewer")
 		must(t, err)
 		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: "delivery", Title: name,
@@ -85,6 +85,6 @@ func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 	assertUnread(firstProject, "", 0)
 	assertUnread(secondProject, "", 1)
 	assertUnread("", "", 1)
-	must(t, repo.RemoveProjectMember(ctx, owner, secondProject, recipient.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), secondProject, recipient.MemberID))
 	assertUnread("", "", 0)
 }

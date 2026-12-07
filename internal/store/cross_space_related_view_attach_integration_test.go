@@ -40,13 +40,13 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 		t.Helper()
 		result, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: space.Name + role, SpaceID: space.ID}, revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, result.ID, editor.MemberID, role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), result.ID, editor.MemberID, role)
 		must(t, err)
 		return result
 	}
 	source := project(sourceSpace, sourceRelease.Revision, "editor")
 	peer := project(peerSpace, peerRelease.Revision, "editor")
-	_, err := repo.SetProjectMember(ctx, admin, source.ID, viewer.MemberID, "viewer")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), source.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	approval, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), sourceSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付件", ReverseName: "计划",
@@ -111,11 +111,11 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 		})
 	}
 	// A read-only member of the peer project cannot attach its work items.
-	_, err = repo.SetProjectMember(ctx, admin, peer.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), peer.ID, editor.MemberID, "viewer")
 	must(t, err)
 	_, err = attach(editor, anchor, peer, first, start.ViewGuard)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.SetProjectMember(ctx, admin, peer.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), peer.ID, editor.MemberID, "editor")
 	must(t, err)
 	_, err = attach(editor, anchor, peer, scopeBlocked, start.ViewGuard)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")

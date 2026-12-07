@@ -49,7 +49,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 		Name: "角色启停项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, editor} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite,

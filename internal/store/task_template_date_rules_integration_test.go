@@ -43,7 +43,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "交付实例", SpaceID: space.ID, TemplateID: projectTemplate.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	create := func(title string, selection *store.CreateRecordTaskTemplateInput) store.Record {
 		t.Helper()

@@ -208,7 +208,7 @@ func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.St
 	ctx := t.Context()
 	project, revision := createReplacementTestProject(t, repo, admin, "应用替换关联和授权检查", false)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 	must(t, err)
 	credential := installLinkTestApplication(t, repo, admin, project, "替换单值关联应用", "viewer",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})

@@ -323,3 +323,7 @@ func readLifecycleDeleteRevision(ctx kratoshttp.Context, resource string) (int64
 	}
 	return revision, true
 }
+
+func readPermissionGroupJSON(ctx kratoshttp.Context, target any) bool {
+	return readJSONInto(ctx, maxRecordValueJSONBody, validateConfigurationJSON, target)
+}

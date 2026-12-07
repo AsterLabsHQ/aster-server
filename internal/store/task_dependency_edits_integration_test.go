@@ -30,7 +30,7 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "依赖编辑项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	create := func(typeID, ownerID, name string) store.Record {
 		t.Helper()

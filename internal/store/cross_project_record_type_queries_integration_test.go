@@ -27,7 +27,7 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, role)
 		must(t, err)
 		return project
 	}

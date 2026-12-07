@@ -27,7 +27,7 @@ func TestWorkItemArchiveAndTenantSuspensionLockOrderOnPostgres(t *testing.T) {
 			must(t, err)
 			_, err = publishProjectDefinition(ctx, repo, admin, project.ID, sampleProjectDefinition())
 			must(t, err)
-			_, err = repo.SetProjectMember(ctx, admin, project.ID, operator.MemberID, "admin")
+			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, operator.MemberID, "admin")
 			must(t, err)
 			must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, operator.TenantID, operator.MemberID))
 			item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "当前活动的工作项"}, "")

@@ -35,7 +35,7 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	must(t, err)
 	other, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "独立项目映射", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	_, err = crossSpace.ProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(editor), project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")

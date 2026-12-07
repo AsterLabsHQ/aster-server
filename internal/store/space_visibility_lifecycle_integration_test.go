@@ -21,7 +21,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	parked, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Individually recycled project", SpaceID: active.SpaceID})
 	must(t, err)
-	deleted, err := repo.DeleteProject(ctx, owner, parked.ID, parked.LifecycleRevision)
+	deleted, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), parked.ID, parked.LifecycleRevision)
 	must(t, err)
 	work, err := repo.CreateRecord(ctx, owner, active.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Original work"}, "")
 	must(t, err)
@@ -33,7 +33,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	assertProject := func(actor store.Principal, id string, wantRevision int64) {
 		t.Helper()
-		projects, err := repo.Projects(ctx, actor)
+		projects, err := definitionServiceForTest(repo).Projects(ctx, definitionActorForTest(actor))
 		must(t, err)
 		index := slices.IndexFunc(projects, func(project store.Project) bool { return project.ID == id })
 		if (index >= 0) != (wantRevision > 0) || index >= 0 && projects[index].LifecycleRevision != wantRevision {
@@ -117,14 +117,14 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	}
 	assertProject(owner, store.DemoProjectID, 1)
-	_, err = repo.ProjectLifecycle(ctx, owner, active.ID)
+	_, err = definitionServiceForTest(repo).ProjectLifecycle(ctx, definitionActorForTest(owner), active.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	bin, err := repo.ProjectRecycleBin(ctx, owner, store.RecordPageQuery{})
+	bin, err := definitionServiceForTest(repo).ProjectRecycleBin(ctx, definitionActorForTest(owner), definitionfixture.RecordPageQuery{})
 	must(t, err)
 	if len(bin.Items) != 0 {
 		t.Fatalf("project recycle bin exposed a child of a recycled space: %+v", bin)
 	}
-	_, err = repo.RestoreProjectFromRecycleBin(ctx, owner, parked.ID, deleted.Revision)
+	_, err = definitionServiceForTest(repo).RestoreProjectFromRecycleBin(ctx, definitionActorForTest(owner), parked.ID, deleted.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
 	_, err = db.ExecContext(ctx, `UPDATE spaces SET deleted_at=NULL, deleted_by_member_id=NULL, lifecycle_revision=3
@@ -134,7 +134,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 		assertProject(actor, active.ID, active.LifecycleRevision)
 	}
 	assertProject(owner, parked.ID, 0)
-	bin, err = repo.ProjectRecycleBin(ctx, owner, store.RecordPageQuery{})
+	bin, err = definitionServiceForTest(repo).ProjectRecycleBin(ctx, definitionActorForTest(owner), definitionfixture.RecordPageQuery{})
 	must(t, err)
 	if len(bin.Items) != 1 || bin.Items[0].ID != parked.ID || bin.Items[0].Revision != deleted.Revision {
 		t.Fatalf("space restoration changed the independent project lifecycle: %+v", bin)

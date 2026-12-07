@@ -36,7 +36,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, memberID := range []string{reader.MemberID, firstAssignee, secondAssignee} {
-			_, err := repo.SetProjectMember(ctx, admin, project.ID, memberID, "viewer")
+			_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, memberID, "viewer")
 			must(t, err)
 		}
 		return project
@@ -197,7 +197,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 		ViewAccessSettings: store.ViewAccessSettings{Mode: "project", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, admin, other.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), other.ID, reader.MemberID))
 	lock, err := db.BeginTx(ctx, nil)
 	must(t, err)
 	defer lock.Rollback()

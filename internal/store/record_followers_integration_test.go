@@ -27,9 +27,9 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 			Name: name, SpaceID: space.ID,
 		}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 		return project
 	}

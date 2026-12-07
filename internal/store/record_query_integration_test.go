@@ -29,9 +29,9 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	must(t, err)
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	create := func(kind, title string, values map[string]json.RawMessage, qa bool) store.Record {
 		t.Helper()

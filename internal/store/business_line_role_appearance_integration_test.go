@@ -90,7 +90,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, input, release.Revision)
 	must(t, err)
 	for _, member := range []string{editor.MemberID, "zhou"} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member, "editor")
 		must(t, err)
 	}
 	cfg, err := repo.Config(ctx, admin, project.ID)

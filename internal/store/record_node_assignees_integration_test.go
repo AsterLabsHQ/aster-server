@@ -37,10 +37,10 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点指派项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{first, second} {
-		_, err := repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "双人会签",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {second.MemberID}}}, "")
@@ -181,9 +181,9 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}
 	_, err = confirm(first, readded)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, first.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, first.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, first.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, first.MemberID, "editor")
 	must(t, err)
 	if got := requireNodeState(t, read(owner), "intake", "active").ConfirmedMemberIDs; len(got) != 0 {
 		t.Fatalf("project write eligibility restoration resurfaced revoked vote: %v", got)

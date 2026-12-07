@@ -67,9 +67,9 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "详情图表范围项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, owner.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, owner.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "viewer")
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()

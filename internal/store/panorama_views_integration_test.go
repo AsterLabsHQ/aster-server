@@ -33,7 +33,7 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 	second, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "受限来源", SpaceID: secondSpace.ID}, secondRelease.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, viewer} {
-		_, err := repo.SetProjectMember(ctx, owner, first.ID, actor.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), first.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
 
@@ -164,7 +164,7 @@ func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 	second, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "待移除的来源", SpaceID: secondSpace.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, first.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), first.ID, editor.MemberID, "viewer")
 	must(t, err)
 	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), store.PanoramaViewInput{
 		Name: "两个来源", SpaceID: home.ID, Visibility: "shared", Sources: []store.PanoramaViewSource{
@@ -184,7 +184,7 @@ func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
-			_, err := repo.SetProjectMember(ctx, owner, second.ID, editor.MemberID, "viewer")
+			_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), second.ID, editor.MemberID, "viewer")
 			must(t, err)
 			visible, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(editor), view.ID)
 			must(t, err)

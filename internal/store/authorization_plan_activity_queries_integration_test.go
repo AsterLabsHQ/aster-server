@@ -23,7 +23,7 @@ func TestRecordPlanActivityRevisionsBatchLocalTaskPredecessorsOnPostgres(t *test
 		{ID: "private-task", Key: "private-task", Name: "Private task", IsTask: true, Visibility: "participants"},
 	}})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
 	create := func(typeID, ownerID, title string) string {

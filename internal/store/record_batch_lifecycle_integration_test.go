@@ -19,7 +19,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "批量归档与恢复的工序依赖", TemplateID: "software"})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "admin")
 	must(t, err)
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
 	config, err := repo.Config(ctx, owner, project.ID)
@@ -167,15 +167,15 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(archived, replayed) || beforeReplay != counts() {
 		t.Fatalf("archive replay modified history: first=%+v replay=%+v", archived, replayed)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, archive)
 	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "viewer")
 	must(t, err)
 	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, archive)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "admin")
 	must(t, err)
 
 	page, err := repo.ArchivedRecords(ctx, editor, project.ID, store.RecordPageQuery{})
@@ -260,7 +260,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "批量生命周期权限验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)

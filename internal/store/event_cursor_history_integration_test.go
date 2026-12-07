@@ -137,7 +137,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		sub := newSubscription(t, install)
 		first := createRecord(t, install, "可读事件之后有项目操作")
 		visible := tail(t, install)
-		_, err := repo.SetProjectMember(t.Context(), owner, install.project.ID, "chen", "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(t.Context(), definitionActorForTest(owner), install.project.ID, "chen", "viewer")
 		must(t, err)
 		filtered := tail(t, install)
 		if filtered.position <= visible.position || filtered.visible {
@@ -172,7 +172,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 
 		beforeHidden := pull(t, install, sub, sub.StartCursor, 0)
 		assertOnly(t, beforeHidden, install, first)
-		_, err := repo.SetProjectMember(t.Context(), owner, install.project.ID, "chen", "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(t.Context(), definitionActorForTest(owner), install.project.ID, "chen", "viewer")
 		must(t, err)
 		hidden := tail(t, install)
 		if hidden.position <= visible.position || hidden.visible {
@@ -206,7 +206,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 
 	t.Run("omitted and transferred start cursors retain the enrollment floor", func(t *testing.T) {
 		install := newProject(t, "游标订阅起点历史")
-		_, err := repo.SetProjectMember(t.Context(), owner, install.project.ID, "chen", "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(t.Context(), definitionActorForTest(owner), install.project.ID, "chen", "viewer")
 		must(t, err)
 		start := tail(t, install)
 		sub := newSubscription(t, install)

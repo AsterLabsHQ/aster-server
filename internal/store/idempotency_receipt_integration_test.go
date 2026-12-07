@@ -19,7 +19,7 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	project := notificationMergeProject(t, repo, owner, "幂等收据隔离", batchWorkflowMigrationConfiguration())
 	anotherProject := notificationMergeProject(t, repo, owner, "幂等收据第二项目", batchWorkflowMigrationConfiguration())
-	_, err := repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 

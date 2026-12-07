@@ -40,10 +40,10 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 		Name: "多版本节点操作", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, other} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	load := func(recordID string) store.RecordNodeFlow {
 		t.Helper()

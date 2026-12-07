@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -31,14 +32,7 @@ func (p Principal) IsApplication() bool {
 // packages share one canonical public error representation.
 type Error = errs.Error
 
-type Project struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	SpaceID           string `json:"spaceId"`
-	TemplateID        string `json:"templateId,omitempty"`
-	TemplateRevision  int64  `json:"templateRevision,omitempty"`
-	LifecycleRevision int64  `json:"lifecycleRevision,omitempty"`
-}
+type Project = definitionkit.Project
 
 type Type struct {
 	ID               string                   `json:"id"`

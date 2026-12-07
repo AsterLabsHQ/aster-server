@@ -20,7 +20,7 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付任务角色映射", SpaceID: space.ID}, firstRelease.Revision)
 	must(t, err)
 	for _, id := range []string{"lin", "zhou", "chen"} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, id, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, id, "editor")
 		must(t, err)
 	}
 	config, err := repo.Config(ctx, admin, project.ID)
@@ -187,7 +187,7 @@ func exerciseInheritedTaskTemplateCopy(t *testing.T, repo *store.Store, admin st
 		t.Fatalf("copied template carried source business records or people: %+v", workspace)
 	}
 	// A role binding in the template is resolved against new local instances only.
-	_, err = repo.SetProjectMember(ctx, admin, clone.ID, "fang", "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), clone.ID, "fang", "editor")
 	must(t, err)
 	parent, err := repo.CreateRecord(ctx, admin, clone.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "克隆项目的交付项",
 		RoleAssignments: map[string][]string{"reviewer": {"fang"}},

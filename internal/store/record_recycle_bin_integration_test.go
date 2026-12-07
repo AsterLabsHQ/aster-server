@@ -27,7 +27,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		actor store.Principal
 		role  string
 	}{{viewer, "viewer"}, {editor, "editor"}, {otherAdmin, "admin"}} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.actor.MemberID, member.role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.actor.MemberID, member.role)
 		must(t, err)
 	}
 	assetMinutes := 40
@@ -221,7 +221,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "回收站成员退出", TemplateID: "content"})
 		must(t, err)
 		for _, memberID := range []string{editor.MemberID, otherAdmin.MemberID} {
-			_, err = repo.SetProjectMember(ctx, admin, project.ID, memberID, "editor")
+			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, memberID, "editor")
 			must(t, err)
 		}
 		input := assetInput
@@ -231,7 +231,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		must(t, err)
 		must(t, repo.DeleteRecord(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
 		tombstone := recycleFixtureRevision(t, repo, admin, project.ID, item.ID)
-		must(t, repo.RemoveProjectMember(ctx, admin, project.ID, editor.MemberID))
+		must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID))
 
 		_, err = repo.Record(ctx, admin, project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")

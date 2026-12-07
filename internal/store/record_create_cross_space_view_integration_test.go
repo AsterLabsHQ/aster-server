@@ -52,9 +52,9 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	}
 	source := createProject(sourceSpace, "来源项目", sourceRelease.Revision)
 	peer := createProject(peerSpace, "目标项目", peerRelease.Revision)
-	_, err = repo.SetProjectMember(ctx, admin, source.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), source.ID, editor.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, peer.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), peer.ID, editor.MemberID, "editor")
 	must(t, err)
 	anchor, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源事项"}, "")
 	must(t, err)
@@ -79,7 +79,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	request := store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Limit: 1}
 	_, err = crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.SetProjectMember(ctx, admin, source.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), source.ID, editor.MemberID, "editor")
 	must(t, err)
 	editorOptions, err := crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, request)
 	must(t, err)

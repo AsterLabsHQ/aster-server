@@ -97,7 +97,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	build.PreviewHash = after.PreviewHash
 	project, err := createProjectFromDefinition(ctx, repo, admin, build, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	_, err = repo.ReplaceProjectRoleDefaultBindings(ctx, admin, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
 		Bindings: []store.ProjectRoleDefaultBinding{

@@ -41,7 +41,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		Name: "迭代项目", SpaceID: iterationSpace.ID}, iterationRelease.Revision)
 	must(t, err)
 	for _, project := range []store.Project{source, roadmap, iteration} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 	}
 	createRelation := func(name string, from, to store.Project, toMax *int) store.CrossSpaceRelation {
@@ -171,7 +171,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	if len(actual.Items) != 1 || actual.Items[0].ID != anchor.ID || len(actual.Items[0].PathSourceRelationIDs) != 0 {
 		t.Fatalf("reverse candidate query did not apply source scope: %+v", actual)
 	}
-	_, err = repo.SetProjectMember(ctx, admin, roadmap.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), roadmap.ID, editor.MemberID, "viewer")
 	must(t, err)
 	preview(editor, "roadmap", roadA)
 	actual, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), iteration.ID, second.ID, store.CrossSpaceCandidateQueryInput{RelationID: main.ID})
@@ -179,7 +179,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	if len(actual.Items) != 1 || actual.Items[0].ID != anchor.ID {
 		t.Fatalf("an existing path must be usable with mediator read access: %+v", actual)
 	}
-	must(t, repo.RemoveProjectMember(ctx, admin, roadmap.ID, editor.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), roadmap.ID, editor.MemberID))
 	actual, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), iteration.ID, second.ID, store.CrossSpaceCandidateQueryInput{RelationID: main.ID})
 	must(t, err)
 	if len(actual.Items) != 0 {
@@ -187,7 +187,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	}
 	_, err = link(editor, main, source, anchor, iteration, second)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = repo.SetProjectMember(ctx, admin, roadmap.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), roadmap.ID, editor.MemberID, "editor")
 	must(t, err)
 
 	cycleBindings, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{

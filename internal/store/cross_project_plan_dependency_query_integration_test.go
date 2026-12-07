@@ -33,7 +33,7 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 		row, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, row.ID, reader.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), row.ID, reader.MemberID, "viewer")
 		must(t, err)
 		return row
 	}
@@ -105,7 +105,7 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = repo.ListCrossProjectPlanDependencies(ctx, admin, target.ID, targetRoot.ID, query)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	must(t, repo.RemoveProjectMember(ctx, admin, predecessor.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), predecessor.ID, reader.MemberID))
 	if after := list(reader, 1, first.NextCursor); len(after.Items) != 0 || after.NextCursor != "" {
 		t.Fatalf("project membership revocation exposed an edge or page hint: %+v", after)
 	}

@@ -271,7 +271,7 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "回收操作和批量权限相互独立", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)

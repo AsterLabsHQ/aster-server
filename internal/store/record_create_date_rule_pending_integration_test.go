@@ -64,7 +64,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 		TypeID: "restricted-task", Title: "预备交付", Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 	}, "")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, upstreamProject.ID, creator.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), upstreamProject.ID, creator.MemberID, "viewer")
 	must(t, err)
 	_, err = repo.Record(ctx, creator, upstreamProject.ID, upstream.ID)
 	requireStatus(t, err, http.StatusNotFound)
@@ -80,7 +80,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 		},
 	})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, windowProject.ID, creator.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), windowProject.ID, creator.MemberID, "viewer")
 	must(t, err)
 	projectInput.Name = "工作项创建项目"
 	projectInput.CrossProjectDateRuleBindings = []store.ProjectCrossProjectDateRuleBinding{
@@ -99,7 +99,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	projectInput.PreviewHash = preview.PreviewHash
 	project, err := createProjectInOwnSpace(repo, ctx, admin, projectInput)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, creator.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, creator.MemberID, "editor")
 	must(t, err)
 	input := store.CreateRecordInput{TypeID: "delivery", Title: "交付工作项"}
 	read := func(actor store.Principal, recordID string) store.RecordPlan {
@@ -182,10 +182,10 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	requireStatus(t, err, http.StatusForbidden)
 	localAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, localAdmin.MemberID))
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, localAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, localAdmin.MemberID, "admin")
 	must(t, err)
 	for _, sourceID := range []string{upstreamProject.ID, windowProject.ID} {
-		_, err := repo.SetProjectMember(ctx, admin, sourceID, localAdmin.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), sourceID, localAdmin.MemberID, "editor")
 		must(t, err)
 	}
 	localPending := read(localAdmin, second.ID).PendingCrossProjectDateRules
@@ -284,7 +284,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 		t.Fatalf("create replay recalculated pending dates: %+v", replayed)
 	}
 	for _, sourceID := range []string{upstreamProject.ID, windowProject.ID} {
-		_, err := repo.SetProjectMember(ctx, admin, sourceID, localAdmin.MemberID, "admin")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), sourceID, localAdmin.MemberID, "admin")
 		must(t, err)
 	}
 	applyWithIncompleteScope := func() store.Error {

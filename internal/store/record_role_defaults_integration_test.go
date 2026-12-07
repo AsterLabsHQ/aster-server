@@ -55,13 +55,13 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 			Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
 		})
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 		must(t, err)
 		return project
 	}
 	project := createProject("采用映射的项目")
 	other := createProject("同模板的独立项目")
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, "zhou", "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, "zhou", "viewer")
 	must(t, err)
 	updateBindings := func(revision int64, urgentMember string) int64 {
 		t.Helper()
@@ -206,7 +206,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	if !slices.Equal(appCreated.RoleAssignments["qa"], []string{"zhou"}) {
 		t.Fatalf("the configured role assignment was not applied to the application's record: %+v", appCreated)
 	}
-	must(t, repo.RemoveProjectMember(ctx, owner, project.ID, "zhou"))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), project.ID, "zhou"))
 	_, err = repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: issue.ID, Title: "预览成员已退出", ExpectedRoleDefaultsRevision: &latest}, "")
 	requireDomainError(t, err, http.StatusConflict, "stale_role_defaults_revision")
 	_, err = repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: issue.ID, Title: "命中已解绑的规则"}, "")

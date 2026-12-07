@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -63,7 +64,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	}
 	assertListed := func(actor store.Principal, want bool) {
 		t.Helper()
-		projects, err := repo.Projects(ctx, actor)
+		projects, err := definitionServiceForTest(repo).Projects(ctx, definitionActorForTest(actor))
 		must(t, err)
 		found := slices.ContainsFunc(projects, func(item store.Project) bool { return item.ID == project.ID })
 		if found != want {
@@ -76,20 +77,20 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 
-	var initial store.ProjectRecycleBinEntry
+	var initial definitionfixture.ProjectRecycleBinEntry
 	send(http.MethodGet, "/projects/"+project.ID+"/lifecycle", "", http.StatusOK, &initial)
 	if initial.ID != project.ID || initial.Revision != project.LifecycleRevision || initial.DeletedAt != nil {
 		t.Fatalf("invalid initial lifecycle metadata: %+v", initial)
 	}
 	deletePath := "/projects/" + project.ID + "?revision=" + strconv.FormatInt(project.LifecycleRevision, 10)
 	send(http.MethodDelete, deletePath+"&revision=2", "", http.StatusBadRequest, nil)
-	var deleted store.ProjectRecycleBinEntry
+	var deleted definitionfixture.ProjectRecycleBinEntry
 	send(http.MethodDelete, deletePath, "", http.StatusOK, &deleted)
 	if deleted.ID != project.ID || deleted.Revision != project.LifecycleRevision+1 || deleted.DeletedAt == nil || deleted.DeletedByMemberID != owner.MemberID {
 		t.Fatalf("incorrect project tombstone or lifecycle revision: %+v", deleted)
 	}
 	const recyclePath = "/projects/recycle-bin"
-	var bin store.ProjectRecycleBinPage
+	var bin definitionfixture.ProjectRecycleBinPage
 	send(http.MethodGet, recyclePath+"?limit=1", "", http.StatusOK, &bin)
 	if len(bin.Items) != 1 || bin.Items[0].ID != project.ID || bin.Items[0].Revision != deleted.Revision {
 		t.Fatalf("project not visible in the authorized recycle bin: %+v", bin)
@@ -132,7 +133,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("recycled project yielded a new outbound action: %+v", paused)
 	}
 
-	var restored store.ProjectRecycleBinEntry
+	var restored definitionfixture.ProjectRecycleBinEntry
 	restoreInput := `{"revision":` + strconv.FormatInt(deleted.Revision, 10) + `}`
 	send(http.MethodPost, recyclePath+"/"+project.ID+":restore", restoreInput, http.StatusOK, &restored)
 	if restored.ID != project.ID || restored.Revision != deleted.Revision+1 || restored.DeletedAt != nil || restored.DeletedByMemberID != "" {

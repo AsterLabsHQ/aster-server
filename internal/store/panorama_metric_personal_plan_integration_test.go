@@ -52,7 +52,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 			if member.MemberID == participant.MemberID {
 				role = "viewer"
 			}
-			_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, role)
+			_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, role)
 			must(t, err)
 		}
 		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "实施", TypeID: "delivery",
@@ -193,7 +193,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	must(t, err)
 	assertChart(first, 1, "90", "36")
 	assertChart(second, 1, "800", "320")
-	must(t, repo.RemoveProjectMember(ctx, admin, dynamic.ID, first.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), dynamic.ID, first.MemberID))
 	assertChart(first, 0, "", "")
 	_, err = drilldownPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")

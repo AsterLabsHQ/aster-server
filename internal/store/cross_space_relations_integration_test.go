@@ -55,7 +55,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	targetProject, err := repo.CreateProject(ctx, targetAdmin, store.CreateProjectInput{Name: "交付项目", SpaceID: target.ID,
 		TemplateID: identity.ID, TemplateRevision: identityRelease.Revision})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, targetAdmin, targetProject.ID, sourceAdmin.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(targetAdmin), targetProject.ID, sourceAdmin.MemberID, "viewer")
 	must(t, err)
 
 	limit := 2

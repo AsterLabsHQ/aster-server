@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
@@ -160,7 +161,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	if targetUpgrade.State != "finished" || targetUpgrade.Upgraded != 2 || len(targetUpgrade.Items) != 2 {
 		t.Fatalf("expected only the two reused target records in the upgrade results: %+v", targetUpgrade)
 	}
-	_, err = repo.DeleteProject(ctx, actor, source.ID, source.LifecycleRevision)
+	_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(actor), source.ID, source.LifecycleRevision)
 	must(t, err)
 	blocked := runWorkItemTypeReuse(t, ctx, db, repo, actor, target.ID, link.ID)
 	if blocked.State != "blocked" || blocked.IssueCode != "project_not_found" || blocked.TargetProjectRevision != automaticSync.TargetProjectRevision {
@@ -179,7 +180,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 		}
 	})
 	must(t, err)
-	audit, err := repo.ProjectConfigurationAudit(ctx, actor, target.ID, store.ProjectConfigurationAuditQuery{
+	audit, err := definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(actor), target.ID, definitionfixture.ProjectConfigurationAuditQuery{
 		EventType: "project.type_reuse_synced",
 	})
 	must(t, err)

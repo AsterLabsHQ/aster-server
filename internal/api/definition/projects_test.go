@@ -1,0 +1,293 @@
+package definition
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	"ones.local/backend/internal/authz"
+	domain "ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/platform/errs"
+)
+
+type stubService struct {
+	Service
+	actor        domain.Actor
+	projectID    string
+	spaceID      string
+	memberID     string
+	eventID      string
+	role         string
+	revision     int64
+	pageQuery    domain.RecordPageQuery
+	auditQuery   domain.ProjectConfigurationAuditQuery
+	previewInput domain.ProjectPermissionPreviewInput
+
+	projects   []domain.Project
+	lifecycle  domain.ProjectRecycleBinEntry
+	binPage    domain.ProjectRecycleBinPage
+	members    []domain.ProjectMember
+	candidates []domain.Member
+	groups     []identitycontract.TenantPermissionGroupSummary
+	preview    domain.ProjectPermissionPreview
+	auditPage  domain.ProjectConfigurationAuditPage
+	auditEvt   domain.ProjectConfigurationAuditDetail
+	spacePage  domain.SpaceAuditPage
+	err        error
+}
+
+func (s *stubService) Projects(_ context.Context, actor domain.Actor) ([]domain.Project, error) {
+	s.actor = actor
+	return s.projects, s.err
+}
+
+func (s *stubService) ProjectLifecycle(_ context.Context, actor domain.Actor, projectID string) (domain.ProjectRecycleBinEntry, error) {
+	s.actor, s.projectID = actor, projectID
+	return s.lifecycle, s.err
+}
+
+func (s *stubService) ProjectRecycleBin(_ context.Context, actor domain.Actor, input domain.RecordPageQuery) (domain.ProjectRecycleBinPage, error) {
+	s.actor, s.pageQuery = actor, input
+	return s.binPage, s.err
+}
+
+func (s *stubService) DeleteProject(_ context.Context, actor domain.Actor, projectID string, revision int64) (domain.ProjectRecycleBinEntry, error) {
+	s.actor, s.projectID, s.revision = actor, projectID, revision
+	return s.lifecycle, s.err
+}
+
+func (s *stubService) RestoreProjectFromRecycleBin(_ context.Context, actor domain.Actor, projectID string, revision int64) (domain.ProjectRecycleBinEntry, error) {
+	s.actor, s.projectID, s.revision = actor, projectID, revision
+	return s.lifecycle, s.err
+}
+
+func (s *stubService) ProjectMembers(_ context.Context, actor domain.Actor, projectID string) ([]domain.ProjectMember, error) {
+	s.actor, s.projectID = actor, projectID
+	return s.members, s.err
+}
+
+func (s *stubService) MemberCandidates(_ context.Context, actor domain.Actor, projectID string) ([]domain.Member, error) {
+	s.actor, s.projectID = actor, projectID
+	return s.candidates, s.err
+}
+
+func (s *stubService) SetProjectMember(_ context.Context, actor domain.Actor, projectID, memberID, role string) (domain.ProjectMember, error) {
+	s.actor, s.projectID, s.memberID, s.role = actor, projectID, memberID, role
+	return domain.ProjectMember{ID: memberID, Role: role}, s.err
+}
+
+func (s *stubService) RemoveProjectMember(_ context.Context, actor domain.Actor, projectID, memberID string) error {
+	s.actor, s.projectID, s.memberID = actor, projectID, memberID
+	return s.err
+}
+
+func (s *stubService) PreviewProjectPermissions(_ context.Context, actor domain.Actor, projectID string, input domain.ProjectPermissionPreviewInput) (domain.ProjectPermissionPreview, error) {
+	s.actor, s.projectID, s.previewInput = actor, projectID, input
+	return s.preview, s.err
+}
+
+func (s *stubService) ProjectPermissionGroups(_ context.Context, actor domain.Actor, projectID string) ([]identitycontract.TenantPermissionGroupSummary, error) {
+	s.actor, s.projectID = actor, projectID
+	return s.groups, s.err
+}
+
+func (s *stubService) ProjectConfigurationAudit(_ context.Context, actor domain.Actor, projectID string, query domain.ProjectConfigurationAuditQuery) (domain.ProjectConfigurationAuditPage, error) {
+	s.actor, s.projectID, s.auditQuery = actor, projectID, query
+	return s.auditPage, s.err
+}
+
+func (s *stubService) ProjectConfigurationAuditEvent(_ context.Context, actor domain.Actor, projectID, eventID string) (domain.ProjectConfigurationAuditDetail, error) {
+	s.actor, s.projectID, s.eventID = actor, projectID, eventID
+	return s.auditEvt, s.err
+}
+
+func (s *stubService) SpaceAudit(_ context.Context, actor domain.Actor, spaceID string, query domain.SpaceAuditQuery) (domain.SpaceAuditPage, error) {
+	s.actor, s.spaceID, s.auditQuery = actor, spaceID, query
+	return s.spacePage, s.err
+}
+
+var testIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+
+func testActor(t *testing.T) domain.Actor {
+	t.Helper()
+	subject, err := authz.NewMemberSubject("tenant-a", "member-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return domain.Actor{Subject: subject, RequestID: "req-test"}
+}
+
+func newTestHandler(svc Service) *Handler {
+	writeErr := func(ctx kratoshttp.Context, status int, code, message string) error {
+		return ctx.JSON(status, errs.ResponseBody{Code: code, Message: message})
+	}
+	return NewHandler(svc, Hooks{
+		JSONBodyLimit: 1 << 20,
+		ReadJSON: func(ctx kratoshttp.Context, _ int64, validate func([]byte) error, dst any) bool {
+			raw, err := io.ReadAll(ctx.Request().Body)
+			if err != nil {
+				_ = writeErr(ctx, http.StatusBadRequest, "invalid_json", err.Error())
+				return false
+			}
+			if validate != nil {
+				if err := validate(raw); err != nil {
+					_ = writeErr(ctx, http.StatusBadRequest, "invalid_json", err.Error())
+					return false
+				}
+			}
+			if err := json.Unmarshal(raw, dst); err != nil {
+				_ = writeErr(ctx, http.StatusBadRequest, "invalid_json", err.Error())
+				return false
+			}
+			return true
+		},
+		ValidateObject: func([]byte) error { return nil },
+		ValidateObjectProperties: func([]byte, ...string) error {
+			return nil
+		},
+		ValidIdentifier: testIdentifierPattern.MatchString,
+		ReadRecordPageValues: func(ctx kratoshttp.Context, values url.Values, cursorLimit int) (domain.RecordPageQuery, bool) {
+			query := domain.RecordPageQuery{Limit: 50, Cursor: values.Get("cursor")}
+			if len(query.Cursor) > cursorLimit {
+				_ = writeErr(ctx, http.StatusBadRequest, "invalid_cursor", "cursor too long")
+				return domain.RecordPageQuery{}, false
+			}
+			if values.Has("limit") {
+				limit, err := strconv.Atoi(values.Get("limit"))
+				if err != nil || limit < 1 || limit > 100 {
+					_ = writeErr(ctx, http.StatusBadRequest, "invalid_limit", "limit out of range")
+					return domain.RecordPageQuery{}, false
+				}
+				query.Limit = limit
+			}
+			return query, true
+		},
+		ReadRecycleBinPage: func(ctx kratoshttp.Context) (domain.RecordPageQuery, bool) {
+			return domain.RecordPageQuery{Limit: 20, Cursor: ctx.Request().URL.Query().Get("cursor")}, true
+		},
+		ReadLifecycleDeleteRevision: func(ctx kratoshttp.Context, _ string) (int64, bool) {
+			rev, err := strconv.ParseInt(ctx.Request().URL.Query().Get("revision"), 10, 64)
+			if err != nil || rev < 1 {
+				_ = writeErr(ctx, http.StatusBadRequest, "invalid_revision", "bad revision")
+				return 0, false
+			}
+			return rev, true
+		},
+		ReadRecycleBinRestoreRevision: func(ctx kratoshttp.Context, _ string) (int64, bool) {
+			var body struct {
+				Revision int64 `json:"revision"`
+			}
+			if err := json.NewDecoder(ctx.Request().Body).Decode(&body); err != nil || body.Revision < 1 {
+				_ = writeErr(ctx, http.StatusBadRequest, "invalid_revision", "bad restore revision")
+				return 0, false
+			}
+			return body.Revision, true
+		},
+		WriteError: writeErr,
+		HandleError: func(ctx kratoshttp.Context, _ string, err error) error {
+			mapped := errs.MapHTTP(err)
+			return writeErr(ctx, mapped.Status, mapped.Code, mapped.Message)
+		},
+	})
+}
+
+func TestDefinitionProjectGovernanceHandlers(t *testing.T) {
+	actor := testActor(t)
+	svc := &stubService{
+		lifecycle: domain.ProjectRecycleBinEntry{ID: "proj-1", Name: "Alpha", SpaceID: "space-1", Revision: 2},
+		preview:   domain.ProjectPermissionPreview{ConfigRevision: 4, MemberID: "m-2", TypeID: "task"},
+		auditEvt:  domain.ProjectConfigurationAuditDetail{ProjectConfigurationAuditEntry: domain.ProjectConfigurationAuditEntry{ID: "evt-1", Type: "project.deleted"}, Details: map[string]any{"lifecycleRevision": int64(2)}},
+	}
+	handler := newTestHandler(svc)
+	server := kratoshttp.NewServer()
+	root := server.Route("/")
+	bind := func(method, path string, fn func(kratoshttp.Context, domain.Actor) error) {
+		root.Handle(method, path, func(ctx kratoshttp.Context) error { return fn(ctx, actor) })
+	}
+	bind(http.MethodGet, "/open/v1/projects", handler.Projects)
+	bind(http.MethodGet, "/open/v1/projects/recycle-bin", handler.ProjectRecycleBin)
+	bind(http.MethodGet, "/open/v1/projects/{projectId}/lifecycle", handler.ProjectLifecycle)
+	bind(http.MethodDelete, "/open/v1/projects/{projectId}", handler.DeleteProject)
+	bind(http.MethodPost, "/open/v1/projects/recycle-bin/{projectId}:restore", handler.RestoreProjectFromRecycleBin)
+	bind(http.MethodGet, "/open/v1/projects/{projectId}/members", handler.ProjectMembers)
+	bind(http.MethodGet, "/open/v1/projects/{projectId}/member-candidates", handler.MemberCandidates)
+	bind(http.MethodPut, "/open/v1/projects/{projectId}/members/{memberId}", handler.SetProjectMember)
+	bind(http.MethodDelete, "/open/v1/projects/{projectId}/members/{memberId}", handler.RemoveProjectMember)
+	bind(http.MethodPost, "/open/v1/projects/{projectId}/permissions:preview", handler.PreviewProjectPermissions)
+	bind(http.MethodGet, "/open/v1/projects/{projectId}/permission-groups", handler.ProjectPermissionGroups)
+	bind(http.MethodGet, "/open/v1/projects/{projectId}/configuration-audit", handler.ProjectConfigurationAudit)
+	bind(http.MethodGet, "/open/v1/projects/{projectId}/configuration-audit/{eventId}", handler.ProjectConfigurationAuditEvent)
+	bind(http.MethodGet, "/open/v1/spaces/{spaceId}/audit", handler.SpaceAudit)
+
+	do := func(method, target, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		return res
+	}
+
+	if res := do(http.MethodGet, "/open/v1/projects", ""); res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` {
+		t.Fatalf("Projects empty slice mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodGet, "/open/v1/projects/recycle-bin?cursor=c1", ""); res.Code != http.StatusOK || svc.pageQuery.Cursor != "c1" || strings.TrimSpace(res.Body.String()) != `{"items":[]}` {
+		t.Fatalf("ProjectRecycleBin mismatch: %d %s %+v", res.Code, res.Body, svc.pageQuery)
+	}
+	if res := do(http.MethodGet, "/open/v1/projects/proj-1/lifecycle", ""); res.Code != http.StatusOK || svc.projectID != "proj-1" {
+		t.Fatalf("ProjectLifecycle mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodDelete, "/open/v1/projects/proj-1?revision=2", ""); res.Code != http.StatusOK || svc.revision != 2 {
+		t.Fatalf("DeleteProject mismatch: %d %s rev=%d", res.Code, res.Body, svc.revision)
+	}
+	if res := do(http.MethodPost, "/open/v1/projects/recycle-bin/proj-1:restore", `{"revision":3}`); res.Code != http.StatusOK || svc.revision != 3 {
+		t.Fatalf("RestoreProjectFromRecycleBin mismatch: %d %s rev=%d", res.Code, res.Body, svc.revision)
+	}
+	if res := do(http.MethodGet, "/open/v1/projects/proj-1/members", ""); res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` {
+		t.Fatalf("ProjectMembers mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodGet, "/open/v1/projects/proj-1/member-candidates", ""); res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` {
+		t.Fatalf("MemberCandidates mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodPut, "/open/v1/projects/proj-1/members/m-2", `{"role":"owner"}`); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"invalid_project_role"`) {
+		t.Fatalf("SetProjectMember invalid role mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodPut, "/open/v1/projects/proj-1/members/m-2", `{"role":"editor"}`); res.Code != http.StatusOK || svc.memberID != "m-2" || svc.role != "editor" {
+		t.Fatalf("SetProjectMember mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodDelete, "/open/v1/projects/proj-1/members/m-2", ""); res.Code != http.StatusNoContent || svc.memberID != "m-2" {
+		t.Fatalf("RemoveProjectMember mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodPost, "/open/v1/projects/proj-1/permissions:preview", `{"memberId":"m-2","typeId":"task"}`); res.Code != http.StatusOK || svc.previewInput.MemberID != "m-2" || svc.previewInput.TypeID != "task" {
+		t.Fatalf("PreviewProjectPermissions mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodGet, "/open/v1/projects/proj-1/permission-groups", ""); res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` {
+		t.Fatalf("ProjectPermissionGroups mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodGet, "/open/v1/projects/proj-1/configuration-audit?eventType=bad/type", ""); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"invalid_project_configuration_audit_filter"`) {
+		t.Fatalf("ProjectConfigurationAudit filter scope mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodGet, "/open/v1/spaces/space-1/audit?eventType=bad/type", ""); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"invalid_space_audit_filter"`) {
+		t.Fatalf("SpaceAudit shared query parser scope mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodGet, "/open/v1/projects/proj-1/configuration-audit?limit=10&eventType=project.deleted", ""); res.Code != http.StatusOK || svc.auditQuery.Limit != 10 || svc.auditQuery.EventType != "project.deleted" {
+		t.Fatalf("ProjectConfigurationAudit mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodGet, "/open/v1/projects/proj-1/configuration-audit/evt-1?extra=1", ""); res.Code != http.StatusBadRequest {
+		t.Fatalf("ProjectConfigurationAuditEvent query guard mismatch: %d %s", res.Code, res.Body)
+	}
+	if res := do(http.MethodGet, "/open/v1/projects/proj-1/configuration-audit/evt-1", ""); res.Code != http.StatusOK || svc.eventID != "evt-1" {
+		t.Fatalf("ProjectConfigurationAuditEvent mismatch: %d %s", res.Code, res.Body)
+	}
+}

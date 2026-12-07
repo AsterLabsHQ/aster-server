@@ -79,21 +79,3 @@ func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Principal
 	}
 	return revision, nil
 }
-
-func (s *Store) applicationProjects(ctx context.Context, actor Principal) ([]Project, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeProjectsRead, false); err != nil {
-		return nil, err
-	}
-	projects, err := queryRows(ctx, tx, scanProject, `SELECT `+projectRowColumns+`
-		FROM application_project_grants g JOIN active_projects p ON (p.tenant_id, p.id) = (g.tenant_id, g.project_id)
-		WHERE g.tenant_id = $1 AND g.installation_id = $2 ORDER BY p.name, p.id`, actor.TenantID, actor.InstallationID)
-	if err != nil {
-		return nil, err
-	}
-	return projects, tx.Commit()
-}

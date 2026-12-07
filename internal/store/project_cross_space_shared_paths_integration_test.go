@@ -34,7 +34,7 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	viaRelease := publishDefinitionFixture(t, repo, admin, via.ID, viaDraft)
 	viaProject, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "路线图项目", SpaceID: via.ID}, viaRelease.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, viaProject.ID, otherAdmin.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), viaProject.ID, otherAdmin.MemberID, "viewer")
 	must(t, err)
 	sourceDraft := sampleProjectDefinition()
 	sourceDraft.Revision = 1
@@ -43,7 +43,7 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "需求项目", SpaceID: source.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, otherAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, otherAdmin.MemberID, "admin")
 	must(t, err)
 	connect := func(from, to store.CrossSpaceRelationEndpoint, name, reverseName string) store.CrossSpaceRelation {
 		t.Helper()

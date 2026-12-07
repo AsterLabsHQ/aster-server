@@ -41,9 +41,9 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	project := createLinkTestProject(t, repo, admin, "工作项关联分页")
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	makeRecord := func(kind, title string, eligible bool) store.Record {
 		t.Helper()

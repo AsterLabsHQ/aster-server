@@ -19,7 +19,7 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 		Name: "评论提及通知", TemplateID: "software",
 	})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, recipient.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, recipient.MemberID, "viewer")
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "提及测试需求"}, "")
 	must(t, err)
@@ -76,7 +76,7 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 		marked.Content.Link.CommentID != "" {
 		t.Fatalf("mark read did not preserve the authorized archived projection: %+v", marked)
 	}
-	must(t, repo.RemoveProjectMember(ctx, owner, project.ID, recipient.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), project.ID, recipient.MemberID))
 	hidden, err := notifications.MemberNotifications(ctx, openPlatformSubject(recipient), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
 	if len(hidden.Items) != 0 || hidden.UnreadCount != 0 {

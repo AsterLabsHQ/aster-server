@@ -25,10 +25,10 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "逐条校验的批量流转"})
 	must(t, err)
 	for _, member := range []store.Principal{editor, other} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 
 	const workflow, target = "hotfix", "closed"
@@ -208,10 +208,10 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		t.Fatal("an unreadable field edit changed the editor's confirmed transition preview")
 	}
 	input.PreviewHash = confirmation.PreviewHash
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "viewer")
 	must(t, err)
 	assertHTTPError(editorServer, "apply", input, key, http.StatusForbidden, "project_read_only")
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, installStatusAutomationApp(t, repo, owner, project), nil)
 	_, err = repo.PreviewRecordBatchTransition(ctx, app, project.ID, input)

@@ -28,9 +28,9 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "节点与任务联动排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, outsideNode.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, outsideNode.MemberID, "editor")
 	must(t, err)
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "交付计划", TypeID: "delivery",

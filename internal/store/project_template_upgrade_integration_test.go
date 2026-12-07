@@ -49,7 +49,7 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 		return project
 	}
 	local, clean, unselected := newProject("有本地修改"), newProject("直接升级"), newProject("明确不选")
-	_, err = repo.SetProjectMember(ctx, admin, clean.ID, member.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), clean.ID, member.MemberID, "admin")
 	must(t, err)
 	candidates, err := repo.TemplateUpgradeProjects(ctx, member, template.ID)
 	must(t, err)

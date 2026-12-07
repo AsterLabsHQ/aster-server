@@ -91,16 +91,6 @@ func projectRoleAccess(ctx context.Context, tx *sql.Tx, principal Principal, pro
 	return project.value(), revision, role, err
 }
 
-func (s *Store) Projects(ctx context.Context, principal Principal) ([]Project, error) {
-	if principal.IsApplication() {
-		return s.applicationProjects(ctx, principal)
-	}
-	return queryRows(ctx, s.db, scanProject, `SELECT `+projectRowColumns+` FROM active_projects p
-		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		WHERE p.tenant_id = $1 AND m.member_id = $2 AND `+tenantMemberActiveSQL+`
-		ORDER BY p.name, p.id`, principal.TenantID, principal.MemberID)
-}
-
 type scanner interface {
 	Scan(...any) error
 }
@@ -121,12 +111,6 @@ func (row *projectRow) value() Project {
 	result := row.project
 	result.TemplateID, result.TemplateRevision = row.templateID.String, row.templateRevision.Int64
 	return result
-}
-
-func scanProject(row scanner) (Project, error) {
-	var project projectRow
-	err := row.Scan(project.targets()...)
-	return project.value(), err
 }
 
 func readRows[T any](rows *sql.Rows, fn func(scanner) (T, error)) ([]T, error) {

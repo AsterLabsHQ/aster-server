@@ -21,7 +21,7 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), first.SpaceID, reader.MemberID, "member")
 	must(t, err)
 	for _, project := range []store.Project{first, second} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "viewer")
 		must(t, err)
 	}
 	create := func(project store.Project, typeID, title, priority, evidence string) string {
@@ -123,7 +123,7 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	_, err = queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{Cursor: inherited.NextCursor, SkipViewDefaults: true})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
-	must(t, repo.RemoveProjectMember(ctx, admin, second.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), second.ID, reader.MemberID))
 	assertRows(query(panoramafixture.ViewQueryInput{}), urgent)
 	_, err = queryPanoramaView(repo, ctx, reader, view.ID, panoramafixture.ViewQueryInput{Cursor: inherited.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

@@ -13,7 +13,7 @@ import (
 
 func TestAuthorizationPanoramaMetricsHiddenDonorNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
-	authzWorldResult(world.repo.SetProjectMember(world.ctx, world.admin, world.project.ID, world.editor.MemberID, "admin")).require(t)
+	authzWorldResult(newDefinitionTestService(world.db, world.identity).SetProjectMember(world.ctx, definitionActorForAPITest(t, world.admin), world.project.ID, world.editor.MemberID, "admin")).require(t)
 	first := world.ticket("A visible metric row", "", "1", false)
 	last := world.ticket("C visible metric row", "", "3", false)
 

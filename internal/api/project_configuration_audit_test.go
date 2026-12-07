@@ -10,31 +10,33 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type projectConfigurationAuditHTTPStore struct {
 	applicationHTTPTestStore
-	actor     store.Principal
+	definitionTestService
+	actor     definition.Actor
 	projectID string
 	eventID   string
-	query     store.ProjectConfigurationAuditQuery
-	page      store.ProjectConfigurationAuditPage
-	detail    store.ProjectConfigurationAuditDetail
+	query     definition.ProjectConfigurationAuditQuery
+	page      definition.ProjectConfigurationAuditPage
+	detail    definition.ProjectConfigurationAuditDetail
 	err       error
 	calls     int
 }
 
-func (s *projectConfigurationAuditHTTPStore) ProjectConfigurationAudit(_ context.Context, actor store.Principal, projectID string,
-	query store.ProjectConfigurationAuditQuery,
-) (store.ProjectConfigurationAuditPage, error) {
+func (s *projectConfigurationAuditHTTPStore) ProjectConfigurationAudit(_ context.Context, actor definition.Actor, projectID string,
+	query definition.ProjectConfigurationAuditQuery,
+) (definition.ProjectConfigurationAuditPage, error) {
 	s.actor, s.projectID, s.query = actor, projectID, query
 	s.calls++
 	return s.page, s.err
 }
 
-func (s *projectConfigurationAuditHTTPStore) ProjectConfigurationAuditEvent(_ context.Context, actor store.Principal, projectID, eventID string,
-) (store.ProjectConfigurationAuditDetail, error) {
+func (s *projectConfigurationAuditHTTPStore) ProjectConfigurationAuditEvent(_ context.Context, actor definition.Actor, projectID, eventID string,
+) (definition.ProjectConfigurationAuditDetail, error) {
 	s.actor, s.projectID, s.eventID = actor, projectID, eventID
 	s.calls++
 	return s.detail, s.err
@@ -87,7 +89,7 @@ func TestProjectConfigurationAuditTransport(t *testing.T) {
 	}
 	res := request(listPath, testToken)
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` ||
-		data.projectID != "project-a" || data.query.Limit != 50 || data.actor.MemberID != "member" || data.actor.RequestID == "" {
+		data.projectID != "project-a" || data.query.Limit != 50 || data.actor.MemberID() != "member" || data.actor.RequestID == "" {
 		t.Fatalf("default audit request was not scoped or normalized: query=%+v actor=%+v status=%d %s", data.query, data.actor, res.Code, res.Body)
 	}
 	data.err = &store.Error{Status: http.StatusForbidden, Code: "project_admin_required", Message: "需要项目管理员权限"}
@@ -103,14 +105,14 @@ func TestProjectConfigurationAuditTransport(t *testing.T) {
 		"limit": {"10"}, "cursor": {"audit-cursor"}, "eventType": {"project.config_published"},
 		"actorMemberId": {"admin-a"}, "from": {"2026-11-27T13:55:14.123456789+08:00"}, "to": {"2026-11-27T05:56:14Z"},
 	}
-	entry := store.ProjectConfigurationAuditEntry{
+	entry := definition.ProjectConfigurationAuditEntry{
 		ID: "audit-event-a", Type: "project.config_published", OccurredAt: from,
-		Actor:    store.SpaceAuditActor{Kind: "member", MemberID: "admin-a", Name: "管理员"},
-		Resource: store.SpaceAuditResource{Type: "project_config", ID: "project-a", Revision: 3},
+		Actor:    definition.SpaceAuditActor{Kind: "member", MemberID: "admin-a", Name: "管理员"},
+		Resource: definition.SpaceAuditResource{Type: "project_config", ID: "project-a", Revision: 3},
 	}
-	data.page = store.ProjectConfigurationAuditPage{Items: []store.ProjectConfigurationAuditEntry{entry}, NextCursor: "next-a"}
+	data.page = definition.ProjectConfigurationAuditPage{Items: []definition.ProjectConfigurationAuditEntry{entry}, NextCursor: "next-a"}
 	res = request(listPath+"?"+filters.Encode(), testToken)
-	var page store.ProjectConfigurationAuditPage
+	var page definition.ProjectConfigurationAuditPage
 	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
@@ -121,10 +123,10 @@ func TestProjectConfigurationAuditTransport(t *testing.T) {
 		strings.Contains(res.Body.String(), `"details"`) {
 		t.Fatalf("list lost the filter or summary contract: query=%+v status=%d %s", data.query, res.Code, res.Body)
 	}
-	entry.Actor = store.SpaceAuditActor{Kind: "system"}
-	data.detail = store.ProjectConfigurationAuditDetail{ProjectConfigurationAuditEntry: entry, Details: map[string]any{"revision": 3}}
+	entry.Actor = definition.SpaceAuditActor{Kind: "system"}
+	data.detail = definition.ProjectConfigurationAuditDetail{ProjectConfigurationAuditEntry: entry, Details: map[string]any{"revision": 3}}
 	res = request(detailPath, testToken)
-	var detail store.ProjectConfigurationAuditDetail
+	var detail definition.ProjectConfigurationAuditDetail
 	if err := json.Unmarshal(res.Body.Bytes(), &detail); err != nil {
 		t.Fatal(err)
 	}

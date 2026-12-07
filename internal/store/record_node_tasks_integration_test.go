@@ -37,7 +37,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		Name: "节点任务归属", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for actor, role := range map[store.Principal]string{owner: "editor", worker: "editor", viewer: "viewer"} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, role)
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, role)
 		must(t, err)
 	}
 	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "带节点的交付",

@@ -400,7 +400,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 		SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, assignee.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, assignee.MemberID, "editor")
 	must(t, err)
 
 	// 1. Partially succeeded import assigning rows to assignee:
@@ -545,7 +545,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 			must(t, err)
 		}
 	}
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, assignee.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, assignee.MemberID))
 	assigneeInbox, err = notifications.MemberNotifications(ctx, openPlatformSubject(assignee), notificationfixture.MemberNotificationQuery{
 		Kind: "record_import_completed",
 	})

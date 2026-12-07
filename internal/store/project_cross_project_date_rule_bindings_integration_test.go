@@ -63,7 +63,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 			Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 		}, "")
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, operator.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, operator.MemberID, "editor")
 		must(t, err)
 		return project, task
 	}
@@ -109,14 +109,14 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Fatal("saving default bindings at project creation unexpectedly created records")
 	}
 	for _, peer := range []store.Project{source, target} {
-		_, err = repo.DeleteProject(ctx, admin, peer.ID, 1)
+		_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(admin), peer.ID, 1)
 		requireDomainError(t, err, http.StatusConflict, "project_has_cross_project_date_rule_bindings")
 	}
-	parked, err := repo.DeleteProject(ctx, admin, main.ID, 1)
+	parked, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(admin), main.ID, 1)
 	must(t, err)
-	_, err = repo.RestoreProjectFromRecycleBin(ctx, admin, main.ID, parked.Revision)
+	_, err = definitionServiceForTest(repo).RestoreProjectFromRecycleBin(ctx, definitionActorForTest(admin), main.ID, parked.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, main.ID, operator.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), main.ID, operator.MemberID, "admin")
 	must(t, err)
 	readSettings := func(actor store.Principal) store.ProjectCrossProjectDateRuleBindings {
 		t.Helper()
@@ -211,7 +211,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, admin, store.CrossProjectPlanScheduleInput{Plans: plans, AnchorDate: "2026-12-07", Direction: "forward"})
 	must(t, err)
 
-	must(t, repo.RemoveProjectMember(ctx, admin, source.ID, operator.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), source.ID, operator.MemberID))
 	hidden := readSettings(operator)
 	if len(hidden.Unavailable) != 1 || hidden.Unavailable[0].Key != "upstream" || !reflect.DeepEqual(hidden.Bindings, []store.ProjectCrossProjectDateRuleBinding{downBinding}) {
 		t.Fatalf("read lost peer authorization but exposed its endpoint: %+v", hidden)
@@ -250,7 +250,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	}
 
 	limited := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err = repo.SetProjectMember(ctx, admin, main.ID, limited.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), main.ID, limited.MemberID, "editor")
 	must(t, err)
 	create.Title = "编辑者创建普通交付事项"
 	beforeBinding, err := repo.CreateRecord(ctx, limited, main.ID, create, "editor-before-binding")

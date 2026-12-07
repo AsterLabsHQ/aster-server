@@ -20,7 +20,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	viewer := store.Principal{TenantID: actor.TenantID, MemberID: "fang"}
 	editor := store.Principal{TenantID: actor.TenantID, MemberID: "zhou"}
 	for _, member := range []struct{ id, role string }{{viewer.MemberID, "viewer"}, {editor.MemberID, "editor"}, {"chen", "editor"}} {
-		_, err := repo.SetProjectMember(ctx, actor, project.ID, member.id, member.role)
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(actor), project.ID, member.id, member.role)
 		must(t, err)
 	}
 	limit := 1
@@ -82,7 +82,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	requireLifecycleError(t, repo.DeleteLink(ctx, actor, project.ID, link), http.StatusConflict, "record_link_archived")
 	_, err = repo.CreateLink(ctx, actor, project.ID, store.Link{RelationID: "cast", SourceID: shot.ID, TargetID: other.ID})
 	requireLifecycleError(t, err, http.StatusConflict, "relation_limit")
-	requireLifecycleError(t, repo.RemoveProjectMember(ctx, actor, project.ID, editor.MemberID), http.StatusConflict, "member_has_assignments")
+	requireLifecycleError(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(actor), project.ID, editor.MemberID), http.StatusConflict, "member_has_assignments")
 	archivedTask, err := repo.SetRecordArchived(ctx, actor, project.ID, task.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, task.ID), true)
 	must(t, err)
 	myWork, err := repo.MyWork(ctx, editor, store.MyWorkQuery{})
@@ -109,7 +109,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_failed_archived_assignment_cleanup
 		CHECK (event_type <> 'work_item.assignees_changed') NOT VALID`)
 	must(t, err)
-	removeErr := repo.RemoveProjectMember(ctx, actor, project.ID, editor.MemberID)
+	removeErr := definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(actor), project.ID, editor.MemberID)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_failed_archived_assignment_cleanup`)
 	must(t, err)
 	if removeErr == nil {
@@ -121,7 +121,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		!slices.Equal(unchanged.Items[0].AssigneeIDs, archivedTask.AssigneeIDs) || !slices.Equal(unchanged.Items[1].AssigneeIDs, archivedAsset.AssigneeIDs) {
 		t.Fatalf("failed membership removal changed archived records: %+v", unchanged)
 	}
-	must(t, repo.RemoveProjectMember(ctx, actor, project.ID, editor.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(actor), project.ID, editor.MemberID))
 	_, err = repo.ArchivedRecords(ctx, editor, project.ID, store.RecordPageQuery{})
 	requireLifecycleError(t, err, http.StatusNotFound, "project_not_found")
 	var assignmentEvents int

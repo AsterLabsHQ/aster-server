@@ -39,7 +39,7 @@ func exerciseEventSubscriptions(t *testing.T, db *sql.DB, repo *store.Store, own
 	first := installEventTestApplication(t, repo, owner, definition.ID, scopes, "第一租户事件项目")
 	second := installEventTestApplication(t, repo, otherOwner, definition.ID, scopes, "第二租户事件项目")
 	projectOnlyAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	_, err = repo.SetProjectMember(ctx, owner, first.project.ID, projectOnlyAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), first.project.ID, projectOnlyAdmin.MemberID, "admin")
 	must(t, err)
 	readOnlyApp := issueEventTestPrincipal(t, repo, first.credential, []string{"events:read"})
 	manageOnlyApp := issueEventTestPrincipal(t, repo, first.credential, []string{"events:manage"})
@@ -121,7 +121,7 @@ func exerciseEventSubscriptions(t *testing.T, db *sql.DB, repo *store.Store, own
 
 	created := createEventTestRecord(t, repo, first, "private-subscription-title")
 	foreign := createEventTestRecord(t, repo, second, "foreign-subscription-tenant-title")
-	_, err = repo.SetProjectMember(ctx, owner, first.project.ID, "chen", "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), first.project.ID, "chen", "viewer")
 	must(t, err)
 	changedTitle := "private-subscription-update-title"
 	_, err = repo.UpdateRecord(ctx, owner, first.project.ID, created.ID, store.UpdateRecordInput{Revision: created.Revision, Title: &changedTitle,

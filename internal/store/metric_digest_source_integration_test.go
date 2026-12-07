@@ -24,7 +24,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.SpaceID, publisher.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, home.ID, publisher.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), home.ID, publisher.MemberID, "admin")
 	must(t, err)
 	for _, project := range []store.Project{home, source} {
 		_, err = publishProjectDefinition(ctx, repo, admin, project.ID, sampleProjectDefinition())
@@ -79,7 +79,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	}
 	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(publisher), home.ID, ruleID, ruleInput)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
-	_, err = repo.SetProjectMember(ctx, admin, source.ID, publisher.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), source.ID, publisher.MemberID, "viewer")
 	must(t, err)
 	rule, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(publisher), home.ID, ruleID, ruleInput)
 	must(t, err)
@@ -129,9 +129,9 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	}
 
 	deliver(*preview.ScheduledFor, true)
-	must(t, repo.RemoveProjectMember(ctx, admin, source.ID, publisher.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), source.ID, publisher.MemberID))
 	deliver(preview.ScheduledFor.AddDate(0, 0, 1), false)
-	_, err = repo.SetProjectMember(ctx, admin, source.ID, publisher.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), source.ID, publisher.MemberID, "viewer")
 	must(t, err)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, source.ID))
 	deliver(preview.ScheduledFor.AddDate(0, 0, 2), false)

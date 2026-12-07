@@ -54,7 +54,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	}{{editor, "editor"}, {otherEditor, "editor"}, {viewer, "viewer"}} {
 		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, membership.actor.MemberID, "member")
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, membership.actor.MemberID, membership.role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, membership.actor.MemberID, membership.role)
 		must(t, err)
 	}
 

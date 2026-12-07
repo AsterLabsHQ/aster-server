@@ -41,9 +41,9 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	second := createLinkTestProject(t, repo, owner, "Project admission second")
 	request := workitemqueryfixture.CrossProjectRecordQueryInput{}
 	for _, project := range []store.Project{first, second} {
-		_, err := repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, agent.ID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, agent.ID, "viewer")
 		must(t, err)
 		request.Projects = append(request.Projects, workitemqueryfixture.CrossRecordProjectQuery{
 			ProjectID: project.ID, Query: workitemqueryfixture.RecordQueryInput{TypeIDs: []string{"bug"}},
@@ -72,7 +72,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 		if detail.ID != target.ID {
 			t.Fatalf("incorrect record detail: %q", detail.ID)
 		}
-		projects, err := repo.Projects(ctx, actor)
+		projects, err := definitionServiceForTest(repo).Projects(ctx, definitionActorForTest(actor))
 		must(t, err)
 		for _, id := range []string{first.ID, second.ID} {
 			if !slices.ContainsFunc(projects, func(p store.Project) bool { return p.ID == id }) {
@@ -86,7 +86,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 		}
 	}
 	assertReadableProject(member)
-	_, err = repo.SetProjectMember(ctx, owner, second.ID, member.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), second.ID, member.MemberID, "admin")
 	must(t, err)
 	_, err = repo.Config(ctx, member, second.ID)
 	must(t, err)
@@ -140,7 +140,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = queryRecordsAcrossProjects(repo, ctx, member, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	projects, err := repo.Projects(ctx, member)
+	projects, err := definitionServiceForTest(repo).Projects(ctx, definitionActorForTest(member))
 	must(t, err)
 	if len(projects) != 0 {
 		t.Fatalf("suspended account can still enumerate projects: %+v", projects)

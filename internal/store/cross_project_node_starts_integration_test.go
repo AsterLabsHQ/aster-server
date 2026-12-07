@@ -52,7 +52,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 		return project
 	}
 	upstream, downstream := createProject("上游实施"), createProject("下游验收")
-	_, err = repo.SetProjectMember(ctx, admin, upstream.ID, upstreamEditor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), upstream.ID, upstreamEditor.MemberID, "editor")
 	must(t, err)
 	create := func(project store.Project, input store.CreateRecordInput) store.Record {
 		t.Helper()

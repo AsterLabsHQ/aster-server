@@ -32,10 +32,10 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		Name: "动态分配交付", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, owner := range []store.Principal{ownerA, ownerB, ownerC} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, owner.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, owner.MemberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, participant.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, participant.MemberID, "viewer")
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "动态估分工序", TypeID: "delivery",

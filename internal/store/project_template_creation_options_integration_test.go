@@ -24,7 +24,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	release := publishDefinitionFixture(t, repo, owner, space.ID, draft)
 	source, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "部分复用来源", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, source.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), source.ID, editor.MemberID, "editor")
 	must(t, err)
 	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), source.ID, store.ViewInput{Name: "可复用缺陷", Mode: "list", TypeID: "bug", Visibility: "shared"})
 	must(t, err)

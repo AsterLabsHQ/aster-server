@@ -33,7 +33,7 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "可见范围", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	publicInput := store.CreateRecordInput{TypeID: "bug", Title: "公开工作项", AssigneeIDs: []string{editor.MemberID}}
 	public, err := repo.CreateRecord(ctx, editor, project.ID, publicInput, "access-receipt")
@@ -163,10 +163,10 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "历史表单权限", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	other := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, other.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, other.MemberID, "editor")
 	must(t, err)
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "固定旧版表单", WorkflowID: "hotfix",

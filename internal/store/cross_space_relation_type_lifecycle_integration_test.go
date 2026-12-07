@@ -55,7 +55,7 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 	targetProject, err := repo.CreateProject(ctx, targetAdmin, store.CreateProjectInput{Name: "缺陷交付项目", SpaceID: target.ID,
 		TemplateID: template.ID, TemplateRevision: firstRelease.Revision})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, targetAdmin, targetProject.ID, sourceAdmin.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(targetAdmin), targetProject.ID, sourceAdmin.MemberID, "viewer")
 	must(t, err)
 	// Each endpoint type is disabled by publishing that project's own definition.
 	publishSource := func() {

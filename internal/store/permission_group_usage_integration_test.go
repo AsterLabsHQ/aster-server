@@ -88,10 +88,10 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	empty, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "空白项目", SpaceID: space.ID})
 	must(t, err)
 	for _, project := range []store.Project{owned, mapped, empty} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, spaceAdmin.MemberID, "admin")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, spaceAdmin.MemberID, "admin")
 		must(t, err)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, owned.ID, projectAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), owned.ID, projectAdmin.MemberID, "admin")
 	must(t, err)
 
 	projectDraft, err := repo.ProjectDefinitionDraft(ctx, owner, owned.ID)
@@ -250,7 +250,7 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	if inactive.Active || len(inactive.Items) != 2 {
 		t.Fatalf("disabled group lost its configured locations: %+v", inactive)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, owned.ID, spaceAdmin.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), owned.ID, spaceAdmin.MemberID, "viewer")
 	must(t, err)
 	if demoted := list(spaceAdmin, group.ID, definitionfixture.PermissionGroupUsageQuery{SourceKind: "project"}); len(demoted.Items) != 0 {
 		t.Fatalf("space administrator retained inspection after project role was removed: %+v", demoted)

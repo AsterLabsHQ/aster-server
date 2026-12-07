@@ -37,7 +37,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 		if member.MemberID == participant.MemberID {
 			role = "viewer"
 		}
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, role)
 		must(t, err)
 	}
 	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{

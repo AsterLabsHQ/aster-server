@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/identityfixture"
 )
 
@@ -47,10 +48,10 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "权限预览项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, memberID := range []string{"zhou", "lin", "chen"} {
-		_, err := repo.SetProjectMember(ctx, owner, project.ID, memberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, memberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.ID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.ID, "viewer")
 	must(t, err)
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
@@ -68,12 +69,12 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 		RoleAssignments: map[string][]string{"qa": {"zhou"}}, Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"" + confidentialValue + "\"")},
 	}, "")
 	must(t, err)
-	request := store.ProjectPermissionPreviewInput{MemberID: "zhou", TypeID: "bug", RecordID: item.ID}
-	preview := func(memberID string) store.ProjectPermissionPreview {
+	request := definitionfixture.ProjectPermissionPreviewInput{MemberID: "zhou", TypeID: "bug", RecordID: item.ID}
+	preview := func(memberID string) definitionfixture.ProjectPermissionPreview {
 		t.Helper()
 		input := request
 		input.MemberID = memberID
-		result, err := repo.PreviewProjectPermissions(ctx, owner, project.ID, input)
+		result, err := definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(owner), project.ID, input)
 		must(t, err)
 		if result.ConfigRevision != config.Revision || result.MemberID != memberID || result.TypeID != "bug" || result.RecordID != item.ID ||
 			result.Record == nil || len(result.Modules) != 3 || len(result.Record.Fields) != 2 {
@@ -86,7 +87,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 		}
 		return result
 	}
-	check := func(decision store.ProjectPermissionDecision, want string) {
+	check := func(decision definitionfixture.ProjectPermissionDecision, want string) {
 		t.Helper()
 		if decision.Allowed != (want == "") || decision.Reason != want {
 			t.Fatalf("permission decision = %+v, expected reason %q", decision, want)
@@ -98,7 +99,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	if qa.ProjectRole != "editor" || !qa.Modules[0].Visible || !qa.Modules[1].Visible || qa.Modules[2].Visible || qa.Modules[2].Reason != "module_hidden" {
 		t.Fatalf("unexpected navigation visibility: %+v", qa)
 	}
-	for _, decision := range []store.ProjectPermissionDecision{qa.Create, qa.Record.Read, qa.Record.Update, qa.Record.Transition} {
+	for _, decision := range []definitionfixture.ProjectPermissionDecision{qa.Create, qa.Record.Read, qa.Record.Update, qa.Record.Transition} {
 		check(decision, "")
 	}
 	check(qa.Record.Archive, "record_lifecycle_topology_authority_required")
@@ -127,7 +128,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	outsideGroup := preview("chen")
 	check(outsideGroup.Create, "record_type_access_forbidden")
 	check(outsideGroup.Record.Read, "record_type_access_forbidden")
-	if slices.ContainsFunc(outsideGroup.Modules, func(module store.ProjectPermissionModule) bool { return module.Visible }) {
+	if slices.ContainsFunc(outsideGroup.Modules, func(module definitionfixture.ProjectPermissionModule) bool { return module.Visible }) {
 		t.Fatalf("type restriction must hide every module: %+v", outsideGroup.Modules)
 	}
 	observer := preview(viewer.ID)
@@ -150,17 +151,17 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 		Revision: item.Revision, Values: map[string]json.RawMessage{"priority": json.RawMessage("\"normal\"")},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-	_, err = repo.PreviewProjectPermissions(ctx, member("lin"), project.ID, request)
+	_, err = definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(member("lin")), project.ID, request)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	app := installConfigurationTestApp(t, repo, owner, "项目权限预览应用")
-	_, err = repo.PreviewProjectPermissions(ctx, app, project.ID, request)
+	_, err = definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(app), project.ID, request)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	foreign := otherTenantAdmin(t, db)
-	_, err = repo.PreviewProjectPermissions(ctx, owner, project.ID, store.ProjectPermissionPreviewInput{MemberID: foreign.MemberID, TypeID: "bug"})
+	_, err = definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(owner), project.ID, definitionfixture.ProjectPermissionPreviewInput{MemberID: foreign.MemberID, TypeID: "bug"})
 	requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
-	_, err = repo.PreviewProjectPermissions(ctx, owner, project.ID, store.ProjectPermissionPreviewInput{MemberID: "zhou", TypeID: "bug", RecordID: "shot-010"})
+	_, err = definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(owner), project.ID, definitionfixture.ProjectPermissionPreviewInput{MemberID: "zhou", TypeID: "bug", RecordID: "shot-010"})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.PreviewProjectPermissions(ctx, owner, project.ID, store.ProjectPermissionPreviewInput{MemberID: "zhou", TypeID: "requirement", RecordID: item.ID})
+	_, err = definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(owner), project.ID, definitionfixture.ProjectPermissionPreviewInput{MemberID: "zhou", TypeID: "requirement", RecordID: item.ID})
 	requireDomainError(t, err, http.StatusBadRequest, "permission_preview_type_mismatch")
 
 	_, err = repo.SetRecordArchived(ctx, member("zhou"), project.ID, item.ID, lifecycleFixtureRevision(t, repo, member("zhou"), project.ID, item.ID), true)
@@ -183,7 +184,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 		Revision: item.Revision, AssigneeIDs: []string{"zhou", "chen"},
 	})
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, owner, project.ID, "lin"))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), project.ID, "lin"))
 	check(preview("lin").Record.Read, "project_membership_required")
 	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, viewer.ID, false)
 	must(t, err)

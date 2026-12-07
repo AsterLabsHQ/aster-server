@@ -57,7 +57,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 			if actor.MemberID == first.MemberID || actor.MemberID == second.MemberID {
 				role = "editor"
 			}
-			_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, role)
+			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, role)
 			must(t, err)
 		}
 		return space, project

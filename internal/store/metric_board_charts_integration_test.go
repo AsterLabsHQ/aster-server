@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
@@ -95,12 +96,12 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 	if current.Revision != restored.Revision || len(layout) != 1 || layout["x"] != 4 {
 		t.Fatalf("restored chart lost placement: %+v", current)
 	}
-	audit, err := repo.ProjectConfigurationAudit(ctx, admin, project.ID, store.ProjectConfigurationAuditQuery{EventType: "project.metric_chart_restored"})
+	audit, err := definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectConfigurationAuditQuery{EventType: "project.metric_chart_restored"})
 	must(t, err)
 	if len(audit.Items) != 1 || audit.Items[0].Resource.ID != chart.ID {
 		t.Fatalf("chart restoration is missing from project configuration audit: %+v", audit)
 	}
-	detail, err := repo.ProjectConfigurationAuditEvent(ctx, admin, project.ID, audit.Items[0].ID)
+	detail, err := definitionServiceForTest(repo).ProjectConfigurationAuditEvent(ctx, definitionActorForTest(admin), project.ID, audit.Items[0].ID)
 	must(t, err)
 	if detail.Details["ownerKind"] != "metric_board" || detail.Details["ownerId"] != board.ID {
 		t.Fatalf("chart restoration lost its board audit scope: %+v", detail)
@@ -185,7 +186,7 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), projectA.SpaceID, viewer.MemberID, "member")
 	must(t, err)
 	for _, project := range []store.Project{projectA, projectB} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 		must(t, err)
 	}
 	viewerBoard, err := queryMetricBoardChart(repo, ctx, viewer, projectBoard.ID, boardChart.ID)

@@ -108,7 +108,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "导入解析项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
 	reqRecord, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
@@ -466,11 +466,11 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	peerProject, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "对端隐私项目", SpaceID: peerSpace.ID}, peerRelease.Revision)
 	must(t, err)
 
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor2.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor2.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, peerProject.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), peerProject.ID, editor.MemberID, "editor")
 	must(t, err)
 
 	// Active cross-space relation + field binding.
@@ -494,7 +494,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 
 	// Promote editor2 to editor so we can test cross-editor session isolation below.
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor2.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor2.MemberID, "editor")
 	must(t, err)
 
 	// 2. A readable column reports a write denial. An unreadable target looks missing.

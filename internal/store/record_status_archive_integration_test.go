@@ -23,10 +23,10 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "完成状态后自动归档"})
 	must(t, err)
 	for _, actor := range []store.Principal{qa, developer} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	definition := sampleProjectDefinition()
 	definition.Types[0].ActionPolicy = &store.WorkItemActionPolicy{

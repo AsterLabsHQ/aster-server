@@ -28,7 +28,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), home.ID, actor.MemberID, "member")
 		must(t, err)
 		for _, project := range []store.Project{first, second} {
-			_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "viewer")
+			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, actor.MemberID, "viewer")
 			must(t, err)
 		}
 	}
@@ -200,9 +200,9 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, lifecycleFixtureRevision(t, repo, owner, second.ID, secondItem.RecordID), false)
 	must(t, err)
 	assertQuery(reader, base, secondItem, replacement)
-	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), second.ID, reader.MemberID))
 	assertQuery(reader, base)
-	_, err = repo.SetProjectMember(ctx, owner, second.ID, reader.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), second.ID, reader.MemberID, "viewer")
 	must(t, err)
 	assertQuery(reader, base, secondItem, replacement)
 
@@ -252,7 +252,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	guardedSettings.DefaultOperations = &store.PanoramaViewOperations{SortColumnID: "second-severity"}
 	guarded, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), guardedSettings)
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, collaborator.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), second.ID, collaborator.MemberID))
 	collaboratorGuarded, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), guarded.ID)
 	must(t, err)
 	projected, err := viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(collaborator), guarded.ID, store.PanoramaViewMembershipInput{
@@ -263,7 +263,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		projected.Sources[0].ProjectID != first.ID || len(projected.Columns) != 0 || projected.DefaultOperations != nil {
 		t.Fatalf("membership response exposed unavailable source configuration: %+v", projected)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, second.ID, collaborator.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), second.ID, collaborator.MemberID, "viewer")
 	must(t, err)
 
 	t.Run("waiting membership edit rechecks collaborator grant", func(t *testing.T) {

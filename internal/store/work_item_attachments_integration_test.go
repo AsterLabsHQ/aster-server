@@ -120,9 +120,9 @@ func exerciseAttachmentClaimAtomicity(t *testing.T, db *sql.DB, repo *store.Stor
 	foreignProject := makeLegacyAttachmentProject(t, repo, foreign, "隔离租户附件")
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	firstBody := []byte("项目素材\r\n\x00\xff附件内容")
 	secondBody := []byte("另一份材料\n")
@@ -245,7 +245,7 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	for _, actor := range []store.Principal{editor, reviewer} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 	publicBody, sideBody, internalBody := []byte("公开材料"), []byte("可补充的文档"), []byte("仅供审核的内容")

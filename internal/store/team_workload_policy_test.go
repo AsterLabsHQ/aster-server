@@ -31,13 +31,3 @@ func TestTeamWorkloadPolicyExplicitMemberRead(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-func TestTeamWorkloadPreviewRespectsRecordDenial(t *testing.T) {
-	preview, err := previewRecordPermissions(t.Context(), recordAccess{}, Type{}, Record{}, "", "project_membership_required")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if preview.TeamWorkload.Allowed || preview.TeamWorkload.Reason != preview.Read.Reason {
-		t.Fatalf("team workload decision did not preserve record denial: %+v", preview.TeamWorkload)
-	}
-}

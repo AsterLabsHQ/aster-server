@@ -48,7 +48,7 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	targetProject, err := createProjectFromDefinition(ctx, repo, receiver, store.CreateProjectInput{Name: "流程联动接收项目", SpaceID: target.ID}, targetRelease.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, receiver, targetProject.ID, sender.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(receiver), targetProject.ID, sender.MemberID, "editor")
 	must(t, err)
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sender), source.ID, store.CreateCrossSpaceRelationInput{
 		Name: "版本交付联动", ReverseName: "接收交付反馈",

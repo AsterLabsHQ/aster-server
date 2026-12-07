@@ -187,9 +187,9 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 	})
 	must(t, err)
 
-	must(t, repo.RemoveProjectMember(ctx, owner, secondProject, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), secondProject, reader.MemberID))
 	defer func() {
-		_, err := repo.SetProjectMember(ctx, owner, secondProject, reader.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), secondProject, reader.MemberID, "viewer")
 		if err != nil {
 			t.Errorf("restore reader's project membership: %v", err)
 		}

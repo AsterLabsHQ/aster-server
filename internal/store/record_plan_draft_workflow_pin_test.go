@@ -21,7 +21,7 @@ func TestRecordPlanDraftRevisionFencesWorkflowPinOnPostgres(t *testing.T) {
 		Name: "草稿流程轮次", SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "复用节点标识"}, "")
 	must(t, err)
@@ -130,7 +130,7 @@ func TestRecordPlanDraftRevisionFencesMilestoneEndpointOnPostgres(t *testing.T) 
 		Name: "里程碑依赖", SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "里程碑所在计划",

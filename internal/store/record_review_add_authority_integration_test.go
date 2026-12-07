@@ -26,7 +26,7 @@ func TestAddReviewElementRequiresCompleteAuthorityBeforeHiddenBindingOnPostgres(
 		actor store.Principal
 		role  string
 	}{{assignee, "editor"}, {projectAdmin, "admin"}, {tenantAdmin, "editor"}} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.actor.MemberID, member.role)
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.actor.MemberID, member.role)
 		must(t, err)
 	}
 	const key = "manual-supplement"

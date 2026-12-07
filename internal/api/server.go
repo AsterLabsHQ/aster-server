@@ -44,17 +44,10 @@ import (
 type Store interface {
 	Ping(context.Context) error
 	MyWork(context.Context, store.Principal, store.MyWorkQuery) (store.MyWorkPage, error)
-	Projects(context.Context, store.Principal) ([]store.Project, error)
 	CreateProject(context.Context, store.Principal, store.CreateProjectInput) (store.Project, error)
-	ProjectLifecycle(context.Context, store.Principal, string) (store.ProjectRecycleBinEntry, error)
-	ProjectRecycleBin(context.Context, store.Principal, store.RecordPageQuery) (store.ProjectRecycleBinPage, error)
-	DeleteProject(context.Context, store.Principal, string, int64) (store.ProjectRecycleBinEntry, error)
-	RestoreProjectFromRecycleBin(context.Context, store.Principal, string, int64) (store.ProjectRecycleBinEntry, error)
 	PreviewProjectCreation(context.Context, store.Principal, store.CreateProjectInput) (store.ProjectCreationPreview, error)
 	Config(context.Context, store.Principal, string) (store.ProjectConfig, error)
 	PublishConfig(context.Context, store.Principal, string, store.ProjectContentInput) (store.ProjectConfig, error)
-	ProjectConfigurationAudit(context.Context, store.Principal, string, store.ProjectConfigurationAuditQuery) (store.ProjectConfigurationAuditPage, error)
-	ProjectConfigurationAuditEvent(context.Context, store.Principal, string, string) (store.ProjectConfigurationAuditDetail, error)
 	ProjectDefinitionDraft(context.Context, store.Principal, string) (store.ProjectDefinitionDraft, error)
 	SaveProjectDefinitionDraft(context.Context, store.Principal, string, store.SaveProjectDefinitionDraftInput) (store.ProjectDefinitionDraft, error)
 	PreviewProjectDefinitionDraft(context.Context, store.Principal, string, store.PreviewProjectDefinitionDraftInput) (store.ProjectDefinitionPublishPreview, error)
@@ -92,12 +85,6 @@ type Store interface {
 	PreviewTemplateUpgrade(context.Context, store.Principal, string, store.ProjectTemplateUpgradeInput) (store.ProjectTemplateUpgradeResult, error)
 	ApplyTemplateUpgrade(context.Context, store.Principal, string, store.ApplyProjectTemplateUpgradeInput) (store.ProjectTemplateUpgradeResult, error)
 	Workspace(context.Context, store.Principal, string) (store.Workspace, error)
-	ProjectMembers(context.Context, store.Principal, string) ([]store.ProjectMember, error)
-	PreviewProjectPermissions(context.Context, store.Principal, string, store.ProjectPermissionPreviewInput) (store.ProjectPermissionPreview, error)
-	ProjectPermissionGroups(context.Context, store.Principal, string) ([]store.TenantPermissionGroupSummary, error)
-	MemberCandidates(context.Context, store.Principal, string) ([]store.Member, error)
-	SetProjectMember(context.Context, store.Principal, string, string, string) (store.ProjectMember, error)
-	RemoveProjectMember(context.Context, store.Principal, string, string) error
 	TaskTemplateCatalog(context.Context, store.Principal, string) (store.TaskTemplateCatalog, error)
 	PreviewTaskTemplateSchedule(context.Context, store.Principal, string, string, string, store.TaskTemplateScheduleInput) (store.TaskTemplateSchedulePreview, error)
 	ApplyTaskTemplate(context.Context, store.Principal, string, string, string, store.ApplyTaskTemplateInput) (store.ApplyTaskTemplateResult, error)
@@ -494,17 +481,6 @@ func serveOpenAPI(ctx kratoshttp.Context) error {
 	return ctx.Blob(http.StatusOK, "application/yaml; charset=utf-8", contract.OpenAPI())
 }
 
-func (s service) projects(ctx kratoshttp.Context, actor store.Principal) error {
-	items, err := s.storage.Projects(ctx, actor)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	if items == nil {
-		items = []store.Project{}
-	}
-	return ctx.JSON(http.StatusOK, projectList{Items: items})
-}
-
 func (s service) workspace(ctx kratoshttp.Context, actor store.Principal) error {
 	result, err := s.storage.Workspace(ctx, actor, ctx.Vars().Get("projectId"))
 	if err != nil {
@@ -651,10 +627,6 @@ func (s service) storeError(ctx kratoshttp.Context, requestID string, err error)
 		logRequestFailure(ctx, "API request failed", requestID, err)
 	}
 	return writeErrorWithDetails(ctx, mapped.Status, mapped.Code, mapped.Message, mapped.Details)
-}
-
-type projectList struct {
-	Items []store.Project `json:"items"`
 }
 
 type healthResult struct {

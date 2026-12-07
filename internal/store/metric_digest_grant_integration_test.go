@@ -152,7 +152,8 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	}
 
 	publisher := Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	_, err = repo.SetProjectMember(ctx, admin, source.ID, publisher.MemberID, "viewer")
+	definitions := DefinitionServiceForTest(repo)
+	_, err = definitions.SetProjectMember(ctx, DefinitionActorForTest(admin), source.ID, publisher.MemberID, "viewer")
 	ok(err)
 	publisherStale, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	ok(err)
@@ -160,7 +161,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	var priorRole string
 	ok(publisherStale.QueryRowContext(ctx, `SELECT role FROM project_members
 		WHERE (tenant_id,project_id,member_id)=($1,$2,$3)`, publisher.TenantID, source.ID, publisher.MemberID).Scan(&priorRole))
-	ok(repo.RemoveProjectMember(ctx, admin, source.ID, publisher.MemberID))
+	ok(definitions.RemoveProjectMember(ctx, DefinitionActorForTest(admin), source.ID, publisher.MemberID))
 	stalePublisherAuthority, err := loadMetricDigestChannelAuthority(ctx, publisherStale, admin.TenantID, DemoProjectID, homeSpaceID,
 		installationID, publisher.MemberID, authorizationID, refs[1:])
 	ok(err)

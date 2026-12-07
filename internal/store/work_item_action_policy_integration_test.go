@@ -94,7 +94,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "类型动作约束", SpaceID: space.ID}, initial.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{creator, reviewer, roleEditor, assignee} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 	makeRecord := func(actor store.Principal, typeID, title string, assignees ...string) store.Record {
@@ -367,7 +367,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "项目未授予写权限"}, "")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, assignee.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, assignee.MemberID, "viewer")
 	must(t, err)
 	_, err = repo.CreateRecordForm(ctx, assignee, project.ID, "issue")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")

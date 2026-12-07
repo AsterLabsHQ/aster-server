@@ -166,11 +166,11 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	restoreInput := store.RestoreProjectDefinitionDraftInput{Revision: currentDraft.Revision, BaseProjectRevision: overlay.Revision}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	siblingAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	sibling, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "同空间的独立项目", SpaceID: project.SpaceID})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, sibling.ID, siblingAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), sibling.ID, siblingAdmin.MemberID, "admin")
 	must(t, err)
 	_, err = repo.ProjectDefinitionReleases(ctx, editor, project.ID, 0, 1)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")

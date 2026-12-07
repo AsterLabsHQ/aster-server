@@ -24,7 +24,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "排期发布权限", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, publisher} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付",
@@ -122,7 +122,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, publisher.MemberID))
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, publisher.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, publisher.MemberID, "admin")
 	must(t, err)
 	preview, err := repo.PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)
 	must(t, err)
@@ -132,7 +132,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	if result.ApplicationID == "" || result.ChangedCount == 0 {
 		t.Fatalf("publisher failed to apply live plan: %+v", result)
 	}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, publisher.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, publisher.MemberID, "editor")
 	must(t, err)
 	_, err = repo.UndoRecordPlanSchedule(ctx, publisher, project.ID, root.ID, result.ApplicationID)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")

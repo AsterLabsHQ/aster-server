@@ -70,7 +70,7 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	must(t, err)
 	grantMember := func(project store.Project) {
 		t.Helper()
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 	}
 	grantMember(source)

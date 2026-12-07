@@ -91,22 +91,3 @@ func (access recordAccess) checkAutomationRecordAudience(ctx context.Context, re
 func recordAudienceForbidden() error {
 	return &Error{Code: "record_visibility_rule_forbidden", Message: "此操作会使工作项超出当前身份的可见范围", Status: 403}
 }
-
-func (access recordAccess) describeRecordAudienceDenial(ctx context.Context, recordID string, requiresParticipant bool) (string, error) {
-	var participant, allowed bool
-	err := access.tx.QueryRowContext(ctx, `SELECT (NOT $5 OR project_record_is_participant(
-		r.tenant_id, r.project_id, r.id, r.created_by_member_id, $4)), `+authzsql.TypeAudience(authzsql.Table("r"), authzsql.Table("kind"), authzsql.Param(4))+`
-		FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
-		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`,
-		access.actor.TenantID, access.projectID, recordID, access.memberID(), requiresParticipant).Scan(&participant, &allowed)
-	if err != nil {
-		return "", err
-	}
-	if !participant {
-		return "record_participation_required", nil
-	}
-	if !allowed {
-		return "record_visibility_rule_forbidden", nil
-	}
-	return "record_not_found", nil
-}

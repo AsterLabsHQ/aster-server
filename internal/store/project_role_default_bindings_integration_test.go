@@ -53,7 +53,7 @@ func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 	}
 	_, err = replace(0, qa)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_default_bindings")
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	_, err = repo.ProjectRoleDefaultBindings(ctx, editor, project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
@@ -137,8 +137,8 @@ func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 	active := store.ProjectRoleDefaultBinding{Key: "developers", MemberIDs: []string{editor.MemberID}}
 	_, err = replace(pruned.Revision, active)
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, owner, project.ID, editor.MemberID))
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID))
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	removed := read(project.ID)
 	if removed.Revision != 6 || len(removed.Bindings) != 0 || len(removed.Candidates) != 2 {

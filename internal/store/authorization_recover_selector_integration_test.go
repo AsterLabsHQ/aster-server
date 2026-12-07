@@ -41,7 +41,7 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 		actor store.Principal
 		role  string
 	}{{editor, "editor"}, {otherEditor, "editor"}, {viewer, "viewer"}} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, membership.actor.MemberID, membership.role)
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, membership.actor.MemberID, membership.role)
 		must(t, err)
 	}
 

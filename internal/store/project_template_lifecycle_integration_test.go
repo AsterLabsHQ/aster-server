@@ -28,9 +28,9 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, spaceMember.MemberID, "admin")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, spaceMember.MemberID, "admin")
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, projectOnly.MemberID, "admin")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, projectOnly.MemberID, "admin")
 		must(t, err)
 		view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), project.ID, store.ViewInput{Name: moduleName, TypeID: "bug", Mode: "list", Visibility: "shared"})
 		must(t, err)
@@ -167,7 +167,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		t.Fatalf("recapture did not preserve the stable identity and updated draft: %+v", nextDraft)
 	}
 	assertListed(owner, 1, first.Name)
-	_, err = repo.DeleteProject(ctx, owner, secondSource.ID, secondSource.LifecycleRevision)
+	_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), secondSource.ID, secondSource.LifecycleRevision)
 	must(t, err)
 	ready, err := repo.ValidateTemplateDraftPublication(ctx, spaceAdminOnly, template.ID, nextDraft.DraftRevision)
 	must(t, err)
@@ -240,7 +240,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
 	explicit := create(store.CreateProjectInput{Name: "仍可选择首版", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: 1})
 	latest := create(store.CreateProjectInput{Name: "最新第二版", SpaceID: space.ID, TemplateID: template.ID})
-	projects, err := repo.Projects(ctx, owner)
+	projects, err := definitionServiceForTest(repo).Projects(ctx, definitionActorForTest(owner))
 	must(t, err)
 	for _, clone := range []struct {
 		project         store.Project

@@ -110,7 +110,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	limited := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, limited.MemberID))
 	for _, project := range []store.Project{source, target} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, limited.MemberID, "admin")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, limited.MemberID, "admin")
 		must(t, err)
 	}
 	if allowed := mustDiscover(limited, a); !reflect.DeepEqual(allowed, both) {
@@ -147,13 +147,13 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	}
 	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, limited, before)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
-	_, err = repo.SetProjectMember(ctx, admin, peer.ID, limited.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), peer.ID, limited.MemberID, "editor")
 	must(t, err)
 	_, err = discover(limited, a)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, limited, toInput(three))
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
-	_, err = repo.SetProjectMember(ctx, admin, peer.ID, limited.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), peer.ID, limited.MemberID, "admin")
 	must(t, err)
 	assertJoint(mustDiscover(limited, b), 3)
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestProjectRecycleBinOnPostgres(t *testing.T) {
@@ -23,9 +24,9 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	other, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "另一个回收项目"})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, projectAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, projectAdmin.MemberID, "admin")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), project.SpaceID, spaceAdmin.MemberID, "admin")
 	must(t, err)
@@ -38,18 +39,18 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Workspace(ctx, spaceAdmin, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	metadata, err := repo.ProjectLifecycle(ctx, spaceAdmin, project.ID)
+	metadata, err := definitionServiceForTest(repo).ProjectLifecycle(ctx, definitionActorForTest(spaceAdmin), project.ID)
 	must(t, err)
 	if metadata.ID != project.ID || metadata.Revision != 1 || metadata.DeletedAt != nil {
 		t.Fatalf("home-space administrator could not obtain active lifecycle revision: %+v", metadata)
 	}
 	for _, actor := range []store.Principal{viewer, foreign} {
-		_, err = repo.ProjectLifecycle(ctx, actor, project.ID)
+		_, err = definitionServiceForTest(repo).ProjectLifecycle(ctx, definitionActorForTest(actor), project.ID)
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-		_, err = repo.DeleteProject(ctx, actor, project.ID, 1)
+		_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(actor), project.ID, 1)
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	}
-	_, err = repo.DeleteProject(ctx, projectAdmin, project.ID, 2)
+	_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(projectAdmin), project.ID, 2)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_lifecycle_revision")
 
 	// An outbox write failure must roll back the tombstone and the earlier project audit/outbox writes.
@@ -61,7 +62,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	CREATE TRIGGER fail_project_recycle_space_event BEFORE INSERT ON space_event_outbox
 	FOR EACH ROW EXECUTE FUNCTION fail_project_recycle_space_event()`)
 	must(t, err)
-	if _, err := repo.DeleteProject(ctx, projectAdmin, project.ID, 1); err == nil {
+	if _, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(projectAdmin), project.ID, 1); err == nil {
 		t.Fatal("failed space outbox unexpectedly committed the project deletion")
 	}
 	workspace, err := repo.Workspace(ctx, owner, project.ID)
@@ -80,14 +81,14 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `DROP TRIGGER fail_project_recycle_space_event ON space_event_outbox`)
 	must(t, err)
 
-	deleted, err := repo.DeleteProject(ctx, projectAdmin, project.ID, 1)
+	deleted, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(projectAdmin), project.ID, 1)
 	must(t, err)
 	if deleted.ID != project.ID || deleted.SpaceID != project.SpaceID || deleted.Revision != 2 || deleted.DeletedAt == nil || deleted.DeletedByMemberID != projectAdmin.MemberID {
 		t.Fatalf("invalid project tombstone: %+v", deleted)
 	}
 	_, err = repo.Workspace(ctx, owner, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	metadata, err = repo.ProjectLifecycle(ctx, spaceAdmin, project.ID)
+	metadata, err = definitionServiceForTest(repo).ProjectLifecycle(ctx, definitionActorForTest(spaceAdmin), project.ID)
 	must(t, err)
 	if metadata.Revision != deleted.Revision || metadata.DeletedAt == nil || !metadata.DeletedAt.Equal(*deleted.DeletedAt) {
 		t.Fatalf("home-space administrator could not obtain recycle lifecycle revision: %+v", metadata)
@@ -98,32 +99,32 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 		spaceAudit.Items[0].Resource.ID != project.ID || spaceAudit.Items[0].Resource.Revision != deleted.Revision {
 		t.Fatalf("space admin could not verify project deletion while project is hidden: %+v", spaceAudit.Items)
 	}
-	_, err = repo.DeleteProject(ctx, owner, other.ID, 1)
+	_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), other.ID, 1)
 	must(t, err)
-	page, err := repo.ProjectRecycleBin(ctx, owner, store.RecordPageQuery{Limit: 1})
+	page, err := definitionServiceForTest(repo).ProjectRecycleBin(ctx, definitionActorForTest(owner), definitionfixture.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != other.ID || page.NextCursor == "" {
 		t.Fatalf("unexpected first recycle bin page: %+v", page)
 	}
-	_, err = repo.ProjectRecycleBin(ctx, projectAdmin, store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
+	_, err = definitionServiceForTest(repo).ProjectRecycleBin(ctx, definitionActorForTest(projectAdmin), definitionfixture.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	page, err = repo.ProjectRecycleBin(ctx, owner, store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
+	page, err = definitionServiceForTest(repo).ProjectRecycleBin(ctx, definitionActorForTest(owner), definitionfixture.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != project.ID || page.NextCursor != "" {
 		t.Fatalf("unexpected final recycle bin page: %+v", page)
 	}
 	for _, actor := range []store.Principal{viewer, foreign} {
-		page, err = repo.ProjectRecycleBin(ctx, actor, store.RecordPageQuery{})
+		page, err = definitionServiceForTest(repo).ProjectRecycleBin(ctx, definitionActorForTest(actor), definitionfixture.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != 0 {
 			t.Fatalf("unauthorized recycle bin disclosed project metadata: %+v", page)
 		}
-		_, err = repo.RestoreProjectFromRecycleBin(ctx, actor, project.ID, 2)
+		_, err = definitionServiceForTest(repo).RestoreProjectFromRecycleBin(ctx, definitionActorForTest(actor), project.ID, 2)
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	}
-	_, err = repo.RestoreProjectFromRecycleBin(ctx, spaceAdmin, project.ID, 1)
+	_, err = definitionServiceForTest(repo).RestoreProjectFromRecycleBin(ctx, definitionActorForTest(spaceAdmin), project.ID, 1)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_lifecycle_revision")
-	restored, err := repo.RestoreProjectFromRecycleBin(ctx, spaceAdmin, project.ID, 2)
+	restored, err := definitionServiceForTest(repo).RestoreProjectFromRecycleBin(ctx, definitionActorForTest(spaceAdmin), project.ID, 2)
 	must(t, err)
 	if restored.Revision != 3 || restored.DeletedAt != nil || restored.DeletedByMemberID != "" {
 		t.Fatalf("invalid restored metadata: %+v", restored)
@@ -151,7 +152,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 		if projectAudit != 1 || projectOutbox != 1 || spaceAudit != 1 || spaceOutbox != 1 {
 			t.Fatalf("lifecycle %s audit/outbox not committed with actor and revision: %d/%d/%d/%d", entry.action, projectAudit, projectOutbox, spaceAudit, spaceOutbox)
 		}
-		audit, err := repo.ProjectConfigurationAudit(ctx, owner, project.ID, store.ProjectConfigurationAuditQuery{EventType: projectEvent})
+		audit, err := definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(owner), project.ID, definitionfixture.ProjectConfigurationAuditQuery{EventType: projectEvent})
 		must(t, err)
 		if len(audit.Items) != 1 || audit.Items[0].Resource.Type != "project_lifecycle" || audit.Items[0].Resource.Revision != entry.rev {
 			t.Fatalf("restored project audit missing lifecycle history: %+v", audit.Items)

@@ -56,7 +56,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 			if actor.MemberID == first.MemberID || actor.MemberID == second.MemberID {
 				role = "editor"
 			}
-			_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, role)
+			_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, role)
 			must(t, err)
 		}
 		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
@@ -167,9 +167,9 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	if result := metrics(outsider); len(result.Buckets) != 0 {
 		t.Fatalf("shared chart granted the viewer new permissions: %+v", result)
 	}
-	preview := func(actor store.Principal, project store.Project, record store.Record) store.ProjectRecordPermissionPreview {
+	preview := func(actor store.Principal, project store.Project, record store.Record) definitionfixture.ProjectRecordPermissionPreview {
 		t.Helper()
-		decision, err := repo.PreviewProjectPermissions(ctx, admin, project.ID, store.ProjectPermissionPreviewInput{
+		decision, err := definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectPermissionPreviewInput{
 			MemberID: actor.MemberID, TypeID: record.TypeID, RecordID: record.ID,
 		})
 		must(t, err)

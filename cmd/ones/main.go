@@ -164,7 +164,9 @@ func run(args []string) (runErr error) {
 		return processFailure{operation: "connect_postgres", cause: err}
 	}
 	txManager := platformdb.NewTxManager(db)
-	identities := identity.NewService(txManager, identity.WithProjectMemberDeactivation(store.ApplyProjectMemberDeactivation))
+	identities := identity.NewService(txManager, identity.WithProjectMemberDeactivation(
+		api.NewDefinitionService(txManager, nil).ApplyProjectMemberDeactivation,
+	))
 	crossSpace := api.NewCrossSpaceService(db)
 	if requiresRuntimeSchema(command) {
 		if err := store.CheckRuntimeSchema(ctx, db); err != nil {
@@ -380,7 +382,6 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		WebhookSigningKey: webhookSigningKey,
 		MemberOIDC:        memberLogin,
 		Identity:          identities,
-		Definition:        api.NewDefinitionService(txManager, identities),
 		HolidayCalendars:  planningService,
 		Planning:          planningService,
 		OpenPlatform:      openPlatform,
@@ -401,6 +402,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	repo := newStore(txManager.DB(), crossSpace.Hooks(),
 		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
+	apiConfig.Definition = api.NewDefinitionService(txManager, identities, api.WithDefinitionStore(repo))
 	imports := api.NewImportExportService(txManager, repo)
 	apiConfig.ImportExport = imports
 	apiConfig.Review = api.NewReviewService(txManager, repo)

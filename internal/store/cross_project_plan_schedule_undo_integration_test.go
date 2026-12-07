@@ -54,13 +54,13 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	operator := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, operator.MemberID))
 	for _, project := range []store.Project{source, target} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, operator.MemberID, "admin")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, operator.MemberID, "admin")
 		must(t, err)
 	}
 	nonAnchor := max(source.ID, target.ID)
 	setPeerRole := func(role string) {
 		t.Helper()
-		_, err := repo.SetProjectMember(ctx, admin, nonAnchor, operator.MemberID, role)
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), nonAnchor, operator.MemberID, role)
 		must(t, err)
 	}
 	undoActor := operator
@@ -126,14 +126,14 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "cross_project_plan_schedule_application_not_found")
 
 	anchor := min(source.ID, target.ID)
-	_, err = repo.SetProjectMember(ctx, admin, anchor, operator.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), anchor, operator.MemberID, "editor")
 	must(t, err)
 	const unknownReceipt = "00000000-0000-7000-8000-000000000012"
 	for _, id := range []string{applied.ApplicationID, unknownReceipt} {
 		_, err = undo(undoActor, id)
 		requireDomainError(t, err, http.StatusNotFound, "cross_project_plan_schedule_application_not_found")
 	}
-	_, err = repo.SetProjectMember(ctx, admin, anchor, operator.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), anchor, operator.MemberID, "admin")
 	must(t, err)
 
 	_, err = db.ExecContext(ctx, `DELETE FROM tenant_admins WHERE (tenant_id,member_id)=($1,$2)`, admin.TenantID, operator.MemberID)

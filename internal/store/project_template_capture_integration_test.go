@@ -54,9 +54,9 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	}
 	firstSource, sourceConfig, shared := newSource("首份来源项目", "已发布的缺陷", "发布视图")
 	secondSource, secondSourceConfig, secondShared := newSource("同空间的另一来源项目", "第二个项目定义", "另一可移植视图")
-	_, err = repo.SetProjectMember(ctx, owner, firstSource.ID, otherAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), firstSource.ID, otherAdmin.MemberID, "admin")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, firstSource.ID, spaceMember.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), firstSource.ID, spaceMember.MemberID, "editor")
 	must(t, err)
 	private, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), firstSource.ID, store.ViewInput{Name: "来源人的个人视图", TypeID: "bug", Mode: "list", Visibility: "private"})
 	must(t, err)
@@ -290,7 +290,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	t.Run("source project deletion conceals provenance until restoration", func(t *testing.T) {
 		ctx := t.Context()
 		source, config, _ := newSource("可恢复的来源项目", "独立缺陷定义", "模板保留的共享视图")
-		_, err := repo.SetProjectMember(ctx, owner, source.ID, otherAdmin.MemberID, "admin")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), source.ID, otherAdmin.MemberID, "admin")
 		must(t, err)
 		template, err := repo.CreateTemplate(ctx, otherAdmin, store.CreateTemplateInput{
 			ProjectID: source.ID, Name: "来源可恢复的模板", DraftOnly: true,
@@ -328,7 +328,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 			t.Fatalf("active source provenance or portable template contents are missing: %+v", before)
 		}
 
-		deleted, err := repo.DeleteProject(ctx, owner, source.ID, source.LifecycleRevision)
+		deleted, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), source.ID, source.LifecycleRevision)
 		must(t, err)
 		concealed := before
 		concealed.draft.ProjectID, concealed.draft.SourceProjectConfigRevision = "", 0
@@ -338,7 +338,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 			t.Fatalf("deleting the source disclosed provenance or changed portable template settings: %+v", after)
 		}
 
-		_, err = repo.RestoreProjectFromRecycleBin(ctx, owner, source.ID, deleted.Revision)
+		_, err = definitionServiceForTest(repo).RestoreProjectFromRecycleBin(ctx, definitionActorForTest(owner), source.ID, deleted.Revision)
 		must(t, err)
 		if restored := read(); !reflect.DeepEqual(restored, before) {
 			t.Fatalf("restoring the source did not restore its authorized capture provenance: %+v", restored)
@@ -363,7 +363,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 			t.Fatalf("independent capture lacked source provenance or portable contents before demotion: draft=%+v release=%+v", priorDraft, priorRelease)
 		}
 
-		_, err = repo.SetProjectMember(ctx, owner, firstSource.ID, otherAdmin.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), firstSource.ID, otherAdmin.MemberID, "editor")
 		must(t, err)
 		priorDraft.ProjectID, priorDraft.SourceProjectConfigRevision = "", 0
 		priorRelease.SourceProjectID, priorRelease.SourceProjectConfigRevision = "", 0

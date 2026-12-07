@@ -119,10 +119,10 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点授权项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, editor := range []store.Principal{lineAdmin, superAdmin, reviewer} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	credential := installLinkTestApplication(t, repo, owner, project, "节点授权事件订阅", "viewer", []string{
 		store.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage,

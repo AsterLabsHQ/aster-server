@@ -25,6 +25,7 @@ import (
 	viewsapi "ones.local/backend/internal/api/views"
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/viewskit"
@@ -34,6 +35,7 @@ const testToken = domainidentity.MemberAccessTokenPrefix + "test-only-key-not-fo
 
 type testStore struct {
 	Store
+	definitionTestService
 	projectPrincipal store.Principal
 	created          bool
 	project          string
@@ -50,8 +52,14 @@ const (
 	httpTestTaskRecordID    = "01961409-0ed9-720a-902a-100000000005"
 )
 
-func (s *testStore) Projects(_ context.Context, actor store.Principal) ([]store.Project, error) {
-	s.projectPrincipal = actor
+func (s *testStore) Projects(_ context.Context, actor definition.Actor) ([]definition.Project, error) {
+	s.projectPrincipal = store.Principal{
+		TenantID:       actor.TenantID(),
+		MemberID:       actor.MemberID(),
+		AppID:          actor.ApplicationID(),
+		InstallationID: actor.InstallationID(),
+		RequestID:      actor.RequestID,
+	}
 	return nil, nil
 }
 

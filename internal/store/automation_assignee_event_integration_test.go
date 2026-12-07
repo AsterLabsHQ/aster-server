@@ -27,7 +27,7 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 	}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{assignee, retained, removed} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	installation := installStatusAutomationApp(t, repo, admin, project)

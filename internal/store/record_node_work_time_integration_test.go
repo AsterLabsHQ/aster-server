@@ -36,7 +36,7 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "工时和节点确认", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, who := range []store.Principal{reviewer, peer} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, who.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, who.MemberID, "editor")
 		must(t, err)
 	}
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "工时提交验证",

@@ -64,12 +64,12 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 		return project
 	}
 	localProject, peerProject := makeProject("源项目", local), makeProject("对端项目", remote)
-	_, err := repo.SetProjectMember(ctx, admin, peerProject.ID, member.MemberID, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), peerProject.ID, member.MemberID, "editor")
 	must(t, err)
 	create := func(actor store.Principal, project store.Project, kind, title, time string, fields map[string]json.RawMessage) store.Record {
 		t.Helper()
@@ -187,7 +187,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	_, err = repo.ReadRecordRelatedView(ctx, member, localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	reloaded := read(member, "", 1)
-	must(t, repo.RemoveProjectMember(ctx, admin, peerProject.ID, member.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), peerProject.ID, member.MemberID))
 	_, err = repo.ReadRecordRelatedView(ctx, member, localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: reloaded.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	if after := read(member, "", 10); len(after.Items) != 1 || after.Items[0].RecordID != localLinked.ID {

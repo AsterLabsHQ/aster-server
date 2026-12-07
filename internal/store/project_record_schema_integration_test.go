@@ -39,7 +39,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	v1 := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "目录采用项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 	must(t, err)
 	hidden, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "hidden-domain", Title: "schema-secret-record",
 		RoleAssignments: map[string][]string{"qa": {member.MemberID}}}, "")

@@ -232,7 +232,7 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	})
 	project := newSearchAcceptanceProject(t, repo, admin, "搜索权限验收", definition)
 	otherProject := newSearchAcceptanceProject(t, repo, admin, "搜索另一项目", sampleProjectDefinition())
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "editor")
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
@@ -350,9 +350,9 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 
-	_, err = repo.SetProjectMember(ctx, admin, otherProject.ID, reader.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), otherProject.ID, reader.MemberID, "viewer")
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID))
 	assertSearchItemIDs(t, query(reader, public.Title), 1, other.ID)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, project.ID))
 	assertSearchItemIDs(t, query(app, public.Title), 0)
@@ -376,7 +376,7 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	project := newSearchAcceptanceProject(t, repo, admin, "搜索筛选项目", sampleProjectDefinition())
 	otherProject := newSearchAcceptanceProject(t, repo, admin, "搜索筛选另一空间", sampleProjectDefinition())
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 	must(t, err)
 
 	create := func(actor store.Principal, scope store.Project, kind, suffix string, assignees ...string) store.Record {
@@ -507,7 +507,7 @@ func TestGlobalSearchAuthorizedPaginationOnPostgres(t *testing.T) {
 	definition.Types[1].Visibility = "participants"
 	project := newSearchAcceptanceProject(t, repo, admin, "分页授权项目", definition)
 	outside := newSearchAcceptanceProject(t, repo, admin, "分页项目外项目", definition)
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 	must(t, err)
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeProjectsRead}
 	credential := installLinkTestApplication(t, repo, admin, project, "分页授权应用", "viewer", scopes)

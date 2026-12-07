@@ -61,7 +61,7 @@ func TestApplicationProjectGrantWritesSerializeActorAuthorityOnPostgres(t *testi
 				must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, actor.TenantID, actor.MemberID))
 				project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: name})
 				must(t, err)
-				_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "admin")
+				_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, actor.MemberID, "admin")
 				must(t, err)
 				if test.removeGrant {
 					_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, installationID, project.ID, "viewer")

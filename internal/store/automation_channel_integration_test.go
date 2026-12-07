@@ -46,7 +46,7 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	projectAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), inside.ID, projectAdmin.MemberID, "member")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, projectAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, projectAdmin.MemberID, "admin")
 	must(t, err)
 	spaceAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), inside.ID, spaceAdmin.MemberID, "admin")

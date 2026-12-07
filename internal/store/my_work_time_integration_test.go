@@ -61,7 +61,7 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 		t.Helper()
 		value, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, value.ID, author.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), value.ID, author.MemberID, "editor")
 		must(t, err)
 		return value
 	}
@@ -167,9 +167,9 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 		t.Fatalf("saturation was defined with no standard minutes: %+v", weekend)
 	}
 
-	_, err = repo.SetProjectMember(ctx, admin, first.ID, author.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), first.ID, author.MemberID, "viewer")
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, admin, second.ID, author.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), second.ID, author.MemberID))
 	reduced := overview(author, input)
 	if reduced.EntryCount != 3 || reduced.TotalActualMinutes != 270 || reduced.TotalStandardMinutes != 2100 {
 		t.Fatalf("updated authorization did not control both aggregates and entries: %+v", reduced)

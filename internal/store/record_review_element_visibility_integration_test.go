@@ -31,7 +31,7 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	subscriber := issueEventTestPrincipal(t, repo, credential, nil)
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	config := reviewElementConfiguration()
 	config.ReviewElements = []store.ProjectReviewElementDefinition{

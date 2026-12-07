@@ -51,7 +51,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 			if actor.MemberID == analyst.MemberID {
 				role = "viewer"
 			}
-			_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, role)
+			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, role)
 			must(t, err)
 		}
 		return project

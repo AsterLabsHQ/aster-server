@@ -25,7 +25,7 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 	}
 	local, peer, private := createProject("本地计划"), createProject("可见关联计划"), createProject("受限关联计划")
 	for _, project := range []store.Project{local, peer} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 	}
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}

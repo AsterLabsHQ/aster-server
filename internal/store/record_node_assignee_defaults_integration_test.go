@@ -62,7 +62,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	project, err := createProjectInOwnSpace(repo, ctx, owner, projectInput)
 	must(t, err)
 	for _, memberID := range []string{"chen", "zhou"} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, memberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, memberID, "editor")
 		must(t, err)
 	}
 	projectConfig, err := repo.Config(ctx, owner, project.ID)

@@ -34,7 +34,7 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 		actor store.Principal
 		role  string
 	}{{author, "editor"}, {peer, "editor"}, {viewer, "viewer"}} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.actor.MemberID, member.role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.actor.MemberID, member.role)
 		must(t, err)
 	}
 	createRecord := func(kind, title string) store.Record {
@@ -247,13 +247,13 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 	assertItems(list(viewer, item.ID, store.RecordPageQuery{}), changed)
 	active, err := repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, author.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, author.MemberID))
 	_, err = repo.RecordComment(ctx, author, project.ID, item.ID, changed.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.CreateRecordComment(ctx, author, project.ID, item.ID, input, key)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	assertItems(list(viewer, item.ID, store.RecordPageQuery{}), changed)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, author.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, author.MemberID, "editor")
 	must(t, err)
 	must(t, repo.DeleteRecordComment(ctx, author, project.ID, item.ID, changed.ID, changed.Revision))
 	assertItems(list(viewer, item.ID, store.RecordPageQuery{}))

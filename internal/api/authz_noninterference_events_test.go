@@ -33,9 +33,10 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	notifications := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, nil)
 	repo, identity := newIdentityTestRepository(db, store.WithNotificationWriter(notificationfixture.Writer()))
-	admin, project := newAuthzEventProject(t, repo, newDefinitionTestService(db, identity), "Inbox noninterference", "project")
+	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
+	admin, project := newAuthzEventProject(t, repo, definitions, "Inbox noninterference", "project")
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitions.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	requireAuthzEventSuccess(t, err)
 	credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, viewer), viewer.MemberID,
 		domainidentity.IssueMemberAccessTokenInput{Name: "Inbox noninterference reader"})

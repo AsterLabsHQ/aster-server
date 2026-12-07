@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/identityfixture"
 )
 
@@ -62,14 +63,14 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	if active, err := repo.ActiveTenantMember(ctx, principal(agent)); err != nil || !active {
 		t.Fatalf("the agent is not an active member: %v %v", active, err)
 	}
-	_, err = repo.SetProjectMember(ctx, admin, store.DemoProjectID, agent.ID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), store.DemoProjectID, agent.ID, "editor")
 	must(t, err)
-	projectMembers, err := repo.ProjectMembers(ctx, admin, store.DemoProjectID)
+	projectMembers, err := definitionServiceForTest(repo).ProjectMembers(ctx, definitionActorForTest(admin), store.DemoProjectID)
 	must(t, err)
-	if !slices.Contains(projectMembers, store.ProjectMember{ID: agent.ID, Name: agent.Name, Role: "editor"}) {
+	if !slices.Contains(projectMembers, definitionfixture.ProjectMember{ID: agent.ID, Name: agent.Name, Role: "editor"}) {
 		t.Fatalf("the agent did not join the project like any other member: %+v", projectMembers)
 	}
-	if visible, err := repo.ProjectMembers(ctx, principal(agent), store.DemoProjectID); err != nil || len(visible) != len(projectMembers) {
+	if visible, err := definitionServiceForTest(repo).ProjectMembers(ctx, definitionActorForTest(principal(agent)), store.DemoProjectID); err != nil || len(visible) != len(projectMembers) {
 		t.Fatalf("the agent cannot read its own project: %v %v", visible, err)
 	}
 	_, err = identityServiceForTest(repo).IssuePasswordSetup(ctx, identitySubjectForTest(admin), agent.ID)

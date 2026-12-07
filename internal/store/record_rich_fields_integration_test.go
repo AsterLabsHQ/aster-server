@@ -170,7 +170,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "使用空间字段的项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{writer, reader} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 	createForm, err := repo.CreateRecordForm(ctx, writer, project.ID, "entry")

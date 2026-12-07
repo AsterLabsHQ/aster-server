@@ -99,7 +99,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), target.ID, peer.ID, first.ID))
 	second := connect(relation.ID, anchor.ID, peer.ID)
 	for _, project := range []store.Project{source, target} {
-		_, err := repo.DeleteProject(ctx, owner, project.ID, 1)
+		_, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), project.ID, 1)
 		requireDomainError(t, err, http.StatusConflict, "project_has_cross_space_relations")
 	}
 
@@ -131,13 +131,13 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 
 	auditor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, auditor.MemberID))
-	_, err = repo.SetProjectMember(ctx, owner, source.ID, auditor.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), source.ID, auditor.MemberID, "admin")
 	must(t, err)
 	pull(auditor, sourceFeed.ID, 0)
-	_, err = repo.SetProjectMember(ctx, owner, target.ID, auditor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), target.ID, auditor.MemberID, "viewer")
 	must(t, err)
 	pull(auditor, sourceFeed.ID, 3)
-	must(t, repo.RemoveProjectMember(ctx, owner, target.ID, auditor.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), target.ID, auditor.MemberID))
 	pull(auditor, sourceFeed.ID, 0)
 	for index, want := range []struct {
 		kind string

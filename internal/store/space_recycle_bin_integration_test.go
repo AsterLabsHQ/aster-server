@@ -50,7 +50,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	}
 	child, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "单独回收的子项目", SpaceID: spaceID})
 	must(t, err)
-	parked, err := repo.DeleteProject(ctx, owner, child.ID, child.LifecycleRevision)
+	parked, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), child.ID, child.LifecycleRevision)
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "保留的工作项"}, "")
 	must(t, err)
@@ -88,7 +88,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Workspace(ctx, owner, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.ProjectLifecycle(ctx, owner, child.ID)
+	_, err = definitionServiceForTest(repo).ProjectLifecycle(ctx, definitionActorForTest(owner), child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	other, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "另一个回收空间")
 	must(t, err)
@@ -125,7 +125,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	if workspace.Project.LifecycleRevision != project.LifecycleRevision || len(workspace.Records) != 1 || workspace.Records[0].ID != item.ID {
 		t.Fatalf("restoration changed child project metadata or data: %+v", workspace)
 	}
-	parkedAfter, err := repo.ProjectLifecycle(ctx, owner, child.ID)
+	parkedAfter, err := definitionServiceForTest(repo).ProjectLifecycle(ctx, definitionActorForTest(owner), child.ID)
 	must(t, err)
 	if parkedAfter.Revision != parked.Revision || parkedAfter.DeletedAt == nil || !parkedAfter.DeletedAt.Equal(*parked.DeletedAt) {
 		t.Fatalf("space restoration changed the independent child tombstone: %+v", parkedAfter)

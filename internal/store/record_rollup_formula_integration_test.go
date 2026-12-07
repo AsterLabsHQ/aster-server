@@ -54,7 +54,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 		Name: "跨工作项实时公式", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
 	})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
