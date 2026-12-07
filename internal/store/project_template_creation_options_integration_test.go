@@ -46,7 +46,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	requirement, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "requirement", Title: "来源需求",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)}}, "")
 	must(t, err)
-	_, err = repo.CreateLink(ctx, owner, source.ID, store.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), source.ID, store.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
 	must(t, err)
 	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{ProjectID: source.ID, Name: "选择式模板"})
 	must(t, err)

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
@@ -45,7 +46,7 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 	}
 	add := func(edge store.Link) {
 		t.Helper()
-		_, err := repo.CreateLink(ctx, owner, project.ID, edge)
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, edge)
 		must(t, err)
 	}
 	assertAbsent := func(edge store.Link) {
@@ -66,18 +67,18 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 		}
 	}
 	tooDeep := link("issue-child", chain[10], chain[11])
-	_, err = repo.CreateLink(ctx, owner, project.ID, tooDeep)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, tooDeep)
 	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_too_deep")
 	assertAbsent(tooDeep)
 
 	cycle := link("issue-child", chain[10], chain[0])
-	_, err = repo.CreateLink(ctx, owner, project.ID, cycle)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, cycle)
 	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_cycle")
 	assertAbsent(cycle)
 
 	hidden := create("private-parent", "受限父项")
 	secondParent := link("private-child", hidden, chain[1])
-	_, err = repo.CreateLink(ctx, owner, project.ID, secondParent)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, secondParent)
 	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_parent_exists")
 	assertAbsent(secondParent)
 	add(link("issue-child", chain[0], chain[1]))
@@ -132,23 +133,23 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 	old := link("private-child", hidden, branch)
 	add(old)
 	add(link("issue-child", branch, leaf))
-	request := store.ReplaceLinkInput{
+	request := workitemfixture.ReplaceLinkInput{
 		Direction: "inbound", AnchorID: branch.ID, PreviousID: hidden.ID, PreviousRelationID: "private-child",
 		ReplacementID: chain[8].ID, ExpectedConfigRevision: config.Revision,
 	}
-	_, err = repo.ReplaceLink(ctx, editor, project.ID, "issue-child", request, "hidden-old-parent")
+	_, err = workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(editor), project.ID, "issue-child", request, "hidden-old-parent")
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	assertReplacementLinks(t, repo, owner, project.ID, branch.ID, "inbound", old)
 
 	request.ReplacementID = chain[9].ID
-	_, err = repo.ReplaceLink(ctx, owner, project.ID, "issue-child", request, "subtree-too-deep")
+	_, err = workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(owner), project.ID, "issue-child", request, "subtree-too-deep")
 	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_too_deep")
 	assertReplacementLinks(t, repo, owner, project.ID, branch.ID, "inbound", old)
 
 	request.ReplacementID = chain[8].ID
 	want := link("issue-child", chain[8], branch)
 	for range 2 {
-		got, err := repo.ReplaceLink(ctx, owner, project.ID, "issue-child", request, "move-across-relations")
+		got, err := workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(owner), project.ID, "issue-child", request, "move-across-relations")
 		must(t, err)
 		if got != want {
 			t.Fatalf("cross-relation reparent returned %+v, want %+v", got, want)

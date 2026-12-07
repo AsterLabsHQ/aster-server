@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 const primaryCrossSpaceViewSource = "primary"
@@ -171,7 +172,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	if restricted := query(reviewer, source, anchor, restrictedID, ""); len(restricted.Items) != 1 {
 		t.Fatalf("selected detail form did not expose its configured view: %+v", restricted)
 	}
-	_, err = repo.ListRecordLinks(ctx, viewer, source.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource})
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(viewer), source.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource})
 	requireDomainError(t, err, http.StatusNotFound, "record_link_view_not_found")
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), next.Items[0].Record.ProjectID, viewer.MemberID))
 	if revoked := query(viewer, source, anchor, viewID, start.NextCursor); len(revoked.Items) != 0 || revoked.NextCursor != "" {

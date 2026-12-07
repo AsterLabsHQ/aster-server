@@ -38,7 +38,7 @@ func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T
 	first := world.ticket("Detail chart candidate", "Private candidate note", "2", false)
 	second := world.ticket("Detail chart second candidate", "", "3", false)
 	for _, candidate := range []store.Record{first, second} {
-		authzWorldResult(world.repo.CreateLink(world.ctx, world.admin, world.project.ID,
+		authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID,
 			store.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: candidate.ID})).require(t)
 	}
 	editorCaller := authzWorldResult(metricsfixture.MemberCaller(world.editor.TenantID, world.editor.MemberID)).require(t)

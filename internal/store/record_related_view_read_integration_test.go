@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
@@ -93,7 +94,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	for _, item := range []store.Record{localLinked, localExcluded} {
-		_, err := repo.CreateLink(ctx, admin, localProject.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), localProject.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
 	invitation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), localProject.SpaceID, store.CreateCrossSpaceRelationInput{
@@ -113,9 +114,9 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 	}
-	read := func(actor store.Principal, cursor string, limit int) store.RecordRelatedViewPage {
+	read := func(actor store.Principal, cursor string, limit int) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
-		result, err := repo.ReadRecordRelatedView(ctx, actor, localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Limit: limit, Cursor: cursor})
+		result, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(actor), localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Limit: limit, Cursor: cursor})
 		must(t, err)
 		return result
 	}
@@ -133,7 +134,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected global work item order: %+v %+v %+v", first.Items, second.Items, third.Items)
 	}
 	wantColumns, wantPositions := []string{"title", "project", "status", "priority"}, []int{0, 1, 2, 5}
-	for _, page := range []store.RecordRelatedViewPage{first, second, third} {
+	for _, page := range []workitemfixture.RecordRelatedViewPage{first, second, third} {
 		if page.FormID != "details" || page.AnchorRevision != first.AnchorRevision || !page.AnchorRevision.Valid() || page.ConfigRevision != first.ConfigRevision {
 			t.Fatalf("resolved detail form and anchor revisions were lost on a projected page: %+v", page)
 		}
@@ -162,10 +163,10 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		}
 	}
 	if administrator := read(admin, "", 10); len(administrator.Items) != 4 ||
-		!slices.ContainsFunc(administrator.Columns, func(column store.RecordRelatedViewColumn) bool { return column.ID == "memo" }) {
+		!slices.ContainsFunc(administrator.Columns, func(column workitemfixture.RecordRelatedViewColumn) bool { return column.ID == "memo" }) {
 		t.Fatalf("authorized administrator did not receive the extra field and row: %+v", administrator)
 	}
-	_, err = repo.ReadRecordRelatedView(ctx, admin, localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: first.NextCursor})
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(admin), localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	const readScope = store.ApplicationScopeWorkItemsRead
 	credential := installLinkTestApplication(t, repo, admin, localProject, "多来源视图读取应用", "viewer", []string{readScope})
@@ -184,11 +185,11 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, peerProject.ID, peerConfig.Revision, peerRelease.Revision)
 	must(t, err)
-	_, err = repo.ReadRecordRelatedView(ctx, member, localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: first.NextCursor})
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(member), localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	reloaded := read(member, "", 1)
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), peerProject.ID, member.MemberID))
-	_, err = repo.ReadRecordRelatedView(ctx, member, localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: reloaded.NextCursor})
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(member), localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: reloaded.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	if after := read(member, "", 10); len(after.Items) != 1 || after.Items[0].RecordID != localLinked.ID {
 		t.Fatalf("refresh after revocation exposed peer rows: %+v", after)

@@ -7,40 +7,44 @@ import (
 	"strings"
 	"testing"
 
+	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type recordRelatedViewAttachTestStore struct {
 	applicationHTTPTestStore
+	workitemapi.Service
 	crossSpaceTestService
-	local      store.RecordLinkViewAttachGuard
-	cross      store.CrossSpaceRelatedViewGuard
-	crossActor crossspacekit.Actor
-	ids        []string
-	targets    []store.RelatedViewAttachTarget
-	err        error
-	preview    bool
-	hash       string
+	workItemActor domainworkitem.Actor
+	local         domainworkitem.RecordLinkViewAttachGuard
+	cross         store.CrossSpaceRelatedViewGuard
+	crossActor    crossspacekit.Actor
+	ids           []string
+	targets       []domainworkitem.RelatedViewAttachTarget
+	err           error
+	preview       bool
+	hash          string
 }
 
-func (s *recordRelatedViewAttachTestStore) PreviewLocalRelatedViewAttach(_ context.Context, actor store.Principal, project, record string,
-	guard store.RecordLinkViewAttachGuard, ids []string) (store.RelatedViewAttachPreview, error) {
-	s.actor, s.project, s.record, s.local, s.ids, s.preview = actor, project, record, guard, ids, true
-	return store.RelatedViewAttachPreview{PreviewHash: strings.Repeat("a", 64), Items: []store.RelatedViewAttachPreviewItem{{Title: "候选",
-		Changes: []store.RelatedViewFieldAdjustment{{FieldID: "ready", FieldName: "就绪", Before: json.RawMessage(`false`), After: json.RawMessage(`true`)}}}}}, nil
+func (s *recordRelatedViewAttachTestStore) PreviewLocalRelatedViewAttach(_ context.Context, actor domainworkitem.Actor, project, record string,
+	guard domainworkitem.RecordLinkViewAttachGuard, ids []string) (domainworkitem.RelatedViewAttachPreview, error) {
+	s.workItemActor, s.project, s.record, s.local, s.ids, s.preview = actor, project, record, guard, ids, true
+	return domainworkitem.RelatedViewAttachPreview{PreviewHash: strings.Repeat("a", 64), Items: []domainworkitem.RelatedViewAttachPreviewItem{{Title: "候选",
+		Changes: []domainworkitem.RelatedViewFieldAdjustment{{FieldID: "ready", FieldName: "就绪", Before: json.RawMessage(`false`), After: json.RawMessage(`true`)}}}}}, nil
 }
 
-func (s *recordRelatedViewAttachTestStore) ConfirmLocalRelatedViewAttach(ctx context.Context, actor store.Principal, project, record string,
-	guard store.RecordLinkViewAttachGuard, ids []string, hash string) ([]store.Link, error) {
+func (s *recordRelatedViewAttachTestStore) ConfirmLocalRelatedViewAttach(ctx context.Context, actor domainworkitem.Actor, project, record string,
+	guard domainworkitem.RecordLinkViewAttachGuard, ids []string, hash string) ([]store.Link, error) {
 	s.hash = hash
 	return s.BatchCreateRecordLinksFromView(ctx, actor, project, record, guard, ids)
 }
 
-func (s *recordRelatedViewAttachTestStore) BatchCreateRecordLinksFromView(_ context.Context, actor store.Principal, project, record string,
-	guard store.RecordLinkViewAttachGuard, ids []string) ([]store.Link, error) {
-	s.actor, s.project, s.record, s.local, s.ids = actor, project, record, guard, ids
+func (s *recordRelatedViewAttachTestStore) BatchCreateRecordLinksFromView(_ context.Context, actor domainworkitem.Actor, project, record string,
+	guard domainworkitem.RecordLinkViewAttachGuard, ids []string) ([]store.Link, error) {
+	s.workItemActor, s.project, s.record, s.local, s.ids = actor, project, record, guard, ids
 	links := make([]store.Link, len(ids))
 	for i := range links {
 		links[i].RelationID = "related"
@@ -49,7 +53,7 @@ func (s *recordRelatedViewAttachTestStore) BatchCreateRecordLinksFromView(_ cont
 }
 
 func (s *recordRelatedViewAttachTestStore) BatchCreateCrossSpaceLinksFromView(ctx context.Context, subject authz.Subject, requestID string, project, record string,
-	guard store.CrossSpaceRelatedViewGuard, targets []store.RelatedViewAttachTarget) ([]store.CrossSpaceRecordLink, error) {
+	guard store.CrossSpaceRelatedViewGuard, targets []domainworkitem.RelatedViewAttachTarget) ([]store.CrossSpaceRecordLink, error) {
 	s.crossActor = crossSpaceHTTPActor(ctx, subject, requestID)
 	s.project, s.record, s.cross, s.targets = project, record, guard, targets
 	return []store.CrossSpaceRecordLink{{RelationID: "release", ID: "cross-1"}, {RelationID: "release", ID: "cross-2"}}, s.err
@@ -87,10 +91,19 @@ func TestRecordRelatedViewAttachRoute(t *testing.T) {
 	secondID := "018e23cb-1b4c-72f1-8c70-47f0704826a9"
 	localBatch := requestBody(local, target+`,{"projectId":"project","recordId":"`+secondID+`"}`)
 	response := serveBusinessLineRequest(server, http.MethodPost, path, oauthTestAccessToken, localBatch)
-	var result recordRelatedViewAttachments
+	var result struct {
+		ViewID   string `json:"viewId"`
+		SourceID string `json:"sourceId"`
+		Items    []struct {
+			ProjectID  string `json:"projectId"`
+			RecordID   string `json:"recordId"`
+			RelationID string `json:"relationId"`
+			LinkID     string `json:"linkId,omitempty"`
+		} `json:"items"`
+	}
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.ViewID != "detail" || result.SourceID != "selected" ||
 		len(result.Items) != 2 || result.Items[0].RecordID != httpTestPeerRecordID || result.Items[1].RecordID != secondID ||
-		result.Items[0].RelationID != "related" || result.Items[0].LinkID != "" || data.actor.InstallationID != "installation" ||
+		result.Items[0].RelationID != "related" || result.Items[0].LinkID != "" || data.workItemActor.InstallationID() != "installation" ||
 		data.record != httpTestRecordID || data.project != "project" || len(data.ids) != 2 || data.local.ViewID != "detail" ||
 		data.local.SourceID != "selected" || data.local.ExpectedAnchorRevision != testRelatedViewAnchorRevision {
 		t.Fatalf("local attachments lost order, scope or guard: %+v / %d %s", data, response.Code, response.Body)

@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"net/url"
+	"strings"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
@@ -36,6 +38,28 @@ func newCrossSpaceHTTPHandler(service crossspaceapi.Service) *crossspaceapi.Hand
 		ConfigBodyLimit:      maxConfigJSONBody,
 		RecordValueBodyLimit: maxRecordValueJSONBody,
 	})
+}
+
+func validViewSourceQuery(values url.Values) bool {
+	if !values.Has("viewId") && !values.Has("sourceId") {
+		return true
+	}
+	return validIdentifier(values.Get("viewId")) && validIdentifier(values.Get("sourceId"))
+}
+
+func readAdjustableLinkCandidateQuery(ctx kratoshttp.Context, values url.Values) (bool, bool) {
+	if !values.Has("adjustable") || values.Get("adjustable") == "false" {
+		return false, true
+	}
+	if values.Get("adjustable") != "true" || !values.Has("viewId") {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "adjustable must be a boolean and requires a configured view")
+		return false, false
+	}
+	if strings.TrimSpace(values.Get("search")) == "" {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_search", "supply a search term to find adjustable candidates")
+		return false, false
+	}
+	return true, true
 }
 
 type crossSpaceHTTPProofKey struct{}

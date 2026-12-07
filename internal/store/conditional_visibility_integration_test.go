@@ -14,6 +14,7 @@ import (
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestConditionalVisibilityOnPostgres(t *testing.T) {
@@ -137,7 +138,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	unclassified := create("asset", "待分级道具", map[string]json.RawMessage{"review": json.RawMessage(`false`)}, "zhou")
 	shot := create("shot", "SH010", nil)
 	for _, record := range []store.Record{public, private, unclassified} {
-		_, err := repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "uses", SourceID: shot.ID, TargetID: record.ID})
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "uses", SourceID: shot.ID, TargetID: record.ID})
 		must(t, err)
 	}
 	checkVisibility := func(actor store.Principal, expected int, hidden ...string) {
@@ -151,7 +152,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 		}
 		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{TypeIDs: []string{"asset"}, Limit: 30})
 		must(t, err)
-		links, err := repo.ListRecordLinks(ctx, actor, project.ID, shot.ID, store.RecordLinkQueryInput{})
+		links, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(actor), project.ID, shot.ID, workitemfixture.RecordLinkQueryInput{})
 		must(t, err)
 		rollups, err := repo.RecordRollups(ctx, actor, project.ID, shot.ID)
 		must(t, err)

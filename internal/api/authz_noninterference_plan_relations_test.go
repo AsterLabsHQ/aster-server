@@ -42,7 +42,7 @@ func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *t
 				if port.Direction == "inbound" {
 					link.SourceID, link.TargetID = link.TargetID, link.SourceID
 				}
-				authzWorldResult(world.repo.CreateLink(world.ctx, world.admin, project.ID, link)).require(t)
+				authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), project.ID, link)).require(t)
 			}
 			checkPlan := func(label, auth string, peers ...store.Record) []testworld.Response {
 				t.Helper()

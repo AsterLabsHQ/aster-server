@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -82,7 +83,7 @@ func TestAuthorizationBoundedLinkCreateHTTPNoninterferenceOnPostgres(t *testing.
 			if err := testworld.Equal(without, with); err != nil {
 				t.Fatalf("fixture changed observable links: %v", err)
 			}
-			admin := configurationHTTPDecode[store.RecordLinkPage](world.http, http.MethodGet, listPath, world.owner, nil, http.StatusOK)
+			admin := configurationHTTPDecode[domainworkitem.RecordLinkPage](world.http, http.MethodGet, listPath, world.owner, nil, http.StatusOK)
 			if len(admin.Items) != 1 || admin.Items[0].Link != hiddenLink {
 				t.Fatalf("administrator must see the protected edge occupying the position: %+v", admin.Items)
 			}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
@@ -27,7 +28,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 			},
 		}},
 		Collaborators: &store.ProjectRelatedViewCollaborators{},
-		DefaultOperations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
+		DefaultOperations: &workitemfixture.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
 			{FieldID: priorityColumn, Operator: "eq", Value: json.RawMessage(`"紧急"`)},
 			{FieldID: "title", Operator: "ne", Value: json.RawMessage(`"` + rejectedTitle + `"`)},
 		}}},
@@ -44,7 +45,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 				{SourceID: "earlier", FieldKey: "review-priority"}, {SourceID: siblingSourceID, FieldKey: "priority"},
 			},
 		}},
-		DefaultOperations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
+		DefaultOperations: &workitemfixture.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
 			FieldID: priorityColumn, Operator: "eq", Value: json.RawMessage(`"紧急"`),
 		}},
 		Sources: []store.ProjectDetailRelatedViewSource{
@@ -217,7 +218,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 	must(t, err)
 	input := store.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: settings.ConfigRevision, ExpectedFormID: settings.FormID, ExpectedRevision: settings.Revision,
-		Operations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
+		Operations: &workitemfixture.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
 			FieldID: "title", Operator: "eq", Value: json.RawMessage(`"` + rejectedTitle + `"`),
 		}},
 	}

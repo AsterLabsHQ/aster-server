@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
@@ -67,14 +68,14 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	adjustable := issue("pick adjustable", "exclude", "exclude")
 	newest := issue("pick newest", "include", "exclude")
 	preferred := issue("pick rejected by prior edge", "include", "exclude")
-	_, err = repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: preferred.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: preferred.ID})
 	must(t, err)
 	for i := range 50 {
 		issue(fmt.Sprintf("padding %d", i), "include", "include")
 	}
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	operations := &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
+	operations := &workitemfixture.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
 		{FieldID: "decision", Operator: "eq", Value: json.RawMessage(`"include"`)},
 		{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"pick"`)},
 	}}}
@@ -82,9 +83,9 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: operations,
 	})
 	must(t, err)
-	list := func(input store.RecordLinkCandidateQuery) store.RecordLinkCandidatePage {
+	list := func(input workitemfixture.RecordLinkCandidateQuery) workitemfixture.RecordLinkCandidatePage {
 		t.Helper()
-		page, err := repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, input)
+		page, err := workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, input)
 		must(t, err)
 		return page
 	}
@@ -97,7 +98,7 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 		return count
 	}
 	before := counts()
-	request := store.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 1}
+	request := workitemfixture.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 1}
 	empty := list(request)
 	if len(empty.Items) != 0 || empty.NextCursor == "" {
 		t.Fatalf("page of rejected raw candidates lost its continuation: %+v", empty)
@@ -112,7 +113,7 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	if len(last.Items) != 1 || last.Items[0].ID != old.ID || last.NextCursor != "" {
 		t.Fatalf("bounded window skipped a later candidate or failed to honor existing preferred source: %+v", last)
 	}
-	planned := list(store.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 10, Search: "pick", Adjustable: true})
+	planned := list(workitemfixture.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 10, Search: "pick", Adjustable: true})
 	var ids []string
 	for _, candidate := range planned.Items {
 		ids = append(ids, candidate.ID)
@@ -132,6 +133,6 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, ExpectedRevision: settings.Revision, ResetToDefaults: true,
 	})
 	must(t, err)
-	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, request)
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 }

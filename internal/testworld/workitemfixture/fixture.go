@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	MaxRecordCommentBodyBytes  = domainworkitem.MaxRecordCommentBodyBytes
-	MaxRecordCommentMentions   = domainworkitem.MaxRecordCommentMentions
-	MaxWorkItemAttachmentBytes = domainworkitem.MaxWorkItemAttachmentBytes
+	MaxRecordCommentBodyBytes   = domainworkitem.MaxRecordCommentBodyBytes
+	MaxRecordCommentMentions    = domainworkitem.MaxRecordCommentMentions
+	MaxWorkItemAttachmentBytes  = domainworkitem.MaxWorkItemAttachmentBytes
+	MaxRelatedViewAttachTargets = domainworkitem.MaxRelatedViewAttachTargets
 )
 
 type (
@@ -41,12 +42,49 @@ type (
 	ProjectEventResource                   = domainworkitem.ProjectEventResource
 	ProjectEventWriter                     = domainworkitem.ProjectEventWriter
 	ProjectEventWriterFunc                 = domainworkitem.ProjectEventWriterFunc
+	WorkItemRevision                       = domainworkitem.WorkItemRevision
+	Link                                   = domainworkitem.Link
+	CreateLinkInput                        = domainworkitem.CreateLinkInput
+	CreateRecordInitialLink                = domainworkitem.CreateRecordInitialLink
+	RecordFormWorkflow                     = domainworkitem.RecordFormWorkflow
+	ReplaceLinkInput                       = domainworkitem.ReplaceLinkInput
+	RecordLinkEndpoint                     = domainworkitem.RecordLinkEndpoint
+	RecordLinkViewColumn                   = domainworkitem.RecordLinkViewColumn
+	RecordLinkViewField                    = domainworkitem.RecordLinkViewField
+	RecordLinkQueryInput                   = domainworkitem.RecordLinkQueryInput
+	RecordLinkItem                         = domainworkitem.RecordLinkItem
+	RecordLinkPage                         = domainworkitem.RecordLinkPage
+	RecordLinkCandidateQuery               = domainworkitem.RecordLinkCandidateQuery
+	RecordLinkCandidate                    = domainworkitem.RecordLinkCandidate
+	RecordLinkCandidatePage                = domainworkitem.RecordLinkCandidatePage
+	RecordLinkViewAttachGuard              = domainworkitem.RecordLinkViewAttachGuard
+	CreateRecordLinkFromViewInput          = domainworkitem.CreateRecordLinkFromViewInput
+	RecordLinkViewCreateOptions            = domainworkitem.RecordLinkViewCreateOptions
+	RelatedViewAttachTarget                = domainworkitem.RelatedViewAttachTarget
+	RelatedViewAttachPreview               = domainworkitem.RelatedViewAttachPreview
+	RelatedViewAttachPreviewItem           = domainworkitem.RelatedViewAttachPreviewItem
+	RelatedViewFieldAdjustment             = domainworkitem.RelatedViewFieldAdjustment
+	RecordQueryFilter                      = domainworkitem.RecordQueryFilter
+	RecordRelatedViewOperations            = domainworkitem.RecordRelatedViewOperations
+	RecordRelatedViewSettings              = domainworkitem.RecordRelatedViewSettings
+	RecordRelatedViewColumn                = domainworkitem.RecordRelatedViewColumn
+	RecordRelatedViewItem                  = domainworkitem.RecordRelatedViewItem
+	RecordRelatedViewPage                  = domainworkitem.RecordRelatedViewPage
+	RecordRelatedViewQuery                 = domainworkitem.RecordRelatedViewQuery
+	RecordTreeQuery                        = domainworkitem.RecordTreeQuery
+	RecordTreePage                         = domainworkitem.RecordTreePage
+	RecordTreeRow                          = domainworkitem.RecordTreeRow
+	WorkItemQuerySnapshot                  = domainworkitem.WorkItemQuerySnapshot
+	RecordValuesUpdateInput                = domainworkitem.RecordValuesUpdateInput
+	DetailTreeQueryInput                   = domainworkitem.DetailTreeQueryInput
+	LinkCollaborators                      = domainworkitem.LinkCollaborators
 	Writer                                 = workitemkit.Writer
 )
 
 var (
 	WithSearchWriter                = domainworkitem.WithSearchWriter
 	WithProjectEvents               = domainworkitem.WithProjectEvents
+	WithLinkCollaborators           = domainworkitem.WithLinkCollaborators
 	ValidRecordCommentID            = domainworkitem.ValidRecordCommentID
 	ValidWorkItemID                 = domainworkitem.ValidWorkItemID
 	ValidateRecordCommentMentionIDs = domainworkitem.ValidateRecordCommentMentionIDs

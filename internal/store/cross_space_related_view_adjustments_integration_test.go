@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
@@ -92,7 +93,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 		return *page.ViewGuard
 	}
 	guard := guardFor()
-	preview := func(guard store.CrossSpaceRelatedViewGuard, targets ...store.RelatedViewAttachTarget) (store.RelatedViewAttachPreview, error) {
+	preview := func(guard store.CrossSpaceRelatedViewGuard, targets ...store.RelatedViewAttachTarget) (workitemfixture.RelatedViewAttachPreview, error) {
 		return crossSpace.PreviewCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(editor), mainProject.ID, anchor.ID, guard, targets)
 	}
 	confirm := func(hash string, targets ...store.RelatedViewAttachTarget) ([]store.CrossSpaceRecordLink, error) {

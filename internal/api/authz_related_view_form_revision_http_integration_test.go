@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -59,13 +60,13 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 	beforeForm := captureAuthzWorld(t, "detail form before hidden PATCH", formQuery, http.StatusOK, 1)
 	beforePages := captureAuthzWorld(t, "related view pages before hidden PATCH", pageQuery, http.StatusOK, 2)
 	readerAnchor := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.reader, nil, http.StatusOK)
-	var firstPage store.RecordRelatedViewPage
+	var firstPage domainworkitem.RecordRelatedViewPage
 	if err := json.Unmarshal(beforePages[0].Body, &firstPage); err != nil || firstPage.NextCursor == "" ||
 		!readerAnchor.Revision.Valid() || firstPage.AnchorRevision != readerAnchor.Revision {
 		t.Fatalf("related view did not return the scoped anchor revision or continuation: %v, %+v", err, firstPage)
 	}
 	for _, page := range beforePages {
-		var related store.RecordRelatedViewPage
+		var related domainworkitem.RecordRelatedViewPage
 		if err := json.Unmarshal(page.Body, &related); err != nil || len(related.Items) != 1 {
 			t.Fatalf("invalid related view page: %v, %s", err, page.Body)
 		}
@@ -103,7 +104,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 	if err := testworld.Equal(beforePages[1:], captureAuthzWorld(t, "old related view cursor after hidden PATCH", continueQuery, http.StatusOK, 1)); err != nil {
 		t.Fatal(err)
 	}
-	linkInput := store.CreateRecordLinkFromViewInput{
+	linkInput := domainworkitem.CreateRecordLinkFromViewInput{
 		ViewID: viewID, SourceID: sourceID, RecordID: newLink.ID, ExpectedFormID: firstPage.FormID,
 		ExpectedConfigRevision: firstPage.ConfigRevision, ExpectedAnchorRevision: firstPage.AnchorRevision,
 	}
@@ -112,7 +113,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 	edited := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodPatch, anchorPath, world.reader,
 		map[string]any{"revision": readerAnchor.Revision, "title": "Visible changed anchor"}, http.StatusOK)
 	afterForm := configurationHTTPDecode[store.RecordForm](world.http, http.MethodGet, formPath, world.reader, nil, http.StatusOK)
-	afterPage := configurationHTTPDecode[store.RecordRelatedViewPage](world.http, http.MethodGet, relatedPath+"?limit=1", world.reader, nil, http.StatusOK)
+	afterPage := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](world.http, http.MethodGet, relatedPath+"?limit=1", world.reader, nil, http.StatusOK)
 	if edited.Revision == readerAnchor.Revision || afterForm.RecordRevision != edited.Revision || afterPage.AnchorRevision != edited.Revision {
 		t.Fatal("visible title update did not advance the form and related view revisions")
 	}

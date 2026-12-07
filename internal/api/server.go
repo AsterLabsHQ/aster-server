@@ -112,18 +112,6 @@ type Store interface {
 	RestoreRecordFromRecycleBin(context.Context, store.Principal, string, string, store.WorkItemRevision) (store.RecordRecycleBinEntry, error)
 	SetRecordArchived(context.Context, store.Principal, string, string, store.WorkItemRevision, bool) (store.Record, error)
 	RecordHistory(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.RecordHistoryPage, error)
-	ListRecordLinks(context.Context, store.Principal, string, string, store.RecordLinkQueryInput) (store.RecordLinkPage, error)
-	ReadRecordRelatedView(context.Context, store.Principal, string, string, string, store.RecordPageQuery) (store.RecordRelatedViewPage, error)
-	QueryRecordRelatedView(context.Context, store.Principal, string, string, string, store.RecordRelatedViewQuery) (store.RecordRelatedViewPage, error)
-	BatchCreateRecordLinksFromView(context.Context, store.Principal, string, string, store.RecordLinkViewAttachGuard, []string) ([]store.Link, error)
-	LocalRelatedViewCreateOptions(context.Context, store.Principal, string, string, string, string) (store.RecordLinkViewCreateOptions, error)
-	PreviewLocalRelatedViewAttach(context.Context, store.Principal, string, string, store.RecordLinkViewAttachGuard, []string) (store.RelatedViewAttachPreview, error)
-	ConfirmLocalRelatedViewAttach(context.Context, store.Principal, string, string, store.RecordLinkViewAttachGuard, []string, string) ([]store.Link, error)
-	CreateRecordLinkFromView(context.Context, store.Principal, string, string, store.CreateRecordLinkFromViewInput) (store.Link, error)
-	ListRecordLinkCandidates(context.Context, store.Principal, string, string, store.RecordLinkCandidateQuery) (store.RecordLinkCandidatePage, error)
-	CreateLink(context.Context, store.Principal, string, store.CreateLinkInput) (store.Link, error)
-	DeleteLink(context.Context, store.Principal, string, store.Link) error
-	ReplaceLink(context.Context, store.Principal, string, string, store.ReplaceLinkInput, string) (store.Link, error)
 }
 
 // Config holds deployment-specific dependencies and settings for the HTTP surface.
@@ -178,8 +166,8 @@ type Config struct {
 	// query, and export routes owned by internal/query/workitem.
 	WorkItemQuery workitemqueryapi.Reader
 	// WorkItem serves the work-item collaboration (comments, followers),
-	// project attachments, and project role default bindings routes owned by
-	// internal/domain/workitem.
+	// project attachments, project role default bindings, record links, and
+	// local related view routes owned by internal/domain/workitem.
 	WorkItem workitemapi.Service
 }
 
@@ -544,35 +532,6 @@ func validRoleAssignments(assignments map[string][]string) bool {
 		}
 	}
 	return true
-}
-
-func (s service) createLink(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSON[store.CreateLinkInput](ctx)
-	if !ok {
-		return nil
-	}
-	if !validIdentifier(input.RelationID) || !store.ValidWorkItemID(input.SourceID) || !store.ValidWorkItemID(input.TargetID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid relation or record identifier")
-	}
-	result, err := s.storage.CreateLink(ctx, actor, ctx.Vars().Get("projectId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusCreated, result)
-}
-
-func (s service) deleteLink(ctx kratoshttp.Context, actor store.Principal) error {
-	vars := ctx.Vars()
-	input := store.Link{
-		RelationID: vars.Get("relationId"),
-		SourceID:   vars.Get("sourceId"),
-		TargetID:   vars.Get("targetId"),
-	}
-	if err := s.storage.DeleteLink(ctx, actor, vars.Get("projectId"), input); err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	ctx.Response().WriteHeader(http.StatusNoContent)
-	return nil
 }
 
 func (s service) storeError(ctx kratoshttp.Context, requestID string, err error) error {

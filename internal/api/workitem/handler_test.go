@@ -15,32 +15,51 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/crossspacekit"
 	domain "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/workitemkit"
 )
 
 type stubService struct {
-	commentsPage domain.RecordCommentPage
-	comment      domain.RecordComment
-	followers    domain.RecordFollowerPage
-	followed     domain.FollowedRecordPage
-	attachment   domain.WorkItemAttachment
-	attachmentB  []byte
-	bindings     domain.ProjectRoleDefaultBindings
-	err          error
+	commentsPage  domain.RecordCommentPage
+	comment       domain.RecordComment
+	followers     domain.RecordFollowerPage
+	followed      domain.FollowedRecordPage
+	attachment    domain.WorkItemAttachment
+	attachmentB   []byte
+	bindings      domain.ProjectRoleDefaultBindings
+	linkPage      domain.RecordLinkPage
+	link          domain.Link
+	candidatePage domain.RecordLinkCandidatePage
+	createOptions domain.RecordLinkViewCreateOptions
+	attachPreview domain.RelatedViewAttachPreview
+	relatedPage   domain.RecordRelatedViewPage
+	err           error
 
-	lastProjectID    string
-	lastRecordID     string
-	lastCommentID    string
-	lastMemberID     string
-	lastFollowing    bool
-	lastIdempotency  string
-	lastDeleteRev    int64
-	lastUploadName   string
-	lastUploadBytes  []byte
-	lastDownloadID   string
-	lastReplaceInput domain.ReplaceProjectRoleDefaultBindingsInput
+	lastProjectID     string
+	lastRecordID      string
+	lastCommentID     string
+	lastMemberID      string
+	lastFollowing     bool
+	lastIdempotency   string
+	lastDeleteRev     int64
+	lastUploadName    string
+	lastUploadBytes   []byte
+	lastDownloadID    string
+	lastReplaceInput  domain.ReplaceProjectRoleDefaultBindingsInput
+	lastLinkQuery     domain.RecordLinkQueryInput
+	lastLink          domain.Link
+	lastReplaceRel    string
+	lastReplaceLink   domain.ReplaceLinkInput
+	lastCandQuery     domain.RecordLinkCandidateQuery
+	lastViewID        string
+	lastSourceID      string
+	lastAttachGuard   domain.RecordLinkViewAttachGuard
+	lastAttachIDs     []string
+	lastPreviewHash   string
+	lastViewLinkInput domain.CreateRecordLinkFromViewInput
+	lastRelatedQuery  domain.RecordRelatedViewQuery
 }
 
 func (s *stubService) RecordComments(_ context.Context, _ domain.Actor, projectID, recordID string, _ domain.RecordPageQuery) (domain.RecordCommentPage, error) {
@@ -110,12 +129,103 @@ func (s *stubService) ReplaceProjectRoleDefaultBindings(_ context.Context, _ dom
 	return s.bindings, s.err
 }
 
+func (s *stubService) ListRecordLinks(_ context.Context, _ domain.Actor, projectID, recordID string, input domain.RecordLinkQueryInput) (domain.RecordLinkPage, error) {
+	s.lastProjectID, s.lastRecordID, s.lastLinkQuery = projectID, recordID, input
+	return s.linkPage, s.err
+}
+
+func (s *stubService) CreateLink(_ context.Context, _ domain.Actor, projectID string, input domain.CreateLinkInput) (domain.Link, error) {
+	s.lastProjectID, s.lastLink = projectID, input
+	if s.link.RelationID != "" {
+		return s.link, s.err
+	}
+	return input, s.err
+}
+
+func (s *stubService) DeleteLink(_ context.Context, _ domain.Actor, projectID string, link domain.Link) error {
+	s.lastProjectID, s.lastLink = projectID, link
+	return s.err
+}
+
+func (s *stubService) ReplaceLink(_ context.Context, _ domain.Actor, projectID, relationID string, input domain.ReplaceLinkInput, key string) (domain.Link, error) {
+	s.lastProjectID, s.lastReplaceRel, s.lastReplaceLink, s.lastIdempotency = projectID, relationID, input, key
+	return domain.Link{RelationID: relationID, SourceID: input.AnchorID, TargetID: input.ReplacementID}, s.err
+}
+
+func (s *stubService) ListRecordLinkCandidates(_ context.Context, _ domain.Actor, projectID, recordID string, input domain.RecordLinkCandidateQuery) (domain.RecordLinkCandidatePage, error) {
+	s.lastProjectID, s.lastRecordID, s.lastCandQuery = projectID, recordID, input
+	return s.candidatePage, s.err
+}
+
+func (s *stubService) LocalRelatedViewCreateOptions(_ context.Context, _ domain.Actor, projectID, recordID, viewID, sourceID string) (domain.RecordLinkViewCreateOptions, error) {
+	s.lastProjectID, s.lastRecordID, s.lastViewID, s.lastSourceID = projectID, recordID, viewID, sourceID
+	return s.createOptions, s.err
+}
+
+func (s *stubService) PreviewLocalRelatedViewAttach(_ context.Context, _ domain.Actor, projectID, recordID string, guard domain.RecordLinkViewAttachGuard, ids []string) (domain.RelatedViewAttachPreview, error) {
+	s.lastProjectID, s.lastRecordID, s.lastAttachGuard, s.lastAttachIDs = projectID, recordID, guard, ids
+	return s.attachPreview, s.err
+}
+
+func (s *stubService) ConfirmLocalRelatedViewAttach(_ context.Context, _ domain.Actor, projectID, recordID string, guard domain.RecordLinkViewAttachGuard, ids []string, hash string) ([]domain.Link, error) {
+	s.lastProjectID, s.lastRecordID, s.lastAttachGuard, s.lastAttachIDs, s.lastPreviewHash = projectID, recordID, guard, ids, hash
+	links := make([]domain.Link, len(ids))
+	for i := range links {
+		links[i] = domain.Link{RelationID: "rel", SourceID: recordID, TargetID: ids[i]}
+	}
+	return links, s.err
+}
+
+func (s *stubService) CreateRecordLinkFromView(_ context.Context, _ domain.Actor, projectID, anchorID string, input domain.CreateRecordLinkFromViewInput) (domain.Link, error) {
+	s.lastProjectID, s.lastRecordID, s.lastViewLinkInput = projectID, anchorID, input
+	return domain.Link{RelationID: "rel", SourceID: anchorID, TargetID: input.RecordID}, s.err
+}
+
+func (s *stubService) BatchCreateRecordLinksFromView(_ context.Context, _ domain.Actor, projectID, recordID string, guard domain.RecordLinkViewAttachGuard, ids []string) ([]domain.Link, error) {
+	s.lastProjectID, s.lastRecordID, s.lastAttachGuard, s.lastAttachIDs = projectID, recordID, guard, ids
+	links := make([]domain.Link, len(ids))
+	for i := range links {
+		links[i] = domain.Link{RelationID: "rel", SourceID: recordID, TargetID: ids[i]}
+	}
+	return links, s.err
+}
+
+func (s *stubService) ReadRecordRelatedView(_ context.Context, _ domain.Actor, projectID, recordID, viewID string, _ domain.RecordPageQuery) (domain.RecordRelatedViewPage, error) {
+	s.lastProjectID, s.lastRecordID, s.lastViewID = projectID, recordID, viewID
+	return s.relatedPage, s.err
+}
+
+func (s *stubService) QueryRecordRelatedView(_ context.Context, _ domain.Actor, projectID, recordID, viewID string, input domain.RecordRelatedViewQuery) (domain.RecordRelatedViewPage, error) {
+	s.lastProjectID, s.lastRecordID, s.lastViewID, s.lastRelatedQuery = projectID, recordID, viewID, input
+	return s.relatedPage, s.err
+}
+
+type stubCrossSpaceAttach struct {
+	preview crossspacekit.RelatedViewAttachPreview
+	links   []crossspacekit.CrossSpaceRecordLink
+	err     error
+	called  string
+	hash    string
+}
+
+func (s *stubCrossSpaceAttach) Preview(_ kratoshttp.Context, _ domain.Actor, _, _ string, _ crossspacekit.CrossSpaceRelatedViewGuard, _ []crossspacekit.RelatedViewAttachTarget) (crossspacekit.RelatedViewAttachPreview, error) {
+	s.called = "preview"
+	return s.preview, s.err
+}
+
+func (s *stubCrossSpaceAttach) Attach(_ kratoshttp.Context, _ domain.Actor, _, _ string, _ crossspacekit.CrossSpaceRelatedViewGuard, _ []crossspacekit.RelatedViewAttachTarget, previewHash string) ([]crossspacekit.CrossSpaceRecordLink, error) {
+	s.called, s.hash = "attach", previewHash
+	return s.links, s.err
+}
+
 func testHooks() Hooks {
 	writeErr := func(ctx kratoshttp.Context, status int, code, message string) error {
 		return ctx.JSON(status, map[string]string{"code": code, "message": message})
 	}
 	return Hooks{
-		ConfigJSONBodyLimit: 1 << 20,
+		JSONBodyLimit:            1 << 20,
+		ConfigJSONBodyLimit:      1 << 20,
+		RecordValueJSONBodyLimit: 1 << 20,
 		ReadJSON: func(ctx kratoshttp.Context, limit int64, validate func([]byte) error, target any) bool {
 			raw, err := io.ReadAll(io.LimitReader(ctx.Request().Body, limit+1))
 			if err != nil {
@@ -134,11 +244,14 @@ func testHooks() Hooks {
 			}
 			return true
 		},
+		ValidateObject: func(_ []byte) error { return nil },
 		ValidateObjectMembers: func(_ []byte, _ bool, _ func(string, json.RawMessage) error, _ ...string) error {
 			return nil
 		},
-		ValidateObjectProperties: func(_ []byte, _ ...string) error { return nil },
-		ValidIdentifier:          func(s string) bool { return s != "" && !strings.Contains(s, " ") },
+		ValidateObjectProperties:            func(_ []byte, _ ...string) error { return nil },
+		ValidateMappedViewOperationProperty: func(string, json.RawMessage) error { return nil },
+		ValidateRecordTreeQueryProperty:     func(string, json.RawMessage) (bool, error) { return false, nil },
+		ValidIdentifier:                     func(s string) bool { return s != "" && !strings.Contains(s, " ") },
 		ValidIdentifiers: func(ids []string) bool {
 			for _, id := range ids {
 				if id == "" || strings.Contains(id, " ") {
@@ -147,6 +260,7 @@ func testHooks() Hooks {
 			}
 			return true
 		},
+		ValidRecordPlanPreviewHash: func(h string) bool { return len(h) == 64 },
 		LimitRequestBody: func(ctx kratoshttp.Context, maxBytes int64) io.ReadCloser {
 			return http.MaxBytesReader(ctx.Response(), ctx.Request().Body, maxBytes)
 		},
@@ -205,6 +319,17 @@ func newTestServer(t *testing.T, svc Service, actor domain.Actor) *kratoshttp.Se
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}", h.DownloadWorkItemAttachment)
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/role-default-bindings", h.ProjectRoleDefaultBindings)
 	bind(http.MethodPut, "/api/v1/projects/{projectId}/role-default-bindings", h.ReplaceProjectRoleDefaultBindings)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/links", h.ListRecordLinks)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}/links", h.CreateRecordLinkFromView)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/link-candidates", h.ListRecordLinkCandidates)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}", h.ReadRecordRelatedView)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query", h.QueryRecordRelatedView)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}/create-options", h.LocalRelatedViewCreateOptions)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:preview-attach", h.PreviewRecordRelatedViewAttach)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach", h.AttachRecordRelatedViewItems)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/links", h.CreateLink)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/links/{relationId}:replace", h.ReplaceLink)
+	bind(http.MethodDelete, "/api/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}", h.DeleteLink)
 	return srv
 }
 
@@ -296,6 +421,114 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		srv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_record_comment_mentions") {
 			t.Fatalf("expected 400 invalid_record_comment_mentions, got %d body=%s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("record link CRUD, replace, candidates, related view read/query, and attach", func(t *testing.T) {
+		const srcID = "01961409-0ed9-720a-902a-100000000001"
+		const dstID = "01961409-0ed9-720a-902a-100000000002"
+		const rev = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+		stub.linkPage = domain.RecordLinkPage{ConfigRevision: 3, Items: []domain.RecordLinkItem{}}
+		stub.candidatePage = domain.RecordLinkCandidatePage{ConfigRevision: 3, SourceID: "src1", FormID: "f1", AnchorRevision: rev, Items: []domain.RecordLinkCandidate{{ID: dstID, Title: "Peer"}}}
+		stub.createOptions = domain.RecordLinkViewCreateOptions{TypeID: "bug", ExpectedConfigRevision: 3}
+		stub.attachPreview = domain.RelatedViewAttachPreview{PreviewHash: strings.Repeat("a", 64)}
+		stub.relatedPage = domain.RecordRelatedViewPage{Name: "Related", FormID: "f1", AnchorRevision: rev, ConfigRevision: 3}
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/links", strings.NewReader(`{"relationId":"rel","sourceId":"`+srcID+`","targetId":"`+dstID+`"}`))
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated || stub.lastLink.TargetID != dstID {
+			t.Fatalf("create link got %d %s", rec.Code, rec.Body.String())
+		}
+
+		req = httptest.NewRequest(http.MethodDelete, "/api/v1/projects/p1/links/rel/"+srcID+"/"+dstID, nil)
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent || stub.lastLink.SourceID != srcID {
+			t.Fatalf("delete link got %d %s", rec.Code, rec.Body.String())
+		}
+
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/links/rel:replace",
+			strings.NewReader(`{"direction":"outbound","anchorId":"`+srcID+`","previousId":"old","replacementId":"`+dstID+`","expectedConfigRevision":2}`))
+		req.Header.Set("Idempotency-Key", "idem-rep")
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || stub.lastReplaceRel != "rel" || stub.lastIdempotency != "idem-rep" {
+			t.Fatalf("replace link got %d %s", rec.Code, rec.Body.String())
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/records/"+srcID+"/links?viewId=v1&sourceId=s1", nil)
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || stub.lastLinkQuery.ViewID != "v1" || stub.lastLinkQuery.SourceID != "s1" {
+			t.Fatalf("list links got %d %s", rec.Code, rec.Body.String())
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/records/"+srcID+"/link-candidates?viewId=v1&sourceId=src1&search=bug&adjustable=true", nil)
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !stub.lastCandQuery.Adjustable || stub.lastCandQuery.Search != "bug" {
+			t.Fatalf("candidates got %d %s", rec.Code, rec.Body.String())
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/records/"+srcID+"/related-views/v1/sources/s1/create-options", nil)
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || stub.lastViewID != "v1" || stub.lastSourceID != "s1" {
+			t.Fatalf("create options got %d %s", rec.Code, rec.Body.String())
+		}
+
+		attachBody := `{"items":[{"projectId":"p1","recordId":"` + dstID + `"}],"localGuard":{"expectedConfigRevision":2,"expectedFormId":"f1","expectedAnchorRevision":"` + rev + `"}}`
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/records/"+srcID+"/related-views/v1/sources/s1:preview-attach", strings.NewReader(attachBody))
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || len(stub.lastAttachIDs) != 1 || stub.lastAttachIDs[0] != dstID {
+			t.Fatalf("preview attach got %d %s", rec.Code, rec.Body.String())
+		}
+
+		confirmBody := strings.TrimSuffix(attachBody, "}") + `,"previewHash":"` + strings.Repeat("a", 64) + `"}`
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/records/"+srcID+"/related-views/v1/sources/s1:attach", strings.NewReader(confirmBody))
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || stub.lastPreviewHash != strings.Repeat("a", 64) {
+			t.Fatalf("confirm attach got %d %s", rec.Code, rec.Body.String())
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/records/"+srcID+"/related-views/v1", nil)
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"Related"`) {
+			t.Fatalf("read related view got %d %s", rec.Code, rec.Body.String())
+		}
+
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/records/"+srcID+"/related-views/v1:query", strings.NewReader(`{"limit":5,"sortColumnId":"title","sortDirection":"asc"}`))
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || stub.lastRelatedQuery.Limit != 5 || stub.lastRelatedQuery.SortDirection != "asc" {
+			t.Fatalf("query related view got %d %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("cross-space attach delegates via CrossSpaceAttach hook", func(t *testing.T) {
+		const srcID = "01961409-0ed9-720a-902a-100000000001"
+		const dstID = "01961409-0ed9-720a-902a-100000000002"
+		cs := &stubCrossSpaceAttach{
+			preview: crossspacekit.RelatedViewAttachPreview{PreviewHash: strings.Repeat("b", 64)},
+			links:   []crossspacekit.CrossSpaceRecordLink{{ID: "cl-1", RelationID: "rel"}},
+		}
+		hooks := testHooks()
+		hooks.CrossSpaceAttach = cs
+		csSrv := kratoshttp.NewServer()
+		h := NewHandler(stub, hooks)
+		csSrv.Route("/").Handle(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach", func(ctx kratoshttp.Context) error {
+			return h.AttachRecordRelatedViewItems(ctx, actor)
+		})
+		body := `{"items":[{"projectId":"peer","recordId":"` + dstID + `"}],"crossSpaceGuard":{"snapshot":"` + strings.Repeat("A", 43) + `","expectedConfigRevision":2,"expectedCrossSpaceFieldBindingsRevision":3,"expectedRelationRevision":4}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/records/"+srcID+"/related-views/v1/sources/s1:attach", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		csSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || cs.called != "attach" || !strings.Contains(rec.Body.String(), `"linkId":"cl-1"`) {
+			t.Fatalf("cross-space attach got %d %s called=%q", rec.Code, rec.Body.String(), cs.called)
 		}
 	})
 

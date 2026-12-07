@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -138,9 +139,9 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 	assertUnchanged("after changing a protected field", hiddenParent.ID, hiddenChild.ID, note, updatedNote)
 
 	type detailTreeHTTPPage struct {
-		Tree           *treeHTTPPage                 `json:"tree"`
-		AnchorRevision store.WorkItemRevision        `json:"anchorRevision"`
-		Items          []store.RecordRelatedViewItem `json:"items"`
+		Tree           *treeHTTPPage                          `json:"tree"`
+		AnchorRevision store.WorkItemRevision                 `json:"anchorRevision"`
+		Items          []domainworkitem.RecordRelatedViewItem `json:"items"`
 	}
 	anchorRevision := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.reader, nil, http.StatusOK).Revision
 	anchored := configurationHTTPDecode[detailTreeHTTPPage](world.http, http.MethodPost, detailPath, world.reader,

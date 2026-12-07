@@ -7,6 +7,7 @@ import (
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -70,11 +71,7 @@ type Member struct {
 	Name string `json:"name"`
 }
 
-type Link struct {
-	RelationID string `json:"relationId"`
-	SourceID   string `json:"sourceId"`
-	TargetID   string `json:"targetId"`
-}
+type Link = workitemkit.Link
 
 type Workspace struct {
 	Project        Project    `json:"project"`
@@ -120,15 +117,7 @@ type CreateRecordInput struct {
 	importID                 string
 }
 
-type CreateRecordInitialLink struct {
-	RelationID             string           `json:"relationId"`
-	Direction              string           `json:"direction"`
-	RecordID               string           `json:"recordId"`
-	ViewID                 string           `json:"viewId,omitempty"`
-	SourceID               string           `json:"sourceId,omitempty"`
-	ExpectedFormID         string           `json:"expectedFormId,omitempty"`
-	ExpectedAnchorRevision WorkItemRevision `json:"expectedAnchorRevision,omitempty"`
-}
+type CreateRecordInitialLink = workitemkit.CreateRecordInitialLink
 
 type UpdateRecordInput struct {
 	ExpectedConfigRevision  *int64                     `json:"expectedConfigRevision,omitempty"`
@@ -144,4 +133,4 @@ type UpdateRecordInput struct {
 	TransitionValues        map[string]json.RawMessage `json:"transitionValues,omitempty"`
 }
 
-type CreateLinkInput = Link
+type CreateLinkInput = workitemkit.CreateLinkInput

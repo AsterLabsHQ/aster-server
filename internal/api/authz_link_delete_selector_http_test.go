@@ -8,6 +8,7 @@ import (
 
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -80,9 +81,9 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	}
 	contains := func(credential, relationID string) bool {
 		t.Helper()
-		page := authzImportDecode[store.RecordLinkPage](t,
+		page := authzImportDecode[domainworkitem.RecordLinkPage](t,
 			world.get(credential, project+"/records/"+source.ID+"/links"), http.StatusOK)
-		return slices.ContainsFunc(page.Items, func(item store.RecordLinkItem) bool { return item.RelationID == relationID })
+		return slices.ContainsFunc(page.Items, func(item domainworkitem.RecordLinkItem) bool { return item.RelationID == relationID })
 	}
 
 	captureAuthzWorld(t, "authorized remove of an absent restricted edge", remove(world.reader, restricted), http.StatusNoContent, 1)
@@ -95,7 +96,7 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 		t.Fatalf("active absent edge denial differs by subject type: %v", err)
 	}
 
-	authzWorldResult(world.repo.CreateLink(world.ctx, world.admin, world.project.ID, restricted)).require(t)
+	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, restricted)).require(t)
 	for _, credential := range []string{world.reader, appWriter} {
 		current := authzImportProblem(t, remove(credential, restricted), http.StatusForbidden, "record_field_read_forbidden")
 		if err := testworld.Equal(memberDenied, current); err != nil {
@@ -130,7 +131,7 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 		t.Fatal("the authorized member did not remove the retained edge")
 	}
 
-	authzWorldResult(world.repo.CreateLink(world.ctx, world.admin, world.project.ID, public)).require(t)
+	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, public)).require(t)
 	for range 2 {
 		captureAuthzWorld(t, "write-only installation with a public selector", remove(appWriter, public), http.StatusNoContent, 1)
 	}

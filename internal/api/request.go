@@ -124,14 +124,6 @@ func writeOAuthError(ctx kratoshttp.Context, status int, code, description strin
 	}{code, description})
 }
 
-func readJSON[T any](ctx kratoshttp.Context) (T, bool) {
-	return readJSONLimit[T](ctx, maxJSONBody)
-}
-
-func readJSONLimit[T any](ctx kratoshttp.Context, sizeLimit int64) (T, bool) {
-	return readJSONWithValidator[T](ctx, sizeLimit, validateObject)
-}
-
 func readJSONWithValidator[T any](ctx kratoshttp.Context, sizeLimit int64, validate func([]byte) error) (T, bool) {
 	var input T
 	if !readJSONInto(ctx, sizeLimit, validate, &input) {

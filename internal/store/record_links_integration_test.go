@@ -12,6 +12,7 @@ import (
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func createLinkTestProject(t *testing.T, repo *store.Store, owner store.Principal, name string) store.Project {
@@ -71,7 +72,7 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	selectorHidden := makeRecord("requirement", "无筛选字段角色", false)
 	link := func(id, source, target string) store.Link {
 		t.Helper()
-		added, err := repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: id, SourceID: source, TargetID: target})
+		added, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.CreateLinkInput{RelationID: id, SourceID: source, TargetID: target})
 		must(t, err)
 		return added
 	}
@@ -98,16 +99,16 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	credential := installLinkTestApplication(t, repo, admin, project, "关联读取应用", "viewer", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	writeOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
-	read := func(actor store.Principal, itemID string, input store.RecordLinkQueryInput) store.RecordLinkPage {
+	read := func(actor store.Principal, itemID string, input workitemfixture.RecordLinkQueryInput) workitemfixture.RecordLinkPage {
 		t.Helper()
-		page, err := repo.ListRecordLinks(ctx, actor, project.ID, itemID, input)
+		page, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(actor), project.ID, itemID, input)
 		must(t, err)
 		if page.Items == nil || page.ConfigRevision < 1 {
 			t.Fatalf("link page lacks items or revision: %+v", page)
 		}
 		return page
 	}
-	assertItems := func(page store.RecordLinkPage, want []store.Link) {
+	assertItems := func(page workitemfixture.RecordLinkPage, want []store.Link) {
 		t.Helper()
 		if len(page.Items) != len(want) {
 			t.Fatalf("unexpected number of links: %+v, want %+v", page.Items, want)
@@ -122,32 +123,32 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 			}
 		}
 	}
-	assertItems(read(app, anchor.ID, store.RecordLinkQueryInput{}), visible)
-	assertItems(read(member, anchor.ID, store.RecordLinkQueryInput{}), append([]store.Link{memberOnly}, visible...))
-	assertItems(read(app, anchor.ID, store.RecordLinkQueryInput{RelationID: "yy_related", Direction: "inbound"}), []store.Link{
+	assertItems(read(app, anchor.ID, workitemfixture.RecordLinkQueryInput{}), visible)
+	assertItems(read(member, anchor.ID, workitemfixture.RecordLinkQueryInput{}), append([]store.Link{memberOnly}, visible...))
+	assertItems(read(app, anchor.ID, workitemfixture.RecordLinkQueryInput{RelationID: "yy_related", Direction: "inbound"}), []store.Link{
 		{RelationID: "yy_related", SourceID: peerA.ID, TargetID: anchor.ID},
 	})
 	outbound := slices.DeleteFunc(slices.Clone(visible), func(link store.Link) bool { return link.TargetID == anchor.ID })
-	assertItems(read(app, anchor.ID, store.RecordLinkQueryInput{Direction: "outbound"}), outbound)
-	assertItems(read(app, anchor.ID, store.RecordLinkQueryInput{RelationID: "relation-not-configured"}), nil)
-	_, err = repo.ListRecordLinks(ctx, writeOnly, project.ID, anchor.ID, store.RecordLinkQueryInput{})
+	assertItems(read(app, anchor.ID, workitemfixture.RecordLinkQueryInput{Direction: "outbound"}), outbound)
+	assertItems(read(app, anchor.ID, workitemfixture.RecordLinkQueryInput{RelationID: "relation-not-configured"}), nil)
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(writeOnly), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	for _, hidden := range []store.Record{participating, archived} {
-		_, err = repo.ListRecordLinks(ctx, app, project.ID, hidden.ID, store.RecordLinkQueryInput{})
+		_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(app), project.ID, hidden.ID, workitemfixture.RecordLinkQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
-	if owned := read(member, participating.ID, store.RecordLinkQueryInput{}); len(owned.Items) != 1 || owned.Items[0].Record.ID != anchor.ID || owned.Items[0].Direction != "inbound" {
+	if owned := read(member, participating.ID, workitemfixture.RecordLinkQueryInput{}); len(owned.Items) != 1 || owned.Items[0].Record.ID != anchor.ID || owned.Items[0].Direction != "inbound" {
 		t.Fatalf("member lost links from an authorized participant-only anchor: %+v", owned)
 	}
 
-	request := store.RecordLinkQueryInput{Limit: 1, Direction: "both"}
+	request := workitemfixture.RecordLinkQueryInput{Limit: 1, Direction: "both"}
 	first := read(app, anchor.ID, request)
 	assertItems(first, visible[:1])
 	if first.NextCursor == "" {
 		t.Fatal("hidden/archived edges before the limit prevented visible pagination")
 	}
 	for i, cursor := 1, first.NextCursor; i < len(visible); i++ {
-		page := read(app, anchor.ID, store.RecordLinkQueryInput{Limit: 1, Cursor: cursor})
+		page := read(app, anchor.ID, workitemfixture.RecordLinkQueryInput{Limit: 1, Cursor: cursor})
 		assertItems(page, visible[i:i+1])
 		if (i < len(visible)-1) != (page.NextCursor != "") {
 			t.Fatalf("page cursor did not match the remaining visible links: %+v", page)
@@ -155,14 +156,14 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		cursor = page.NextCursor
 	}
 	request.Cursor = first.NextCursor
-	_, err = repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, request)
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(viewer), project.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.ListRecordLinks(ctx, app, project.ID, peerA.ID, request)
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(app), project.ID, peerA.ID, request)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	for _, changed := range []store.RecordLinkQueryInput{
+	for _, changed := range []workitemfixture.RecordLinkQueryInput{
 		{Cursor: first.NextCursor, Direction: "outbound"}, {Cursor: first.NextCursor, RelationID: "yy_related"}, {Cursor: "not-a-valid-cursor"},
 	} {
-		_, err = repo.ListRecordLinks(ctx, app, project.ID, anchor.ID, changed)
+		_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(app), project.ID, anchor.ID, changed)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	}
 	other := createLinkTestProject(t, repo, admin, "相同关联标识的隔离项目")
@@ -173,35 +174,35 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		SELECT tenant_id,project_id,$3,type_id,'其他项目同一标识',status,config_revision,flow_key FROM records
 		WHERE (tenant_id,project_id,id)=($1,$2,$4)`, admin.TenantID, other.ID, anchor.ID, peer.ID)
 	must(t, err)
-	_, err = repo.ListRecordLinks(ctx, app, other.ID, anchor.ID, request)
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(app), other.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, other.ID, "viewer")
 	must(t, err)
-	_, err = repo.ListRecordLinks(ctx, app, other.ID, anchor.ID, request)
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(app), other.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	isolated, err := repo.ListRecordLinks(ctx, app, other.ID, anchor.ID, store.RecordLinkQueryInput{})
+	isolated, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(app), other.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{})
 	must(t, err)
 	if len(isolated.Items) != 0 {
 		t.Fatalf("same local ID exposed another project's links: %+v", isolated)
 	}
 	foreign := otherTenantAdmin(t, db)
-	_, err = repo.ListRecordLinks(ctx, foreign, project.ID, anchor.ID, store.RecordLinkQueryInput{})
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(foreign), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.Modules = []store.Module{{ID: "links", TypeID: "bug", Name: "新版导航"}}
 	published, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
-	_, err = repo.ListRecordLinks(ctx, app, project.ID, anchor.ID, request)
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(app), project.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	if page := read(app, anchor.ID, store.RecordLinkQueryInput{}); page.ConfigRevision != published.Revision {
+	if page := read(app, anchor.ID, workitemfixture.RecordLinkQueryInput{}); page.ConfigRevision != published.Revision {
 		t.Fatalf("fresh page did not expose new config revision: %+v", page)
 	}
 	// A valid publication refuses protected selectors. Verify fail-closed behavior for a materialized legacy case.
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids=ARRAY['developer']
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'requirement','priority')`, admin.TenantID, project.ID)
 	must(t, err)
-	selectorQuery := store.RecordLinkQueryInput{RelationID: "issue_requirement", Limit: 1}
+	selectorQuery := workitemfixture.RecordLinkQueryInput{RelationID: "issue_requirement", Limit: 1}
 	assertItems(read(app, anchor.ID, selectorQuery), nil)
 	assertItems(read(member, anchor.ID, selectorQuery), []store.Link{eligibleEdge})
 	if page := read(member, anchor.ID, selectorQuery); page.NextCursor != "" {
@@ -211,7 +212,7 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'requirement','priority')`, admin.TenantID, project.ID)
 	must(t, err)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, err = repo.ListRecordLinks(ctx, app, project.ID, anchor.ID, request)
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(app), project.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 }
 
@@ -266,13 +267,13 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	read := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead})
 	assertDenied := func(actor store.Principal, edge store.Link, status int, code string) {
 		t.Helper()
-		_, err := repo.CreateLink(ctx, actor, project.ID, edge)
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, edge)
 		requireDomainError(t, err, status, code)
-		requireDomainError(t, repo.DeleteLink(ctx, actor, project.ID, edge), status, code)
+		requireDomainError(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, edge), status, code)
 	}
 	add := func(actor store.Principal, edge store.Link) {
 		t.Helper()
-		got, err := repo.CreateLink(ctx, actor, project.ID, edge)
+		got, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, edge)
 		must(t, err)
 		if got != edge {
 			t.Fatalf("wrong saved relation: %+v, want %+v", got, edge)
@@ -283,11 +284,11 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	must(t, err)
 	assertDenied(read, appLink, http.StatusForbidden, "insufficient_scope")
 	assertDenied(write, privateLink, http.StatusNotFound, "record_not_found")
-	_, err = repo.CreateLink(ctx, write, project.ID, link("issue_requirement", ineligible))
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(write), project.ID, link("issue_requirement", ineligible))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_link_category")
-	_, err = repo.CreateLink(ctx, write, project.ID, link("yy_related", eligible))
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(write), project.ID, link("yy_related", eligible))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_link_type")
-	_, err = repo.CreateLink(ctx, write, project.ID, link("absent-relation", peer))
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(write), project.ID, link("absent-relation", peer))
 	requireDomainError(t, err, http.StatusBadRequest, "unknown_relation")
 
 	subscriptionInput := openplatformfixture.CreateEventSubscriptionInput{
@@ -296,11 +297,11 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	}
 	subscription, err := openPlatformTestService(repo).CreateEventSubscription(ctx, openPlatformEventActor(app), subscriptionInput)
 	must(t, err)
-	must(t, repo.DeleteLink(ctx, write, project.ID, appLink))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(write), project.ID, appLink))
 	add(write, appLink)
 	add(write, appLink)
-	must(t, repo.DeleteLink(ctx, write, project.ID, appLink))
-	must(t, repo.DeleteLink(ctx, write, project.ID, appLink))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(write), project.ID, appLink))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(write), project.ID, appLink))
 	add(admin, humanLink)
 	add(admin, privateLink)
 	add(admin, archivedLink)
@@ -411,7 +412,7 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	must(t, err)
 	_, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(app), prepared)
 	must(t, err)
-	must(t, repo.DeleteLink(ctx, write, project.ID, selectorLink))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(write), project.ID, selectorLink))
 	_, err = repo.UpdateRecord(ctx, write, project.ID, eligible.ID, store.UpdateRecordInput{
 		Revision: eligible.Revision, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)},
 	})

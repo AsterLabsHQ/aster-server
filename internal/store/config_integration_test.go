@@ -191,7 +191,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		}, "")
 		must(t, err)
 		edge := store.Link{RelationID: "purchase_source", SourceID: order.ID, TargetID: supplier.ID}
-		_, err = repo.CreateLink(ctx, actor, project.ID, edge)
+		_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, edge)
 		must(t, err)
 		received := "received"
 		updated, err := repo.UpdateRecord(ctx, actor, project.ID, order.ID, store.UpdateRecordInput{Revision: order.Revision, Status: &received})

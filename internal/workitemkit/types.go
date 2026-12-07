@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	"ones.local/backend/internal/viewskit"
 )
 
 const (
@@ -20,10 +21,7 @@ const (
 var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 // RecordPageQuery holds cursor pagination parameters for work-item lists.
-type RecordPageQuery struct {
-	Limit  int
-	Cursor string
-}
+type RecordPageQuery = viewskit.RecordPageQuery
 
 // Member identifies a tenant or project member in collaboration responses.
 type Member struct {

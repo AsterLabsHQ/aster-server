@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
@@ -73,15 +74,15 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	adjustable := issue("source adjustment alone cannot match", "exclude")
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: config.Revision,
+	guard := workitemfixture.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: config.Revision,
 		ExpectedFormID: formID, ExpectedAnchorRevision: readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)}
-	preview, err := repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID})
+	preview, err := workItemServiceForTest(repo).PreviewLocalRelatedViewAttach(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{adjustable.ID})
 	must(t, err)
 	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 1 {
 		t.Fatalf("source adjustment was not planned: %+v", preview)
 	}
 	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(editor), project.ID, anchor.ID, viewID, store.RecordRelatedViewSettingsInput{
-		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: &store.RecordRelatedViewOperations{
+		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: &workitemfixture.RecordRelatedViewOperations{
 			Filter: &store.RecordQueryFilter{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"include-title"`)},
 		},
 	})
@@ -106,16 +107,16 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 			t.Fatalf("mismatch committed a record, link, event or receipt: before %v, after %v", before, got)
 		}
 	}
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, anchor.ID, guard, []string{good.ID, blocked.ID})
+	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{good.ID, blocked.ID})
 	writeMismatch(err)
-	_, err = repo.CreateRecordLinkFromView(ctx, editor, project.ID, anchor.ID, store.CreateRecordLinkFromViewInput{
+	_, err = workItemServiceForTest(repo).CreateRecordLinkFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, workitemfixture.CreateRecordLinkFromViewInput{
 		ViewID: viewID, SourceID: sourceID, RecordID: blocked.ID, ExpectedConfigRevision: config.Revision,
 		ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision,
 	})
 	writeMismatch(err)
-	_, err = repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID})
+	_, err = workItemServiceForTest(repo).PreviewLocalRelatedViewAttach(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{adjustable.ID})
 	writeMismatch(err)
-	_, err = repo.ConfirmLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID}, preview.PreviewHash)
+	_, err = workItemServiceForTest(repo).ConfirmLocalRelatedViewAttach(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{adjustable.ID}, preview.PreviewHash)
 	writeMismatch(err)
 	updated, err := repo.Record(ctx, editor, project.ID, adjustable.ID)
 	must(t, err)
@@ -130,19 +131,19 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	}
 	_, err = repo.CreateRecord(ctx, editor, project.ID, newIssue, createKey)
 	writeMismatch(err)
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, anchor.ID, guard, []string{good.ID})
+	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{good.ID})
 	must(t, err)
 	newIssue.Title = "include-title guarded create"
 	created, err := repo.CreateRecord(ctx, editor, project.ID, newIssue, createKey)
 	must(t, err)
 
-	_, err = repo.CreateLink(ctx, editor, project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: blocked.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(editor), project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: blocked.ID})
 	must(t, err)
 	newIssue.Title = "excluded direct create"
 	newIssue.InitialLinks = []store.CreateRecordInitialLink{{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID}}
 	_, err = repo.CreateRecord(ctx, editor, project.ID, newIssue, "")
 	must(t, err)
-	page, err := repo.ReadRecordRelatedView(ctx, editor, project.ID, anchor.ID, viewID, store.RecordPageQuery{})
+	page, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, viewID, store.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 2 || !slices.Equal([]string{page.Items[0].RecordID, page.Items[1].RecordID}, []string{created.ID, good.ID}) {
 		t.Fatalf("saved membership was not enforced by displayed rows: %+v", page)
@@ -152,10 +153,10 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 		Values: map[string]json.RawMessage{"review": json.RawMessage(`"include"`), "protected-review": json.RawMessage(`"exclude"`)},
 	}, "")
 	must(t, err)
-	_, err = repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: conflicting.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: conflicting.ID})
 	must(t, err)
 	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(admin), project.ID, anchor.ID, mergedViewID, store.RecordRelatedViewSettingsInput{
-		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: &store.RecordRelatedViewOperations{
+		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: &workitemfixture.RecordRelatedViewOperations{
 			Filter: &store.RecordQueryFilter{FieldID: "decision", Operator: "eq", Value: json.RawMessage(`"include"`)},
 		},
 	})
@@ -163,22 +164,22 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	mergedGuard := guard
 	mergedGuard.ViewID = mergedViewID
 	before = counts()
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, admin, project.ID, anchor.ID, mergedGuard, []string{conflicting.ID})
+	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(admin), project.ID, anchor.ID, mergedGuard, []string{conflicting.ID})
 	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
 	adminAnchor, err := repo.Record(ctx, admin, project.ID, anchor.ID)
 	must(t, err)
 	adminGuard := mergedGuard
 	adminGuard.ExpectedAnchorRevision = adminAnchor.WorkItemRevision
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, admin, project.ID, anchor.ID, adminGuard, []string{conflicting.ID})
+	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(admin), project.ID, anchor.ID, adminGuard, []string{conflicting.ID})
 	writeMismatch(err)
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, anchor.ID, mergedGuard, []string{conflicting.ID})
+	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, mergedGuard, []string{conflicting.ID})
 	must(t, err)
-	adminPage, err := repo.ReadRecordRelatedView(ctx, admin, project.ID, anchor.ID, mergedViewID, store.RecordPageQuery{})
+	adminPage, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(admin), project.ID, anchor.ID, mergedViewID, store.RecordPageQuery{})
 	must(t, err)
-	viewerPage, err := repo.ReadRecordRelatedView(ctx, editor, project.ID, anchor.ID, mergedViewID, store.RecordPageQuery{})
+	viewerPage, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, mergedViewID, store.RecordPageQuery{})
 	must(t, err)
-	includes := func(page store.RecordRelatedViewPage) bool {
-		return slices.ContainsFunc(page.Items, func(row store.RecordRelatedViewItem) bool { return row.RecordID == conflicting.ID })
+	includes := func(page workitemfixture.RecordRelatedViewPage) bool {
+		return slices.ContainsFunc(page.Items, func(row workitemfixture.RecordRelatedViewItem) bool { return row.RecordID == conflicting.ID })
 	}
 	if includes(adminPage) || !includes(viewerPage) {
 		t.Fatalf("guarded attachment and merged view disagree on the first readable column: admin %+v, editor %+v", adminPage, viewerPage)

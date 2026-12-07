@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
@@ -34,7 +35,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 			},
 		}},
 		Collaborators: &store.ProjectRelatedViewCollaborators{},
-		DefaultOperations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
+		DefaultOperations: &workitemfixture.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
 			FieldID: proofColumnID, Operator: "eq", Value: json.RawMessage(`true`),
 		}},
 		Sources: []store.ProjectDetailRelatedViewSource{
@@ -210,7 +211,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	must(t, err)
 	settingsInput := store.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: settings.ConfigRevision, ExpectedFormID: settings.FormID, ExpectedRevision: settings.Revision,
-		Operations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
+		Operations: &workitemfixture.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
 			FieldID: "title", Operator: "contains", Value: json.RawMessage(`"授权通过"`),
 		}},
 	}

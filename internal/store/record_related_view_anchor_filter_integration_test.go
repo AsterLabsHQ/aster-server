@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
@@ -109,7 +110,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	local, remote := seed(left.ID, localField, localFlag), seed(right.ID, peerField, peerFlag)
 	for _, source := range []store.Record{anchor, unset} {
 		for _, target := range []store.Record{local.old, local.other, local.shared} {
-			_, err := repo.CreateLink(ctx, admin, left.ID, store.CreateLinkInput{RelationID: relationID, SourceID: source.ID, TargetID: target.ID})
+			_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), left.ID, store.CreateLinkInput{RelationID: relationID, SourceID: source.ID, TargetID: target.ID})
 			must(t, err)
 		}
 		for _, target := range []store.Record{remote.old, remote.other, remote.shared} {
@@ -125,13 +126,13 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected related work items: got %v, want %v", actual, expected)
 		}
 	}
-	read := func(actor store.Principal, anchorID string, page store.RecordPageQuery) store.RecordRelatedViewPage {
+	read := func(actor store.Principal, anchorID string, page store.RecordPageQuery) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
-		view, err := repo.ReadRecordRelatedView(ctx, actor, left.ID, anchorID, viewID, page)
+		view, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(actor), left.ID, anchorID, viewID, page)
 		must(t, err)
 		return view
 	}
-	rows := func(page store.RecordRelatedViewPage) []string {
+	rows := func(page workitemfixture.RecordRelatedViewPage) []string {
 		var ids []string
 		for _, row := range page.Items {
 			ids = append(ids, row.RecordID)
@@ -151,15 +152,15 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		}
 	}
 
-	localQuery := store.RecordLinkCandidateQuery{ViewID: viewID, SourceID: "local-all", Limit: 1}
+	localQuery := workitemfixture.RecordLinkCandidateQuery{ViewID: viewID, SourceID: "local-all", Limit: 1}
 	crossQuery := store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "remote-all", Limit: 1}
-	localPage, err := repo.ListRecordLinkCandidates(ctx, reviewer, left.ID, anchor.ID, localQuery)
+	localPage, err := workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, localQuery)
 	must(t, err)
 	crossPage, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(reviewer), left.ID, anchor.ID, crossQuery)
 	must(t, err)
 	mergedPage := read(reviewer, anchor.ID, store.RecordPageQuery{Limit: 1})
-	linkQuery := store.RecordLinkQueryInput{ViewID: viewID, SourceID: "local-any", Limit: 1}
-	linkPage, err := repo.ListRecordLinks(ctx, reviewer, left.ID, anchor.ID, linkQuery)
+	linkQuery := workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: "local-any", Limit: 1}
+	linkPage, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, linkQuery)
 	must(t, err)
 	if localPage.NextCursor == "" || crossPage.NextCursor == "" || mergedPage.NextCursor == "" || linkPage.NextCursor == "" || crossPage.ViewGuard == nil {
 		t.Fatalf("missing authorized candidate/read continuation or write guard: %+v / %+v / %+v / %+v", localPage, crossPage, mergedPage, linkPage)
@@ -168,27 +169,27 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	if crossPage.Items[0].ID != remote.candidateA.ID && crossPage.Items[0].ID != remote.candidateB.ID {
 		t.Fatalf("unexpected first cross-space candidate: %+v", crossPage.Items)
 	}
-	deniedLocal, err := repo.ListRecordLinkCandidates(ctx, editor, left.ID, anchor.ID, localQuery)
+	deniedLocal, err := workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), left.ID, anchor.ID, localQuery)
 	must(t, err)
 	deniedCross, err := crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), left.ID, anchor.ID, crossQuery)
 	must(t, err)
 	if len(deniedLocal.Items) != 0 || len(deniedCross.Items) != 0 || deniedCross.ViewGuard == nil {
 		t.Fatalf("a candidate matched without readable anchor data: %+v / %+v", deniedLocal, deniedCross)
 	}
-	localGuard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: localQuery.SourceID, ExpectedConfigRevision: localPage.ConfigRevision,
+	localGuard := workitemfixture.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: localQuery.SourceID, ExpectedConfigRevision: localPage.ConfigRevision,
 		ExpectedFormID: localPage.FormID, ExpectedAnchorRevision: localPage.AnchorRevision}
-	preview, err := repo.PreviewLocalRelatedViewAttach(ctx, reviewer, left.ID, anchor.ID, localGuard, []string{local.candidateA.ID})
+	preview, err := workItemServiceForTest(repo).PreviewLocalRelatedViewAttach(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, localGuard, []string{local.candidateA.ID})
 	must(t, err)
 	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 0 {
 		t.Fatalf("matching candidate needed adjustments: %+v", preview)
 	}
 	deniedGuard := localGuard
 	deniedGuard.ExpectedAnchorRevision = deniedLocal.AnchorRevision
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, left.ID, anchor.ID, deniedGuard, []string{local.candidateA.ID})
+	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(editor), left.ID, anchor.ID, deniedGuard, []string{local.candidateA.ID})
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_filter_mismatch")
 	unavailableGuard := deniedGuard
 	unavailableGuard.SourceID = "local-anchor-only"
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, left.ID, anchor.ID, unavailableGuard, []string{local.candidateA.ID})
+	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(editor), left.ID, anchor.ID, unavailableGuard, []string{local.candidateA.ID})
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_filter_mismatch")
 	crossWrite := func(actor store.Principal, guard *store.CrossSpaceRelatedViewGuard, target string) error {
 		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(actor), left.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
@@ -200,21 +201,21 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	_, err = repo.UpdateRecord(ctx, admin, left.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision,
 		Values: map[string]json.RawMessage{anchorField: stringValue(beta)}})
 	must(t, err)
-	_, err = repo.ConfirmLocalRelatedViewAttach(ctx, reviewer, left.ID, anchor.ID, localGuard, []string{local.candidateA.ID}, preview.PreviewHash)
+	_, err = workItemServiceForTest(repo).ConfirmLocalRelatedViewAttach(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, localGuard, []string{local.candidateA.ID}, preview.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
 	requireDomainError(t, crossWrite(reviewer, crossPage.ViewGuard, remote.candidateA.ID), http.StatusConflict, "stale_cross_space_view")
 	localQuery.Cursor, crossQuery.Cursor, linkQuery.Cursor = localPage.NextCursor, crossPage.NextCursor, linkPage.NextCursor
-	_, err = repo.ListRecordLinkCandidates(ctx, reviewer, left.ID, anchor.ID, localQuery)
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, localQuery)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(reviewer), left.ID, anchor.ID, crossQuery)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.ListRecordLinks(ctx, reviewer, left.ID, anchor.ID, linkQuery)
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, linkQuery)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	_, err = repo.ReadRecordRelatedView(ctx, reviewer, left.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: mergedPage.NextCursor})
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: mergedPage.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 
 	localQuery.Cursor, crossQuery.Cursor = "", ""
-	localPage, err = repo.ListRecordLinkCandidates(ctx, reviewer, left.ID, anchor.ID, localQuery)
+	localPage, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, localQuery)
 	must(t, err)
 	crossPage, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(reviewer), left.ID, anchor.ID, crossQuery)
 	must(t, err)
@@ -222,10 +223,10 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		t.Fatalf("candidate scope did not reflect the changed anchor field: %+v / %+v", localPage, crossPage)
 	}
 	localGuard.ExpectedAnchorRevision = localPage.AnchorRevision
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, reviewer, left.ID, anchor.ID, localGuard, []string{local.next.ID})
+	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, localGuard, []string{local.next.ID})
 	must(t, err)
 	must(t, crossWrite(reviewer, crossPage.ViewGuard, remote.next.ID))
-	localOptions, err := repo.LocalRelatedViewCreateOptions(ctx, reviewer, left.ID, anchor.ID, viewID, localQuery.SourceID)
+	localOptions, err := workItemServiceForTest(repo).LocalRelatedViewCreateOptions(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, viewID, localQuery.SourceID)
 	must(t, err)
 	crossOptions, err := crossSpace.ListCrossSpaceRelatedViewCreateOptions(ctx, store.CrossSpaceActorForTest(reviewer), left.ID, anchor.ID,
 		store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: crossQuery.SourceID})
@@ -289,7 +290,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)
-	_, err = repo.ReadRecordRelatedView(ctx, reviewer, left.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: beforeRevoke.NextCursor})
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: beforeRevoke.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	assertIDs(rows(read(reviewer, anchor.ID, store.RecordPageQuery{})), local.shared.ID, remote.shared.ID)
 }

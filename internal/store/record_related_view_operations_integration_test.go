@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
@@ -120,7 +121,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	early := create(source, "delivery", "优先级来自首选字段", `{"effort-local":2,"early":"urgent-early","later":"urgent-later"}`, "pick-reader", "reviewer")
 	fallback := create(source, "delivery", "首选不可读后使用下一来源", `{"effort-local":7,"early":"normal-early","later":"urgent-later"}`)
 	for _, item := range []store.Record{empty, early, fallback} {
-		_, err := repo.CreateLink(ctx, admin, source.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), source.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
 	fast := create(target, "delivery", "对端选项以名称匹配", `{"effort-peer":10,"priority-peer":"urgent-peer","remote-type-peer":"甲",
@@ -144,21 +145,21 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 	}
-	query := func(actor store.Principal, input store.RecordRelatedViewQuery) store.RecordRelatedViewPage {
+	query := func(actor store.Principal, input workitemfixture.RecordRelatedViewQuery) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
-		page, err := repo.QueryRecordRelatedView(ctx, actor, source.ID, anchor.ID, viewID, input)
+		page, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(actor), source.ID, anchor.ID, viewID, input)
 		must(t, err)
 		return page
 	}
-	bounded, err := repo.ReadRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID, store.RecordPageQuery{Limit: 1})
+	bounded, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(member), source.ID, anchor.ID, viewID, store.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(bounded.Items) != 1 || bounded.NextCursor == "" {
 		t.Fatalf("expected a bounded first page with continuation: %+v", bounded)
 	}
-	continued, err := repo.ReadRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID,
+	continued, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(member), source.ID, anchor.ID, viewID,
 		store.RecordPageQuery{Limit: 1, Cursor: bounded.NextCursor})
 	must(t, err)
-	for _, page := range []store.RecordRelatedViewPage{bounded, continued} {
+	for _, page := range []workitemfixture.RecordRelatedViewPage{bounded, continued} {
 		raw, err := json.Marshal(page)
 		must(t, err)
 		if page.OperationColumns != nil || strings.Contains(string(raw), `"operationColumns":`) {
@@ -168,19 +169,19 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	if trace.reads.Load() != 0 {
 		t.Fatal("ordinary first page or continuation queried operation capabilities")
 	}
-	_, err = repo.QueryRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID,
-		store.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1, Cursor: "invalid"}})
+	_, err = workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(member), source.ID, anchor.ID, viewID,
+		workitemfixture.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1, Cursor: "invalid"}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	if trace.reads.Load() != 0 {
 		t.Fatal("invalid explicit query cursor reached operation discovery")
 	}
-	all := query(member, store.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}})
+	all := query(member, workitemfixture.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}})
 	raw, err := json.Marshal(all)
 	must(t, err)
 	if len(all.OperationColumns) != 8 || !strings.Contains(string(raw), `"operationColumns":`) || trace.reads.Load() != 1 {
 		t.Fatalf("explicit default query must discover capabilities from the whole authorized set: %s", raw)
 	}
-	input := store.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, SortColumnID: "rank"}
+	input := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, SortColumnID: "rank"}
 	var order []string
 	for range 5 {
 		page := query(member, input)
@@ -196,7 +197,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	if !slices.Equal(order, []string{early.ID, normal.ID, fallback.ID, fast.ID, empty.ID}) {
 		t.Fatalf("sort must use PostgreSQL numeric order before paging: %v", order)
 	}
-	group := store.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, GroupColumnID: "priority", SortColumnID: "rank", SortDirection: "desc",
+	group := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, GroupColumnID: "priority", SortColumnID: "rank", SortDirection: "desc",
 		Filter: &store.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"加急"`)},
 	}
 	first := query(member, group)
@@ -220,25 +221,25 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	wrongScope := group
 	wrongScope.SortDirection = "asc"
 	beforeWrongScope := trace.reads.Load()
-	_, err = repo.QueryRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID, wrongScope)
+	_, err = workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(member), source.ID, anchor.ID, viewID, wrongScope)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	if trace.reads.Load() != beforeWrongScope {
 		t.Fatal("a cursor from a different operation reached operation discovery")
 	}
-	unmatched := query(member, store.RecordRelatedViewQuery{Filter: &store.RecordQueryFilter{FieldID: "annotation", Operator: "is_empty"}})
+	unmatched := query(member, workitemfixture.RecordRelatedViewQuery{Filter: &store.RecordQueryFilter{FieldID: "annotation", Operator: "is_empty"}})
 	if len(unmatched.Items) != 1 || unmatched.Items[0].RecordID != early.ID {
 		t.Fatalf("an unreadable field matched is_empty: %+v", unmatched)
 	}
-	uncategorized := query(member, store.RecordRelatedViewQuery{GroupColumnID: "priority"})
+	uncategorized := query(member, workitemfixture.RecordRelatedViewQuery{GroupColumnID: "priority"})
 	if last := uncategorized.Items[len(uncategorized.Items)-1]; last.RecordID != empty.ID || last.GroupKey != nil || last.GroupLabel != "" {
 		t.Fatalf("an authorized empty first mapping incorrectly fell back or formed a group: %+v", last)
 	}
-	stages := query(member, store.RecordRelatedViewQuery{GroupColumnID: "stages",
+	stages := query(member, workitemfixture.RecordRelatedViewQuery{GroupColumnID: "stages",
 		Filter: &store.RecordQueryFilter{FieldID: "stages", Operator: "contains", Value: json.RawMessage(`"复核"`)}})
 	if len(stages.Items) != 1 || stages.Items[0].RecordID != fast.ID || stages.Items[0].GroupKey == nil || stages.Items[0].GroupLabel != "复核、完成" {
 		t.Fatalf("multi-select operations did not use the normalized label sequence: %+v", stages)
 	}
-	windows := query(member, store.RecordRelatedViewQuery{GroupColumnID: "window"})
+	windows := query(member, workitemfixture.RecordRelatedViewQuery{GroupColumnID: "window"})
 	if len(windows.Items) != 5 || windows.Items[0].RecordID != normal.ID || windows.Items[1].RecordID != fast.ID ||
 		windows.Items[0].GroupKey == nil || *windows.Items[0].GroupKey != "2025-01-02/2025-01-10" {
 		t.Fatalf("date range operation order or group key is wrong: %+v", windows)
@@ -249,15 +250,15 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, []string{scope})
-	application := query(app, store.RecordRelatedViewQuery{SortColumnID: "rank"})
-	if slices.ContainsFunc(application.OperationColumns, func(column store.RecordRelatedViewColumn) bool { return column.ID == "annotation" }) ||
+	application := query(app, workitemfixture.RecordRelatedViewQuery{SortColumnID: "rank"})
+	if slices.ContainsFunc(application.OperationColumns, func(column workitemfixture.RecordRelatedViewColumn) bool { return column.ID == "annotation" }) ||
 		len(application.Items) != len(order) {
 		t.Fatalf("application could access protected column capabilities or lost fixtures: %+v", application)
 	}
-	_, err = repo.QueryRecordRelatedView(ctx, app, source.ID, anchor.ID, viewID,
-		store.RecordRelatedViewQuery{Filter: &store.RecordQueryFilter{FieldID: "annotation", Operator: "is_empty"}})
+	_, err = workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(app), source.ID, anchor.ID, viewID,
+		workitemfixture.RecordRelatedViewQuery{Filter: &store.RecordQueryFilter{FieldID: "annotation", Operator: "is_empty"}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_related_view_column")
-	appQuery := store.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, GroupColumnID: "remote-type"}
+	appQuery := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, GroupColumnID: "remote-type"}
 	appPage := query(app, appQuery)
 	if appPage.NextCursor == "" || appPage.Items[0].GroupKey == nil || !reflect.DeepEqual(appPage.Items[0].SourceIDs, []string{"cross"}) {
 		t.Fatalf("application did not use authorized cross-space mapped group: %+v", appPage)
@@ -265,13 +266,13 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, target.ID))
 	appQuery.Cursor = appPage.NextCursor
 	beforeRevoked := trace.reads.Load()
-	_, err = repo.QueryRecordRelatedView(ctx, app, source.ID, anchor.ID, viewID, appQuery)
+	_, err = workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(app), source.ID, anchor.ID, viewID, appQuery)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	if trace.reads.Load() != beforeRevoked {
 		t.Fatal("stale query cursor reached discovery after its peer project grant was revoked")
 	}
 	withoutLinks := create(source, "request", "暂无关联", "{}")
-	emptyView, err := repo.QueryRecordRelatedView(ctx, member, source.ID, withoutLinks.ID, viewID, store.RecordRelatedViewQuery{})
+	emptyView, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(member), source.ID, withoutLinks.ID, viewID, workitemfixture.RecordRelatedViewQuery{})
 	must(t, err)
 	if len(emptyView.Items) != 0 || len(emptyView.OperationColumns) != 2 || emptyView.OperationColumns[0].ID != "title" {
 		t.Fatalf("explicit query without linked items should still advertise built-in columns: %+v", emptyView)

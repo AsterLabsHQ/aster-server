@@ -7,18 +7,21 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	workitemapi "ones.local/backend/internal/api/workitem"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 )
 
 type recordLinkCandidatesHTTPTestStore struct {
 	applicationHTTPTestStore
-	input store.RecordLinkCandidateQuery
+	workitemapi.Service
+	workItemActor domainworkitem.Actor
+	input         domainworkitem.RecordLinkCandidateQuery
 }
 
-func (s *recordLinkCandidatesHTTPTestStore) ListRecordLinkCandidates(_ context.Context, actor store.Principal, project, record string,
-	input store.RecordLinkCandidateQuery) (store.RecordLinkCandidatePage, error) {
-	s.actor, s.project, s.record, s.input = actor, project, record, input
-	return store.RecordLinkCandidatePage{Items: []store.RecordLinkCandidate{{ID: httpTestPeerRecordID, Title: "可关联工作项", RequiresAdjustment: input.Adjustable}},
+func (s *recordLinkCandidatesHTTPTestStore) ListRecordLinkCandidates(_ context.Context, actor domainworkitem.Actor, project, record string,
+	input domainworkitem.RecordLinkCandidateQuery) (domainworkitem.RecordLinkCandidatePage, error) {
+	s.workItemActor, s.project, s.record, s.input = actor, project, record, input
+	return domainworkitem.RecordLinkCandidatePage{Items: []domainworkitem.RecordLinkCandidate{{ID: httpTestPeerRecordID, Title: "可关联工作项", RequiresAdjustment: input.Adjustable}},
 		ConfigRevision: 1, SourceID: input.SourceID, FormID: "ticket-detail", AnchorRevision: testRelatedViewAnchorRevision, AdjustmentSearchAvailable: true}, nil
 }
 
@@ -47,8 +50,8 @@ func TestRecordLinkCandidateRoute(t *testing.T) {
 			t.Fatalf("%s got %d: %s", test.query, response.Code, response.Body)
 		}
 	}
-	if data.actor.InstallationID != "installation" || data.project != "project" || data.record != httpTestRecordID ||
-		data.input != (store.RecordLinkCandidateQuery{ViewID: "ordinary", SourceID: "primary", Search: "bug report", Limit: 2, Cursor: "opaque"}) {
+	if data.workItemActor.InstallationID() != "installation" || data.project != "project" || data.record != httpTestRecordID ||
+		data.input != (domainworkitem.RecordLinkCandidateQuery{ViewID: "ordinary", SourceID: "primary", Search: "bug report", Limit: 2, Cursor: "opaque"}) {
 		t.Fatalf("link candidate route lost scoped inputs: %+v", data)
 	}
 	request := httptest.NewRequest(http.MethodGet, path+"?viewId=ordinary&sourceId=primary&search=bug&adjustable=true", nil)

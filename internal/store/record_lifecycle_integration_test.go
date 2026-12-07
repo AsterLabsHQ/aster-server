@@ -49,7 +49,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	}, "")
 	must(t, err)
 	link := store.Link{RelationID: "cast", SourceID: shot.ID, TargetID: asset.ID}
-	_, err = repo.CreateLink(ctx, actor, project.ID, link)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, link)
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, viewer, project.ID, asset.ID, lifecycleFixtureRevision(t, repo, viewer, project.ID, asset.ID), true)
 	requireLifecycleError(t, err, http.StatusForbidden, "project_read_only")
@@ -77,10 +77,10 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	name := "不应允许编辑归档项"
 	_, err = repo.UpdateRecord(ctx, editor, project.ID, asset.ID, store.UpdateRecordInput{Revision: archivedAsset.Revision, Title: &name})
 	requireLifecycleError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.CreateLink(ctx, actor, project.ID, link)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, link)
 	requireLifecycleError(t, err, http.StatusNotFound, "record_not_found")
-	requireLifecycleError(t, repo.DeleteLink(ctx, actor, project.ID, link), http.StatusConflict, "record_link_archived")
-	_, err = repo.CreateLink(ctx, actor, project.ID, store.Link{RelationID: "cast", SourceID: shot.ID, TargetID: other.ID})
+	requireLifecycleError(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, link), http.StatusConflict, "record_link_archived")
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, store.Link{RelationID: "cast", SourceID: shot.ID, TargetID: other.ID})
 	requireLifecycleError(t, err, http.StatusConflict, "relation_limit")
 	requireLifecycleError(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(actor), project.ID, editor.MemberID), http.StatusConflict, "member_has_assignments")
 	archivedTask, err := repo.SetRecordArchived(ctx, actor, project.ID, task.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, task.ID), true)

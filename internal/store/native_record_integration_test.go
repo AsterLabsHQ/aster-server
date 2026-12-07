@@ -12,6 +12,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestNativeRecordIdentityOnPostgres(t *testing.T) {
@@ -115,9 +116,9 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 		}
 
 		requestedLink := store.CreateLinkInput{RelationID: "requirement_bug", SourceID: root.ID, TargetID: bug.ID}
-		link, err := repo.CreateLink(ctx, admin, project.ID, requestedLink)
+		link, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, requestedLink)
 		must(t, err)
-		links, err := repo.ListRecordLinks(ctx, admin, project.ID, root.ID, store.RecordLinkQueryInput{})
+		links, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(admin), project.ID, root.ID, workitemfixture.RecordLinkQueryInput{})
 		must(t, err)
 		if link != requestedLink || len(links.Items) != 1 || links.Items[0].Link != link || links.Items[0].Record.ID != bug.ID {
 			t.Fatalf("ordinary link did not persist native endpoints: %+v / %+v", link, links.Items)

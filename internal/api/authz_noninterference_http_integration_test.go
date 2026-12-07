@@ -22,6 +22,7 @@ import (
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainsearch "ones.local/backend/internal/domain/search"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	querysearch "ones.local/backend/internal/query/search"
@@ -37,6 +38,7 @@ type authzWorkItemWorld struct {
 	definitions *definition.Service
 	identity    *domainidentity.Service
 	importer    *domainimportexport.Service
+	workItems   *domainworkitem.Service
 	platform    *domain.Service
 	admin       store.Principal
 	adminActor  definition.Actor
@@ -55,6 +57,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	db := workItemConfigurationHTTPDB(t, ctx)
 	repo, identity := newIdentityTestRepository(db)
 	importer := api.NewImportExportService(platformdb.NewTxManager(db), repo)
+	workItems := newWorkItemTestService(db, repo)
 	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "noninterference", Name: "授权观察测试", AdminLogin: "world-admin", AdminName: "测试管理员",
@@ -102,7 +105,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 		Views: api.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), SearchWriter: api.NewSearchWriter(db),
 		Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db),
-		WorkItemQuery: api.NewWorkItemQueryReader(db), WorkItem: newWorkItemTestService(db, repo), ImportExport: importer,
+		WorkItemQuery: api.NewWorkItemQueryReader(db), WorkItem: workItems, ImportExport: importer,
 		Review: api.NewReviewService(platformdb.NewTxManager(db), repo),
 	}); err != nil {
 		t.Fatal(err)
@@ -110,7 +113,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return authzWorkItemWorld{
-		ctx: ctx, db: db, repo: repo, definitions: definitions, identity: identity, importer: importer, platform: platform, admin: admin, adminActor: adminActor, editor: editor, project: project,
+		ctx: ctx, db: db, repo: repo, definitions: definitions, identity: identity, importer: importer, workItems: workItems, platform: platform, admin: admin, adminActor: adminActor, editor: editor, project: project,
 		owner: auth(admin), reader: auth(editor), readOnly: auth(viewer), http: configurationHTTP{t, ctx, server},
 	}
 }

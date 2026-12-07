@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
@@ -42,14 +43,14 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 	outbound := store.Link{RelationID: "cast", SourceID: liveSource.ID, TargetID: deletedTarget.ID}
 	inbound := store.Link{RelationID: "cast", SourceID: deletedSource.ID, TargetID: liveTarget.ID}
 	for _, link := range []store.Link{outbound, inbound} {
-		_, err = repo.CreateLink(ctx, admin, project.ID, link)
+		_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, link)
 		must(t, err)
 	}
 	for _, record := range []store.Record{archivedControl, deletedArchived} {
 		_, err = repo.SetRecordArchived(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), true)
 		must(t, err)
 	}
-	before, err := repo.ListRecordLinks(ctx, editor, project.ID, liveSource.ID, store.RecordLinkQueryInput{})
+	before, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(editor), project.ID, liveSource.ID, workitemfixture.RecordLinkQueryInput{})
 	must(t, err)
 	if len(before.Items) != 1 || before.Items[0].Record.ID != deletedTarget.ID {
 		t.Fatalf("relation fixture was not readable before deletion: %+v", before)
@@ -91,22 +92,22 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 			t.Fatalf("archived list crossed the deletion boundary for %s: %+v", actor.MemberID, archived.Items)
 		}
 		for _, anchor := range []store.Record{liveSource, liveTarget} {
-			links, err := repo.ListRecordLinks(ctx, actor, project.ID, anchor.ID, store.RecordLinkQueryInput{})
+			links, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(actor), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{})
 			must(t, err)
 			if len(links.Items) != 0 {
 				t.Fatalf("a relation exposed a deleted opposite endpoint for %s: %+v", actor.MemberID, links.Items)
 			}
 		}
-		_, err = repo.ListRecordLinks(ctx, actor, project.ID, deletedSource.ID, store.RecordLinkQueryInput{})
+		_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(actor), project.ID, deletedSource.ID, workitemfixture.RecordLinkQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		changedTitle := "删除后不能修改名称"
 		_, err = repo.UpdateRecord(ctx, actor, project.ID, deletedTarget.ID, store.UpdateRecordInput{
 			Revision: deletedTarget.Revision + 1, Title: &changedTitle,
 		})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		_, err = repo.CreateLink(ctx, actor, project.ID, outbound)
+		_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, outbound)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		requireDomainError(t, repo.DeleteLink(ctx, actor, project.ID, outbound), http.StatusNotFound, "record_not_found")
+		requireDomainError(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, outbound), http.StatusNotFound, "record_not_found")
 	}
 
 	var retainedID, title, assetClass, startDate, deletingMemberID string

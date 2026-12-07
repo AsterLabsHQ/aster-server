@@ -8,8 +8,10 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	crossspaceapi "ones.local/backend/internal/api/crossspace"
 	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/crossspacekit"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -19,12 +21,13 @@ import (
 )
 
 // NewWorkItemService connects the workitem domain directly to domain/search
-// comment indexing and the narrow transaction-bound project event collaborator.
+// comment indexing and narrow transaction-bound project event and link collaborators.
 func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...domainworkitem.Option) *domainworkitem.Service {
-	all := make([]domainworkitem.Option, 0, len(opts)+2)
+	all := make([]domainworkitem.Option, 0, len(opts)+3)
 	all = append(all,
 		domainworkitem.WithSearchWriter(domainsearch.Writer()),
 		domainworkitem.WithProjectEvents(workitemkit.ProjectEventWriterFunc(workItemProjectEventAppender(repo))),
+		domainworkitem.WithLinkCollaborators(store.WorkItemLinkCollaborators(repo)),
 	)
 	all = append(all, opts...)
 	return domainworkitem.NewService(tx, all...)
@@ -53,17 +56,54 @@ func workItemProjectEventAppender(repo *store.Store) func(context.Context, *sql.
 	}
 }
 
+type workItemCrossSpaceAttachAdapter struct {
+	service crossspaceapi.Service
+}
+
+func (a workItemCrossSpaceAttachAdapter) credentialContext(ctx kratoshttp.Context, actor workitemkit.Actor) kratoshttp.Context {
+	if actor.Kind() == authz.Installation {
+		return crossSpaceHTTPCredentialContext{Context: ctx, digest: actor.Bearer.TokenDigest()}
+	}
+	return ctx
+}
+
+func (a workItemCrossSpaceAttachAdapter) Preview(ctx kratoshttp.Context, actor workitemkit.Actor, projectID, recordID string,
+	guard crossspacekit.CrossSpaceRelatedViewGuard, items []crossspacekit.RelatedViewAttachTarget,
+) (crossspacekit.RelatedViewAttachPreview, error) {
+	return a.service.PreviewCrossSpaceRelatedViewAttach(a.credentialContext(ctx, actor), actor.Subject, actor.RequestID, projectID, recordID, guard, items)
+}
+
+func (a workItemCrossSpaceAttachAdapter) Attach(ctx kratoshttp.Context, actor workitemkit.Actor, projectID, recordID string,
+	guard crossspacekit.CrossSpaceRelatedViewGuard, items []crossspacekit.RelatedViewAttachTarget, previewHash string,
+) ([]crossspacekit.CrossSpaceRecordLink, error) {
+	credCtx := a.credentialContext(ctx, actor)
+	if previewHash == "" {
+		return a.service.BatchCreateCrossSpaceLinksFromView(credCtx, actor.Subject, actor.RequestID, projectID, recordID, guard, items)
+	}
+	return a.service.ConfirmCrossSpaceRelatedViewAttach(credCtx, actor.Subject, actor.RequestID, projectID, recordID, guard, items, previewHash)
+}
+
 func (svc service) workItemHandler() *workitemapi.Handler {
+	var crossSpaceAttach workitemapi.CrossSpaceAttachService
+	if svc.crossSpace != nil {
+		crossSpaceAttach = workItemCrossSpaceAttachAdapter{service: svc.crossSpace}
+	}
 	return workitemapi.NewHandler(svc.workItem, workitemapi.Hooks{
-		ConfigJSONBodyLimit:      maxConfigJSONBody,
-		ReadJSON:                 readJSONInto,
-		ValidateObjectMembers:    validateObjectMembers,
-		ValidateObjectProperties: validateObjectProperties,
-		ValidIdentifier:          validIdentifier,
-		ValidIdentifiers:         validIdentifiers,
-		LimitRequestBody:         limitRequestBody,
-		RequestHasBody:           requestHasBody,
-		ReadIdempotencyKey:       readIdempotencyKey,
+		JSONBodyLimit:                       maxJSONBody,
+		ConfigJSONBodyLimit:                 maxConfigJSONBody,
+		RecordValueJSONBodyLimit:            maxRecordValueJSONBody,
+		ReadJSON:                            readJSONInto,
+		ValidateObject:                      validateObject,
+		ValidateObjectMembers:               validateObjectMembers,
+		ValidateObjectProperties:            validateObjectProperties,
+		ValidateMappedViewOperationProperty: viewsValidationOnlyHooks().ValidateMappedViewOperationProperty,
+		ValidateRecordTreeQueryProperty:     validateRecordTreeQueryProperty,
+		ValidIdentifier:                     validIdentifier,
+		ValidIdentifiers:                    validIdentifiers,
+		ValidRecordPlanPreviewHash:          validRecordPlanPreviewHash,
+		LimitRequestBody:                    limitRequestBody,
+		RequestHasBody:                      requestHasBody,
+		ReadIdempotencyKey:                  readIdempotencyKey,
 		ReadRecordPage: func(ctx kratoshttp.Context) (domainworkitem.RecordPageQuery, bool) {
 			page, ok := readRecordPage(ctx)
 			return domainworkitem.RecordPageQuery(page), ok
@@ -72,8 +112,9 @@ func (svc service) workItemHandler() *workitemapi.Handler {
 			page, ok := readRecordPageValues(ctx, values, cursorLimit)
 			return domainworkitem.RecordPageQuery(page), ok
 		},
-		WriteError:  writeError,
-		HandleError: svc.storeError,
+		CrossSpaceAttach: crossSpaceAttach,
+		WriteError:       writeError,
+		HandleError:      svc.storeError,
 	})
 }
 

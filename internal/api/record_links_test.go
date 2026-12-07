@@ -7,32 +7,36 @@ import (
 	"strings"
 	"testing"
 
+	workitemapi "ones.local/backend/internal/api/workitem"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type recordLinksHTTPTestStore struct {
 	applicationHTTPTestStore
-	input               store.RecordLinkQueryInput
+	workitemapi.Service
+	workItemActor       domainworkitem.Actor
+	input               domainworkitem.RecordLinkQueryInput
 	created             store.Link
 	deleted             store.Link
-	replacement         store.ReplaceLinkInput
+	replacement         domainworkitem.ReplaceLinkInput
 	replacementRelation string
 	replacementKey      string
-	guarded             store.CreateRecordLinkFromViewInput
+	guarded             domainworkitem.CreateRecordLinkFromViewInput
 }
 
-func (s *recordLinksHTTPTestStore) ListRecordLinks(_ context.Context, actor store.Principal, project, record string, input store.RecordLinkQueryInput) (store.RecordLinkPage, error) {
-	s.actor, s.project, s.record, s.input = actor, project, record, input
-	return store.RecordLinkPage{ConfigRevision: 1, Items: []store.RecordLinkItem{}}, nil
+func (s *recordLinksHTTPTestStore) ListRecordLinks(_ context.Context, actor domainworkitem.Actor, project, record string, input domainworkitem.RecordLinkQueryInput) (domainworkitem.RecordLinkPage, error) {
+	s.workItemActor, s.project, s.record, s.input = actor, project, record, input
+	return domainworkitem.RecordLinkPage{ConfigRevision: 1, Items: []domainworkitem.RecordLinkItem{}}, nil
 }
 
-func (s *recordLinksHTTPTestStore) CreateLink(_ context.Context, actor store.Principal, project string, input store.CreateLinkInput) (store.Link, error) {
-	s.actor, s.project, s.created = actor, project, input
+func (s *recordLinksHTTPTestStore) CreateLink(_ context.Context, actor domainworkitem.Actor, project string, input domainworkitem.CreateLinkInput) (store.Link, error) {
+	s.workItemActor, s.project, s.created = actor, project, input
 	return input, nil
 }
 
-func (s *recordLinksHTTPTestStore) CreateRecordLinkFromView(_ context.Context, _ store.Principal, _, anchorID string,
-	input store.CreateRecordLinkFromViewInput) (store.Link, error) {
+func (s *recordLinksHTTPTestStore) CreateRecordLinkFromView(_ context.Context, _ domainworkitem.Actor, _, anchorID string,
+	input domainworkitem.CreateRecordLinkFromViewInput) (store.Link, error) {
 	s.guarded = input
 	return store.Link{RelationID: "relation", SourceID: anchorID, TargetID: input.RecordID}, nil
 }
@@ -66,13 +70,13 @@ func TestRecordLinkViewCommandCarriesAnchorGuard(t *testing.T) {
 	}
 }
 
-func (s *recordLinksHTTPTestStore) DeleteLink(_ context.Context, actor store.Principal, project string, link store.Link) error {
-	s.actor, s.project, s.deleted = actor, project, link
+func (s *recordLinksHTTPTestStore) DeleteLink(_ context.Context, actor domainworkitem.Actor, project string, link store.Link) error {
+	s.workItemActor, s.project, s.deleted = actor, project, link
 	return nil
 }
 
-func (s *recordLinksHTTPTestStore) ReplaceLink(_ context.Context, actor store.Principal, project, relation string, input store.ReplaceLinkInput, key string) (store.Link, error) {
-	s.actor, s.project, s.replacementRelation, s.replacement, s.replacementKey = actor, project, relation, input, key
+func (s *recordLinksHTTPTestStore) ReplaceLink(_ context.Context, actor domainworkitem.Actor, project, relation string, input domainworkitem.ReplaceLinkInput, key string) (store.Link, error) {
+	s.workItemActor, s.project, s.replacementRelation, s.replacement, s.replacementKey = actor, project, relation, input, key
 	return store.Link{RelationID: relation, SourceID: input.AnchorID, TargetID: input.ReplacementID}, nil
 }
 
@@ -109,9 +113,9 @@ func TestRecordLinkRoutesAcceptApplicationIdentity(t *testing.T) {
 		}
 	}
 	wantLink := store.Link{RelationID: "rel", SourceID: httpTestRecordID, TargetID: httpTestPeerRecordID}
-	if data.project != "project" || data.record != httpTestRecordID || data.actor.TenantID != "installed-tenant" ||
-		data.actor.InstallationID != "installation" || data.created != wantLink || data.deleted != wantLink ||
-		data.input != (store.RecordLinkQueryInput{RelationID: "rel", Direction: "inbound", Limit: 2, Cursor: "cursor"}) {
+	if data.project != "project" || data.record != httpTestRecordID || data.workItemActor.TenantID() != "installed-tenant" ||
+		data.workItemActor.InstallationID() != "installation" || data.created != wantLink || data.deleted != wantLink ||
+		data.input != (domainworkitem.RecordLinkQueryInput{RelationID: "rel", Direction: "inbound", Limit: 2, Cursor: "cursor"}) {
 		t.Fatalf("link route lost scoped inputs: %+v", data)
 	}
 	request := httptest.NewRequest(http.MethodGet, anchor+"?viewId=ordinary&sourceId=primary", nil)
@@ -152,9 +156,9 @@ func TestLinkReplacementRouteAndIdempotencyHeader(t *testing.T) {
 			t.Fatalf("replacement got %d: %s", response.Code, response.Body)
 		}
 	}
-	expected := store.ReplaceLinkInput{Direction: "outbound", AnchorID: "source", PreviousID: "old", ReplacementID: "new", ExpectedConfigRevision: 2}
+	expected := domainworkitem.ReplaceLinkInput{Direction: "outbound", AnchorID: "source", PreviousID: "old", ReplacementID: "new", ExpectedConfigRevision: 2}
 	if data.project != "project" || data.replacementRelation != "relation" || data.replacement != expected || data.replacementKey != "retry.1" ||
-		data.actor.TenantID != "installed-tenant" || data.actor.InstallationID != "installation" {
+		data.workItemActor.TenantID() != "installed-tenant" || data.workItemActor.InstallationID() != "installation" {
 		t.Fatalf("replacement did not forward authorized inputs: %+v", data)
 	}
 }

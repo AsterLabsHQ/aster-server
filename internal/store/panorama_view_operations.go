@@ -267,11 +267,3 @@ func panoramaScalarText(key, kind string) string {
 	}
 	return key + "::text"
 }
-
-func panoramaAfterNullable(bind func(any) string, key string, column panoramaOperationColumn, value *string, comparison, next string) string {
-	if value == nil {
-		return "(" + key + " IS NULL AND " + next + ")"
-	}
-	operand := "(" + column.operand(bind, *value) + ")"
-	return "(" + key + " IS NULL OR " + key + " " + comparison + " " + operand + " OR (" + key + " = " + operand + " AND " + next + "))"
-}

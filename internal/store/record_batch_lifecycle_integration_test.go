@@ -348,7 +348,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	related := create("dependent-audience", "归档后随关联失去可见性的工作项", "")
 	_, err = repo.Record(ctx, editor, project.ID, related.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.CreateLink(ctx, owner, project.ID, store.CreateLinkInput{RelationID: "audience", SourceID: anchor.ID, TargetID: related.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, store.CreateLinkInput{RelationID: "audience", SourceID: anchor.ID, TargetID: related.ID})
 	must(t, err)
 	_, err = repo.Record(ctx, editor, project.ID, related.ID)
 	must(t, err)

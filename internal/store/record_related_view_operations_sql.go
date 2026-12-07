@@ -2,12 +2,108 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
 )
+
+type detailRelatedSource struct {
+	id    string
+	local *recordLinkView
+	cross *crossSpaceResolvedRelatedView
+}
+
+func resolveDetailRelatedSources(ctx context.Context, anchor crossSpaceLinkReadAnchor, view configuredDetailLinkView) ([]detailRelatedSource, string, error) {
+	stamp := []string{view.formID, strconv.FormatInt(anchor.configRevision, 10), string(view.anchorRevision), strconv.FormatBool(anchor.access.admin)}
+	if view.anchorOperandState != "" {
+		stamp = append(stamp, view.anchorOperandState)
+	}
+	sources := make([]detailRelatedSource, 0, len(view.definition.Sources))
+	peerStamps := make(map[[3]string]string)
+	for _, source := range view.definition.Sources {
+		resolved := detailRelatedSource{id: source.ID}
+		stamp = append(stamp, source.ID)
+		switch {
+		case source.TypeID != "":
+			local, err := projectLocalDetailReadScope(view, source, source.TypeID)
+			if err != nil {
+				return nil, "", err
+			}
+			resolved.local = local
+		case source.CrossSpaceFieldID == "":
+			local, err := projectConfiguredLocalLinkView(view, source)
+			if err != nil {
+				return nil, "", err
+			}
+			resolved.local = local
+		default:
+			cross, err := resolveConfiguredCrossSpaceRelatedView(ctx, anchor, view, source)
+			if err != nil {
+				return nil, "", err
+			}
+			stamp = append(stamp, strconv.FormatInt(cross.bindingRevision, 10), cross.relation.ID,
+				strconv.FormatInt(cross.relation.Revision, 10), cross.selection.direction)
+			if cross.selection.relationID == "" {
+				continue
+			}
+			peer := cross.peer
+			key := [3]string{peer.SpaceID, peer.TypeID, peer.ProjectID}
+			if _, exists := peerStamps[key]; !exists {
+				fingerprint, err := detailRelatedPeerProjectStamp(ctx, anchor.access, peer)
+				if err != nil {
+					return nil, "", err
+				}
+				peerStamps[key] = fingerprint
+			}
+			stamp = append(stamp, peerStamps[key])
+			resolved.cross = &cross
+		}
+		sources = append(sources, resolved)
+	}
+	raw, err := json.Marshal(stamp)
+	if err != nil {
+		return nil, "", err
+	}
+	return sources, recordQueryChecksum(raw), nil
+}
+
+func detailRelatedPeerProjectStamp(ctx context.Context, access recordAccess, peer CrossSpaceRelationEndpoint) (string, error) {
+	projects, identity, _ := crossSpaceAccessibleProjects(access.actor)
+	var stamp string
+	err := access.tx.QueryRowContext(ctx, `WITH `+projects+` SELECT COALESCE(md5(jsonb_agg(
+		jsonb_build_array(p.id,p.current_config_revision,p.admin) ORDER BY p.id COLLATE "C")::text), '')
+		FROM accessible_projects p
+		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id) = ($1,p.id,$4)
+		WHERE p.space_id = $3 AND p.id = $5`,
+		access.actor.TenantID, identity, peer.SpaceID, peer.TypeID, peer.ProjectID).Scan(&stamp)
+	return stamp, err
+}
+
+func (view *recordLinkView) detailReadFrom(params recordLinkReadParameters, anchorID string, bind func(any) string) (string, error) {
+	var from string
+	if view.source.TypeID != "" {
+		peerTable := params.peerTable
+		if peerTable == "" {
+			peerTable = "records"
+		}
+		from = ` FROM ` + peerTable + ` r WHERE r.tenant_id = ` + params.tenant + ` AND r.project_id = ` + params.project +
+			` AND r.type_id = ` + bind(view.source.TypeID) + ` AND r.archived_at IS NULL AND ` +
+			authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref(params.member), authzsql.Ref(params.admin), authzsql.NotDeleted)
+	} else {
+		sourceAlias, targetAlias, anchorColumn := "r", "anchor", "target_id"
+		if view.source.Direction == recordLinkOutbound {
+			sourceAlias, targetAlias, anchorColumn = "anchor", "r", "source_id"
+		}
+		params.anchor = bind(anchorID)
+		from = parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn, params) +
+			" AND l.relation_id = " + bind(view.source.RelationID)
+	}
+	filter, err := view.filterPredicateWithReadAccess(bind, authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Ref(params.member), authzsql.Ref(params.admin)))
+	return from + filter, err
+}
 
 type relatedViewSQL struct {
 	anchor         crossSpaceLinkReadAnchor

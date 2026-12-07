@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
@@ -50,7 +51,7 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 	adopted, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	editorRevision := readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)
-	linkInput := store.CreateRecordLinkFromViewInput{ViewID: viewID, SourceID: sourceID, RecordID: existing.ID,
+	linkInput := workitemfixture.CreateRecordLinkFromViewInput{ViewID: viewID, SourceID: sourceID, RecordID: existing.ID,
 		ExpectedConfigRevision: adopted.Revision, ExpectedFormID: "delivery-detail", ExpectedAnchorRevision: editorRevision}
 	createInput := store.CreateRecordInput{TypeID: "artifact", Title: "通过视图创建的交付物", ExpectedConfigRevision: &adopted.Revision,
 		InitialLinks: []store.CreateRecordInitialLink{{RecordID: anchor.ID, RelationID: relationID, Direction: "reverse", ViewID: viewID, SourceID: sourceID,
@@ -68,7 +69,7 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 		return result
 	}
 	before := counts()
-	_, err = repo.CreateRecordLinkFromView(ctx, editor, project.ID, anchor.ID, linkInput)
+	_, err = workItemServiceForTest(repo).CreateRecordLinkFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, linkInput)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	_, err = repo.CreateRecord(ctx, editor, project.ID, createInput, idempotencyKey)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
@@ -89,7 +90,7 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 	publisherRevision := readRelatedViewAnchorRevision(t, repo, publisher, project.ID, anchor.ID)
 	linkInput.ExpectedAnchorRevision = publisherRevision
 	createInput.InitialLinks[0].ExpectedAnchorRevision = publisherRevision
-	_, err = repo.CreateRecordLinkFromView(ctx, publisher, project.ID, anchor.ID, linkInput)
+	_, err = workItemServiceForTest(repo).CreateRecordLinkFromView(ctx, workItemActorForTest(publisher), project.ID, anchor.ID, linkInput)
 	must(t, err)
 	created, err := repo.CreateRecord(ctx, publisher, project.ID, createInput, idempotencyKey)
 	must(t, err)

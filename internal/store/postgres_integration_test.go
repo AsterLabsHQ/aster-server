@@ -98,7 +98,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 		t.Fatalf("wrong task after update: %v", updated)
 	}
 
-	_, err = repo.CreateLink(ctx, actor, projectID, store.Link{RelationID: "cast", SourceID: firstShotID, TargetID: lampID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), projectID, store.Link{RelationID: "cast", SourceID: firstShotID, TargetID: lampID})
 	var invalidCategory *store.Error
 	if !errors.As(err, &invalidCategory) || invalidCategory.Code != "invalid_link_category" {
 		t.Fatalf("expected prop to be rejected as a cast member: %v", err)
@@ -108,7 +108,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 	results := make(chan error, 2)
 	for _, target := range []string{firstShotID, secondShotID} {
 		go func() {
-			_, err := repo.CreateLink(ctx, actor, projectID, store.Link{
+			_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), projectID, store.Link{
 				RelationID: "shot_reference", SourceID: newShot.ID, TargetID: target,
 			})
 			results <- err

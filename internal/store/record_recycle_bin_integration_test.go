@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordRecycleBinOnPostgres(t *testing.T) {
@@ -45,7 +46,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	shot, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "引用待删素材的镜头"}, "")
 	must(t, err)
-	_, err = repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "cast", SourceID: shot.ID, TargetID: asset.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "cast", SourceID: shot.ID, TargetID: asset.ID})
 	must(t, err)
 
 	app := store.Principal{TenantID: admin.TenantID, AppID: "fixture-app", InstallationID: "fixture-installation"}
@@ -88,7 +89,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	if len(archivePage.Items) != 0 {
 		t.Fatalf("an archived tombstone was in the ordinary archive: %+v", archivePage.Items)
 	}
-	links, err := repo.ListRecordLinks(ctx, admin, project.ID, shot.ID, store.RecordLinkQueryInput{})
+	links, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(admin), project.ID, shot.ID, workitemfixture.RecordLinkQueryInput{})
 	must(t, err)
 	if len(links.Items) != 0 {
 		t.Fatalf("ordinary link exposed a deleted endpoint: %+v", links.Items)
@@ -138,7 +139,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	if !recovered.DeletedAt.Equal(second.Items[0].DeletedAt) {
 		t.Fatalf("recovery changed the receipt's deletion timestamp: %+v", recovered)
 	}
-	links, err = repo.ListRecordLinks(ctx, admin, project.ID, shot.ID, store.RecordLinkQueryInput{})
+	links, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(admin), project.ID, shot.ID, workitemfixture.RecordLinkQueryInput{})
 	must(t, err)
 	if len(links.Items) != 1 || links.Items[0].Record.ID != asset.ID {
 		t.Fatalf("recovery lost the original link: %+v", links.Items)

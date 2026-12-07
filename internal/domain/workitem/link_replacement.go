@@ -1,20 +1,18 @@
-package store
+package workitem
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
+
+	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/workitemkit"
 )
 
-type ReplaceLinkInput struct {
-	Direction              string `json:"direction"`
-	AnchorID               string `json:"anchorId"`
-	PreviousID             string `json:"previousId"`
-	PreviousRelationID     string `json:"previousRelationId,omitempty"`
-	ReplacementID          string `json:"replacementId"`
-	ExpectedConfigRevision int64  `json:"expectedConfigRevision"`
-}
+const replaceLinkOperation = "replace_link"
 
-func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, relationID string, input ReplaceLinkInput, key string) (Link, error) {
+func (s *Service) ReplaceLink(ctx context.Context, actor Actor, projectID, relationID string, input ReplaceLinkInput, key string) (Link, error) {
 	if input.ExpectedConfigRevision < 1 {
 		return Link{}, invalid("invalid_revision", "请提供项目当前配置修订号")
 	}
@@ -53,7 +51,7 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 	}
 	receiptScope := newIdempotencyReceiptScope(actor, projectID, replaceLinkOperation, key)
 	var result Link
-	err := s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, configRevision int64) error {
+	err := s.writeProject(ctx, actor, projectID, applicationScopeWorkItemsWrite, func(tx *sql.Tx, configRevision int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
@@ -90,26 +88,26 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 			return invalid("relation_not_single_valued", "所选方向的关联必须限制为一个工作项")
 		}
 		for _, link := range []Link{previous, replacement} {
-			if err := requireDeliverableLinkPublication(ctx, access, configRevision, link); err != nil {
+			if err := s.requireDeliverableLinkPublication(ctx, access, configRevision, link); err != nil {
 				return err
 			}
 		}
-		var capacity recordLinkCapacity
+		var capacity workitemkit.LinkCapacity
 		if previousDefinition.Hierarchy && !access.admin {
 			return recordHierarchyWriteForbidden()
 		}
 		if !previousDefinition.Hierarchy {
 			// A valid singleton position contains only this known old edge.
 			// The new opposite position has no such proof.
-			capacity = recordLinkCapacity{sourceKnown: outbound, targetKnown: !outbound}
-			if !access.admin && !capacity.covers(replacementDefinition) {
+			capacity = workitemkit.LinkCapacity{SourceKnown: outbound, TargetKnown: !outbound}
+			if !access.admin && !linkCapacityCovers(capacity, replacementDefinition) {
 				return recordLinkCapacityForbidden()
 			}
 			if err := requireLinkReplayRead(ctx, access); err != nil {
 				return err
 			}
 		}
-		if err := removeExpectedLink(ctx, access, previous, outbound, previousDefinition.Hierarchy); err != nil {
+		if err := s.removeExpectedLink(ctx, access, previous, outbound, previousDefinition.Hierarchy); err != nil {
 			return err
 		}
 		// Both endpoints were authorized before the old edge was removed. The
@@ -118,12 +116,12 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 		if err != nil {
 			return err
 		}
-		created, err := insertRecordLink(ctx, access, replacement, replacementDefinition, capacity)
+		created, err := insertRecordLink(ctx, access, replacement, replacementDefinition, capacity, nil)
 		if err != nil {
 			return err
 		}
 		if created {
-			if err := appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", replacement); err != nil {
+			if err := s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", replacement); err != nil {
 				return err
 			}
 		}
@@ -139,23 +137,34 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 	return result, nil
 }
 
-func removeExpectedLink(ctx context.Context, access recordAccess, previous Link, outbound, hierarchy bool) error {
+func (s *Service) removeExpectedLink(ctx context.Context, access recordAccess, previous Link, outbound, hierarchy bool) error {
 	// The project write lock and published singleton invariant make the exact
 	// edge sufficient for an ordinary relation. Hierarchy keeps its own guard.
-	var hierarchyGuard string
-	if hierarchy {
-		otherEdge := "other.target_id = $5 AND other.source_id <> $4"
-		if outbound {
-			otherEdge = "other.source_id = $4 AND other.target_id <> $5"
-		}
-		hierarchyGuard = `
-		AND NOT EXISTS (SELECT 1 FROM record_links other
-			WHERE (other.tenant_id, other.project_id, other.relation_id) = ($1, $2, $3) AND ` + otherEdge + `)`
+	tenantID, projectID := access.actor.TenantID(), access.projectID
+	var (
+		deleted sql.Result
+		err     error
+	)
+	switch {
+	case !hierarchy:
+		deleted, err = access.tx.ExecContext(ctx, `DELETE FROM record_links
+			WHERE (tenant_id, project_id, relation_id, source_id, target_id) = ($1, $2, $3, $4, $5)`,
+			tenantID, projectID, previous.RelationID, previous.SourceID, previous.TargetID)
+	case outbound:
+		deleted, err = access.tx.ExecContext(ctx, `DELETE FROM record_links
+			WHERE (tenant_id, project_id, relation_id, source_id, target_id) = ($1, $2, $3, $4, $5)
+			AND NOT EXISTS (SELECT 1 FROM record_links other
+				WHERE (other.tenant_id, other.project_id, other.relation_id) = ($1, $2, $3)
+				  AND other.source_id = $4 AND other.target_id <> $5)`,
+			tenantID, projectID, previous.RelationID, previous.SourceID, previous.TargetID)
+	default:
+		deleted, err = access.tx.ExecContext(ctx, `DELETE FROM record_links
+			WHERE (tenant_id, project_id, relation_id, source_id, target_id) = ($1, $2, $3, $4, $5)
+			AND NOT EXISTS (SELECT 1 FROM record_links other
+				WHERE (other.tenant_id, other.project_id, other.relation_id) = ($1, $2, $3)
+				  AND other.target_id = $5 AND other.source_id <> $4)`,
+			tenantID, projectID, previous.RelationID, previous.SourceID, previous.TargetID)
 	}
-	tenantID, projectID := access.actor.TenantID, access.projectID
-	deleted, err := access.tx.ExecContext(ctx, `DELETE FROM record_links
-		WHERE (tenant_id, project_id, relation_id, source_id, target_id) = ($1, $2, $3, $4, $5)`+hierarchyGuard,
-		tenantID, projectID, previous.RelationID, previous.SourceID, previous.TargetID)
 	if err != nil {
 		return err
 	}
@@ -166,5 +175,49 @@ func removeExpectedLink(ctx context.Context, access recordAccess, previous Link,
 	if count != 1 {
 		return conflict("stale_link", "当前关联已变化，请刷新后重试")
 	}
-	return appendLinkEvent(ctx, access.tx, access.actor, projectID, "work_item.unlinked", previous)
+	return s.appendLinkEvent(ctx, access.tx, access.actor, projectID, "work_item.unlinked", previous)
+}
+
+func linkReplacementDigest(relationID string, input ReplaceLinkInput) ([32]byte, error) {
+	request := struct {
+		RelationID string           `json:"relationId"`
+		Input      ReplaceLinkInput `json:"input"`
+	}{RelationID: relationID, Input: input}
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(encoded), nil
+}
+
+// Recheck access to both endpoints before disclosing a saved result or a
+// conflicting request hash.
+func replayLinkReplacement(ctx context.Context, access recordAccess, scope idempotencyReceiptScope, digest [sha256.Size]byte) (Link, bool, error) {
+	receipt, err := lookupIdempotencyReceipt(ctx, access.tx, scope)
+	if err != nil || receipt == nil {
+		return Link{}, false, err
+	}
+	var previous Link
+	if err := json.Unmarshal(receipt.response, &previous); err != nil {
+		return Link{}, false, err
+	}
+	definition, err := validateLink(ctx, access, previous, false)
+	if err != nil {
+		return Link{}, false, err
+	}
+	if err := requireLinkReplayRead(ctx, access); err != nil {
+		return Link{}, false, err
+	}
+	if definition.Hierarchy && !access.admin {
+		if err := access.checkRecordVisibility(ctx, previous.SourceID, authzsql.Active); err != nil {
+			return Link{}, false, err
+		}
+		if err := access.checkRecordVisibility(ctx, previous.TargetID, authzsql.Active); err != nil {
+			return Link{}, false, err
+		}
+	}
+	if err := receipt.requireHash(digest, idempotencyConflictMessage); err != nil {
+		return Link{}, false, err
+	}
+	return previous, true, nil
 }

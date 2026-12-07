@@ -26,6 +26,7 @@ import (
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainsearch "ones.local/backend/internal/domain/search"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -48,7 +49,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	var accessLogs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&accessLogs, nil)).With("service", "ones", "component", "api")
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10*time.Second), kratoshttp.Filter(api.AccessLogFilter(logger)))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db, repo)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -209,7 +210,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	send(http.MethodPost, linksPath, member, body(store.CreateLinkInput{
 		RelationID: "shot_reference", SourceID: root.ID, TargetID: peer.ID,
 	}), nil, http.StatusCreated)
-	var links store.RecordLinkPage
+	var links domainworkitem.RecordLinkPage
 	read(send(http.MethodGet, records+"/"+root.ID+"/links", app, "", nil, http.StatusOK), &links)
 	if len(links.Items) != 1 || links.Items[0].Record.ID != peer.ID {
 		t.Fatalf("wrong HTTP link result: %+v", links.Items)

@@ -7,13 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/domain/definition"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type configurationTestStore struct {
 	Store
 	definitionTestService
+	workitemapi.Service
 	published   store.ProjectContentInput
 	newProject  store.CreateProjectInput
 	preview     store.CreateProjectInput
@@ -152,7 +155,7 @@ func TestCreateTemplateFromPublishedRevisionRoute(t *testing.T) {
 	}
 }
 
-func (s *configurationTestStore) DeleteLink(_ context.Context, _ store.Principal, _ string, link store.Link) error {
+func (s *configurationTestStore) DeleteLink(_ context.Context, _ domainworkitem.Actor, _ string, link store.Link) error {
 	s.deleted = link
 	return nil
 }

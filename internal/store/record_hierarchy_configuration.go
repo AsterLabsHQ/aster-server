@@ -2,6 +2,8 @@ package store
 
 import "context"
 
+const maxRecordHierarchyDepth = 10
+
 func normalizeRecordHierarchyRelation(relation *Relation) error {
 	if !relation.Hierarchy {
 		return nil

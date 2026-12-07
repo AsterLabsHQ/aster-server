@@ -108,7 +108,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 		{RelationID: "points-back", SourceID: reversed.ID, TargetID: anchor.ID},
 		{RelationID: "guarded-link", SourceID: anchor.ID, TargetID: guarded.ID},
 	} {
-		_, err := repo.CreateLink(ctx, admin, project.ID, link)
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, link)
 		must(t, err)
 	}
 	// Publication requires a public classifier. Verify the live selector ACL
@@ -196,7 +196,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	childrenPage := verify(reader, "children", childOne.ID, childTwo.ID)
 	beforeHiddenChild, err := queryRecordDetailMetricChart(repo, ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID)
 	must(t, err)
-	_, err = repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "children-sealed", SourceID: anchor.ID, TargetID: hiddenChild.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "children-sealed", SourceID: anchor.ID, TargetID: hiddenChild.ID})
 	must(t, err)
 	afterHiddenChild, err := queryRecordDetailMetricChart(repo, ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID)
 	must(t, err)
