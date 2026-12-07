@@ -80,27 +80,31 @@ func inspectSQLWritePaths(root string) (SQLTable, []SQLWritePath, error) {
 	if ledger.Name == "" {
 		return ledger, nil, fmt.Errorf("migration ledger not found in Migrate")
 	}
-	domainDir := filepath.Join(root, "internal", "domain")
-	if _, err := os.Stat(domainDir); err == nil {
-		if err := filepath.WalkDir(domainDir, func(fullPath string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-				return walkErr
+	for _, ownedRoot := range []string{
+		filepath.Join(root, "internal", "domain"),
+		filepath.Join(root, "internal", "eventkit"),
+	} {
+		if _, err := os.Stat(ownedRoot); err == nil {
+			if err := filepath.WalkDir(ownedRoot, func(fullPath string, entry fs.DirEntry, walkErr error) error {
+				if walkErr != nil || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+					return walkErr
+				}
+				rel, err := filepath.Rel(root, fullPath)
+				if err != nil {
+					return err
+				}
+				items, _, err := inspectSQLGoFile(root, filepath.ToSlash(rel), true)
+				if err != nil {
+					return err
+				}
+				paths = append(paths, items...)
+				return nil
+			}); err != nil {
+				return ledger, nil, err
 			}
-			rel, err := filepath.Rel(root, fullPath)
-			if err != nil {
-				return err
-			}
-			items, _, err := inspectSQLGoFile(root, filepath.ToSlash(rel), true)
-			if err != nil {
-				return err
-			}
-			paths = append(paths, items...)
-			return nil
-		}); err != nil {
+		} else if !os.IsNotExist(err) {
 			return ledger, nil, err
 		}
-	} else if !os.IsNotExist(err) {
-		return ledger, nil, err
 	}
 	return ledger, paths, nil
 }

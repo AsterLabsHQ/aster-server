@@ -29,6 +29,7 @@ import (
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -162,6 +163,7 @@ func run(args []string) (runErr error) {
 		return processFailure{operation: "connect_postgres", cause: err}
 	}
 	txManager := platformdb.NewTxManager(db)
+	events := eventkit.NewService(txManager)
 	identities := identity.NewService(txManager, identity.WithProjectMemberDeactivation(
 		api.NewDefinitionService(txManager, nil).ApplyProjectMemberDeactivation,
 	))
@@ -174,7 +176,7 @@ func run(args []string) (runErr error) {
 			return processFailure{operation: "check_runtime_schema", cause: err}
 		}
 		if shouldObserveEventBacklog(command) {
-			if _, err := tel.RegisterEventBacklogObserver(newStore(db, crossSpace.Hooks()).EventBacklogSnapshot); err != nil {
+			if _, err := tel.RegisterEventBacklogObserver(events.EventBacklogSnapshot); err != nil {
 				return processFailure{operation: "register_event_backlog_metrics", cause: err}
 			}
 		}
@@ -227,13 +229,13 @@ func run(args []string) (runErr error) {
 	case "deliver-events":
 		return deliverEvents(db, openplatform.NewService(txManager), cfg)
 	case "relay-events":
-		return runEventRelay(processContext, newStore(db, crossSpace.Hooks()), eventConfig)
+		return runEventRelay(processContext, events, eventConfig)
 	case "project-events":
-		return runEventProjection(processContext, newStore(db, crossSpace.Hooks()), eventConfig)
+		return runEventProjection(processContext, events, eventConfig)
 	case "rebuild-event-projection":
-		return rebuildEventProjection(processContext, newStore(db, crossSpace.Hooks()), os.Stdout)
+		return rebuildEventProjection(processContext, events, os.Stdout)
 	case "inspect-event-pipeline":
-		return inspectEventPipeline(ctx, newStore(db, crossSpace.Hooks()), eventConfig, os.Stdout)
+		return inspectEventPipeline(ctx, events, eventConfig, os.Stdout)
 	case "run-automation":
 		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":

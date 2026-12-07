@@ -8,17 +8,17 @@ import (
 	"time"
 
 	"ones.local/backend/internal/eventbus"
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/kafkaevents"
-	"ones.local/backend/internal/store"
 )
 
 type eventPipelineReport struct {
-	Postgres    store.EventPipelineInspection `json:"postgres"`
-	KafkaStatus string                        `json:"kafkaStatus"`
-	Kafka       *kafkaevents.Inspection       `json:"kafka"`
+	Postgres    eventkit.EventPipelineInspection `json:"postgres"`
+	KafkaStatus string                           `json:"kafkaStatus"`
+	Kafka       *kafkaevents.Inspection          `json:"kafka"`
 }
 
-func runEventRelay(ctx context.Context, repo *store.Store, config kafkaevents.Config) error {
+func runEventRelay(ctx context.Context, events *eventkit.Service, config kafkaevents.Config) error {
 	publisher, err := kafkaevents.NewPublisher(ctx, config)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -27,11 +27,11 @@ func runEventRelay(ctx context.Context, repo *store.Store, config kafkaevents.Co
 		return err
 	}
 	defer publisher.Close()
-	return eventbus.RunRelay(ctx, repo, publisher)
+	return eventbus.RunRelay(ctx, events, publisher)
 }
 
-func runEventProjection(ctx context.Context, repo *store.Store, config kafkaevents.Config) error {
-	consumer, err := kafkaevents.NewConsumer(ctx, config, repo)
+func runEventProjection(ctx context.Context, events *eventkit.Service, config kafkaevents.Config) error {
+	consumer, err := kafkaevents.NewConsumer(ctx, config, events)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -42,17 +42,17 @@ func runEventProjection(ctx context.Context, repo *store.Store, config kafkaeven
 	return consumer.Run(ctx)
 }
 
-func rebuildEventProjection(ctx context.Context, repo *store.Store, output io.Writer) error {
-	result, err := repo.RebuildBrokerProjection(ctx)
+func rebuildEventProjection(ctx context.Context, events *eventkit.Service, output io.Writer) error {
+	result, err := events.RebuildBrokerProjection(ctx)
 	if err != nil {
 		return err
 	}
 	return json.NewEncoder(output).Encode(result)
 }
 
-func inspectEventPipeline(ctx context.Context, repo *store.Store, config kafkaevents.Config, output io.Writer) error {
+func inspectEventPipeline(ctx context.Context, events *eventkit.Service, config kafkaevents.Config, output io.Writer) error {
 	postgresCtx, cancelPostgres := context.WithTimeout(ctx, 8*time.Second)
-	postgres, err := repo.InspectEventPipeline(postgresCtx, config.Topic())
+	postgres, err := events.InspectEventPipeline(postgresCtx, config.Topic())
 	cancelPostgres()
 	if err != nil {
 		return fmt.Errorf("inspect PostgreSQL event pipeline: %w", err)

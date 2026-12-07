@@ -7,24 +7,25 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/eventkit"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 func TestInspectEventPipelineOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	events := eventkit.NewService(platformdb.NewTxManager(db))
 	const topic = "inspection.events.v1"
-	if _, err := repo.InspectEventPipeline(ctx, ".."); err == nil {
+	if _, err := events.InspectEventPipeline(ctx, ".."); err == nil {
 		t.Fatal("inspection accepted an invalid topic")
 	}
-	empty, err := repo.InspectEventPipeline(ctx, topic)
+	empty, err := events.InspectEventPipeline(ctx, topic)
 	must(t, err)
 	if empty.SampledAt.IsZero() || empty.SampledAt.Location() != time.UTC || empty.Relay.PendingEvents != 0 ||
 		empty.Relay.OldestPendingOccurredAt != nil || empty.Relay.OldestPendingAgeSeconds != nil ||
-		empty.Relay.Heads != (store.EventRelayHeadCounts{}) || empty.Relay.BlockedHeads == nil ||
+		empty.Relay.Heads != (eventkit.EventRelayHeadCounts{}) || empty.Relay.BlockedHeads == nil ||
 		len(empty.Relay.BlockedHeads) != 0 || empty.Projection.Consumer != activityConsumer || empty.Projection.Topic != topic ||
-		empty.Projection.QuarantinedEvents != 0 || empty.Projection.Reasons != (store.EventProjectionQuarantineCounts{}) {
+		empty.Projection.QuarantinedEvents != 0 || empty.Projection.Reasons != (eventkit.EventProjectionQuarantineCounts{}) {
 		t.Fatalf("expected an empty inspection with its database timestamp and topic, got %+v", empty)
 	}
 
@@ -72,17 +73,17 @@ func TestInspectEventPipelineOnPostgres(t *testing.T) {
 			relayEvent{occurredAt: eventTime, availableAt: past, attempts: 1, blocked: &newerBlock})
 	}
 	for offset, reason := range []string{"invalid_envelope", "invalid_envelope", "invalid_key", "identity_conflict", "outside_history"} {
-		must(t, repo.QuarantineBrokerEvent(ctx, topic, 0, int64(offset), reason))
+		must(t, events.QuarantineBrokerEvent(ctx, topic, 0, int64(offset), reason))
 	}
-	must(t, repo.QuarantineBrokerEvent(ctx, "other.events", 0, 0, "invalid_key"))
+	must(t, events.QuarantineBrokerEvent(ctx, "other.events", 0, 0, "invalid_key"))
 	_, err = db.ExecContext(ctx, `INSERT INTO event_projection_quarantine (consumer, stream, partition, offset_id, reason)
 		VALUES ('other-consumer', $1, 0, 0, 'invalid_key')`, topic)
 	must(t, err)
 
-	inspection, err := repo.InspectEventPipeline(ctx, topic)
+	inspection, err := events.InspectEventPipeline(ctx, topic)
 	must(t, err)
 	relay := inspection.Relay
-	wantHeads := store.EventRelayHeadCounts{Ready: 2, Leased: 1, RetryWaiting: 1, Blocked: 23}
+	wantHeads := eventkit.EventRelayHeadCounts{Ready: 2, Leased: 1, RetryWaiting: 1, Blocked: 23}
 	if inspection.SampledAt.Location() != time.UTC || relay.PendingEvents != 29 || relay.Heads != wantHeads ||
 		relay.OldestPendingOccurredAt == nil || !relay.OldestPendingOccurredAt.Equal(oldest) || relay.OldestPendingOccurredAt.Location() != time.UTC ||
 		relay.OldestPendingAgeSeconds == nil || *relay.OldestPendingAgeSeconds != int64(inspection.SampledAt.Sub(oldest)/time.Second) {
@@ -93,11 +94,11 @@ func TestInspectEventPipelineOnPostgres(t *testing.T) {
 	}
 	first := relay.BlockedHeads[0]
 	if first.TenantID != "tenant-b" || first.ScopeKind != "space" || first.ScopeID != "shared-scope" || first.Sequence != 1 ||
-		first.EventID != "event-tenant-b-space-shared-scope-1" || first.Reason != store.EventRelayBlockInvalidMetadata ||
+		first.EventID != "event-tenant-b-space-shared-scope-1" || first.Reason != eventkit.EventRelayBlockInvalidMetadata ||
 		!first.BlockedAt.Equal(past) || first.BlockedAt.Location() != time.UTC || relay.BlockedHeads[19].ScopeID != "blocked-18" {
 		t.Fatalf("blocked sample did not use the earliest blocked head and stable tie order: %+v", relay.BlockedHeads)
 	}
-	wantReasons := store.EventProjectionQuarantineCounts{InvalidEnvelope: 2, InvalidKey: 1, IdentityConflict: 1, OutsideHistory: 1}
+	wantReasons := eventkit.EventProjectionQuarantineCounts{InvalidEnvelope: 2, InvalidKey: 1, IdentityConflict: 1, OutsideHistory: 1}
 	if inspection.Projection.Consumer != activityConsumer || inspection.Projection.Topic != topic ||
 		inspection.Projection.QuarantinedEvents != 5 || inspection.Projection.Reasons != wantReasons {
 		t.Fatalf("quarantine counts escaped the topic or consumer scope: %+v", inspection.Projection)

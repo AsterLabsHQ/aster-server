@@ -118,3 +118,29 @@ func commitPlanningTeam(ctx context.Context, tx *sql.Tx) error {
 		t.Fatalf("unexpected dynamic-go write paths: %+v", items)
 	}
 }
+
+func TestInspectRuntimeSQLLockTableEnforcesTargetsAndMode(t *testing.T) {
+	effects, err := InspectRuntimeSQL(
+		`LOCK TABLE event_projection_inbox, public.event_projection_counts IN SHARE ROW EXCLUSIVE MODE`,
+		nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("InspectRuntimeSQL valid LOCK TABLE: %v", err)
+	}
+	want := []SQLWrite{
+		{Operation: "lock", Table: "event_projection_inbox", Line: 1},
+		{Operation: "lock", Table: "public.event_projection_counts", Line: 1},
+	}
+	if !reflect.DeepEqual(effects.Writes, want) {
+		t.Fatalf("LOCK TABLE writes = %#v, want %#v", effects.Writes, want)
+	}
+	for _, bad := range []string{
+		`LOCK TABLE`,
+		`LOCK TABLE event_projection_inbox IN BOGUS MODE`,
+		`LOCK TABLE event_projection_inbox EXTRA`,
+	} {
+		if _, err := InspectRuntimeSQL(bad, nil, nil); err == nil {
+			t.Fatalf("expected error for %q", bad)
+		}
+	}
+}

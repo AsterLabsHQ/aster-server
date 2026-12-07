@@ -7,16 +7,17 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"ones.local/backend/internal/eventkit"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/telemetry"
-	"ones.local/backend/internal/store"
 )
 
 func TestEventBacklogSnapshotOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	events := eventkit.NewService(platformdb.NewTxManager(db))
 
-	empty, err := repo.EventBacklogSnapshot(ctx)
+	empty, err := events.EventBacklogSnapshot(ctx)
 	must(t, err)
 	if empty.Outbox.Count != 0 || empty.Outbox.OldestAgeSeconds != 0 ||
 		empty.Relay.Count != 0 || empty.Relay.OldestAgeSeconds != 0 {
@@ -39,7 +40,7 @@ func TestEventBacklogSnapshotOnPostgres(t *testing.T) {
 		oldest, publishedAt, recent)
 	must(t, err)
 
-	snapshot, err := repo.EventBacklogSnapshot(ctx)
+	snapshot, err := events.EventBacklogSnapshot(ctx)
 	must(t, err)
 	if snapshot.Relay.Count != 2 || snapshot.Relay.OldestAgeSeconds < 60 {
 		t.Fatalf("unexpected relay backlog snapshot: %+v", snapshot)
@@ -53,7 +54,7 @@ func TestEventBacklogSnapshotOnPostgres(t *testing.T) {
 	must(t, err)
 	defer func() { must(t, provider.Shutdown(ctx)) }()
 
-	_, err = provider.RegisterEventBacklogObserver(repo.EventBacklogSnapshot)
+	_, err = provider.RegisterEventBacklogObserver(events.EventBacklogSnapshot)
 	must(t, err)
 
 	var rm metricdata.ResourceMetrics

@@ -1,4 +1,4 @@
-package store
+package eventkit
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	"ones.local/backend/internal/eventbus"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 const brokerEventProjection = "scope-activity-v1"
@@ -16,19 +17,16 @@ var brokerStreamName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,249}$`)
 // ProjectBrokerEvent accepts committed facts from this database and updates the
 // internal activity counts and deduplication inbox atomically. The largest
 // observed sequence is only a high-water mark.
-func (s *Store) ProjectBrokerEvent(ctx context.Context, event eventbus.Event) error {
+func (s *Service) ProjectBrokerEvent(ctx context.Context, event eventbus.Event) error {
 	if err := event.Validate(); err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return err
+	if s == nil || s.tx == nil {
+		return platformdb.ErrNilDB
 	}
-	defer tx.Rollback()
-	if err := projectBrokerEvent(ctx, tx, event); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		return projectBrokerEvent(ctx, tx, event)
+	})
 }
 
 func projectBrokerEvent(ctx context.Context, tx *sql.Tx, event eventbus.Event) error {
@@ -82,15 +80,19 @@ func projectBrokerEvent(ctx context.Context, tx *sql.Tx, event eventbus.Event) e
 
 // QuarantineBrokerEvent retains the coordinates and a machine reason for a
 // rejected delivery. Its input cannot carry an envelope, key or error detail.
-func (s *Store) QuarantineBrokerEvent(ctx context.Context, stream string, partition int32, offset int64, reason string) error {
+func (s *Service) QuarantineBrokerEvent(ctx context.Context, stream string, partition int32, offset int64, reason string) error {
 	if !validBrokerStream(stream) || partition < 0 || offset < 0 {
 		return errors.New("invalid broker event quarantine coordinates")
 	}
 	if !validBrokerQuarantineReason(reason) {
 		return errors.New("invalid broker event quarantine reason")
 	}
+	conn, err := s.db()
+	if err != nil {
+		return err
+	}
 	source := eventbus.BrokerSource{Topic: stream, TopicID: unboundBrokerTopicID}
-	return quarantineBrokerRecord(ctx, s.db, source, partition, offset, reason)
+	return quarantineBrokerRecord(ctx, conn, source, partition, offset, reason)
 }
 
 func validBrokerStream(name string) bool {

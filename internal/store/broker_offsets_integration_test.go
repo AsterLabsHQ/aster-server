@@ -9,7 +9,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/eventbus"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/eventkit"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 func brokerOffsetFixture() (eventbus.BrokerSource, eventbus.Event) {
@@ -21,9 +22,9 @@ func brokerOffsetFixture() (eventbus.BrokerSource, eventbus.Event) {
 		}
 }
 
-func assertBrokerOffsetCheck(t *testing.T, repo *store.Store, source eventbus.BrokerSource, committed map[int32]int64, want error) {
+func assertBrokerOffsetCheck(t *testing.T, events *eventkit.Service, source eventbus.BrokerSource, committed map[int32]int64, want error) {
 	t.Helper()
-	if err := repo.CheckBrokerOffsets(t.Context(), source, committed); !errors.Is(err, want) {
+	if err := events.CheckBrokerOffsets(t.Context(), source, committed); !errors.Is(err, want) {
 		t.Fatalf("offset check for %s/%s and %v returned %v, want %v", source.TopicID, source.GroupID, committed, err, want)
 	}
 }
@@ -40,9 +41,9 @@ func assertBrokerOffsetProjection(t *testing.T, db *sql.DB, tenantID string, wan
 	}
 }
 
-func applyBrokerOffsetFixture(t *testing.T, repo *store.Store, record eventbus.BrokerRecord, wantReason string) {
+func applyBrokerOffsetFixture(t *testing.T, events *eventkit.Service, record eventbus.BrokerRecord, wantReason string) {
 	t.Helper()
-	reason, err := repo.ApplyBrokerRecord(t.Context(), record)
+	reason, err := events.ApplyBrokerRecord(t.Context(), record)
 	must(t, err)
 	if reason != wantReason {
 		t.Fatalf("partition %d offset %d reason = %q, want %q", record.Partition, record.Offset, reason, wantReason)
@@ -52,57 +53,57 @@ func applyBrokerOffsetFixture(t *testing.T, repo *store.Store, record eventbus.B
 func TestBrokerOffsetsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	events := eventkit.NewService(platformdb.NewTxManager(db))
 	source, event := brokerOffsetFixture()
 	seedBrokerProjectionHistory(t, db, event)
 
-	assertBrokerOffsetCheck(t, repo, source, nil, nil)
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: -1}, nil)
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 0}, eventbus.ErrBrokerOffsetAhead)
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 11}, eventbus.ErrBrokerOffsetAhead)
+	assertBrokerOffsetCheck(t, events, source, nil, nil)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: -1}, nil)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 0}, eventbus.ErrBrokerOffsetAhead)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 11}, eventbus.ErrBrokerOffsetAhead)
 	assertBrokerOffsetProjection(t, db, event.TenantID, 0)
 
 	// A retained partition can start after zero. Kafka commits the position after the processed record.
 	first := eventbus.BrokerRecord{Source: source, Partition: 0, Offset: 10, Event: event}
-	applyBrokerOffsetFixture(t, repo, first, "")
+	applyBrokerOffsetFixture(t, events, first, "")
 	assertBrokerOffsetProjection(t, db, event.TenantID, 1)
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 11}, nil)
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 10}, nil)
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 12}, eventbus.ErrBrokerOffsetAhead)
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 11, 1: 10}, eventbus.ErrBrokerOffsetAhead)
-	applyBrokerOffsetFixture(t, repo, first, "")
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 11}, nil)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 10}, nil)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 12}, eventbus.ErrBrokerOffsetAhead)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 11, 1: 10}, eventbus.ErrBrokerOffsetAhead)
+	applyBrokerOffsetFixture(t, events, first, "")
 
 	// A broker publication can be duplicated at a later position. Progress still advances across a gap.
 	later := first
 	later.Offset = 14
-	applyBrokerOffsetFixture(t, repo, later, "")
+	applyBrokerOffsetFixture(t, events, later, "")
 	assertBrokerOffsetProjection(t, db, event.TenantID, 1)
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 15, 1: -1}, nil)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 15, 1: -1}, nil)
 
 	otherPartition := eventbus.BrokerRecord{Source: source, Partition: 1, Offset: 9, QuarantineReason: "invalid_envelope"}
-	applyBrokerOffsetFixture(t, repo, otherPartition, "invalid_envelope")
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 15, 1: 10}, nil)
+	applyBrokerOffsetFixture(t, events, otherPartition, "invalid_envelope")
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 15, 1: 10}, nil)
 
 	old := later
 	old.Offset++
 	old.Event.EventID = "offset-old-branch"
-	applyBrokerOffsetFixture(t, repo, old, "outside_history")
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 16, 1: 10}, nil)
+	applyBrokerOffsetFixture(t, events, old, "outside_history")
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 16, 1: 10}, nil)
 	replayed := eventbus.BrokerRecord{Source: source, Partition: 0, Offset: old.Offset, QuarantineReason: "invalid_key"}
-	applyBrokerOffsetFixture(t, repo, replayed, "")
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 17}, eventbus.ErrBrokerOffsetAhead)
+	applyBrokerOffsetFixture(t, events, replayed, "")
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 17}, eventbus.ErrBrokerOffsetAhead)
 
 	recreatedTopic, otherCluster, otherGroup := source, source, source
 	recreatedTopic.TopicID = "42c876d3-1146-4819-9a0b-1e5d34b83afb"
 	otherCluster.ClusterID = "replacement-cluster"
 	otherGroup.GroupID = "ones-offset-other-group"
 	for _, other := range []eventbus.BrokerSource{recreatedTopic, otherCluster, otherGroup} {
-		assertBrokerOffsetCheck(t, repo, other, map[int32]int64{0: 16}, eventbus.ErrBrokerOffsetAhead)
+		assertBrokerOffsetCheck(t, events, other, map[int32]int64{0: 16}, eventbus.ErrBrokerOffsetAhead)
 	}
 	replayed.Source = recreatedTopic
-	applyBrokerOffsetFixture(t, repo, replayed, "invalid_key")
-	assertBrokerOffsetCheck(t, repo, recreatedTopic, map[int32]int64{0: 16}, nil)
-	assertBrokerOffsetCheck(t, repo, recreatedTopic, map[int32]int64{0: 16, 1: 10}, eventbus.ErrBrokerOffsetAhead)
+	applyBrokerOffsetFixture(t, events, replayed, "invalid_key")
+	assertBrokerOffsetCheck(t, events, recreatedTopic, map[int32]int64{0: 16}, nil)
+	assertBrokerOffsetCheck(t, events, recreatedTopic, map[int32]int64{0: 16, 1: 10}, eventbus.ErrBrokerOffsetAhead)
 	assertBrokerOffsetProjection(t, db, event.TenantID, 1)
 
 	for _, check := range []struct {
@@ -122,7 +123,7 @@ func TestBrokerOffsetsOnPostgres(t *testing.T) {
 func TestBrokerOffsetsAtomicRollbackOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	events := eventkit.NewService(platformdb.NewTxManager(db))
 	source, event := brokerOffsetFixture()
 	nextEvent := event
 	nextEvent.EventID, nextEvent.Sequence = "offset-event-two", 2
@@ -131,15 +132,15 @@ func TestBrokerOffsetsAtomicRollbackOnPostgres(t *testing.T) {
 	next := first
 	next.Offset, next.Event = 3, nextEvent
 	quarantine := eventbus.BrokerRecord{Source: source, Partition: 1, Offset: 3, QuarantineReason: "invalid_envelope"}
-	applyBrokerOffsetFixture(t, repo, first, "")
+	applyBrokerOffsetFixture(t, events, first, "")
 
 	assertNoCommit := func(t *testing.T) {
 		t.Helper()
-		assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 3}, nil)
-		assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 4}, eventbus.ErrBrokerOffsetAhead)
-		assertBrokerOffsetCheck(t, repo, source, map[int32]int64{1: 4}, eventbus.ErrBrokerOffsetAhead)
+		assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 3}, nil)
+		assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 4}, eventbus.ErrBrokerOffsetAhead)
+		assertBrokerOffsetCheck(t, events, source, map[int32]int64{1: 4}, eventbus.ErrBrokerOffsetAhead)
 		assertBrokerOffsetProjection(t, db, event.TenantID, 1)
-		inspection, err := repo.InspectEventPipeline(ctx, source.Topic)
+		inspection, err := events.InspectEventPipeline(ctx, source.Topic)
 		must(t, err)
 		if inspection.Projection.QuarantinedEvents != 0 {
 			t.Fatalf("failed progress write left a quarantine receipt: %+v", inspection.Projection)
@@ -147,7 +148,7 @@ func TestBrokerOffsetsAtomicRollbackOnPostgres(t *testing.T) {
 	}
 	assertBlocked := func(t *testing.T, record eventbus.BrokerRecord, constraint string) {
 		t.Helper()
-		_, err := repo.ApplyBrokerRecord(ctx, record)
+		_, err := events.ApplyBrokerRecord(ctx, record)
 		var postgres *pgconn.PgError
 		if !errors.As(err, &postgres) || postgres.Code != "23514" || postgres.ConstraintName != constraint {
 			t.Fatalf("expected partition %d to fail on %s, got %v", record.Partition, constraint, err)
@@ -166,11 +167,11 @@ func TestBrokerOffsetsAtomicRollbackOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_projection_partition_offsets DROP CONSTRAINT fixture_block_progress`)
 	must(t, err)
-	applyBrokerOffsetFixture(t, repo, next, "")
-	applyBrokerOffsetFixture(t, repo, quarantine, "invalid_envelope")
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 4, 1: 4}, nil)
+	applyBrokerOffsetFixture(t, events, next, "")
+	applyBrokerOffsetFixture(t, events, quarantine, "invalid_envelope")
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 4, 1: 4}, nil)
 	assertBrokerOffsetProjection(t, db, event.TenantID, 2)
-	inspection, err := repo.InspectEventPipeline(ctx, source.Topic)
+	inspection, err := events.InspectEventPipeline(ctx, source.Topic)
 	must(t, err)
 	if inspection.Projection.QuarantinedEvents != 1 || inspection.Projection.Reasons.InvalidEnvelope != 1 {
 		t.Fatalf("successful retry did not persist one quarantine receipt: %+v", inspection.Projection)

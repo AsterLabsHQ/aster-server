@@ -220,3 +220,43 @@ migrations:
     from_source: internal/store/search_record_documents.go
     to_function: removeRecordSearchDocuments
     to_source: internal/domain/search/record_documents.go
+  - kind: maintenance
+    entry: rebuild-event-projection
+    owner: eventkit
+    operation: delete
+    tables:
+      - event_projection_inbox
+    from_function: RebuildBrokerProjection
+    from_source: internal/store/event_projection_rebuild.go
+    to_function: RebuildBrokerProjection
+    to_source: internal/eventkit/projection_rebuild.go
+  - kind: maintenance
+    entry: rebuild-event-projection
+    owner: eventkit
+    operation: delete
+    tables:
+      - event_projection_counts
+    from_function: RebuildBrokerProjection
+    from_source: internal/store/event_projection_rebuild.go
+    to_function: RebuildBrokerProjection
+    to_source: internal/eventkit/projection_rebuild.go
+  - kind: maintenance
+    entry: rebuild-event-projection
+    owner: eventkit
+    operation: insert
+    tables:
+      - event_projection_inbox
+    from_function: RebuildBrokerProjection
+    from_source: internal/store/event_projection_rebuild.go
+    to_function: RebuildBrokerProjection
+    to_source: internal/eventkit/projection_rebuild.go
+  - kind: maintenance
+    entry: rebuild-event-projection
+    owner: eventkit
+    operation: insert
+    tables:
+      - event_projection_counts
+    from_function: RebuildBrokerProjection
+    from_source: internal/store/event_projection_rebuild.go
+    to_function: RebuildBrokerProjection
+    to_source: internal/eventkit/projection_rebuild.go

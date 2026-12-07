@@ -1,4 +1,4 @@
-package store
+package eventkit
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"ones.local/backend/internal/eventbus"
 )
 
@@ -15,10 +16,14 @@ const eventRelayLeaseDuration = 60 * time.Second
 // LeaseEventRelay only considers the oldest unpublished event in each stream.
 // available_at is the eligibility time, or the expiry while a lease is held.
 // The database commits the lease before the caller contacts the broker.
-func (s *Store) LeaseEventRelay(ctx context.Context) (*eventbus.Lease, error) {
+func (s *Service) LeaseEventRelay(ctx context.Context) (*eventbus.Lease, error) {
+	conn, err := s.db()
+	if err != nil {
+		return nil, err
+	}
 	lease := eventbus.Lease{Token: uuid.NewString()}
 	event := &lease.Event
-	err := s.db.QueryRowContext(ctx, `WITH due AS (
+	err = conn.QueryRowContext(ctx, `WITH due AS (
 		SELECT q.tenant_id, q.scope_kind, q.scope_id, q.stream_sequence
 		FROM event_relay_queue q
 		WHERE q.published_at IS NULL AND q.blocked_at IS NULL AND q.available_at <= statement_timestamp()
@@ -48,26 +53,45 @@ func (s *Store) LeaseEventRelay(ctx context.Context) (*eventbus.Lease, error) {
 const activeEventRelayLease = `WHERE (tenant_id, scope_kind, scope_id, stream_sequence) = ($1, $2, $3, $4)
 	AND lease_token::text = $5 AND published_at IS NULL AND available_at > clock_timestamp()`
 
-func (s *Store) CompleteEventRelay(ctx context.Context, lease eventbus.Lease) (bool, error) {
-	return s.updateEventRelayLease(ctx, lease, `UPDATE event_relay_queue
-		SET published_at = statement_timestamp(), lease_token = NULL `+activeEventRelayLease)
+func (s *Service) CompleteEventRelay(ctx context.Context, lease eventbus.Lease) (bool, error) {
+	conn, err := s.db()
+	if err != nil {
+		return false, err
+	}
+	event := lease.Event
+	result, err := conn.ExecContext(ctx, `UPDATE event_relay_queue
+		SET published_at = statement_timestamp(), lease_token = NULL `+activeEventRelayLease,
+		event.TenantID, event.ScopeKind, event.ScopeID, event.Sequence, lease.Token)
+	return relayLeaseChanged(result, err)
 }
 
-func (s *Store) RetryEventRelay(ctx context.Context, lease eventbus.Lease) (bool, error) {
-	return s.updateEventRelayLease(ctx, lease, `UPDATE event_relay_queue SET lease_token = NULL,
-		available_at = statement_timestamp() + LEAST(300, 1 << LEAST(attempt_count - 1, 9)) * interval '1 second' `+activeEventRelayLease)
+func (s *Service) RetryEventRelay(ctx context.Context, lease eventbus.Lease) (bool, error) {
+	conn, err := s.db()
+	if err != nil {
+		return false, err
+	}
+	event := lease.Event
+	result, err := conn.ExecContext(ctx, `UPDATE event_relay_queue SET lease_token = NULL,
+		available_at = statement_timestamp() + LEAST(300, 1 << LEAST(attempt_count - 1, 9)) * interval '1 second' `+activeEventRelayLease,
+		event.TenantID, event.ScopeKind, event.ScopeID, event.Sequence, lease.Token)
+	return relayLeaseChanged(result, err)
 }
 
 // BlockEventRelay retains the unpublished head for operator recovery and keeps
 // its successors in order while other streams continue to publish.
-func (s *Store) BlockEventRelay(ctx context.Context, lease eventbus.Lease) (bool, error) {
-	return s.updateEventRelayLease(ctx, lease, `UPDATE event_relay_queue SET lease_token = NULL,
-		blocked_at = statement_timestamp(), blocked_reason = 'invalid_metadata' `+activeEventRelayLease)
+func (s *Service) BlockEventRelay(ctx context.Context, lease eventbus.Lease) (bool, error) {
+	conn, err := s.db()
+	if err != nil {
+		return false, err
+	}
+	event := lease.Event
+	result, err := conn.ExecContext(ctx, `UPDATE event_relay_queue SET lease_token = NULL,
+		blocked_at = statement_timestamp(), blocked_reason = 'invalid_metadata' `+activeEventRelayLease,
+		event.TenantID, event.ScopeKind, event.ScopeID, event.Sequence, lease.Token)
+	return relayLeaseChanged(result, err)
 }
 
-func (s *Store) updateEventRelayLease(ctx context.Context, lease eventbus.Lease, statement string) (bool, error) {
-	event := lease.Event
-	result, err := s.db.ExecContext(ctx, statement, event.TenantID, event.ScopeKind, event.ScopeID, event.Sequence, lease.Token)
+func relayLeaseChanged(result sql.Result, err error) (bool, error) {
 	if err != nil {
 		return false, err
 	}
