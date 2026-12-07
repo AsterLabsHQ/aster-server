@@ -71,7 +71,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	good := issue("include-title existing", "include")
 	blocked := issue("excluded despite fitting the source", "include")
 	adjustable := issue("source adjustment alone cannot match", "exclude")
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: config.Revision,
 		ExpectedFormID: formID, ExpectedAnchorRevision: readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)}

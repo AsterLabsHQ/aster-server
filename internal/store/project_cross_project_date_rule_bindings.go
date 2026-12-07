@@ -35,10 +35,6 @@ func loadProjectCrossProjectDateRuleBindings(ctx context.Context, tx *sql.Tx, te
 	return result, nil
 }
 
-func normalizeProjectCrossProjectDateRuleBindings(projectID string, bindings []ProjectCrossProjectDateRuleBinding) ([]ProjectCrossProjectDateRuleBinding, error) {
-	return planningkit.NormalizeCrossProjectDateRuleBindings(projectID, bindings)
-}
-
 func projectCrossProjectDateRuleSlots(definition *ProjectDefinition) []ProjectCrossProjectDateRuleSlot {
 	keys := make(map[ProjectCrossProjectDateRuleSlot]bool)
 	if definition != nil {

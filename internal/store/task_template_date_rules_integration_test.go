@@ -31,17 +31,17 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	templates := []store.TaskTemplate{{ID: "delivery-tasks", Name: "交付任务", ParentTypeID: "delivery", ParentWorkflowID: "delivery-flow", DefaultOnCreate: true,
 		Items: []store.TaskTemplateItem{{ID: "proof", Title: "准备材料", TypeID: "step", DurationWorkdays: &two, EstimateMinutes: &zero},
 			{ID: "notify", Title: "发布通知", TypeID: "step"}}, ScheduleRules: rules}}
-	projectTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "交付项目模板", SpaceID: space.ID, DraftOnly: true})
+	projectTemplate, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{Name: "交付项目模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, admin, projectTemplate.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), projectTemplate.ID)
 	must(t, err)
-	draft, err = repo.SaveTemplateDraft(ctx, admin, projectTemplate.ID, store.SaveProjectTemplateDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), projectTemplate.ID, store.SaveProjectTemplateDraftInput{
 		Name: draft.Name, DraftRevision: draft.DraftRevision, Definition: &config, TaskTemplates: &templates,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, projectTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), projectTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "交付实例", SpaceID: space.ID, TemplateID: projectTemplate.ID, TemplateRevision: release.Revision})
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "交付实例", SpaceID: space.ID, TemplateID: projectTemplate.ID, TemplateRevision: release.Revision})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -84,7 +84,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	}
 	oldIDs := old.TaskTemplateApplication.TaskIDs
 	assertRules(read(old.ID), oldIDs, 0)
-	published, err := repo.Config(ctx, admin, project.ID)
+	published, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	for index, rule := range published.TaskTemplates[0].ScheduleRules {
 		if rule.Source.NodeID == "intake" {

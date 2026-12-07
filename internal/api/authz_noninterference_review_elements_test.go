@@ -13,11 +13,11 @@ import (
 
 func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
-	draft := authzWorldResult(world.repo.ProjectDefinitionDraft(world.ctx, world.admin, world.project.ID)).require(t)
-	saved := authzWorldResult(world.repo.SaveProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
+	saved := authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 			Configuration: authzReviewElementDefinition()})).require(t)
-	authzWorldResult(world.repo.PublishProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.PublishProjectDefinitionDraftInput{Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision})).require(t)
 	projectPath := "/open/v1/projects/" + world.project.ID
 	createReview := func(t *testing.T, title string, visible json.RawMessage) store.Record {

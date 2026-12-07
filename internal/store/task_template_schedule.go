@@ -87,7 +87,7 @@ func (s *Store) PreviewTaskTemplateSchedule(ctx context.Context, actor Principal
 	if template.ParentTypeID != parent.TypeID {
 		return TaskTemplateSchedulePreview{}, invalid("task_template_parent_type", "此任务模板不适用于该工作项类型")
 	}
-	if template.changesParentPlan() {
+	if template.ChangesParentPlan() {
 		if _, err := authorizePlanTopology(ctx, tx, actor, false); err != nil {
 			return TaskTemplateSchedulePreview{}, err
 		}
@@ -148,7 +148,7 @@ func planTaskTemplateSchedule(ctx context.Context, calendar TenantWorkCalendar, 
 			if !ok {
 				return nil, invalidTaskTemplateScheduleDependency()
 			}
-			if !item.scheduleLinksPredecessor(dependency) {
+			if !item.ScheduleLinksPredecessor(dependency) {
 				continue
 			}
 			from, to := previous, i
@@ -211,12 +211,12 @@ func planTaskTemplateRelativeSchedule(ctx context.Context, calendar TenantWorkCa
 	rows := make([]RecordPlanRow, 0, len(template.Items))
 	var edges []recordPlanScheduleEdge
 	for _, item := range template.Items {
-		id := (TaskTemplateScheduleEndpoint{TaskItemID: item.ID}).graphID()
+		id := (TaskTemplateScheduleEndpoint{TaskItemID: item.ID}).GraphID()
 		rows = append(rows, RecordPlanRow{ID: id, Kind: "task", Title: item.Title,
 			Schedule: &Schedule{EstimateMinutes: item.EstimateMinutes}, BaseDurationWorkdays: item.DurationWorkdays})
 		for _, predecessor := range item.DependsOn {
-			if item.scheduleLinksPredecessor(predecessor) {
-				edges = append(edges, recordPlanScheduleEdge{From: (TaskTemplateScheduleEndpoint{TaskItemID: predecessor}).graphID(),
+			if item.ScheduleLinksPredecessor(predecessor) {
+				edges = append(edges, recordPlanScheduleEdge{From: (TaskTemplateScheduleEndpoint{TaskItemID: predecessor}).GraphID(),
 					To: id, Kind: taskDependencyFinishToStart})
 			}
 		}
@@ -225,7 +225,7 @@ func planTaskTemplateRelativeSchedule(ctx context.Context, calendar TenantWorkCa
 		if entry.Source.NodeID != "" || entry.Target.NodeID != "" {
 			return nil, invalid("task_template_schedule_parent_rule", "此模板引用了父流程节点日期，请先生成任务，再在计划表中统一排期")
 		}
-		rule := RecordPlanDateRule{SourceRowID: entry.Source.graphID(), TargetRowID: entry.Target.graphID(),
+		rule := RecordPlanDateRule{SourceRowID: entry.Source.GraphID(), TargetRowID: entry.Target.GraphID(),
 			SourceDate: entry.SourceDate, TargetDate: entry.TargetDate, OffsetWorkdays: entry.OffsetWorkdays}
 		edges = append(edges, recordPlanScheduleEdge{From: rule.SourceRowID, To: rule.TargetRowID, Rule: &rule})
 	}

@@ -7,28 +7,30 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type projectTemplateImportTestStore struct {
 	Store
-	actor  store.Principal
+	definitionTestService
+	actor  definition.Actor
 	target string
 	input  store.ProjectTemplateImportInput
 	hash   string
 	calls  int
 }
 
-func (s *projectTemplateImportTestStore) PreviewProjectTemplateImport(_ context.Context, actor store.Principal, target string, input store.ProjectTemplateImportInput) (store.ProjectTemplateImportPreview, error) {
+func (s *projectTemplateImportTestStore) PreviewProjectTemplateImport(_ context.Context, actor definition.Actor, target string, input definition.ProjectTemplateImportInput) (definition.ProjectTemplateImportPreview, error) {
 	s.actor, s.target, s.input = actor, target, input
 	s.calls++
-	return store.ProjectTemplateImportPreview{SourceTemplateID: input.SourceTemplateID, Items: []store.ProjectTemplateImportItem{}}, nil
+	return definition.ProjectTemplateImportPreview{SourceTemplateID: input.SourceTemplateID, Items: []store.ProjectTemplateImportItem{}}, nil
 }
 
-func (s *projectTemplateImportTestStore) ImportProjectTemplate(_ context.Context, actor store.Principal, target string, input store.ProjectTemplateImportInput, hash string) (store.ProjectTemplateDraft, error) {
+func (s *projectTemplateImportTestStore) ImportProjectTemplate(_ context.Context, actor definition.Actor, target string, input definition.ProjectTemplateImportInput, hash string) (definition.ProjectTemplateDraft, error) {
 	s.actor, s.target, s.input, s.hash = actor, target, input, hash
 	s.calls++
-	return store.ProjectTemplateDraft{ProjectTemplateDraftSummary: store.ProjectTemplateDraftSummary{DraftRevision: input.ExpectedDraftRevision + 1}}, nil
+	return definition.ProjectTemplateDraft{ProjectTemplateDraftSummary: store.ProjectTemplateDraftSummary{DraftRevision: input.ExpectedDraftRevision + 1}}, nil
 }
 
 func TestProjectTemplateImportRoutes(t *testing.T) {
@@ -64,7 +66,7 @@ func TestProjectTemplateImportRoutes(t *testing.T) {
 			t.Fatalf("%s: got %d %s, want %d containing %q", test.path, response.Code, response.Body, test.status, test.contains)
 		}
 	}
-	if data.calls != 2 || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.target != "target" ||
+	if data.calls != 2 || data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.target != "target" ||
 		data.input.SourceTemplateID != "source" || data.input.SourceTemplateRevision != 2 || data.input.ExpectedDraftRevision != 3 ||
 		len(data.input.Selections) != 2 || data.input.Selections[0].Kind != "module" || data.input.Selections[1].Kind != "automationTemplate" ||
 		len(data.input.Renames) != 1 || data.input.Renames[0].TargetName != "Delivery" || data.hash != hash {

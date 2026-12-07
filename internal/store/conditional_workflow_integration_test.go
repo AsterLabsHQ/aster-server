@@ -94,20 +94,20 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 		t.Fatalf("editing a selector rerouted an existing record: %+v", edited)
 	}
 
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "自动工作流模板", SpaceID: space.ID, DraftOnly: true})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{Name: "自动工作流模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
-	templateDraft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	templateDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: "自动工作流模板", Definition: &configuration,
 	})
 	must(t, err)
 	simulationInput := store.TemplateSimulationInput{DraftRevision: templateDraft.DraftRevision, TypeID: "issue"}
-	simulated, err := repo.SimulateTemplateDraft(ctx, owner, template.ID, simulationInput)
+	simulated, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), template.ID, simulationInput)
 	must(t, err)
 	if simulated.CreationIssue != nil || simulated.WorkflowID != first.WorkflowID || simulated.Status != first.Status {
 		t.Fatalf("simulation did not select the runtime's workflow: %+v", simulated)
 	}
 	simulationInput.Values = override
-	simulated, err = repo.SimulateTemplateDraft(ctx, owner, template.ID, simulationInput)
+	simulated, err = definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), template.ID, simulationInput)
 	must(t, err)
 	if simulated.CreationIssue != nil || simulated.WorkflowID != overridden.WorkflowID || simulated.Status != overridden.Status {
 		t.Fatalf("simulation did not match the runtime's value override: %+v", simulated)
@@ -157,18 +157,18 @@ func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing
 	must(t, err)
 	parent, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "等待工序"}, "")
 	must(t, err)
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	selectActive := map[string]json.RawMessage{"switch": json.RawMessage(`true`)}
 	config.TaskTemplates = []store.TaskTemplate{{ID: "order-pack", Name: "依赖工序", ParentTypeID: "issue", Items: []store.TaskTemplateItem{
 		{ID: "first", TypeID: "guarded-task", Title: "第一个工序"},
 		{ID: "second", TypeID: "guarded-task", Title: "后继工序", DependsOn: []string{"first"}, Values: selectActive},
 	}}}
-	_, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_dependency")
 	config.TaskTemplates[0].Items[1].Values = nil
 	config.TaskTemplates[0].Items[1].InputFieldIDs = []string{"switch"}
-	_, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 	must(t, err)
 	_, err = repo.ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, "order-pack", store.ApplyTaskTemplateInput{
 		ItemValues: map[string]map[string]json.RawMessage{"second": selectActive},

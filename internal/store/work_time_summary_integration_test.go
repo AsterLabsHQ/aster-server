@@ -199,7 +199,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	}
 	_, err = store.PlanningForTest(repo).WorkTimeSummary(ctx, author, project.ID, item.ID, restrictedWindow)
 	requireDomainError(t, err, http.StatusNotFound, "work_time_entry_node_not_found")
-	current, err := repo.Config(ctx, admin, project.ID)
+	current, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: current.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: otherFlow.ID}}}

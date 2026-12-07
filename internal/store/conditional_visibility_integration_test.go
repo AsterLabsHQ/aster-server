@@ -38,7 +38,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	review := makeGroup("条件可见评审组", "zhou", "chen")
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "镜头资产可见性验收")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "镜头与资产访问模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -65,25 +65,25 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 		Rollups: []store.ProjectRollup{{ID: "asset-count", Name: "可见资产数量", SourceTypeID: "shot", Operation: "count",
 			Path: []store.ProjectRollupHop{{RelationID: "uses", Direction: "forward"}}}},
 	}
-	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definitions,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	definitions.Types[1].VisibilityRules[0].Conditions[0].Value = json.RawMessage(`"retired-option"`)
-	invalidDraft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	invalidDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: template.Name, Definition: &definitions,
 	})
 	must(t, err)
-	validation, err := repo.ValidateTemplateDraftPublication(ctx, admin, template.ID, invalidDraft.DraftRevision)
+	validation, err := definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(admin), template.ID, invalidDraft.DraftRevision)
 	must(t, err)
 	if validation.CanPublish || !slices.ContainsFunc(validation.Issues, func(issue store.TemplatePublicationIssue) bool {
 		return issue.Code == "invalid_work_item_visibility_rule"
 	}) {
 		t.Fatalf("publication preview did not block an invalid condition operand: %+v", validation)
 	}
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: invalidDraft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: invalidDraft.DraftRevision})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_visibility_rule")
 	input := store.CreateProjectInput{Name: "镜头与资产授权测试", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
 	preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)

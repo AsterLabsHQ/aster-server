@@ -74,7 +74,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	filtered := issue("筛选不符", "exclude", true, true)
 	unreadable := issue("筛选字段受限", "include", true, false)
 	hidden := issue("工作项不可见", "include", false, false)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: config.Revision,
 		ExpectedFormID: formID, ExpectedAnchorRevision: readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)}

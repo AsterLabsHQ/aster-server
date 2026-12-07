@@ -276,7 +276,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	nextDraft.Workflows[0].NodeFlow.Nodes[1].ID = "quality-review"
 	nextDraft.Workflows[0].NodeFlow.Edges[0].To = "quality-review"
 	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, nextDraft)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, nextRelease.Revision)
 	must(t, err)

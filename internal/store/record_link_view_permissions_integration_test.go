@@ -47,7 +47,7 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 	must(t, err)
 	existing, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "artifact", Title: "编辑者可独立创建的交付物"}, "")
 	must(t, err)
-	adopted, err := repo.Config(ctx, admin, project.ID)
+	adopted, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	editorRevision := readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)
 	linkInput := store.CreateRecordLinkFromViewInput{ViewID: viewID, SourceID: sourceID, RecordID: existing.ID,

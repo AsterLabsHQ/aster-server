@@ -35,7 +35,7 @@ func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Princ
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "旧版项目 Markdown 与自由标签"})
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.Types = []store.Type{{ID: "entry", Key: "entry", Name: "记录", Fields: []store.Field{
 		{ID: "markdown", Key: "markdown", Name: "原文", Kind: "rich_text", Required: true},
@@ -274,7 +274,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 		draft.Types[0].FieldBindings[i].ReadRoleIDs = []string{"lead"}
 		draft.Types[0].FieldBindings[i].WriteRoleIDs = []string{"lead"}
 	}
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	protected := publish()
 	config, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, protected.Revision)

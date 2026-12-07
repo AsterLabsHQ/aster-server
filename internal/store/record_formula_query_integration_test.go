@@ -286,9 +286,9 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	paged.Cursor = ""
 	fresh := query(reader, paged)
 	checkPage(fresh, sameAmount[0])
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	staleConfig := paged
 	staleConfig.Cursor = fresh.NextCursor

@@ -16,9 +16,9 @@ func TestProjectHierarchyTreeSelectiveTemplateImportOnPostgres(t *testing.T) {
 	must(t, err)
 	createDraft := func(name string, definition store.ProjectDefinition) store.ProjectTemplateDraft {
 		t.Helper()
-		template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{SpaceID: space.ID, Name: name, DraftOnly: true})
+		template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{SpaceID: space.ID, Name: name, DraftOnly: true})
 		must(t, err)
-		draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: 1, Name: name, Definition: &definition,
 		})
 		must(t, err)
@@ -26,7 +26,7 @@ func TestProjectHierarchyTreeSelectiveTemplateImportOnPostgres(t *testing.T) {
 	}
 	sourceDefinition := hierarchyTreeDefinition()
 	source := createDraft("含层级树的模板", sourceDefinition)
-	release, err := repo.PublishTemplateDraft(ctx, admin, source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: source.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: source.DraftRevision})
 	must(t, err)
 	target := createDraft("已有同名类型的草稿", store.ProjectDefinition{Types: []store.ProjectWorkItemType{
 		{ID: "task", Key: "task", Name: "本地普通事项"},
@@ -39,14 +39,14 @@ func TestProjectHierarchyTreeSelectiveTemplateImportOnPostgres(t *testing.T) {
 		SourceTemplateID: source.ID, SourceTemplateRevision: release.Revision, ExpectedDraftRevision: target.DraftRevision,
 		Selections: []store.ProjectTemplateImportReference{selectedTree},
 	}
-	preview, err := repo.PreviewProjectTemplateImport(ctx, admin, target.ID, input)
+	preview, err := definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(admin), target.ID, input)
 	must(t, err)
 	if preview.CanImport || preview.PreviewHash != "" || !slices.ContainsFunc(preview.Items, func(item store.ProjectTemplateImportItem) bool {
 		return item.ProjectTemplateImportReference == taskType && item.Action == "conflict" && item.ConflictReason == "id_in_use" && !item.Selected
 	}) {
 		t.Fatalf("tree preview omitted the unselected conflicting task dependency: %+v", preview)
 	}
-	unchanged, err := repo.TemplateDraft(ctx, admin, target.ID)
+	unchanged, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), target.ID)
 	must(t, err)
 	if !reflect.DeepEqual(unchanged, target) {
 		t.Fatal("the blocked import preview changed the target draft")
@@ -56,7 +56,7 @@ func TestProjectHierarchyTreeSelectiveTemplateImportOnPostgres(t *testing.T) {
 		{ProjectTemplateImportReference: childRelation, TargetName: "子组合"},
 		{ProjectTemplateImportReference: taskType, TargetKey: "portfolio-task", TargetName: "组合执行任务"},
 	}
-	preview, err = repo.PreviewProjectTemplateImport(ctx, admin, target.ID, input)
+	preview, err = definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(admin), target.ID, input)
 	must(t, err)
 	if !preview.CanImport || preview.PreviewHash == "" || len(preview.Items) != 4 {
 		t.Fatalf("selecting one tree did not produce exactly its dependency closure: %+v", preview)
@@ -77,7 +77,7 @@ func TestProjectHierarchyTreeSelectiveTemplateImportOnPostgres(t *testing.T) {
 			t.Fatalf("dependency %+v did not receive a new ID", reference)
 		}
 	}
-	imported, err := repo.ImportProjectTemplate(ctx, admin, target.ID, input, preview.PreviewHash)
+	imported, err := definitionServiceForTest(repo).ImportProjectTemplate(ctx, definitionActorForTest(admin), target.ID, input, preview.PreviewHash)
 	must(t, err)
 	if imported.Definition == nil {
 		t.Fatal("the import response omitted its definition")
@@ -100,7 +100,7 @@ func TestProjectHierarchyTreeSelectiveTemplateImportOnPostgres(t *testing.T) {
 		!slices.ContainsFunc(imported.Definition.Types, func(kind store.ProjectWorkItemType) bool { return kind.ID == taskType.ID && !kind.IsTask }) {
 		t.Fatalf("remapped task type replaced the conflicting local type: %+v", imported.Definition.Types)
 	}
-	published, err := repo.PublishTemplateDraft(ctx, admin, target.ID, store.PublishProjectTemplateDraftInput{DraftRevision: imported.DraftRevision})
+	published, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), target.ID, store.PublishProjectTemplateDraftInput{DraftRevision: imported.DraftRevision})
 	must(t, err)
 	if published.Definition == nil || !reflect.DeepEqual(published.Definition.HierarchyTrees, []store.ProjectHierarchyTree{want}) {
 		t.Fatalf("template publication changed the imported hierarchy tree: %+v", published.Definition)
@@ -119,7 +119,7 @@ func TestProjectHierarchyTreesRequireAllRuntimeDependenciesVisibleOnPostgres(t *
 	must(t, err)
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "层级树定义可见性")
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "不同受众的层级树", SpaceID: space.ID})
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "不同受众的层级树", SpaceID: space.ID})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "viewer")
 	must(t, err)

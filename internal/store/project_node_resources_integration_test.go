@@ -18,7 +18,7 @@ func TestProjectNodeResourcesOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), source.ID, editor.MemberID, "member")
 	must(t, err)
 
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "审核流程资源模板", SpaceID: source.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -37,7 +37,7 @@ func TestProjectNodeResourcesOnPostgres(t *testing.T) {
 	definition.NodeResources = []store.ProjectNodeResource{{ID: "review", Key: "review", Name: "共享审核节点", Completion: "all", RoleIDs: []string{"qa"}, FormID: "qa-form"}}
 	invalidResourceDuration, invalidNodeDuration := 0, 367
 	definition.NodeResources[0].BaseDurationWorkdays = &invalidResourceDuration
-	_, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	_, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definition,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_node_base_duration")
@@ -45,14 +45,14 @@ func TestProjectNodeResourcesOnPostgres(t *testing.T) {
 	definition.NodeResources[0].BaseDurationWorkdays = &firstDuration
 	standalone := &definition.Workflows[1].NodeFlow.Nodes[0]
 	standalone.ResourceID, standalone.BaseDurationWorkdays = "", &invalidNodeDuration
-	_, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	_, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definition,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_node_base_duration")
 	standalone.ResourceID, standalone.BaseDurationWorkdays = "review", nil
 	save := func(revision int64) store.ProjectTemplateDraft {
 		t.Helper()
-		draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: revision, Name: template.Name, Definition: &definition,
 		})
 		must(t, err)
@@ -60,7 +60,7 @@ func TestProjectNodeResourcesOnPostgres(t *testing.T) {
 	}
 	publish := func(draft store.ProjectTemplateDraft) store.ProjectTemplateRelease {
 		t.Helper()
-		release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+		release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		return release
 	}
@@ -82,7 +82,7 @@ func TestProjectNodeResourcesOnPostgres(t *testing.T) {
 
 	definition.NodeResources[0].RoleIDs = []string{"undefined-role"}
 	draft := save(1)
-	preview, err := repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, draft.DraftRevision)
+	preview, err := definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(owner), template.ID, draft.DraftRevision)
 	must(t, err)
 	if preview.CanPublish || !slices.ContainsFunc(preview.Issues, func(issue store.TemplatePublicationIssue) bool {
 		return issue.Code == "invalid_project_node_resource" && issue.Location != nil &&
@@ -96,14 +96,14 @@ func TestProjectNodeResourcesOnPostgres(t *testing.T) {
 	assertNode(*draft.Definition, "ordinary", "常规审核", "review", "all", "qa", "qa-form", firstDuration)
 	assertNode(*draft.Definition, "hotfix", "紧急审核", "review", "all", "qa", "qa-form", firstDuration)
 	first := publish(draft)
-	limited, err := repo.TemplateRelease(ctx, editor, template.ID, first.Revision)
+	limited, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(editor), template.ID, first.Revision)
 	must(t, err)
 	if len(limited.Definition.NodeResources) != 0 {
 		t.Fatalf("space member received the authoring library: %+v", limited.Definition.NodeResources)
 	}
 	assertNode(*limited.Definition, "ordinary", "常规审核", "", "all", "qa", "qa-form", firstDuration)
 
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{
 		Name: "采用首个审核模板", SpaceID: source.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)

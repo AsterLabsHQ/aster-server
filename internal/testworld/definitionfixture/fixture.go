@@ -7,7 +7,10 @@ import (
 
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
+	domainviews "ones.local/backend/internal/domain/views"
+	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 )
 
@@ -64,19 +67,32 @@ type (
 
 func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Service {
 	tx := platformdb.NewTxManager(conn)
-	all := make([]Option, 0, len(options)+3)
+	all := make([]Option, 0, len(options)+4)
 	all = append(all,
 		definition.WithSpacePermissionGroupMutations(identity.NewService(tx)),
 		definition.WithProjectBusinessLineAccess(access),
 		definition.WithSearchWriter(domainsearch.Writer()),
+		definition.WithViewsWriter(domainviews.Writer()),
 	)
 	all = append(all, options...)
 	return definition.NewService(tx, all...)
 }
 
+func NewPlanningWriter(events planningkit.ProjectEventWriter) planningkit.DateRuleBindingsWriter {
+	return domainplanning.NewDateRuleBindingsWriter(events)
+}
+
 var (
-	AppendSpaceEventTx               = definition.AppendSpaceEventTx
-	AppendNotificationChannelAuditTx = definition.AppendNotificationChannelAuditTx
-	WithProjectEventAppender         = definition.WithProjectEventAppender
-	WithProjectMemberWorkItemCleanup = definition.WithProjectMemberWorkItemCleanup
+	AppendSpaceEventTx                 = definition.AppendSpaceEventTx
+	AppendNotificationChannelAuditTx   = definition.AppendNotificationChannelAuditTx
+	RecordFlowWriter                   = definition.RecordFlowWriter
+	WithPlanningWriter                 = definition.WithPlanningWriter
+	WithCrossSpaceHooks                = definition.WithCrossSpaceHooks
+	WithRecordNumberSeriesWriter       = definition.WithRecordNumberSeriesWriter
+	WithTemplateSampleSeeder           = definition.WithTemplateSampleSeeder
+	WithProjectRoleDefaultCollaborator = definition.WithProjectRoleDefaultCollaborator
+	WithWorkflowUpgradeBatchExecutor   = definition.WithWorkflowUpgradeBatchExecutor
+	WithConfigRuntime                  = definition.WithConfigRuntime
+	WithProjectEventAppender           = definition.WithProjectEventAppender
+	WithProjectMemberWorkItemCleanup   = definition.WithProjectMemberWorkItemCleanup
 )

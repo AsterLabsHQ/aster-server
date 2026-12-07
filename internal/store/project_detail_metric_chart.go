@@ -6,8 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-
-	"ones.local/backend/internal/viewskit"
 )
 
 const MaxProjectDetailMetricCharts = 50
@@ -17,24 +15,6 @@ const (
 	projectDetailMetricRelation          = "relation"
 	projectDetailMetricNodeSubtasks      = "node_subtasks"
 )
-
-type ProjectDetailMetricChart struct {
-	Key        string                    `json:"key"`
-	Name       string                    `json:"name"`
-	Source     ProjectDetailMetricSource `json:"source"`
-	Query      PanoramaMetricQueryInput  `json:"query"`
-	Display    MetricChartDisplay        `json:"display"`
-	UpdateMode string                    `json:"updateMode,omitempty"`
-}
-
-type ProjectDetailMetricSource struct {
-	Kind       string `json:"kind"`
-	TypeID     string `json:"typeId,omitempty"`
-	RelationID string `json:"relationId,omitempty"`
-	Direction  string `json:"direction,omitempty"`
-	WorkflowID string `json:"workflowId,omitempty"`
-	NodeID     string `json:"nodeId,omitempty"`
-}
 
 func normalizeProjectDetailMetricCharts(charts []ProjectDetailMetricChart) ([]ProjectDetailMetricChart, error) {
 	if len(charts) > MaxProjectDetailMetricCharts {
@@ -190,7 +170,7 @@ func validatePublishedProjectDetailMetricChart(definition ProjectDefinition, anc
 			}
 			for _, binding := range kind.FieldBindings {
 				if field, ok := fields[binding.FieldID]; ok && slices.Contains(requested, binding.FieldID) {
-					kinds[field.ID] = panoramaFieldKind(binding.asProjectField(field))
+					kinds[field.ID] = panoramaFieldKind(binding.AsProjectField(field))
 				}
 			}
 			break
@@ -200,29 +180,6 @@ func validatePublishedProjectDetailMetricChart(definition ProjectDefinition, anc
 		return invalid("invalid_project_detail_metric_field", "详情图表的分组、统计和筛选须引用来源类型支持的已绑定字段")
 	}
 	return nil
-}
-
-// The project lock and definition publication transaction serialize allocation.
-// Unused keys stay reserved as long as the owning type exists.
-func (scope configScope) persistProjectDetailMetricChartIDs(ctx context.Context, definition ProjectDefinition) error {
-	var entries []viewskit.DetailMetricChartIDEntry
-	for _, kind := range definition.Types {
-		for _, chart := range kind.DetailMetricCharts {
-			id, err := newSystemID()
-			if err != nil {
-				return err
-			}
-			entries = append(entries, viewskit.DetailMetricChartIDEntry{TypeID: kind.ID, ChartKey: chart.Key, ID: id})
-		}
-	}
-	if len(entries) == 0 {
-		return nil
-	}
-	writer, err := viewsWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	return writer.PersistProjectDetailMetricChartIDs(ctx, scope.tx, scope.tenant, scope.project, entries)
 }
 
 func loadProjectDetailMetricChartIDs(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string) (map[string]string, error) {

@@ -62,7 +62,7 @@ func projectTemplateImportComponents(contents projectTemplateContents) []project
 
 func projectTemplateContentsFromComponents(target projectTemplateContents, components []projectImportComponent) projectTemplateContents {
 	result := projectTemplateContents{definition: ProjectDefinition{Revision: target.definition.Revision}}
-	result.definition.initializeLists()
+	result.definition.InitializeLists()
 	existingTasks := indexBy(target.config.TaskTemplates, func(template TaskTemplate) string { return template.ID })
 	existingResources := taskResourceIndex(&target.definition)
 	for _, component := range components {

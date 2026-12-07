@@ -61,7 +61,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	getConfig := func() store.ProjectConfig {
 		t.Helper()
-		config, err := repo.Config(ctx, admin, project.ID)
+		config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 		must(t, err)
 		return config
 	}

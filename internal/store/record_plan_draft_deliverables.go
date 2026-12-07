@@ -238,7 +238,7 @@ func (anchor planDeliverableAnchor) relation(port ProjectPlanDeliverableRelation
 	return relation, slices.Contains(anchor.config.Relations, port) && planDeliverableRelationApplies(port, relation, anchor.record.TypeID)
 }
 
-func (port ProjectPlanDeliverableRelation) link(anchorID, counterpartID string) Link {
+func deliverableRelationLink(port ProjectPlanDeliverableRelation, anchorID, counterpartID string) Link {
 	if port.Direction == recordLinkInbound {
 		return Link{RelationID: port.RelationID, SourceID: counterpartID, TargetID: anchorID}
 	}
@@ -315,7 +315,7 @@ func (draft recordPlanDraftAccess) readDraftDeliverables(ctx context.Context, ro
 			if id == anchor.record.ID {
 				return nil, invalidRecordPlanDeliverables()
 			}
-			if _, err := validateLink(ctx, access, port.link(anchor.record.ID, id), false); err != nil {
+			if _, err := validateLink(ctx, access, deliverableRelationLink(port, anchor.record.ID, id), false); err != nil {
 				if isUnavailablePlanDeliverable(err) {
 					return nil, incompleteRecordPlanScheduleScope()
 				}
@@ -380,7 +380,7 @@ func loadDraftDeliverableTargets(ctx context.Context, access recordAccess, ancho
 		return nil, incompleteRecordPlanScheduleScope()
 	}
 	for _, target := range targets {
-		if _, err := validateLink(ctx, access, port.link(anchorID, target.ID), false); err != nil {
+		if _, err := validateLink(ctx, access, deliverableRelationLink(port, anchorID, target.ID), false); err != nil {
 			if isUnavailablePlanDeliverable(err) {
 				return nil, incompleteRecordPlanScheduleScope()
 			}
@@ -474,7 +474,7 @@ func (draft recordPlanDraftAccess) planDraftDeliverableChanges(ctx context.Conte
 		}
 		for _, link := range live.Links {
 			for _, peerID := range link.TargetIDs {
-				key := link.link(row.RecordID, peerID)
+				key := deliverableRelationLink(link.ProjectPlanDeliverableRelation, row.RecordID, peerID)
 				if _, set := candidates[key]; !set {
 					candidates[key] = false
 				}
@@ -484,7 +484,7 @@ func (draft recordPlanDraftAccess) planDraftDeliverableChanges(ctx context.Conte
 		for _, link := range edit.Deliverables.Links {
 			requested[slotKey{link.ProjectPlanDeliverableRelation, row.RecordID}] = link.TargetIDs
 			for _, peerID := range link.TargetIDs {
-				candidates[link.link(row.RecordID, peerID)] = true
+				candidates[deliverableRelationLink(link.ProjectPlanDeliverableRelation, row.RecordID, peerID)] = true
 			}
 		}
 	}

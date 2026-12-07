@@ -435,16 +435,16 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 	// Re-preview, then republish project config -> 409 stale_import_preview.
 	p1, err = importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), projects[0].ID, s1.ID)
 	must(t, err)
-	curDraft, err := repo.ProjectDefinitionDraft(ctx, admin, projects[0].ID)
+	curDraft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(admin), projects[0].ID)
 	must(t, err)
 	curDraft.Configuration.Fields = append(curDraft.Configuration.Fields, store.ProjectField{ID: "extra_f", Key: "extra_f", Name: "新增字段", Kind: "text"})
-	savedDraft, err := repo.SaveProjectDefinitionDraft(ctx, admin, projects[0].ID, store.SaveProjectDefinitionDraftInput{
+	savedDraft, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(admin), projects[0].ID, store.SaveProjectDefinitionDraftInput{
 		Revision:            curDraft.Revision,
 		BaseProjectRevision: curDraft.BaseProjectRevision,
 		Configuration:       curDraft.Configuration,
 	})
 	must(t, err)
-	_, err = repo.PublishProjectDefinitionDraft(ctx, admin, projects[0].ID, store.PublishProjectDefinitionDraftInput{
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(admin), projects[0].ID, store.PublishProjectDefinitionDraftInput{
 		Revision:            savedDraft.Revision,
 		BaseProjectRevision: savedDraft.BaseProjectRevision,
 	})

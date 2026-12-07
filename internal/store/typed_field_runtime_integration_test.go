@@ -184,7 +184,7 @@ func exerciseLegacyTypedFieldReferences(t *testing.T, repo *store.Store, admin s
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "旧项目类型字段"})
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.Types = []store.Type{{ID: "entry", Key: "entry", Name: "记录", Fields: []store.Field{
 		{ID: "contact", Key: "contact", Name: "联系人", Kind: "member"},

@@ -43,11 +43,11 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *store.
 		Forms: []store.ProjectForm{{ID: "asset-create", Key: "asset_create", Name: "资产录入", TypeID: "asset", Context: "create",
 			Fields: []store.ProjectFormField{{FieldID: "note"}}}},
 	}
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		SpaceID: space.ID, Name: "资产工序模板", DraftOnly: true,
 	})
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), template.ID)
 	must(t, err)
 	pack := func(id, title, taskType string, condition *store.TaskTemplateCreateCondition) store.TaskTemplate {
 		return store.TaskTemplate{ID: id, Name: title, ParentTypeID: "asset", CreateCondition: condition,
@@ -63,13 +63,13 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *store.
 			Items: []store.TaskTemplateItem{{ID: "step", TypeID: "hidden-task", Title: "制作受限场景"}}},
 	}
 	tasks[4].DefaultOnCreate = true
-	draft, err = repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		Name: draft.Name, DraftRevision: draft.DraftRevision, Definition: &definition, TaskTemplates: &tasks,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "分类工序验收", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
 	})
 	must(t, err)

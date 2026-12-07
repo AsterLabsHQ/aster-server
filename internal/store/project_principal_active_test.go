@@ -88,9 +88,9 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	assertReadableProject(member)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), second.ID, member.MemberID, "admin")
 	must(t, err)
-	_, err = repo.Config(ctx, member, second.ID)
+	_, err = definitionServiceForTest(repo).Config(ctx, definitionActorForTest(member), second.ID)
 	must(t, err)
-	_, err = repo.ProjectDefinitionDraft(ctx, member, second.ID)
+	_, err = definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(member), second.ID)
 	must(t, err)
 	history, err := repo.RecordHistory(ctx, member, first.ID, target.ID, store.RecordPageQuery{})
 	must(t, err)
@@ -126,9 +126,9 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
 
 	// Reuse the resolved principal without going through HTTP credential middleware.
-	_, err = repo.Config(ctx, member, second.ID)
+	_, err = definitionServiceForTest(repo).Config(ctx, definitionActorForTest(member), second.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.ProjectDefinitionDraft(ctx, member, second.ID)
+	_, err = definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(member), second.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.Record(ctx, member, first.ID, target.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")

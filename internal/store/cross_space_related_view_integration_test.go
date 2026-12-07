@@ -231,15 +231,15 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		t.Fatalf("revoked relation remained visible: %+v", page)
 	}
 
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "可复用跨空间视图", SpaceID: space.ID, DraftOnly: true})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{Name: "可复用跨空间视图", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
-	templateDraft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	templateDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		Name: template.Name, DraftRevision: 1, Definition: &definition,
 	})
 	must(t, err)
-	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
+	templateRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
-	_, err = repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "模板实例", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision,
 	})
 	must(t, err)

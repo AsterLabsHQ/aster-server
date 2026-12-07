@@ -86,7 +86,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	reenteredEvent := statusAutomationEventID(t, db, admin, project, reentered, changed)
 
 	// Existing records keep the valid edge even after the latest version removes it.
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
@@ -260,7 +260,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	must(t, err)
 	dependent.Revision = linked.Revision
 	makerule("acl-issue", "routine")
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)

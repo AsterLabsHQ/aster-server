@@ -31,7 +31,7 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 	const kind, relation, treeID, detailID = "ticket-world", "ticket-hierarchy", "delivery-tree", "detail-delivery-tree"
 	const note = "restricted-tree-column"
 	projectPath := "/open/v1/projects/" + world.project.ID
-	draft := authzWorldResult(world.repo.ProjectDefinitionDraft(world.ctx, world.admin, world.project.ID)).require(t)
+	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Relations = append(definition.Relations, store.Relation{
 		ID: relation, Name: "直属子项", ReverseName: "直属父项", SourceTypeID: kind, TargetTypeID: kind, Hierarchy: true,
@@ -55,9 +55,9 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 		ID: "tree", Name: "树", Groups: []store.ProjectDetailLayoutGroup{{ID: "details", Name: "详情字段", FieldIDs: fieldIDs}},
 		RelatedViews: []store.ProjectDetailRelatedView{{ID: detailID, Name: "关联需求树", Mode: "tree", Tree: settings}},
 	}}}
-	draft = authzWorldResult(world.repo.SaveProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
-	authzWorldResult(world.repo.PublishProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 	saved := store.ViewInput{Name: "共享需求树", Visibility: "shared", TypeID: kind, Mode: "tree", Tree: settings, Columns: &columns}
 	view := configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, saved, http.StatusCreated)

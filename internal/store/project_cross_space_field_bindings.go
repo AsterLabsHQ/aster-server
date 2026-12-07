@@ -15,20 +15,6 @@ type ProjectCrossSpaceFieldBindingOption = crossspacekit.ProjectCrossSpaceFieldB
 type ProjectCrossSpaceFieldBindings = crossspacekit.ProjectCrossSpaceFieldBindings
 type ReplaceProjectCrossSpaceFieldBindingsInput = crossspacekit.ReplaceProjectCrossSpaceFieldBindingsInput
 
-func projectCrossSpaceFields(definition *ProjectDefinition) []ProjectCrossSpaceField {
-	fields := []ProjectCrossSpaceField{}
-	for _, kind := range definition.Types {
-		for _, field := range kind.CrossSpaceFields {
-			fields = append(fields, ProjectCrossSpaceField{TypeID: kind.ID, FieldID: field.ID, TypeName: kind.Name, Name: field.Name})
-		}
-	}
-	return fields
-}
-
-func crossSpaceFieldBindingOption(projectID string, kind ProjectWorkItemType, field ProjectCrossSpaceFieldDefinition, relation CrossSpaceRelation) (ProjectCrossSpaceFieldBindingOption, bool) {
-	return crossspacekit.FieldBindingOption(projectID, kind.ID, kind.WorkflowIDs, field, relation)
-}
-
 func loadCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (ProjectCrossSpaceFieldBindings, error) {
 	result := ProjectCrossSpaceFieldBindings{Fields: []ProjectCrossSpaceField{}, Options: []ProjectCrossSpaceFieldBindingOption{}}
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM project_cross_space_field_binding_revisions
@@ -72,7 +58,7 @@ func publicCrossSpaceCandidateFields(fields map[string]ProjectField, kind Projec
 	var catalog []CrossSpaceCandidateField
 	for _, binding := range kind.FieldBindings {
 		field := fields[binding.FieldID]
-		if binding.hasReadRestrictions() || (field.Kind != "text" && field.Kind != "select" && field.Kind != "multi_select") {
+		if binding.HasReadRestrictions() || (field.Kind != "text" && field.Kind != "select" && field.Kind != "multi_select") {
 			continue
 		}
 		catalog = append(catalog, CrossSpaceCandidateField{ID: field.ID, Name: field.Name, Kind: field.Kind, Options: field.Options})

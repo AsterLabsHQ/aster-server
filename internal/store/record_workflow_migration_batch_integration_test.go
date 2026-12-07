@@ -56,7 +56,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 		Revision: statusPeer.Revision, Status: &reviewing,
 	})
 	must(t, err)
-	beforeAdoption, err := repo.Config(ctx, owner, project.ID)
+	beforeAdoption, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	v2Config := v1.Configuration
 	graph := v2Config.Workflows[0].NodeFlow

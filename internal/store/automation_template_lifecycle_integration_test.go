@@ -13,7 +13,7 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 	ctx := t.Context()
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "自动化模板空间")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "缺陷自动化模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -24,11 +24,11 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 		Conditions: []store.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}},
 		Action:     store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
 	}}
-	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definitions, AutomationTemplates: &presets,
 	})
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	first, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	if len(first.Configuration.AutomationTemplates) != 1 || first.Configuration.AutomationTemplates[0].ID != presets[0].ID {
 		t.Fatalf("first template release lost its portable automation: %+v", first.Configuration.AutomationTemplates)
@@ -51,32 +51,32 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 	if len(active) != 0 {
 		t.Fatalf("template activation bypassed the project executor grant: %+v", active)
 	}
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	if len(config.AutomationTemplates) != 1 || config.AutomationTemplates[0].Name != presets[0].Name {
 		t.Fatalf("creation lost the portable rule: %+v", config.AutomationTemplates)
 	}
 	sections := []string{"modules"}
 	create.Name, create.TemplateParts, create.PreviewHash = "仅复制模块的项目", &sections, ""
-	partialProject, err := repo.CreateProject(ctx, owner, create)
+	partialProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), create)
 	must(t, err)
-	partialConfig, err := repo.Config(ctx, owner, partialProject.ID)
+	partialConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), partialProject.ID)
 	must(t, err)
 	if len(partialConfig.AutomationTemplates) != 0 {
 		t.Fatalf("partial selection copied automation: %+v", partialConfig.AutomationTemplates)
 	}
 	config.AutomationTemplates = nil
-	preserved, err := repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
+	preserved, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 	must(t, err)
 	if len(preserved.AutomationTemplates) != 1 {
 		t.Fatal("ordinary project configuration publish dropped an omitted rule section")
 	}
 
 	presets[0].Name = "记录复核状态"
-	draft, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: template.Name, AutomationTemplates: &presets,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 }

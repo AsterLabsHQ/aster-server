@@ -75,7 +75,7 @@ func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID
 		for i := openedFrom; i < len(state.Attempts); i++ {
 			attempt := &state.Attempts[i]
 			if attempt.State == nodeActive {
-				attempt.automationCause = causes[attempt.NodeID]
+				attempt.AutomationCause = causes[attempt.NodeID]
 			}
 		}
 	}

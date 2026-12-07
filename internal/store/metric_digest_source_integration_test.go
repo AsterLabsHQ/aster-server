@@ -20,7 +20,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	publisher := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	home, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "多来源摘要空间"})
 	must(t, err)
-	source, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{SpaceID: home.SpaceID, Name: "度量来源"})
+	source, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{SpaceID: home.SpaceID, Name: "度量来源"})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.SpaceID, publisher.MemberID, "member")
 	must(t, err)

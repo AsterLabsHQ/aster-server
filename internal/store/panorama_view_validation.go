@@ -111,7 +111,7 @@ func panoramaPublicFilterFields(filter *RecordQueryFilter, fields []Field) map[s
 	names := collectRecordFilterFields(*filter, nil)
 	filterFields := make(map[string]recordFilterField, len(names))
 	for _, field := range fields {
-		if field.hasReadRestrictions() || !slices.Contains(names, field.ID) {
+		if field.HasReadRestrictions() || !slices.Contains(names, field.ID) {
 			continue
 		}
 		var options []string
@@ -147,7 +147,7 @@ func panoramaAuthorFields(ctx context.Context, access recordAccess, kind Type) (
 	}
 	canRead := formulaReadability(fields, func(id string) bool {
 		field := fields[id]
-		return !field.hasReadRestrictions() || matchesGroupIDs(access.groupAccess.ids, field.ReadGroupIDs)
+		return !field.HasReadRestrictions() || matchesGroupIDs(access.groupAccess.ids, field.ReadGroupIDs)
 	})
 	visible := make(map[string]Field, len(fields))
 	for id, field := range fields {

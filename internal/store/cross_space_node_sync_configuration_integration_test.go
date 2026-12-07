@@ -47,9 +47,9 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(receiver), targetProject.ID, sender.MemberID, "viewer")
 	must(t, err)
 	// The first project configuration is also its first definition revision.
-	sourceConfig, err := repo.Config(ctx, sender, sourceProject.ID)
+	sourceConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(sender), sourceProject.ID)
 	must(t, err)
-	targetConfig, err := repo.Config(ctx, receiver, targetProject.ID)
+	targetConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(receiver), targetProject.ID)
 	must(t, err)
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sender), sourceSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付节点同步", ReverseName: "接收节点更新",

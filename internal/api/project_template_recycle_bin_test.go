@@ -9,17 +9,18 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type templateRecycleHTTPStore struct {
 	testStore
-	actor      store.Principal
+	actor      definition.Actor
 	method, id string
 	revision   int64
-	query      store.RecordPageQuery
+	query      definition.RecordPageQuery
 	calls      int
-	entry      store.TemplateRecycleBinEntry
+	entry      definition.TemplateRecycleBinEntry
 	err        error
 }
 
@@ -27,19 +28,19 @@ func (s *templateRecycleHTTPStore) ResolveApplicationToken(ctx context.Context, 
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *templateRecycleHTTPStore) TemplateRecycleBin(_ context.Context, actor store.Principal, query store.RecordPageQuery) (store.TemplateRecycleBinPage, error) {
+func (s *templateRecycleHTTPStore) TemplateRecycleBin(_ context.Context, actor definition.Actor, query definition.RecordPageQuery) (definition.TemplateRecycleBinPage, error) {
 	s.actor, s.query, s.method = actor, query, http.MethodGet
 	s.calls++
-	return store.TemplateRecycleBinPage{}, s.err
+	return definition.TemplateRecycleBinPage{}, s.err
 }
 
-func (s *templateRecycleHTTPStore) DeleteTemplate(_ context.Context, actor store.Principal, id string, revision int64) (store.TemplateRecycleBinEntry, error) {
+func (s *templateRecycleHTTPStore) DeleteTemplate(_ context.Context, actor definition.Actor, id string, revision int64) (definition.TemplateRecycleBinEntry, error) {
 	s.actor, s.id, s.revision, s.method = actor, id, revision, http.MethodDelete
 	s.calls++
 	return s.entry, s.err
 }
 
-func (s *templateRecycleHTTPStore) RestoreTemplateFromRecycleBin(_ context.Context, actor store.Principal, id string, revision int64) (store.TemplateRecycleBinEntry, error) {
+func (s *templateRecycleHTTPStore) RestoreTemplateFromRecycleBin(_ context.Context, actor definition.Actor, id string, revision int64) (definition.TemplateRecycleBinEntry, error) {
 	s.actor, s.id, s.revision, s.method = actor, id, revision, http.MethodPost
 	s.calls++
 	return s.entry, s.err
@@ -72,7 +73,7 @@ func TestTemplateRecycleBinTransport(t *testing.T) {
 		t.Fatalf("invalid or unauthorized requests reached the store %d times", data.calls)
 	}
 	response := sendPanoramaMetricRequest(t, server, http.MethodGet, list+"?limit=3&cursor=next", "", testToken, http.StatusOK)
-	if data.method != http.MethodGet || data.actor.MemberID != "member" || data.query.Limit != 3 || data.query.Cursor != "next" ||
+	if data.method != http.MethodGet || data.actor.MemberID() != "member" || data.query.Limit != 3 || data.query.Cursor != "next" ||
 		!strings.Contains(response.Body.String(), `"items":[]`) {
 		t.Fatalf("list lost caller, pagination or empty array: %+v %s", data.query, response.Body)
 	}

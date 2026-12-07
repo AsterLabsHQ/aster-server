@@ -37,15 +37,15 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	}
 	directory := writeDirectory(0)
 	configuration := businessLineRoleDefaultModesTestConfiguration()
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "父子业务线角色模板", SpaceID: source.ID, DraftOnly: true,
 	})
 	must(t, err)
-	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &configuration,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, target.ID, configuration)
 	dev := "developer"
@@ -64,13 +64,13 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, memberID, "editor")
 		must(t, err)
 	}
-	projectConfig, err := repo.Config(ctx, admin, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	projectConfig.TaskTemplates = []store.TaskTemplate{{
 		ID: "delivery-pack", Name: "交付工序", ParentTypeID: "issue",
 		Items: []store.TaskTemplateItem{{ID: "deliver", TypeID: "task", Title: "交付验收"}},
 	}}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(projectConfig))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(projectConfig))
 	must(t, err)
 	bindings, err := repo.ReplaceProjectRoleDefaultBindings(ctx, admin, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
 		Bindings: []store.ProjectRoleDefaultBinding{

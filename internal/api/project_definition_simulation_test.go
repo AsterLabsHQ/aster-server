@@ -8,18 +8,20 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type projectDefinitionSimulationHTTPStore struct {
 	applicationHTTPTestStore
-	actor     store.Principal
+	definitionTestService
+	actor     definition.Actor
 	projectID string
-	input     store.ProjectDefinitionSimulationInput
+	input     definition.ProjectDefinitionSimulationInput
 }
 
-func (s *projectDefinitionSimulationHTTPStore) SimulateProjectDefinitionDraft(_ context.Context, actor store.Principal, projectID string,
-	input store.ProjectDefinitionSimulationInput) (store.ProjectDefinitionSimulationResult, error) {
+func (s *projectDefinitionSimulationHTTPStore) SimulateProjectDefinitionDraft(_ context.Context, actor definition.Actor, projectID string,
+	input definition.ProjectDefinitionSimulationInput) (definition.ProjectDefinitionSimulationResult, error) {
 	s.actor, s.projectID, s.input = actor, projectID, input
 	if input.BaseProjectRevision == 3 {
 		return store.ProjectDefinitionSimulationResult{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
@@ -74,7 +76,7 @@ func TestProjectDefinitionSimulationRoute(t *testing.T) {
 				}
 				return
 			}
-			if data.projectID != "allowed" || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.actor.RequestID != response.Header().Get("X-Request-ID") {
+			if data.projectID != "allowed" || data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.actor.RequestID != response.Header().Get("X-Request-ID") {
 				t.Fatalf("unexpected store scope: project %s, actor %+v", data.projectID, data.actor)
 			}
 			if tc.status == 200 {

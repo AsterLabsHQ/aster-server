@@ -48,25 +48,25 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	archived, err = repo.SetRecordArchived(ctx, owner, target.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, archived.ID), true)
 	must(t, err)
 	createRecord(sibling, "delivery", "同空间其他项目的交付记录")
-	draft, err := repo.ProjectDefinitionDraft(ctx, owner, target.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID)
 	must(t, err)
 	changed := projectLocalDefinitionFixture("按新审批规则交付")
 	changed.Types = append(changed.Types, reference)
 	changed.Fields = slices.DeleteFunc(changed.Fields, func(field store.ProjectField) bool { return field.ID == "unbound" })
-	draft, err = repo.SaveProjectDefinitionDraft(ctx, owner, target.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: changed,
 	})
 	must(t, err)
 	input := store.PreviewProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}
-	_, err = repo.PreviewProjectDefinitionDraft(ctx, editor, target.ID, input)
+	_, err = definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(editor), target.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	bad := input
 	bad.Revision++
-	_, err = repo.PreviewProjectDefinitionDraft(ctx, owner, target.ID, bad)
+	_, err = definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, bad)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_draft")
 	bad = input
 	bad.BaseProjectRevision++
-	_, err = repo.PreviewProjectDefinitionDraft(ctx, owner, target.ID, bad)
+	_, err = definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, bad)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 
 	snapshot := func() [4]int {
@@ -81,9 +81,9 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 		return values
 	}
 	before := snapshot()
-	storedDraft, err := repo.ProjectDefinitionDraft(ctx, owner, target.ID)
+	storedDraft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID)
 	must(t, err)
-	preview, err := repo.PreviewProjectDefinitionDraft(ctx, owner, target.ID, input)
+	preview, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, input)
 	must(t, err)
 	if !preview.CanPublish || preview.ProjectID != target.ID || preview.DraftRevision != input.Revision || preview.BaseProjectRevision != input.BaseProjectRevision ||
 		len(preview.PreviewHash) != 64 || len(preview.Issues) != 0 || preview.IssuesTruncated {
@@ -119,16 +119,16 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 		}
 	}
 	assertCounts(1, 1)
-	repeated, err := repo.PreviewProjectDefinitionDraft(ctx, owner, target.ID, input)
+	repeated, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, input)
 	must(t, err)
-	afterDraft, err := repo.ProjectDefinitionDraft(ctx, owner, target.ID)
+	afterDraft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID)
 	must(t, err)
 	if !reflect.DeepEqual(repeated, preview) || !reflect.DeepEqual(afterDraft, storedDraft) || snapshot() != before {
 		t.Fatal("read-only preview changed the draft, releases, project revisions, audit or outbox")
 	}
 	previousHash := preview.PreviewHash
 	createRecord(target, "reference", "无关类型新增工作项")
-	preview, err = repo.PreviewProjectDefinitionDraft(ctx, owner, target.ID, input)
+	preview, err = definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, input)
 	must(t, err)
 	assertCounts(1, 1)
 	if preview.PreviewHash != previousHash {
@@ -138,12 +138,12 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	extra := createRecord(target, "delivery", "预检后新增的交付工作项")
 	publication := store.PublishProjectDefinitionDraftInput{Revision: input.Revision, BaseProjectRevision: input.BaseProjectRevision, PreviewHash: previousHash}
 	before = snapshot()
-	_, err = repo.PublishProjectDefinitionDraft(ctx, owner, target.ID, publication)
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, publication)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")
 	if snapshot() != before {
 		t.Fatal("stale preview allowed publication side effects")
 	}
-	preview, err = repo.PreviewProjectDefinitionDraft(ctx, owner, target.ID, input)
+	preview, err = definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, input)
 	must(t, err)
 	assertCounts(2, 1)
 	if preview.PreviewHash == previousHash || preview.DraftRevision != input.Revision || preview.BaseProjectRevision != input.BaseProjectRevision {
@@ -152,9 +152,9 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	publication.PreviewHash = preview.PreviewHash
 	extra, err = repo.SetRecordArchived(ctx, owner, target.ID, extra.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, extra.ID), true)
 	must(t, err)
-	_, err = repo.PublishProjectDefinitionDraft(ctx, owner, target.ID, publication)
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, publication)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")
-	preview, err = repo.PreviewProjectDefinitionDraft(ctx, owner, target.ID, input)
+	preview, err = definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, input)
 	must(t, err)
 	assertCounts(1, 2)
 	if preview.PreviewHash == publication.PreviewHash {
@@ -171,12 +171,12 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 		publication.PreviewHash = preview.PreviewHash
 		must(t, repo.DeleteRecord(ctx, owner, target.ID, deletion.record.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, deletion.record.ID)))
 		before = snapshot()
-		_, err = repo.PublishProjectDefinitionDraft(ctx, owner, target.ID, publication)
+		_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, publication)
 		requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")
 		if snapshot() != before {
 			t.Fatal("publishing with a pre-deletion digest changed the project")
 		}
-		preview, err = repo.PreviewProjectDefinitionDraft(ctx, owner, target.ID, input)
+		preview, err = definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, input)
 		must(t, err)
 		assertCounts(deletion.wantActive, deletion.wantArchived)
 		if preview.PreviewHash == publication.PreviewHash {
@@ -185,16 +185,16 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	}
 
 	publication.PreviewHash = preview.PreviewHash
-	_, err = repo.PublishProjectDefinitionDraft(ctx, otherAdmin, target.ID, publication)
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(otherAdmin), target.ID, publication)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")
-	published, err := repo.PublishProjectDefinitionDraft(ctx, owner, target.ID, publication)
+	published, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, publication)
 	must(t, err)
 	if published.Revision != input.BaseProjectRevision+1 {
 		t.Fatalf("successful publication did not advance the config revision once: %+v", published)
 	}
 	createRecord(target, "delivery", "发布后新增的工作项")
 	before = snapshot()
-	replayed, err := repo.PublishProjectDefinitionDraft(ctx, owner, target.ID, publication)
+	replayed, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, publication)
 	must(t, err)
 	publishedJSON, err := json.Marshal(published)
 	must(t, err)
@@ -203,10 +203,10 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	if !bytes.Equal(publishedJSON, replayedJSON) || snapshot() != before {
 		t.Fatal("exact preview retry did not replay the historical result without mutation")
 	}
-	_, err = repo.PublishProjectDefinitionDraft(ctx, otherAdmin, target.ID, publication)
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(otherAdmin), target.ID, publication)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")
 	publication.PreviewHash = strings.Repeat("0", 64)
-	_, err = repo.PublishProjectDefinitionDraft(ctx, owner, target.ID, publication)
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, publication)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")
 	if snapshot() != before {
 		t.Fatal("publishing with an incorrect preview digest changed the project")
@@ -241,15 +241,15 @@ func TestProjectDefinitionDraftPreviewReportsBlockersOnPostgres(t *testing.T) {
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: peer.ID,
 	})
 	must(t, err)
-	draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	draft.Configuration.Types[0].Key = "changed-type-key"
-	draft, err = repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	must(t, err)
 	input := store.PreviewProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}
-	preview, err := repo.PreviewProjectDefinitionDraft(ctx, owner, project.ID, input)
+	preview, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, input)
 	must(t, err)
 	if preview.CanPublish || preview.IssuesTruncated || preview.PreviewHash != "" || len(preview.Issues) == 0 {
 		t.Fatalf("blocked preview should return its issues and no usable digest: %+v", preview)
@@ -261,7 +261,7 @@ func TestProjectDefinitionDraftPreviewReportsBlockersOnPostgres(t *testing.T) {
 	if !slices.Contains(codes, "immutable_type_key") {
 		t.Fatalf("preview omitted the immutable-key blocker: %+v", preview.Issues)
 	}
-	_, err = repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{Revision: input.Revision, BaseProjectRevision: input.BaseProjectRevision})
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.PublishProjectDefinitionDraftInput{Revision: input.Revision, BaseProjectRevision: input.BaseProjectRevision})
 	var actual *store.Error
 	if !errors.As(err, &actual) || actual.Code != preview.Issues[0].Code || actual.Message != preview.Issues[0].Message {
 		t.Fatalf("publication error %v does not match first diagnostic %+v", err, preview.Issues[0])

@@ -224,14 +224,14 @@ func validateRecordNodeSubmissionConclusion(node ProjectWorkflowNode, input Reco
 		if input.OverallConclusionID == "" {
 			return invalid("node_overall_conclusion_required", "请选择本节点的整体结论")
 		}
-	} else if err := config.checkPersonal(input.ConclusionID, input.Comment); err != nil {
+	} else if err := checkPersonalNodeConclusion(*config, input.ConclusionID, input.Comment); err != nil {
 		return err
 	}
 	if input.OverallConclusionID != "" {
 		if !overriding && (node.Completion == "any" || config.Overall == NodeConclusionOverallRule) {
 			return invalid("invalid_node_overall_conclusion", "本节点的完成规则会确定整体结论，无需另行选择")
 		}
-		if _, allowed := config.option(input.OverallConclusionID); !allowed {
+		if _, allowed := config.Option(input.OverallConclusionID); !allowed {
 			return invalid("node_overall_conclusion_required", "请选择本节点的整体结论")
 		}
 	}

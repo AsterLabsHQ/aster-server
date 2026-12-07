@@ -45,7 +45,7 @@ func materializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
 			VisibilityRules:  cloneWorkItemVisibilityRules(kind.VisibilityRules),
 			Fields:           make([]Field, 0, len(kind.FieldBindings)), Workflow: defaultWorkflow()}
 		for _, binding := range kind.FieldBindings {
-			materialized.Fields = append(materialized.Fields, binding.asProjectField(fields[binding.FieldID]))
+			materialized.Fields = append(materialized.Fields, binding.AsProjectField(fields[binding.FieldID]))
 		}
 		if kind.DefaultWorkflowID != "" {
 			workflow := workflows[kind.DefaultWorkflowID]
@@ -80,10 +80,4 @@ func sameDefinition[T any](a, b T) bool {
 	left, leftErr := json.Marshal(a)
 	right, rightErr := json.Marshal(b)
 	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
-}
-
-// ConfigurationIssue explains why a configuration change or creation cannot proceed as requested.
-type ConfigurationIssue struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
 }

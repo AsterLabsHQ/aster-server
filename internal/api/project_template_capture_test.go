@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
@@ -14,32 +15,33 @@ const templateCaptureTestHash = "a16e66e215d2976197aa1f3056c68e5cb1c5d9857d9d7c9
 
 type projectTemplateCaptureHTTPStore struct {
 	applicationHTTPTestStore
-	caller    store.Principal
+	definitionTestService
+	caller    definition.Actor
 	operation string
 	projectID string
 	hash      string
 	draftOnly bool
 }
 
-func (s *projectTemplateCaptureHTTPStore) PreviewProjectTemplateCapture(_ context.Context, actor store.Principal, projectID string) (store.ProjectTemplateCapturePreview, error) {
+func (s *projectTemplateCaptureHTTPStore) PreviewProjectTemplateCapture(_ context.Context, actor definition.Actor, projectID string) (definition.ProjectTemplateCapturePreview, error) {
 	s.caller, s.operation, s.projectID = actor, "preview", projectID
 	if projectID == "member-only" {
-		return store.ProjectTemplateCapturePreview{}, &store.Error{Status: 403, Code: "project_admin_required", Message: "project administrator required"}
+		return definition.ProjectTemplateCapturePreview{}, &store.Error{Status: 403, Code: "project_admin_required", Message: "project administrator required"}
 	}
-	return store.ProjectTemplateCapturePreview{ProjectID: projectID, SourceProjectConfigRevision: 8,
+	return definition.ProjectTemplateCapturePreview{ProjectID: projectID, SourceProjectConfigRevision: 8,
 		PreviewHash: templateCaptureTestHash, SpaceID: "production", Definition: &store.ProjectDefinition{Revision: 1}}, nil
 }
 
-func (s *projectTemplateCaptureHTTPStore) CreateTemplate(_ context.Context, actor store.Principal, input store.CreateTemplateInput) (store.Template, error) {
+func (s *projectTemplateCaptureHTTPStore) CreateTemplate(_ context.Context, actor definition.Actor, input definition.CreateTemplateInput) (definition.Template, error) {
 	s.caller, s.operation, s.projectID, s.hash = actor, "create", input.ProjectID, input.CapturePreviewHash
 	s.draftOnly = input.DraftOnly
-	return store.Template{ID: "new-template", Name: input.Name},
+	return definition.Template{ID: "new-template", Name: input.Name},
 		captureConfirmationFixtureError(input.ProjectID, input.CapturePreviewHash)
 }
 
-func (s *projectTemplateCaptureHTTPStore) SaveTemplateDraft(_ context.Context, actor store.Principal, _ string, input store.SaveProjectTemplateDraftInput) (store.ProjectTemplateDraft, error) {
+func (s *projectTemplateCaptureHTTPStore) SaveTemplateDraft(_ context.Context, actor definition.Actor, _ string, input definition.SaveProjectTemplateDraftInput) (definition.ProjectTemplateDraft, error) {
 	s.caller, s.operation, s.projectID, s.hash = actor, "save", input.ProjectID, input.CapturePreviewHash
-	return store.ProjectTemplateDraft{ProjectTemplateDraftSummary: store.ProjectTemplateDraftSummary{
+	return definition.ProjectTemplateDraft{ProjectTemplateDraftSummary: store.ProjectTemplateDraftSummary{
 		ProjectID: input.ProjectID, SourceProjectConfigRevision: 8, DraftRevision: input.DraftRevision + 1,
 	}}, captureConfirmationFixtureError(input.ProjectID, input.CapturePreviewHash)
 }
@@ -82,8 +84,8 @@ func TestProjectTemplateCapturePreviewRoute(t *testing.T) {
 			if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.contains) || response.Header().Get("Cache-Control") != "no-store" {
 				t.Fatalf("capture preview returned %d: %s", response.Code, response.Body)
 			}
-			if (data.operation == "preview") != tc.called || (tc.called && (data.projectID != tc.projectID || data.caller.MemberID != "member" ||
-				data.caller.TenantID != "tenant" || data.caller.RequestID != response.Header().Get("X-Request-ID"))) {
+			if (data.operation == "preview") != tc.called || (tc.called && (data.projectID != tc.projectID || data.caller.MemberID() != "member" ||
+				data.caller.TenantID() != "tenant" || data.caller.RequestID != response.Header().Get("X-Request-ID"))) {
 				t.Fatalf("capture preview used wrong request scope: %+v", data)
 			}
 			if tc.status == 200 && !strings.Contains(response.Body.String(), `"sourceProjectConfigRevision":8`) {

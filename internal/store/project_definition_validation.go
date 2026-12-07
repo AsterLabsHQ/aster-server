@@ -99,7 +99,7 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 	// the bound fields checks that each formula can run with that type's inputs.
 	definitions := make([]Field, 0, len(config.Fields))
 	for _, field := range config.Fields {
-		definitions = append(definitions, field.asProjectField(false))
+		definitions = append(definitions, field.AsProjectField(false))
 	}
 	stop := false
 	validateFormulaFieldsWithRollups(definitions, rollups, "", func(field Field, err error) bool {
@@ -128,14 +128,14 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 					return
 				}
 			}
-			typeFields = append(typeFields, binding.asProjectField(field))
+			typeFields = append(typeFields, binding.AsProjectField(field))
 			if binding.DefaultValue != nil {
 				if err := validateProjectBoundDefault(field, binding); err != nil && visit(err, fieldLocation) {
 					return
 				}
 			}
 			bindings[binding.FieldID] = true
-			if binding.hasReadRestrictions() {
+			if binding.HasReadRestrictions() {
 				restricted[binding.FieldID] = true
 			}
 		}
@@ -151,7 +151,7 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 		if len(kind.VisibilityRules) > 0 {
 			conditionFields := make(map[string]Field, len(bindings))
 			for id := range bindings {
-				conditionFields[id] = fields[id].asProjectField(false)
+				conditionFields[id] = fields[id].AsProjectField(false)
 			}
 			rules := cloneWorkItemVisibilityRules(kind.VisibilityRules)
 			if err := normalizeWorkItemVisibilityRules(rules, nil); err != nil && visit(err, location) {
@@ -516,10 +516,10 @@ func validateProjectBoundDefault(field ProjectField, binding ProjectFieldBinding
 	if field.Kind == attachmentFieldKind {
 		return invalid("invalid_project_field_default", "附件字段不能在项目配置中预填附件")
 	}
-	if fieldValueReferencesMembers(field.asProjectField(binding.Required), binding.DefaultValue) {
+	if fieldValueReferencesMembers(field.AsProjectField(binding.Required), binding.DefaultValue) {
 		return invalid("invalid_project_field_default", "成员字段不能在项目配置中预填具体成员")
 	}
-	if err := validateSnapshotFieldValue(field.asProjectField(binding.Required), binding.DefaultValue); err != nil {
+	if err := validateSnapshotFieldValue(field.AsProjectField(binding.Required), binding.DefaultValue); err != nil {
 		return invalid("invalid_project_field_default", "字段默认值须符合类型、必填和选项规则")
 	}
 	return nil

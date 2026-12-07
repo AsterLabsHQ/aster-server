@@ -15,7 +15,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 	const singleSource, bothBounded = "single-local-source", "bounded-local-pair"
 	const viewID, sourceID, formID = "local-capacity-view", "local-peers", "ticket-detail"
 	one := 1
-	draft := authzWorldResult(world.repo.ProjectDefinitionDraft(world.ctx, world.admin, world.project.ID)).require(t)
+	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Relations = append(definition.Relations,
 		store.Relation{ID: singleSource, Name: "单目标", ReverseName: "来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", SourceMax: &one},
@@ -39,9 +39,9 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 			Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "工作项", RelationID: singleSource, Direction: "outbound"}},
 		}},
 	}}}
-	draft = authzWorldResult(world.repo.SaveProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
-	published := authzWorldResult(world.repo.PublishProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	published := authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 
 	projectPath := "/open/v1/projects/" + world.project.ID

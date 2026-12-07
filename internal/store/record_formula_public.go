@@ -25,7 +25,7 @@ func loadPublicFormulaFieldProofs(ctx context.Context, tx *sql.Tx, tenantID, pro
 		return nil, nil, err
 	}
 	byID := indexBy(fields, func(field Field) string { return field.ID })
-	publicField := func(id string) bool { return !byID[id].hasReadRestrictions() }
+	publicField := func(id string) bool { return !byID[id].HasReadRestrictions() }
 	refs := readableFormulaRollupRefs(fields, &requested, publicField)
 	rollupProofs, err := loadPublicFormulaRollupProofs(ctx, tx, tenantID, projectID, typeID, refs)
 	if err != nil {

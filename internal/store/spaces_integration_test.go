@@ -70,7 +70,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), fixtureID, member.id, member.role)
 		must(t, err)
 	}
-	config, err := repo.Config(ctx, owner, fixtureID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), fixtureID)
 	must(t, err)
 	config.Types = []store.Type{{ID: "type", Key: "type", Name: "事项"}}
 	_, err = publishRuntimeTypeFixture(ctx, repo, owner, fixtureID, config)
@@ -141,14 +141,14 @@ func TestSpacesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(editor), space.ID, viewer.MemberID, "admin")
 	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
-	memberProject, err := repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "空间成员建项", SpaceID: space.ID})
+	memberProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(editor), store.CreateProjectInput{Name: "空间成员建项", SpaceID: space.ID})
 	must(t, err)
 	if memberProject.SpaceID != space.ID {
 		t.Fatalf("space member could not create a project in the space: %+v", memberProject)
 	}
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "未选空间"})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "未选空间"})
 	requireSpaceError(t, err, http.StatusBadRequest, "project_space_required")
-	_, err = repo.CreateProject(ctx, other, store.CreateProjectInput{Name: "跨租户禁止", SpaceID: space.ID})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(other), store.CreateProjectInput{Name: "跨租户禁止", SpaceID: space.ID})
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
 	_, err = db.ExecContext(ctx, `INSERT INTO projects (tenant_id, id, name, space_id) VALUES ('other', 'cross-space', '非法跨租户归属', $1)`, space.ID)
 	var fk *pgconn.PgError
@@ -156,7 +156,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 		t.Fatalf("database did not enforce space tenancy reference: %v", err)
 	}
 
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "显式归属项目", SpaceID: space.ID})
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "显式归属项目", SpaceID: space.ID})
 	must(t, err)
 	if project.SpaceID != space.ID || project.ID == space.ID {
 		t.Fatalf("wrong explicit project ownership: %+v", project)
@@ -183,7 +183,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_space_test_event CHECK (event_type <> 'project.created') NOT VALID`)
 	must(t, err)
-	_, createErr := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "失败时应回滚", SpaceID: space.ID})
+	_, createErr := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "失败时应回滚", SpaceID: space.ID})
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_space_test_event`)
 	must(t, err)
 	if createErr == nil {
@@ -202,7 +202,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "admin")
 	must(t, err)
-	promoted, err := repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "空间管理员建项", SpaceID: space.ID})
+	promoted, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(editor), store.CreateProjectInput{Name: "空间管理员建项", SpaceID: space.ID})
 	must(t, err)
 	if promoted.SpaceID != space.ID {
 		t.Fatalf("new space admin could not create owned project: %+v", promoted)

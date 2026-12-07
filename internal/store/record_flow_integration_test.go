@@ -164,14 +164,14 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 func exerciseTemplateFlowGuards(t *testing.T, repo *store.Store, admin, qa store.Principal, projectID, parentID string) {
 	t.Helper()
 	ctx := t.Context()
-	config, err := repo.Config(ctx, admin, projectID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), projectID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{{ID: "guarded-pack", Name: "需要检查的交付", ParentTypeID: "issue",
 		Items: []store.TaskTemplateItem{
 			{ID: "prepare", TypeID: "guarded-task", Title: "先准备"},
 			{ID: "deliver", TypeID: "guarded-task", Title: "再提交", DependsOn: []string{"prepare"}},
 		}}}
-	config, err = repo.PublishConfig(ctx, admin, projectID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), projectID, projectContent(config))
 	must(t, err)
 	application, err := repo.ApplyTaskTemplate(ctx, qa, projectID, parentID, "guarded-pack", store.ApplyTaskTemplateInput{})
 	must(t, err)

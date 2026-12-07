@@ -22,7 +22,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "admin")
 	must(t, err)
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	parent, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
@@ -99,7 +99,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "invalid_record_batch_lifecycle_preview")
 
 	config.Modules = append(config.Modules, store.Module{ID: "archive-test", TypeID: "task", Name: "归档测试"})
-	config, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 	must(t, err)
 	_, err = repo.PreviewRecordBatchLifecycle(ctx, editor, project.ID, archive)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
@@ -262,7 +262,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	create := func(typeID, title, ownerID string) store.Record {
 		t.Helper()

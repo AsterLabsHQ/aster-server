@@ -37,7 +37,7 @@ func createReplacementTestProject(t *testing.T, repo *store.Store, admin store.P
 	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	return project, config.Revision
 }
@@ -102,10 +102,10 @@ func exerciseCasLinkReplacement(t *testing.T, db *sql.DB, repo *store.Store, adm
 	assertReplacementLinks(t, repo, admin, project.ID, anchor.ID, "outbound", oldLink)
 	assertReplacementLinks(t, repo, admin, project.ID, unrelated.ID, "outbound", unrelatedLink)
 
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.Modules = []store.Module{{ID: "bugs", TypeID: "bug", Name: "新配置"}}
-	updated, err := repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	updated, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	request.ReplacementID = first.ID
 	_, err = repo.ReplaceLink(ctx, admin, project.ID, replacementSelectorRelation, request, "stale-config")
@@ -278,10 +278,10 @@ func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.St
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, old.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, old.ID), true)
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.Modules = []store.Module{{ID: "bugs", TypeID: "bug", Name: "已有回执不受无关配置影响"}}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	got, err := command(app, input, key)
 	must(t, err)
@@ -327,7 +327,7 @@ func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.St
 		}
 	}
 	release := publishDefinitionFixture(t, repo, admin, project.SpaceID, draft)
-	config, err = repo.Config(ctx, admin, project.ID)
+	config, err = definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 	must(t, err)

@@ -9,33 +9,35 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type projectDefinitionHistoryHTTPStore struct {
 	applicationHTTPTestStore
-	actor     store.Principal
+	definitionTestService
+	actor     definition.Actor
 	projectID string
 	operation string
 	revisions [3]int64
 }
 
-func (s *projectDefinitionHistoryHTTPStore) ProjectDefinitionReleases(_ context.Context, actor store.Principal, projectID string, before int64, limit int) (store.ProjectDefinitionReleasePage, error) {
+func (s *projectDefinitionHistoryHTTPStore) ProjectDefinitionReleases(_ context.Context, actor definition.Actor, projectID string, before int64, limit int) (definition.ProjectDefinitionReleasePage, error) {
 	s.actor, s.projectID, s.operation, s.revisions = actor, projectID, "list", [3]int64{before, int64(limit)}
-	return store.ProjectDefinitionReleasePage{Items: []store.ProjectDefinitionReleaseSummary{definitionReleaseFixture(7)}, NextBeforeRevision: 7}, nil
+	return definition.ProjectDefinitionReleasePage{Items: []store.ProjectDefinitionReleaseSummary{definitionReleaseFixture(7)}, NextBeforeRevision: 7}, nil
 }
 
-func (s *projectDefinitionHistoryHTTPStore) ProjectDefinitionRelease(_ context.Context, actor store.Principal, projectID string, revision int64) (store.ProjectDefinitionRelease, error) {
+func (s *projectDefinitionHistoryHTTPStore) ProjectDefinitionRelease(_ context.Context, actor definition.Actor, projectID string, revision int64) (definition.ProjectDefinitionRelease, error) {
 	s.actor, s.projectID, s.operation, s.revisions = actor, projectID, "read", [3]int64{revision}
 	if revision == 99 {
-		return store.ProjectDefinitionRelease{}, &store.Error{Status: http.StatusNotFound, Code: "project_definition_release_not_found", Message: "the release is unavailable"}
+		return definition.ProjectDefinitionRelease{}, &store.Error{Status: http.StatusNotFound, Code: "project_definition_release_not_found", Message: "the release is unavailable"}
 	}
-	return store.ProjectDefinitionRelease{ProjectDefinitionReleaseSummary: definitionReleaseFixture(revision)}, nil
+	return definition.ProjectDefinitionRelease{ProjectDefinitionReleaseSummary: definitionReleaseFixture(revision)}, nil
 }
 
-func (s *projectDefinitionHistoryHTTPStore) CompareProjectDefinitionReleases(_ context.Context, actor store.Principal, projectID string, from, to int64) (store.ProjectDefinitionReleaseComparison, error) {
+func (s *projectDefinitionHistoryHTTPStore) CompareProjectDefinitionReleases(_ context.Context, actor definition.Actor, projectID string, from, to int64) (definition.ProjectDefinitionReleaseComparison, error) {
 	s.actor, s.projectID, s.operation, s.revisions = actor, projectID, "compare", [3]int64{from, to}
-	result := store.ProjectDefinitionReleaseComparison{FromRevision: from, ToRevision: to, Changes: []store.ProjectDefinitionReleaseChange{}}
+	result := definition.ProjectDefinitionReleaseComparison{FromRevision: from, ToRevision: to, Changes: []store.ProjectDefinitionReleaseChange{}}
 	if from != to {
 		result.Changes = append(result.Changes, store.ProjectDefinitionReleaseChange{
 			ProjectDefinitionPublishChange: store.ProjectDefinitionPublishChange{Kind: "type", ID: "delivery", Name: "Delivery", Action: "updated"},
@@ -45,12 +47,12 @@ func (s *projectDefinitionHistoryHTTPStore) CompareProjectDefinitionReleases(_ c
 	return result, nil
 }
 
-func (s *projectDefinitionHistoryHTTPStore) RestoreProjectDefinitionDraft(_ context.Context, actor store.Principal, projectID string, source int64, input store.RestoreProjectDefinitionDraftInput) (store.ProjectDefinitionDraft, error) {
+func (s *projectDefinitionHistoryHTTPStore) RestoreProjectDefinitionDraft(_ context.Context, actor definition.Actor, projectID string, source int64, input definition.RestoreProjectDefinitionDraftInput) (definition.ProjectDefinitionDraft, error) {
 	s.actor, s.projectID, s.operation, s.revisions = actor, projectID, "restore", [3]int64{source, input.Revision, input.BaseProjectRevision}
 	if input.BaseProjectRevision != 8 {
-		return store.ProjectDefinitionDraft{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
+		return definition.ProjectDefinitionDraft{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
 	}
-	return store.ProjectDefinitionDraft{ProjectID: projectID, Revision: input.Revision + 1, BaseProjectRevision: input.BaseProjectRevision, RestoredFromRevision: source}, nil
+	return definition.ProjectDefinitionDraft{ProjectID: projectID, Revision: input.Revision + 1, BaseProjectRevision: input.BaseProjectRevision, RestoredFromRevision: source}, nil
 }
 
 func definitionReleaseFixture(revision int64) store.ProjectDefinitionReleaseSummary {
@@ -103,7 +105,7 @@ func TestProjectDefinitionReleaseRoutes(t *testing.T) {
 			if data.operation != tc.operation || data.revisions != tc.revisions {
 				t.Fatalf("unexpected store operation %s with revisions %v", data.operation, data.revisions)
 			}
-			if data.operation != "" && (data.projectID != "allowed" || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.actor.RequestID != response.Header().Get("X-Request-ID")) {
+			if data.operation != "" && (data.projectID != "allowed" || data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.actor.RequestID != response.Header().Get("X-Request-ID")) {
 				t.Fatalf("unexpected store scope: project %s, actor %+v", data.projectID, data.actor)
 			}
 		})

@@ -44,7 +44,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	ship := &config.Workflows[0].NodeFlow.Nodes[4]
 	ship.Milestone, ship.Restricted = true, true
 	next := publishDefinitionFixture(t, repo, admin, space.ID, config)
-	currentConfig, err := repo.Config(ctx, admin, project.ID)
+	currentConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, next.Revision)
 	must(t, err)

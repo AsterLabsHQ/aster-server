@@ -27,10 +27,10 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 			Levels: []store.ProjectTreeViewLevel{{Level: 2, Sort: "title_desc"}}}}
 	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.Modules = []store.Module{{ID: "issues", Name: "Issues", TypeID: "issue", DefaultViewID: view.ID}}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	readSettings := func() []byte {
 		t.Helper()
@@ -39,7 +39,7 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 		return jsonb
 	}
 	originalSettings := readSettings()
-	exported, err := repo.PreviewProjectTemplateCapture(ctx, admin, project.ID)
+	exported, err := definitionServiceForTest(repo).PreviewProjectTemplateCapture(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	if len(exported.SharedViews) != 1 || exported.SharedViews[0].Tree.TreeID != "delivery" {
 		t.Fatalf("template capture omitted the selected tree settings: %+v", exported.SharedViews)
@@ -49,9 +49,9 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 	if bytes.Contains(wire, []byte("treeBinding")) {
 		t.Fatalf("template capture exposed a project-specific binding: %s", wire)
 	}
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: project.ID, Name: "Tree template"})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{ProjectID: project.ID, Name: "Tree template"})
 	must(t, err)
-	derived, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "Derived tree", SpaceID: project.SpaceID, TemplateID: template.ID})
+	derived, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "Derived tree", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
 	viewsReader := newTestViewsReader(t, db, repo)
 	derivedViews, err := viewsReader.Views(ctx, admin, derived.ID)
@@ -75,7 +75,7 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 	must(t, err)
 	stale, err := viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)
-	config, err = repo.Config(ctx, admin, project.ID)
+	config, err = definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	if !stale.Stale || stale.CanQuery || stale.SettingsRevision == current.SettingsRevision ||
 		!bytes.Equal(originalSettings, readSettings()) || config.Modules[0].DefaultViewID != view.ID {

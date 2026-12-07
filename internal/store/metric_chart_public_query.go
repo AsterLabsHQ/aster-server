@@ -172,7 +172,7 @@ func provePublicMetricFields(ctx context.Context, tx *sql.Tx, tenantID, projectI
 		// A native view search examines all otherwise-readable stored fields.
 		// Keep their access proofs so a later ACL change cannot expose the old search result.
 		for _, field := range fields {
-			if !field.hasReadRestrictions() && field.Kind != "attachment" && field.Kind != formulaFieldKind {
+			if !field.HasReadRestrictions() && field.Kind != "attachment" && field.Kind != formulaFieldKind {
 				fieldEvidence[metricSnapshotField{ProjectID: projectID, TypeID: typeID, FieldID: field.ID}] = true
 			}
 		}

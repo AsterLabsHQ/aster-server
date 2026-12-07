@@ -52,7 +52,7 @@ func TestTemplateAggregateFieldPortability(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			invalid := source
 			invalid.Forms = slices.Clone(source.Forms)
-			invalid.Forms[0].DetailLayout = source.Forms[0].DetailLayout.clone()
+			invalid.Forms[0].DetailLayout = cloneProjectDetailLayout(source.Forms[0].DetailLayout)
 			test.change(invalid.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].DefaultOperations)
 			mustPlan(t, normalizeProjectDefinition(&invalid))
 			var domain *Error
@@ -126,8 +126,8 @@ func TestTemplateAggregateFieldPortability(t *testing.T) {
 	decoded, err := decodeProjectTemplateSnapshot(snapshot)
 	mustPlan(t, err)
 	assertAggregate(decoded.definition, want)
-	if summary := summarizeTemplateConfiguration(decoded.config, &decoded.definition, 0); summary.AggregateFields != 1 {
-		t.Fatalf("preview omitted aggregate fields: %+v", summary)
+	if len(decoded.definition.AggregateFields) != 1 {
+		t.Fatalf("decoded snapshot omitted aggregate fields: %+v", decoded.definition.AggregateFields)
 	}
 
 	next := merged

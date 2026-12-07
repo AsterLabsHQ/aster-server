@@ -40,10 +40,10 @@ func TestFormulaRollupLeafStrictJSON(t *testing.T) {
 			return validateConfigurationJSON([]byte(`{"fields":` + fields + `}`))
 		}},
 		{"template draft", func(fields string) error {
-			return validateTemplateDraftJSON([]byte(`{"definition":{"fields":` + fields + `}}`))
+			return (service{}).definitionHandler().ValidateTemplateDraftJSON([]byte(`{"definition":{"fields":` + fields + `}}`))
 		}},
 		{"project definition draft", func(fields string) error {
-			return validateProjectDefinitionDraftJSON([]byte(`{"configuration":{"fields":` + fields + `}}`))
+			return (service{}).definitionHandler().ValidateProjectDefinitionDraftJSON([]byte(`{"configuration":{"fields":` + fields + `}}`))
 		}},
 	} {
 		t.Run(writer.name, func(t *testing.T) {

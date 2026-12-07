@@ -136,7 +136,7 @@ func reviseWorkflow(workflow *store.ProjectWorkflow) {
 
 // editProjectDefinition changes the project's current definition and publishes the change.
 func editProjectDefinition(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, edit func(*store.ProjectDefinition)) (store.ProjectConfig, error) {
-	draft, err := repo.ProjectDefinitionDraft(ctx, actor, projectID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), projectID)
 	if err != nil {
 		return store.ProjectConfig{}, err
 	}
@@ -158,22 +158,22 @@ func publishToProject(t *testing.T, repo *store.Store, actor store.Principal, pr
 // publishProjectDefinition saves and publishes definition as the project's own definition, based on
 // the project's current configuration revision.
 func publishProjectDefinition(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, definition store.ProjectDefinition) (store.ProjectConfig, error) {
-	current, err := repo.ProjectDefinitionDraft(ctx, actor, projectID)
+	current, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), projectID)
 	if err != nil {
 		return store.ProjectConfig{}, err
 	}
-	config, err := repo.Config(ctx, actor, projectID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), projectID)
 	if err != nil {
 		return store.ProjectConfig{}, err
 	}
 	definition = cloneDefinition(definition)
 	definition.Revision = 0
-	draft, err := repo.SaveProjectDefinitionDraft(ctx, actor, projectID, store.SaveProjectDefinitionDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(actor), projectID, store.SaveProjectDefinitionDraftInput{
 		Revision: current.Revision, BaseProjectRevision: config.Revision, Configuration: definition})
 	if err != nil {
 		return store.ProjectConfig{}, err
 	}
-	return repo.PublishProjectDefinitionDraft(ctx, actor, projectID, store.PublishProjectDefinitionDraftInput{
+	return definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(actor), projectID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})
 }
 
@@ -197,7 +197,7 @@ func createProjectFromDefinition(ctx context.Context, repo *store.Store, actor s
 // templateDraftRevision returns a template's current draft revision.
 func templateDraftRevision(t *testing.T, repo *store.Store, actor store.Principal, templateID string) int64 {
 	t.Helper()
-	draft, err := repo.TemplateDraft(t.Context(), actor, templateID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(t.Context(), definitionActorForTest(actor), templateID)
 	must(t, err)
 	return draft.DraftRevision
 }
@@ -241,7 +241,7 @@ func publishDefinitionFixtureToProject(ctx context.Context, repo *store.Store, a
 	if !ok {
 		return store.ProjectConfig{}, fmt.Errorf("project %s was not created from a definition version", projectID)
 	}
-	config, err := repo.Config(ctx, actor, projectID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), projectID)
 	if err != nil {
 		return store.ProjectConfig{}, err
 	}
@@ -310,19 +310,19 @@ func previewDefinitionFixturePublication(ctx context.Context, repo *store.Store,
 	if err != nil {
 		return definitionPreview{}, err
 	}
-	current, err := repo.ProjectDefinitionDraft(ctx, actor, projectID)
+	current, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), projectID)
 	if err != nil {
 		return definitionPreview{}, err
 	}
 	before := current.Configuration
 	definition := cloneDefinition(version.Configuration)
 	definition.Revision = 0
-	draft, err := repo.SaveProjectDefinitionDraft(ctx, actor, projectID, store.SaveProjectDefinitionDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(actor), projectID, store.SaveProjectDefinitionDraftInput{
 		Revision: current.Revision, BaseProjectRevision: current.BaseProjectRevision, Configuration: definition})
 	if err != nil {
 		return definitionPreview{}, err
 	}
-	published, err := repo.PreviewProjectDefinitionDraft(ctx, actor, projectID, store.PreviewProjectDefinitionDraftInput{
+	published, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(actor), projectID, store.PreviewProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})
 	if err != nil {
 		return definitionPreview{}, err
@@ -378,16 +378,16 @@ func createTemplateFromDefinition(ctx context.Context, repo *store.Store, actor 
 	}
 	publish := !input.DraftOnly
 	input.DraftOnly = true
-	template, err := repo.CreateTemplate(ctx, actor, input)
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), input)
 	if err != nil {
 		return store.Template{}, err
 	}
-	draft, err := repo.TemplateDraft(ctx, actor, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(actor), template.ID)
 	if err != nil {
 		return store.Template{}, err
 	}
 	definition := cloneDefinition(version.Configuration)
-	saved, err := repo.SaveTemplateDraft(ctx, actor, template.ID, store.SaveProjectTemplateDraftInput{DraftRevision: draft.DraftRevision,
+	saved, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(actor), template.ID, store.SaveProjectTemplateDraftInput{DraftRevision: draft.DraftRevision,
 		Name: draft.Name, Description: draft.Description, Definition: &definition})
 	if err != nil {
 		return store.Template{}, err
@@ -395,6 +395,6 @@ func createTemplateFromDefinition(ctx context.Context, repo *store.Store, actor 
 	if !publish {
 		return saved.Template, nil
 	}
-	release, err := repo.PublishTemplateDraft(ctx, actor, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: saved.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(actor), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: saved.DraftRevision})
 	return release.Template, err
 }

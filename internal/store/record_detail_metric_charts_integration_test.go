@@ -238,9 +238,9 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids='{}'::text[]
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'open-task','selector')`, admin.TenantID, project.ID)
 	must(t, err)
-	currentConfig, err := repo.Config(ctx, admin, project.ID)
+	currentConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	updatedConfig, err := repo.PublishConfig(ctx, admin, project.ID, store.ProjectContentInput{Revision: currentConfig.Revision,
+	updatedConfig, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, store.ProjectContentInput{Revision: currentConfig.Revision,
 		Modules: []store.Module{{ID: "delivery-module", TypeID: "delivery", Name: "交付模块"}}})
 	must(t, err)
 	if updatedConfig.Revision <= currentConfig.Revision {

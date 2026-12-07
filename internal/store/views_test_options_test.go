@@ -7,10 +7,6 @@ import (
 	"ones.local/backend/internal/testworld/viewsfixture"
 )
 
-func init() {
-	defaultTestViewsWriter = viewsfixture.Writer()
-}
-
 // ViewsServiceForTest composes the production views domain service bound to
 // repo's database pool and holiday reader for store integration tests.
 func ViewsServiceForTest(repo *Store) *viewsfixture.Service {

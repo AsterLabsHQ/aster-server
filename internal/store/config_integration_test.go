@@ -44,15 +44,15 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "configuration-integration"}
 	editor := store.Principal{TenantID: store.DemoTenantID, MemberID: "zhou"}
 
-	templates, err := repo.Templates(ctx, actor)
+	templates, err := definitionServiceForTest(repo).Templates(ctx, definitionActorForTest(actor))
 	must(t, err)
 	if len(templates) != 3 {
 		t.Fatalf("expected three built-in templates, got %+v", templates)
 	}
-	_, err = repo.Config(ctx, editor, store.DemoProjectID)
+	_, err = definitionServiceForTest(repo).Config(ctx, definitionActorForTest(editor), store.DemoProjectID)
 	requireStatus(t, err, http.StatusForbidden)
 
-	content, err := repo.Config(ctx, actor, store.DemoProjectID)
+	content, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), store.DemoProjectID)
 	must(t, err)
 	for i := range content.Relations {
 		if content.Relations[i].ID == "cast" {
@@ -65,7 +65,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 
 	source, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "研发源项目", TemplateID: "software"})
 	must(t, err)
-	version1, err := repo.Config(ctx, actor, source.ID)
+	version1, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), source.ID)
 	must(t, err)
 	if version1.Revision != 1 || len(version1.Types) != 4 {
 		t.Fatalf("unexpected software configuration: %+v", version1)
@@ -81,7 +81,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	}
 	original, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: requirement.ID, Title: "业务原记录"}, "")
 	must(t, err)
-	draft, err := repo.ProjectDefinitionDraft(ctx, actor, source.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), source.ID)
 	must(t, err)
 	for i := range draft.Configuration.Types {
 		if draft.Configuration.Types[i].ID == requirement.ID {
@@ -103,7 +103,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	if published.Revision != 2 || len(published.AutomationTemplates) != 3 {
 		t.Fatalf("expected revision 2 with all three presets, got revision=%d presets=%+v", published.Revision, published.AutomationTemplates)
 	}
-	_, err = repo.SaveProjectDefinitionDraft(ctx, actor, source.ID, store.SaveProjectDefinitionDraftInput{
+	_, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(actor), source.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	requireStatus(t, err, http.StatusConflict)
@@ -120,16 +120,16 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	_, err = repo.UpdateRecord(ctx, actor, source.ID, after.ID, store.UpdateRecordInput{Revision: after.Revision, Status: &backlog})
 	requireStatus(t, err, http.StatusConflict)
 
-	custom, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: source.ID, Name: "研发定制模板"})
+	custom, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{ProjectID: source.ID, Name: "研发定制模板"})
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发复用项目", SpaceID: source.SpaceID, TemplateID: custom.ID})
+	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "研发复用项目", SpaceID: source.SpaceID, TemplateID: custom.ID})
 	must(t, err)
 	workspace, err := repo.Workspace(ctx, actor, clone.ID)
 	must(t, err)
 	if len(workspace.Records) != 0 || len(workspace.Members) != 1 {
 		t.Fatalf("template unexpectedly copied business records or membership: %+v", workspace)
 	}
-	cloneConfig, err := repo.Config(ctx, actor, clone.ID)
+	cloneConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), clone.ID)
 	must(t, err)
 	renamedType := cloneConfig.Types[0].ID
 	_, err = editProjectDefinition(ctx, repo, actor, clone.ID, func(definition *store.ProjectDefinition) {
@@ -140,7 +140,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		}
 	})
 	must(t, err)
-	unchanged, err := repo.Config(ctx, actor, source.ID)
+	unchanged, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), source.ID)
 	must(t, err)
 	for _, kind := range unchanged.Types {
 		if kind.ID == renamedType && kind.Name == "冲刺" {
@@ -159,7 +159,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	t.Run("blank project defines a new industry workflow", func(t *testing.T) {
 		project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "采购交付"})
 		must(t, err)
-		config, err := repo.Config(ctx, actor, project.ID)
+		config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 		must(t, err)
 		if len(config.Types) != 0 || len(config.Relations) != 0 || len(config.TaskTemplates) != 0 {
 			t.Fatalf("unexpected initial business configuration: %+v", config)
@@ -201,9 +201,9 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		if updated.Status != received || len(workspace.Links) != 1 || workspace.Links[0] != edge || len(workspace.Types) != 2 {
 			t.Fatalf("configured status or relationship was not projected: record=%+v links=%+v", updated, workspace.Links)
 		}
-		template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: project.ID, Name: "采购交付模板"})
+		template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{ProjectID: project.ID, Name: "采购交付模板"})
 		must(t, err)
-		copiedProject, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "采购交付二期", SpaceID: project.SpaceID, TemplateID: template.ID})
+		copiedProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "采购交付二期", SpaceID: project.SpaceID, TemplateID: template.ID})
 		must(t, err)
 		copied, err := repo.Workspace(ctx, actor, copiedProject.ID)
 		must(t, err)

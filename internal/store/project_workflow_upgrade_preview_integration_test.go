@@ -38,10 +38,10 @@ func TestWorkflowUpgradePreviewUsesCandidateDefinitionOnPostgres(t *testing.T) {
 	graph.Nodes[0].PlanDeliverables = &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{{
 		ID: "new-artifact", TargetTypeID: "artifact", Title: "新版必需交付物", RequireCompletion: true,
 	}}}
-	draft, err := repo.ProjectDefinitionDraft(ctx, actor, project.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
 	definition.Revision = 0
-	draft, err = repo.SaveProjectDefinitionDraft(ctx, actor, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition,
 	})
 	must(t, err)
@@ -56,7 +56,7 @@ func TestWorkflowUpgradePreviewUsesCandidateDefinitionOnPostgres(t *testing.T) {
 	for _, table := range tables {
 		before[table] = count(table)
 	}
-	preview, err := repo.PreviewProjectDefinitionDraft(ctx, actor, project.ID, store.PreviewProjectDefinitionDraftInput{
+	preview, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, store.PreviewProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, AutoUpgradeUnfinished: true,
 	})
 	must(t, err)
@@ -69,22 +69,22 @@ func TestWorkflowUpgradePreviewUsesCandidateDefinitionOnPostgres(t *testing.T) {
 			t.Fatalf("preview persisted %s rows: %d -> %d", table, before[table], got)
 		}
 	}
-	current, err := repo.Config(ctx, actor, project.ID)
+	current, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
 	if current.Revision != draft.BaseProjectRevision {
 		t.Fatalf("preview advanced project configuration: %+v", current)
 	}
-	published, err := repo.PublishProjectDefinitionDraft(ctx, actor, project.ID, store.PublishProjectDefinitionDraftInput{
+	published, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 		AutoUpgradeUnfinished: true, PreviewHash: preview.PreviewHash,
 	})
 	must(t, err)
-	processed, err := repo.RunNextProjectWorkflowUpgrade(ctx)
+	processed, err := definitionServiceForTest(repo).RunNextProjectWorkflowUpgrade(ctx)
 	must(t, err)
 	if !processed {
 		t.Fatal("workflow upgrade was not executed")
 	}
-	result, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, "", 10)
+	result, err := definitionServiceForTest(repo).ProjectWorkflowUpgrade(ctx, definitionActorForTest(actor), project.ID, published.Revision, "", 10)
 	must(t, err)
 	if result.Upgraded != preview.WorkflowUpgrade.Eligible || result.NeedsConfirmation != preview.WorkflowUpgrade.NeedsConfirmation {
 		t.Fatalf("worker disagreed with publication preview: %+v, %+v", preview.WorkflowUpgrade, result)

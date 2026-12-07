@@ -11,13 +11,7 @@ const (
 	projectBusinessLineCreateHidden   = "hidden"
 )
 
-type ProjectBusinessLineForm struct {
-	CreateMode        string                `json:"createMode"`
-	RequiredWhen      *ProjectFormCondition `json:"requiredWhen,omitempty"`
-	DefaultRoutingKey string                `json:"defaultRoutingKey,omitempty"`
-}
-
-func (policy *ProjectBusinessLineForm) required(values map[string]json.RawMessage) bool {
+func projectBusinessLineFormRequired(policy *ProjectBusinessLineForm, values map[string]json.RawMessage) bool {
 	if policy == nil {
 		return false
 	}

@@ -140,7 +140,7 @@ func collectCreateRecordTaskTemplateCandidates(parent Record, templates []TaskTe
 	var defaults [2]*TaskTemplate
 	matches := make([]TaskTemplate, 0)
 	for _, template := range templates {
-		if template.ParentTypeID != parent.TypeID || !template.matchesParentWorkflow(parent.WorkflowID) {
+		if template.ParentTypeID != parent.TypeID || !template.MatchesParentWorkflow(parent.WorkflowID) {
 			continue
 		}
 		if template.DefaultOnCreate {

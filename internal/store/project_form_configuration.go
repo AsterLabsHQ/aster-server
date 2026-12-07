@@ -66,7 +66,7 @@ func normalizeProjectFormOptions(form *ProjectForm) error {
 	return nil
 }
 
-func (layout *ProjectDetailLayout) clone() *ProjectDetailLayout {
+func cloneProjectDetailLayout(layout *ProjectDetailLayout) *ProjectDetailLayout {
 	if layout == nil {
 		return nil
 	}
@@ -110,7 +110,7 @@ func normalizeProjectDetailLayout(form *ProjectForm) error {
 	if tabCount := len(form.DetailLayout.Tabs); form.Context != "detail" || tabCount < 1 || tabCount > 12 {
 		return invalid("invalid_project_detail_layout", "仅详情表单可配置布局，且须包含 1 至 12 个标签页")
 	}
-	layout := form.DetailLayout.clone()
+	layout := cloneProjectDetailLayout(form.DetailLayout)
 	remaining := make(map[string]bool, len(form.Fields))
 	for _, field := range form.Fields {
 		remaining[field.FieldID] = true
@@ -194,7 +194,7 @@ func validateProjectFormCondition(condition *ProjectFormCondition, fields map[st
 	}
 	field := fields[condition.FieldID]
 	if !bound[field.ID] || restricted[field.ID] || (field.Kind != "boolean" && field.Kind != "select") ||
-		validateRecordFieldValue(field.asProjectField(true), condition.Equals) != nil {
+		validateRecordFieldValue(field.AsProjectField(true), condition.Equals) != nil {
 		return invalid("invalid_project_form_condition", "条件必填须使用本类型公开可读的布尔字段或单选字段及有效选项")
 	}
 	return nil

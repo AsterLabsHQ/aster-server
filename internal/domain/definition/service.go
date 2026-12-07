@@ -10,22 +10,18 @@ import (
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/searchkit"
+	"ones.local/backend/internal/viewskit"
 )
 
 // Actor carries the verified identity and request correlation ID at the service boundary.
-type Actor struct {
-	authz.Subject
-	RequestID string
-	Bearer    authz.InstallationBearer
-}
-
-func (a Actor) IsApplication() bool {
-	return a.Kind() == authz.Installation || a.Kind() == authz.Delegated
-}
+type Actor = configmodel.Actor
 
 type Option func(*Service)
 
@@ -33,6 +29,14 @@ type Service struct {
 	tx                            *platformdb.TxManager
 	clock                         clock.Clock
 	searchWriter                  searchkit.Writer
+	viewsWriter                   viewskit.Writer
+	planningWriter                planningkit.DateRuleBindingsWriter
+	crossSpaceHooks               crossspacekit.Hooks
+	recordNumberSeriesWriter      RecordNumberSeriesWriter
+	templateSampleSeeder          TemplateSampleSeeder
+	roleDefaults                  ProjectRoleDefaultCollaborator
+	workflowUpgrades              WorkflowUpgradeBatchExecutor
+	configRuntime                 ConfigRuntime
 	projectBusinessLineAccess     ProjectBusinessLineAccess
 	projectEventAppender          ProjectEventAppender
 	projectMemberWorkItemCleanup  ProjectMemberWorkItemCleanup
@@ -41,6 +45,38 @@ type Service struct {
 
 func WithSearchWriter(writer searchkit.Writer) Option {
 	return func(service *Service) { service.searchWriter = writer }
+}
+
+func WithViewsWriter(writer viewskit.Writer) Option {
+	return func(service *Service) { service.viewsWriter = writer }
+}
+
+func WithPlanningWriter(writer planningkit.DateRuleBindingsWriter) Option {
+	return func(service *Service) { service.planningWriter = writer }
+}
+
+func WithCrossSpaceHooks(hooks crossspacekit.Hooks) Option {
+	return func(service *Service) { service.crossSpaceHooks = hooks }
+}
+
+func WithRecordNumberSeriesWriter(writer RecordNumberSeriesWriter) Option {
+	return func(service *Service) { service.recordNumberSeriesWriter = writer }
+}
+
+func WithTemplateSampleSeeder(seeder TemplateSampleSeeder) Option {
+	return func(service *Service) { service.templateSampleSeeder = seeder }
+}
+
+func WithProjectRoleDefaultCollaborator(collaborator ProjectRoleDefaultCollaborator) Option {
+	return func(service *Service) { service.roleDefaults = collaborator }
+}
+
+func WithWorkflowUpgradeBatchExecutor(executor WorkflowUpgradeBatchExecutor) Option {
+	return func(service *Service) { service.workflowUpgrades = executor }
+}
+
+func WithConfigRuntime(runtime ConfigRuntime) Option {
+	return func(service *Service) { service.configRuntime = runtime }
 }
 
 func WithProjectEventAppender(appender ProjectEventAppender) Option {

@@ -26,7 +26,7 @@ func TestWorkItemBatchRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 			"revision": item.Revision, "values": map[string]any{field: value},
 		}, http.StatusOK))
 	}
-	config := authzWorldResult(world.repo.Config(world.ctx, world.admin, world.project.ID)).require(t)
+	config := authzWorldResult(world.definitions.Config(world.ctx, world.adminActor, world.project.ID)).require(t)
 	initial := get(world.reader)
 	request := store.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision,
 		Items:  []store.WorkItemBatchItem{{ID: workItem.ID, Revision: initial.Revision}},

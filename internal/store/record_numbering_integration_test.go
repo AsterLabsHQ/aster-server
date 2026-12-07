@@ -27,13 +27,13 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	if before.DisplayCode != "" {
 		t.Fatalf("unconfigured project assigned display code %q", before.DisplayCode)
 	}
-	config, err := repo.Config(ctx, actor, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
 	config.RecordNumberSeries = []store.RecordNumberSeries{{ID: "delivery", Prefix: "REQ", TypeIDs: []string{"task", "requirement", "bug"}}}
-	config, err = repo.PublishConfig(ctx, actor, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, projectContent(config))
 	must(t, err)
 	config.RecordNumberSeries = nil
-	config, err = repo.PublishConfig(ctx, actor, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, projectContent(config))
 	must(t, err)
 	if len(config.RecordNumberSeries) != 1 || config.RecordNumberSeries[0].Prefix != "REQ" {
 		t.Fatalf("omitted numbering settings lost the current series: %+v", config.RecordNumberSeries)
@@ -43,7 +43,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 		{ID: "first", Prefix: "REQ", TypeIDs: []string{"bug"}},
 		{ID: "second", Prefix: "BUG", TypeIDs: []string{"bug"}},
 	}
-	if _, err := repo.PublishConfig(ctx, actor, project.ID, projectContent(invalid)); err == nil {
+	if _, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, projectContent(invalid)); err == nil {
 		t.Fatal("accepted two series for the same type")
 	}
 	first := create(project.ID, "requirement", "需求编号", "numbered-create")
@@ -101,16 +101,16 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 		t.Fatalf("enabling the series changed a historical work item: %+v", oldItem)
 	}
 
-	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: project.ID, Name: "可复用编号", DraftOnly: true})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{ProjectID: project.ID, Name: "可复用编号", DraftOnly: true})
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, actor, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(actor), template.ID)
 	must(t, err)
 	if !reflect.DeepEqual(draft.Configuration.RecordNumberSeries, config.RecordNumberSeries) {
 		t.Fatalf("project draft lost numbering: %+v", draft.Configuration.RecordNumberSeries)
 	}
-	release, err := repo.PublishTemplateDraft(ctx, actor, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(actor), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	copy, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
+	copy, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{
 		Name: "模板编号计数独立", TemplateID: template.ID, TemplateRevision: release.Revision, SpaceID: template.SpaceID,
 	})
 	must(t, err)
@@ -121,7 +121,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	}
 
 	config.RecordNumberSeries = []store.RecordNumberSeries{}
-	config, err = repo.PublishConfig(ctx, actor, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, projectContent(config))
 	must(t, err)
 	if fresh := create(project.ID, "bug", "关闭编号后的工作项", ""); fresh.DisplayCode != "" {
 		t.Fatalf("disabled series kept allocating %q", fresh.DisplayCode)
@@ -137,15 +137,15 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 		t.Fatalf("restore changed the historical business number: %+v", restored)
 	}
 	config.RecordNumberSeries = []store.RecordNumberSeries{{ID: "retake", Prefix: "REQ", TypeIDs: []string{"bug"}}}
-	if _, err := repo.PublishConfig(ctx, actor, project.ID, projectContent(config)); err == nil {
+	if _, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, projectContent(config)); err == nil {
 		t.Fatal("accepted historical prefix reuse by a different series")
 	}
 	config.RecordNumberSeries = []store.RecordNumberSeries{{ID: "delivery", Prefix: "BUG", TypeIDs: []string{"bug"}}}
-	if _, err := repo.PublishConfig(ctx, actor, project.ID, projectContent(config)); err == nil {
+	if _, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, projectContent(config)); err == nil {
 		t.Fatal("accepted an edit of the series' immutable prefix")
 	}
 	config.RecordNumberSeries[0].Prefix = "REQ"
-	_, err = repo.PublishConfig(ctx, actor, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, projectContent(config))
 	must(t, err)
 	if fresh := create(project.ID, "bug", "继续原计数", ""); fresh.DisplayCode != "REQ-5" {
 		t.Fatalf("re-enabled series restarted instead of resuming: %q", fresh.DisplayCode)

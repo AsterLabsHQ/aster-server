@@ -39,7 +39,7 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{
 		{ID: "required-pack", Name: "必填证据模板", ParentTypeID: "parent", Items: []store.TaskTemplateItem{
@@ -49,7 +49,7 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 			{ID: "optional-proof", TypeID: "optional-child", Title: "补充证据", InputFieldIDs: []string{"proof"}},
 		}},
 	}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	assertCatalog := func(actor store.Principal, canEnterProof bool) {
 		t.Helper()

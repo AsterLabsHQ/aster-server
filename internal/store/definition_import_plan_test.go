@@ -119,7 +119,7 @@ func TestPlanDefinitionImportPreventsAmbiguousSelectionAndSilentReplacement(t *t
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			target := ProjectDefinition{Revision: 4, Fields: []ProjectField{test.target}}
-			target.initializeLists()
+			target.InitializeLists()
 			merged, _, preview, err := planDefinitionImport(source, target, []ProjectTemplateImportReference{ref}, nil)
 			if err != nil || len(preview) != 1 || preview[0].Action != "conflict" || preview[0].ConflictReason != test.reason {
 				t.Fatalf("expected %q conflict, got %+v %v", test.reason, preview, err)

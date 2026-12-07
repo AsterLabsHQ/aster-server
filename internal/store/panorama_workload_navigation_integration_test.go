@@ -102,7 +102,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	if len(pins) != 1 || pins[0] != pin {
 		t.Fatalf("navigation de-duplication rewrote the backing pin: %+v", pins)
 	}
-	_, err = repo.Config(ctx, reader, project.ID)
+	_, err = definitionServiceForTest(repo).Config(ctx, definitionActorForTest(reader), project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	projected, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(reader), central.ID)
 	must(t, err)

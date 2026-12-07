@@ -189,7 +189,7 @@ func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath s
 	definition := workItemDeliveryDefinition("donor", "External delivery", "")
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "public-plan-task", Key: "public-plan-task", Name: "External task", IsTask: true})
 	configureGanttWorkflow(&definition.Workflows[0], "External intake")
-	donor := authzWorldResult(createDefinedProject(world.ctx, world.repo, world.admin, store.CreateProjectInput{Name: "External schedule", SpaceID: world.project.SpaceID}, definition)).require(t)
+	donor := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor, store.CreateProjectInput{Name: "External schedule", SpaceID: world.project.SpaceID}, definition)).require(t)
 	donorRoot := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, donor.ID, store.CreateRecordInput{
 		TypeID: "ticket-donor", Title: "External plan", Values: map[string]json.RawMessage{"state-donor": json.RawMessage(`"done-donor"`)},
 	}, "")).require(t)
@@ -280,7 +280,7 @@ func assertFilteredGanttPeerNode(t *testing.T, world authzWorkItemWorld, window 
 
 func saveScheduleHTTPView(t *testing.T, world authzWorkItemWorld, tree, restrictedDate bool) string {
 	t.Helper()
-	draft := authzWorldResult(world.repo.ProjectDefinitionDraft(world.ctx, world.admin, world.project.ID)).require(t)
+	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Fields = append(definition.Fields, store.ProjectField{ID: ganttOverallField, Key: ganttOverallField, Name: "Overall schedule", Kind: "date_range"})
 	binding := store.ProjectFieldBinding{FieldID: ganttOverallField}
@@ -302,9 +302,9 @@ func saveScheduleHTTPView(t *testing.T, world authzWorkItemWorld, tree, restrict
 			Levels: []store.ProjectHierarchyTreeLevel{{Kind: "hierarchy", RelationID: "schedule-hierarchy", TypeID: "ticket-world"}}}}
 		input.Mode, input.Tree = "tree", &store.ProjectTreeViewSettings{TreeID: "gantt-tree", Depth: 2}
 	}
-	draft = authzWorldResult(world.repo.SaveProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
-	authzWorldResult(world.repo.PublishProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 	projectPath := "/open/v1/projects/" + world.project.ID
 	view := configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, input, http.StatusCreated)

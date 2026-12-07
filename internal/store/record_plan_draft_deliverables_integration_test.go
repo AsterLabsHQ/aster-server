@@ -55,7 +55,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	publishable, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "编辑者可发布的工作项",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}}}, "")
 	must(t, err)
-	projectConfig, err := repo.Config(ctx, admin, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	checkReplacement := func(previous, next string) {
 		t.Helper()

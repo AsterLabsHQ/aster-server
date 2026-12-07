@@ -51,24 +51,24 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 		{ID: "incident-qa", RoleID: "qa", WorkflowID: "hotfix", BusinessLineKey: "incident", BindingKey: "incident-team"},
 		{ID: "standard-qa", RoleID: "qa", BindingKey: "standard-team"},
 	}
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		SpaceID: source.ID, Name: "按业务线复用的模板", DraftOnly: true,
 	})
 	must(t, err)
-	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &config,
 	})
 	must(t, err)
 	simulation := store.TemplateSimulationInput{DraftRevision: draft.DraftRevision, TypeID: "issue", BusinessLineID: "source-incident"}
-	simulated, err := repo.SimulateTemplateDraft(ctx, admin, template.ID, simulation)
+	simulated, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(admin), template.ID, simulation)
 	must(t, err)
 	if simulated.WorkflowID != "hotfix" || simulated.CreationIssue != nil || simulated.BusinessLineID != simulation.BusinessLineID {
 		t.Fatalf("draft simulation did not use the source directory: %+v", simulated)
 	}
 	simulation.BusinessLineID = "team"
-	_, err = repo.SimulateTemplateDraft(ctx, admin, template.ID, simulation)
+	_, err = definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(admin), template.ID, simulation)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_business_line")
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, target.ID, config)
 	must(t, err)

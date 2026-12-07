@@ -91,7 +91,7 @@ func loadCrossSpaceSyncRecord(ctx context.Context, access recordAccess, recordID
 	result.fields = projectTypeFields(definition, kind)
 	for id, field := range result.fields {
 		policy, exists := policies[id]
-		if !exists || field.hasReadRestrictions() || field.hasWriteRestrictions() ||
+		if !exists || field.HasReadRestrictions() || field.HasWriteRestrictions() ||
 			len(policy.read.roles)+len(policy.read.groups)+len(policy.write.roles)+len(policy.write.groups) != 0 {
 			delete(result.fields, id)
 		}

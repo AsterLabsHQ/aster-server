@@ -25,7 +25,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审要素流程绑定", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	projectConfig, err := repo.Config(ctx, admin, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "接口发布",
 		RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")

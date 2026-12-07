@@ -19,7 +19,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	must(t, err)
 	save := func(draft store.ProjectDefinitionDraft, base int64) store.ProjectDefinitionDraft {
 		t.Helper()
-		updated, err := repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
+		updated, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.SaveProjectDefinitionDraftInput{
 			Revision: draft.Revision, BaseProjectRevision: base, Configuration: draft.Configuration,
 		})
 		must(t, err)
@@ -27,13 +27,13 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	}
 	publish := func(draft store.ProjectDefinitionDraft, hash string) (store.ProjectConfig, error) {
 		t.Helper()
-		return repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{
+		return definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.PublishProjectDefinitionDraftInput{
 			Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, PreviewHash: hash,
 		})
 	}
 	preview := func(draft store.ProjectDefinitionDraft) store.ProjectDefinitionPublishPreview {
 		t.Helper()
-		result, err := repo.PreviewProjectDefinitionDraft(ctx, owner, project.ID, store.PreviewProjectDefinitionDraftInput{
+		result, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.PreviewProjectDefinitionDraftInput{
 			Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 		})
 		must(t, err)
@@ -48,13 +48,13 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	}
 
 	// A blank project starts with an empty definition at its first configuration revision.
-	initial, err := repo.ProjectDefinitionReleases(ctx, owner, project.ID, 0, 1)
+	initial, err := definitionServiceForTest(repo).ProjectDefinitionReleases(ctx, definitionActorForTest(owner), project.ID, 0, 1)
 	must(t, err)
 	if len(initial.Items) != 1 || initial.Items[0].Revision != 1 || initial.Items[0].DraftRevision != 0 ||
 		initial.Items[0].BaseProjectRevision != 0 || !initial.Items[0].IsCurrent || initial.NextBeforeRevision != 0 {
 		t.Fatalf("blank project did not report its initial definition: %+v", initial)
 	}
-	initialRelease, err := repo.ProjectDefinitionRelease(ctx, owner, project.ID, 1)
+	initialRelease, err := definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(owner), project.ID, 1)
 	must(t, err)
 	if initialRelease.Configuration.Revision != initialRelease.Revision {
 		t.Fatalf("initial definition has a different version than its release: %+v", initialRelease)
@@ -66,7 +66,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	if summary["draftRevision"] != nil || summary["baseProjectRevision"] != nil {
 		t.Fatalf("initial definition falsely claims a draft or base: %s", summaryJSON)
 	}
-	draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	draft.Configuration = sampleProjectDefinition()
 	draft.Configuration.Types[0].Name = "原始缺陷"
@@ -76,7 +76,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	first := firstConfig.Revision
 	firstRecord := createBug("第一版缺陷", "urgent")
 
-	draft, err = repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+	draft, err = definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	draft.Configuration.Types[0].Name = "重命名的缺陷"
 	retainedOption := store.Option{ID: "triage", Label: "待分流"}
@@ -88,35 +88,35 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	second := secondConfig.Revision
 	secondRecord := createBug("使用新版选项的缺陷", retainedOption.ID)
 	secondConfig.Modules = []store.Module{{ID: "issues", TypeID: "bug", Name: "缺陷工作台"}}
-	overlay, err := repo.PublishConfig(ctx, owner, project.ID, projectContent(secondConfig))
+	overlay, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(secondConfig))
 	must(t, err)
 	if overlay.Revision <= second {
 		t.Fatalf("config-only publication changed the active definition: %+v", overlay)
 	}
 
-	head, err := repo.ProjectDefinitionReleases(ctx, owner, project.ID, 0, 1)
+	head, err := definitionServiceForTest(repo).ProjectDefinitionReleases(ctx, definitionActorForTest(owner), project.ID, 0, 1)
 	must(t, err)
 	if len(head.Items) != 1 || head.Items[0].Revision != second || !head.Items[0].IsCurrent || head.NextBeforeRevision != second ||
 		head.Items[0].DraftRevision != secondDraft.Revision || head.Items[0].BaseProjectRevision != secondDraft.BaseProjectRevision ||
 		head.Items[0].PublishedAt.IsZero() || head.Items[0].RestoredFromRevision != 0 {
 		t.Fatalf("latest history page lost the release, draft, or active pin: %+v", head)
 	}
-	tail, err := repo.ProjectDefinitionReleases(ctx, owner, project.ID, head.NextBeforeRevision, 1)
+	tail, err := definitionServiceForTest(repo).ProjectDefinitionReleases(ctx, definitionActorForTest(owner), project.ID, head.NextBeforeRevision, 1)
 	must(t, err)
 	if len(tail.Items) != 1 || tail.Items[0].Revision != first || tail.Items[0].IsCurrent || tail.NextBeforeRevision != first {
 		t.Fatalf("history cursor repeated or skipped a release: %+v", tail)
 	}
-	oldDefinition, err := repo.ProjectDefinitionRelease(ctx, owner, project.ID, first)
+	oldDefinition, err := definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(owner), project.ID, first)
 	must(t, err)
-	newDefinition, err := repo.ProjectDefinitionRelease(ctx, owner, project.ID, second)
+	newDefinition, err := definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(owner), project.ID, second)
 	must(t, err)
 	if oldDefinition.Configuration.Types[0].Name != "原始缺陷" || newDefinition.Configuration.Types[0].Name != "重命名的缺陷" ||
 		len(oldDefinition.Configuration.Fields[0].Options) != 2 || len(newDefinition.Configuration.Fields[0].Options) != 3 {
 		t.Fatalf("published history did not store separate immutable definitions: first=%+v second=%+v", oldDefinition, newDefinition)
 	}
-	_, err = repo.ProjectDefinitionRelease(ctx, owner, project.ID, overlay.Revision)
+	_, err = definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(owner), project.ID, overlay.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "project_definition_release_not_found")
-	comparison, err := repo.CompareProjectDefinitionReleases(ctx, owner, project.ID, first, second)
+	comparison, err := definitionServiceForTest(repo).CompareProjectDefinitionReleases(ctx, definitionActorForTest(owner), project.ID, first, second)
 	must(t, err)
 	seen := make(map[string]bool)
 	for _, change := range comparison.Changes {
@@ -149,7 +149,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	if len(seen) != 3 || len(comparison.Changes) != len(seen) {
 		t.Fatalf("definition diff lost or repeated changes: %+v", comparison)
 	}
-	reverse, err := repo.CompareProjectDefinitionReleases(ctx, owner, project.ID, second, first)
+	reverse, err := definitionServiceForTest(repo).CompareProjectDefinitionReleases(ctx, definitionActorForTest(owner), project.ID, second, first)
 	must(t, err)
 	removed := false
 	for _, change := range reverse.Changes {
@@ -161,30 +161,30 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 		t.Fatalf("reverse comparison lost the removed item: %+v", reverse)
 	}
 
-	currentDraft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+	currentDraft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	restoreInput := store.RestoreProjectDefinitionDraftInput{Revision: currentDraft.Revision, BaseProjectRevision: overlay.Revision}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	siblingAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	sibling, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "同空间的独立项目", SpaceID: project.SpaceID})
+	sibling, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "同空间的独立项目", SpaceID: project.SpaceID})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), sibling.ID, siblingAdmin.MemberID, "admin")
 	must(t, err)
-	_, err = repo.ProjectDefinitionReleases(ctx, editor, project.ID, 0, 1)
+	_, err = definitionServiceForTest(repo).ProjectDefinitionReleases(ctx, definitionActorForTest(editor), project.ID, 0, 1)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.RestoreProjectDefinitionDraft(ctx, editor, project.ID, first, restoreInput)
+	_, err = definitionServiceForTest(repo).RestoreProjectDefinitionDraft(ctx, definitionActorForTest(editor), project.ID, first, restoreInput)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.CompareProjectDefinitionReleases(ctx, siblingAdmin, project.ID, first, second)
+	_, err = definitionServiceForTest(repo).CompareProjectDefinitionReleases(ctx, definitionActorForTest(siblingAdmin), project.ID, first, second)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.ProjectDefinitionRelease(ctx, store.Principal{TenantID: "other-tenant", MemberID: owner.MemberID}, project.ID, first)
+	_, err = definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(store.Principal{TenantID: "other-tenant", MemberID: owner.MemberID}), project.ID, first)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.RestoreProjectDefinitionDraft(ctx, owner, project.ID, overlay.Revision, restoreInput)
+	_, err = definitionServiceForTest(repo).RestoreProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, overlay.Revision, restoreInput)
 	requireDomainError(t, err, http.StatusNotFound, "project_definition_release_not_found")
 	stale := restoreInput
 	stale.BaseProjectRevision = second
-	_, err = repo.RestoreProjectDefinitionDraft(ctx, owner, project.ID, first, stale)
+	_, err = definitionServiceForTest(repo).RestoreProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, first, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 
 	countEvents := func(eventType string) int {
@@ -197,20 +197,20 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	const restoreEvent = "project.definition_draft_restored"
 	const publishedEvent = "project.config_published"
 	publishesBefore := countEvents(publishedEvent)
-	restored, err := repo.RestoreProjectDefinitionDraft(ctx, owner, project.ID, first, restoreInput)
+	restored, err := definitionServiceForTest(repo).RestoreProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, first, restoreInput)
 	must(t, err)
 	if restored.Revision != restoreInput.Revision+1 || restored.BaseProjectRevision != overlay.Revision || restored.RestoredFromRevision != first ||
 		restored.Configuration.Types[0].Name != "原始缺陷" || countEvents(publishedEvent) != publishesBefore {
 		t.Fatalf("restore did not create an isolated draft: %+v", restored)
 	}
-	_, err = repo.RestoreProjectDefinitionDraft(ctx, owner, project.ID, second, restoreInput)
+	_, err = definitionServiceForTest(repo).RestoreProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, second, restoreInput)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_draft")
-	stored, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+	stored, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	if !reflect.DeepEqual(restored, stored) {
 		t.Fatalf("rejected stale restore replaced the current draft: after=%+v want=%+v", stored, restored)
 	}
-	live, err := repo.Config(ctx, owner, project.ID)
+	live, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	if live.Revision != overlay.Revision || live.Types[0].Name != "重命名的缺陷" {
 		t.Fatalf("restored draft changed running configuration: %+v", live)
@@ -250,14 +250,14 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	if third != overlay.Revision+1 || replayed.Revision != third || countEvents(publishedEvent) != publishesBefore+1 || len(thirdConfig.Modules) != 1 {
 		t.Fatalf("restored publication lost current overlays or repeated its mutation: %+v", thirdConfig)
 	}
-	history, err := repo.ProjectDefinitionReleases(ctx, owner, project.ID, 0, 10)
+	history, err := definitionServiceForTest(repo).ProjectDefinitionReleases(ctx, definitionActorForTest(owner), project.ID, 0, 10)
 	must(t, err)
 	if len(history.Items) != 4 || history.Items[0].Revision != third || !history.Items[0].IsCurrent || history.Items[0].RestoredFromRevision != first ||
 		history.Items[1].Revision != second || history.Items[1].IsCurrent || history.Items[2].Revision != first || history.Items[2].IsCurrent ||
 		history.Items[3].Revision != 1 || history.NextBeforeRevision != 0 {
 		t.Fatalf("restoration rewrote history or lost its lineage: %+v", history)
 	}
-	savedThird, err := repo.ProjectDefinitionRelease(ctx, owner, project.ID, third)
+	savedThird, err := definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(owner), project.ID, third)
 	must(t, err)
 	if savedThird.RestoredFromRevision != first || savedThird.Configuration.Types[0].Name != "原始缺陷" || len(savedThird.Configuration.Fields[0].Options) != 3 {
 		t.Fatalf("new published snapshot lost the chosen draft or lineage: %+v", savedThird)
@@ -278,14 +278,14 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	}{{firstRecord, first, oldDefinition.Configuration}, {secondRecord, second, newDefinition.Configuration}} {
 		item, err := repo.Record(ctx, owner, project.ID, previous.item.ID)
 		must(t, err)
-		version, err := repo.ProjectDefinitionRelease(ctx, owner, project.ID, previous.revision)
+		version, err := definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(owner), project.ID, previous.revision)
 		must(t, err)
 		if !reflect.DeepEqual(item.Values, previous.item.Values) || !reflect.DeepEqual(version.Configuration, previous.definition) {
 			t.Fatalf("restoration changed a historical record or its snapshot: item=%+v release=%+v", item, version)
 		}
 	}
 	_ = createBug("最新版缺陷", retainedOption.ID)
-	postPublish, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+	postPublish, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	newDraft := save(postPublish, third)
 	if newDraft.RestoredFromRevision != 0 {

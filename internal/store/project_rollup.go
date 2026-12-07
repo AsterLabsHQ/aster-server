@@ -5,23 +5,6 @@ import (
 	"strings"
 )
 
-type ProjectRollup struct {
-	ID           string             `json:"id"`
-	Name         string             `json:"name"`
-	SourceTypeID string             `json:"sourceTypeId"`
-	Path         []ProjectRollupHop `json:"path"`
-	Operation    string             `json:"operation"`
-	FieldID      string             `json:"fieldId,omitempty"`
-}
-
-type ProjectRollupHop struct {
-	Kind        string   `json:"kind,omitempty"`
-	RelationID  string   `json:"relationId,omitempty"`
-	RelationIDs []string `json:"relationIds,omitempty"`
-	Direction   string   `json:"direction,omitempty"`
-	TypeID      string   `json:"typeId,omitempty"`
-}
-
 const (
 	rollupCount          = "count"
 	rollupSum            = "sum"

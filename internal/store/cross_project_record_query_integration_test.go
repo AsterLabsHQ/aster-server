@@ -139,7 +139,7 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 	must(t, err)
 	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, first.SpaceID, draft.Revision)
 	must(t, err)
-	config, err := repo.Config(ctx, admin, first.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), first.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, first.ID, config.Revision, release.Revision)
 	must(t, err)

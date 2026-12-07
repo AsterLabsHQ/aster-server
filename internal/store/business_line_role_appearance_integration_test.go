@@ -55,15 +55,15 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	config.Forms = append(config.Forms, store.ProjectForm{ID: "appearance-create", Key: "appearance-create",
 		Name: "按条件启用角色", TypeID: "issue", Context: "create", RequiredRoleIDs: []string{"qa"}})
 
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "业务线角色条件", SpaceID: source.ID, DraftOnly: true,
 	})
 	must(t, err)
-	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &config,
 	})
 	must(t, err)
-	simulation, err := repo.SimulateTemplateDraft(ctx, admin, template.ID, store.TemplateSimulationInput{
+	simulation, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.TemplateSimulationInput{
 		DraftRevision: draft.DraftRevision, TypeID: "issue", BusinessLineID: "source-line",
 		RoleAppearanceOverrides: map[string]bool{"developer": true},
 		RoleAssignments:         map[string][]string{"qa": {"simulated-qa"}},
@@ -72,7 +72,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	if simulation.CreationIssue != nil || len(simulation.RoleDefinitions) != 2 {
 		t.Fatalf("simulation did not evaluate active roles against sample inputs: %+v", simulation)
 	}
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, target.ID, config)
 	roleID, fieldID := "qa", "switch"
@@ -93,13 +93,13 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member, "editor")
 		must(t, err)
 	}
-	cfg, err := repo.Config(ctx, admin, project.ID)
+	cfg, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	cfg.TaskTemplates = []store.TaskTemplate{{
 		ID: "review-pack", Name: "质量复核工序", ParentTypeID: "issue",
 		Items: []store.TaskTemplateItem{{ID: "review-task", TypeID: "task", Title: "执行复核"}},
 	}}
-	cfg, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(cfg))
+	cfg, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(cfg))
 	must(t, err)
 
 	create := func(actor store.Principal, input store.CreateRecordInput, key string) (store.Record, error) {

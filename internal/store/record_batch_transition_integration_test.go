@@ -59,13 +59,13 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	})
 	publish := func() store.ProjectConfig {
 		t.Helper()
-		draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+		draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID)
 		must(t, err)
-		saved, err := repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
+		saved, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.SaveProjectDefinitionDraftInput{
 			Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition,
 		})
 		must(t, err)
-		config, err := repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{
+		config, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.PublishProjectDefinitionDraftInput{
 			Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision,
 		})
 		must(t, err)

@@ -30,15 +30,15 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 
 	newSource := func(name, typeName, viewName string) (store.Project, store.ProjectConfig, store.SavedView) {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID})
+		project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: name, SpaceID: space.ID})
 		must(t, err)
 		definitions := sampleProjectDefinition()
 		definitions.Types[0].Name = typeName
-		draft, err := repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.SaveProjectDefinitionDraftInput{
 			BaseProjectRevision: 1, Configuration: definitions,
 		})
 		must(t, err)
-		config, err := repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{
+		config, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.PublishProjectDefinitionDraftInput{
 			Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 		})
 		must(t, err)
@@ -48,7 +48,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 		config.Modules = []store.Module{{ID: "issues", Name: typeName, TypeID: "bug", DefaultViewID: view.ID}}
-		config, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
+		config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 		must(t, err)
 		return project, config, view
 	}
@@ -66,10 +66,10 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, owner, firstSource.ID, store.CreateRecordInput{TypeID: "bug", Title: "仅来源项目中的工作项"}, "")
 	must(t, err)
-	unpublished, err := repo.ProjectDefinitionDraft(ctx, owner, firstSource.ID)
+	unpublished, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), firstSource.ID)
 	must(t, err)
 	unpublished.Configuration.Types[0].Name = "未发布的改动不得采集"
-	_, err = repo.SaveProjectDefinitionDraft(ctx, owner, firstSource.ID, store.SaveProjectDefinitionDraftInput{
+	_, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), firstSource.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: unpublished.Revision, BaseProjectRevision: sourceConfig.Revision, Configuration: unpublished.Configuration,
 	})
 	must(t, err)
@@ -96,7 +96,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	}
 	preview := func(actor store.Principal, projectID string) store.ProjectTemplateCapturePreview {
 		t.Helper()
-		result, err := repo.PreviewProjectTemplateCapture(ctx, actor, projectID)
+		result, err := definitionServiceForTest(repo).PreviewProjectTemplateCapture(ctx, definitionActorForTest(actor), projectID)
 		must(t, err)
 		if result.ProjectID != projectID || len(result.PreviewHash) != 64 {
 			t.Fatalf("capture preview is missing a source project or confirmation: %+v", result)
@@ -114,7 +114,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	rejectCreate := func(actor store.Principal, projectID, hash string) {
 		t.Helper()
 		before := rowCounts()
-		_, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{
+		_, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{
 			ProjectID: projectID, Name: "应拒绝的确认", DraftOnly: true, CapturePreviewHash: hash,
 		})
 		requireDomainError(t, err, http.StatusConflict, "stale_template_capture_preview")
@@ -122,11 +122,11 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	}
 
 	before := rowCounts()
-	_, err = repo.PreviewProjectTemplateCapture(ctx, spaceMember, firstSource.ID)
+	_, err = definitionServiceForTest(repo).PreviewProjectTemplateCapture(ctx, definitionActorForTest(spaceMember), firstSource.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.PreviewProjectTemplateCapture(ctx, otherAdmin, secondSource.ID)
+	_, err = definitionServiceForTest(repo).PreviewProjectTemplateCapture(ctx, definitionActorForTest(otherAdmin), secondSource.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.PreviewProjectTemplateCapture(ctx, foreign, firstSource.ID)
+	_, err = definitionServiceForTest(repo).PreviewProjectTemplateCapture(ctx, definitionActorForTest(foreign), firstSource.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	original := preview(owner, firstSource.ID)
 	if original.SourceProjectConfigRevision != sourceConfig.Revision || original.Definition == nil ||
@@ -145,7 +145,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	rejectCreate(otherAdmin, firstSource.ID, original.PreviewHash)
 	rejectCreate(owner, secondSource.ID, original.PreviewHash)
 	before = rowCounts()
-	_, err = repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		SpaceID: space.ID, DraftOnly: true, Name: "无项目的确认", CapturePreviewHash: original.PreviewHash,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_template_capture_preview")
@@ -156,7 +156,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	}
 
 	sourceConfig.Modules[0].Name = "保存前修改的导航"
-	sourceConfig, err = repo.PublishConfig(ctx, owner, firstSource.ID, projectContent(sourceConfig))
+	sourceConfig, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), firstSource.ID, projectContent(sourceConfig))
 	must(t, err)
 	rejectCreate(owner, firstSource.ID, original.PreviewHash)
 	viewBefore := preview(owner, firstSource.ID)
@@ -167,21 +167,21 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		t.Fatalf("shared view changes did not alter the confirmation independently of source config revision: %+v -> %+v", viewBefore, fresh)
 	}
 	rejectCreate(owner, firstSource.ID, viewBefore.PreviewHash)
-	created, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	created, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		ProjectID: firstSource.ID, Name: "来自项目的独立模板", DraftOnly: true, CapturePreviewHash: fresh.PreviewHash,
 	})
 	must(t, err)
 	if created.Revision != 0 {
 		t.Fatalf("confirmed capture did not create an independent draft: %+v", created)
 	}
-	draft, err := repo.TemplateDraft(ctx, owner, created.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), created.ID)
 	must(t, err)
 	if draft.ProjectID != firstSource.ID || draft.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision ||
 		!reflect.DeepEqual(draft.Configuration, fresh.Configuration) || !reflect.DeepEqual(draft.Definition, fresh.Definition) ||
 		!reflect.DeepEqual(draft.SharedViews, fresh.SharedViews) {
 		t.Fatalf("saved draft diverged from preview: draft=%+v preview=%+v", draft, fresh)
 	}
-	summaries, err := repo.TemplateDrafts(ctx, owner)
+	summaries, err := definitionServiceForTest(repo).TemplateDrafts(ctx, definitionActorForTest(owner))
 	must(t, err)
 	found := false
 	for _, summary := range summaries {
@@ -195,7 +195,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 
 	// A later source edit and a title-only template edit leave the captured snapshot intact.
 	renameView(firstSource.ID, shared, "来源后续的另一视图名称")
-	draft, err = repo.SaveTemplateDraft(ctx, owner, created.ID, store.SaveProjectTemplateDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), created.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: "发布前只改模板名称",
 	})
 	must(t, err)
@@ -204,12 +204,12 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(draft.SharedViews, fresh.SharedViews) {
 		t.Fatalf("editing a template without recapture changed its origin: %+v", draft)
 	}
-	published, err := repo.PublishTemplateDraft(ctx, owner, created.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	published, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), created.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	if published.SourceProjectID != firstSource.ID || published.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision {
 		t.Fatalf("publication receipt lost its source: %+v", published)
 	}
-	first, err := repo.TemplateRelease(ctx, owner, created.ID, published.Revision)
+	first, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), created.ID, published.Revision)
 	must(t, err)
 	if first.SourceProjectID != firstSource.ID || first.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision ||
 		!reflect.DeepEqual(first.Configuration, fresh.Configuration) || !reflect.DeepEqual(first.Definition, fresh.Definition) ||
@@ -218,12 +218,12 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 			!reflect.DeepEqual(first.Configuration, fresh.Configuration), !reflect.DeepEqual(first.Definition, fresh.Definition),
 			!reflect.DeepEqual(first.SharedViews, fresh.SharedViews))
 	}
-	memberRelease, err := repo.TemplateRelease(ctx, spaceMember, created.ID, first.Revision)
+	memberRelease, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(spaceMember), created.ID, first.Revision)
 	must(t, err)
 	if memberRelease.SourceProjectID != "" || memberRelease.SourceProjectConfigRevision != 0 || memberRelease.Revision != first.Revision {
 		t.Fatalf("ordinary template viewer could see internal provenance or lost release access: %+v", memberRelease)
 	}
-	_, err = repo.TemplateRelease(ctx, foreign, created.ID, first.Revision)
+	_, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(foreign), created.ID, first.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 
 	secondBefore := preview(owner, secondSource.ID)
@@ -233,46 +233,46 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		secondBefore.PreviewHash == secondFresh.PreviewHash {
 		t.Fatal("recapture fixture had no independent change at the same revision")
 	}
-	sealedDraft, err := repo.TemplateDraft(ctx, owner, created.ID)
+	sealedDraft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), created.ID)
 	must(t, err)
 	recapture := store.SaveProjectTemplateDraftInput{DraftRevision: sealedDraft.DraftRevision, ProjectID: secondSource.ID,
 		Name: "同一模板的新来源", CapturePreviewHash: secondBefore.PreviewHash}
 	before = rowCounts()
-	_, err = repo.SaveTemplateDraft(ctx, owner, created.ID, recapture)
+	_, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), created.ID, recapture)
 	requireDomainError(t, err, http.StatusConflict, "stale_template_capture_preview")
-	unchanged, err := repo.TemplateDraft(ctx, owner, created.ID)
+	unchanged, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), created.ID)
 	must(t, err)
 	if !reflect.DeepEqual(unchanged, sealedDraft) {
 		t.Fatalf("rejected recapture modified the existing draft: %+v", unchanged)
 	}
 	assertUnchanged(before)
 	recapture.CapturePreviewHash = secondFresh.PreviewHash
-	secondDraft, err := repo.SaveTemplateDraft(ctx, owner, created.ID, recapture)
+	secondDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), created.ID, recapture)
 	must(t, err)
 	if secondDraft.ProjectID != secondSource.ID || secondDraft.SourceProjectConfigRevision != secondFresh.SourceProjectConfigRevision ||
 		secondDraft.DraftRevision != sealedDraft.DraftRevision+1 || len(secondDraft.SharedViews) != 1 || secondDraft.SharedViews[0].Name != secondShared.Name {
 		t.Fatalf("confirmed recapture did not adopt the fresh source: %+v", secondDraft)
 	}
-	second, err := repo.PublishTemplateDraft(ctx, owner, created.ID, store.PublishProjectTemplateDraftInput{DraftRevision: secondDraft.DraftRevision})
+	second, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), created.ID, store.PublishProjectTemplateDraftInput{DraftRevision: secondDraft.DraftRevision})
 	must(t, err)
 	if second.Revision != first.Revision+1 || second.SourceProjectID != secondSource.ID || second.SourceProjectConfigRevision != secondFresh.SourceProjectConfigRevision ||
 		second.Definition == nil || second.Definition.Types[0].Name != "第二个项目定义" {
 		t.Fatalf("new immutable release lost recapture provenance: %+v", second)
 	}
-	stillFirst, err := repo.TemplateRelease(ctx, owner, created.ID, first.Revision)
+	stillFirst, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), created.ID, first.Revision)
 	must(t, err)
 	if !reflect.DeepEqual(stillFirst, first) {
 		t.Fatalf("recapture rewrote previous release provenance or snapshot: %+v", stillFirst)
 	}
-	firstAsOtherAdmin, err := repo.TemplateRelease(ctx, otherAdmin, created.ID, first.Revision)
+	firstAsOtherAdmin, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(otherAdmin), created.ID, first.Revision)
 	must(t, err)
-	secondAsOtherAdmin, err := repo.TemplateRelease(ctx, otherAdmin, created.ID, second.Revision)
+	secondAsOtherAdmin, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(otherAdmin), created.ID, second.Revision)
 	must(t, err)
 	if firstAsOtherAdmin.SourceProjectID != firstSource.ID || firstAsOtherAdmin.SourceProjectConfigRevision != first.SourceProjectConfigRevision ||
 		secondAsOtherAdmin.SourceProjectID != "" || secondAsOtherAdmin.SourceProjectConfigRevision != 0 || secondAsOtherAdmin.Definition == nil {
 		t.Fatalf("template administration exposed provenance without per-release source access: first=%+v second=%+v", firstAsOtherAdmin, secondAsOtherAdmin)
 	}
-	clone, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "使用采集首版的项目", SpaceID: space.ID,
+	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "使用采集首版的项目", SpaceID: space.ID,
 		TemplateID: created.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
@@ -281,7 +281,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	if len(workspace.Records) != 0 || len(workspace.Members) != 1 {
 		t.Fatalf("instantiation copied source records, members, or unpublished definitions: %+v", workspace)
 	}
-	builtin, err := repo.TemplateRelease(ctx, owner, "software", 1)
+	builtin, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), "software", 1)
 	must(t, err)
 	if builtin.SourceProjectID != "" || builtin.SourceProjectConfigRevision != 0 {
 		t.Fatalf("template with no source project reported provenance: %+v", builtin)
@@ -292,11 +292,11 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		source, config, _ := newSource("可恢复的来源项目", "独立缺陷定义", "模板保留的共享视图")
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), source.ID, otherAdmin.MemberID, "admin")
 		must(t, err)
-		template, err := repo.CreateTemplate(ctx, otherAdmin, store.CreateTemplateInput{
+		template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(otherAdmin), store.CreateTemplateInput{
 			ProjectID: source.ID, Name: "来源可恢复的模板", DraftOnly: true,
 		})
 		must(t, err)
-		release, err := repo.PublishTemplateDraft(ctx, otherAdmin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: 1})
+		release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(otherAdmin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: 1})
 		must(t, err)
 
 		type captureProjection struct {
@@ -306,11 +306,11 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		}
 		read := func() captureProjection {
 			t.Helper()
-			draft, err := repo.TemplateDraft(ctx, otherAdmin, template.ID)
+			draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(otherAdmin), template.ID)
 			must(t, err)
-			preview, err := repo.TemplateRelease(ctx, otherAdmin, template.ID, release.Revision)
+			preview, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(otherAdmin), template.ID, release.Revision)
 			must(t, err)
-			catalog, err := repo.TemplateDrafts(ctx, otherAdmin)
+			catalog, err := definitionServiceForTest(repo).TemplateDrafts(ctx, definitionActorForTest(otherAdmin))
 			must(t, err)
 			for _, summary := range catalog {
 				if summary.ID == template.ID {
@@ -347,15 +347,15 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 
 	t.Run("source project demotion redacts independent capture history", func(t *testing.T) {
 		ctx := t.Context()
-		independent, err := repo.CreateTemplate(ctx, otherAdmin, store.CreateTemplateInput{
+		independent, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(otherAdmin), store.CreateTemplateInput{
 			ProjectID: firstSource.ID, Name: "独立另存后保留可移植配置", DraftOnly: true,
 		})
 		must(t, err)
-		independentRelease, err := repo.PublishTemplateDraft(ctx, otherAdmin, independent.ID, store.PublishProjectTemplateDraftInput{DraftRevision: 1})
+		independentRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(otherAdmin), independent.ID, store.PublishProjectTemplateDraftInput{DraftRevision: 1})
 		must(t, err)
-		priorDraft, err := repo.TemplateDraft(ctx, otherAdmin, independent.ID)
+		priorDraft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(otherAdmin), independent.ID)
 		must(t, err)
-		priorRelease, err := repo.TemplateRelease(ctx, otherAdmin, independent.ID, independentRelease.Revision)
+		priorRelease, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(otherAdmin), independent.ID, independentRelease.Revision)
 		must(t, err)
 		if priorDraft.ProjectID != firstSource.ID || priorDraft.SourceProjectConfigRevision != sourceConfig.Revision ||
 			priorRelease.SourceProjectID != firstSource.ID || priorRelease.SourceProjectConfigRevision != sourceConfig.Revision ||
@@ -368,17 +368,17 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		priorDraft.ProjectID, priorDraft.SourceProjectConfigRevision = "", 0
 		priorRelease.SourceProjectID, priorRelease.SourceProjectConfigRevision = "", 0
 
-		currentDraft, err := repo.TemplateDraft(ctx, otherAdmin, independent.ID)
+		currentDraft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(otherAdmin), independent.ID)
 		must(t, err)
 		if !reflect.DeepEqual(currentDraft, priorDraft) {
 			t.Fatalf("source demotion disclosed provenance or changed the portable draft: %+v", currentDraft)
 		}
-		currentRelease, err := repo.TemplateRelease(ctx, otherAdmin, independent.ID, priorRelease.Revision)
+		currentRelease, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(otherAdmin), independent.ID, priorRelease.Revision)
 		must(t, err)
 		if !reflect.DeepEqual(currentRelease, priorRelease) {
 			t.Fatalf("source demotion disclosed provenance or changed the portable release: %+v", currentRelease)
 		}
-		summaries, err := repo.TemplateDrafts(ctx, otherAdmin)
+		summaries, err := definitionServiceForTest(repo).TemplateDrafts(ctx, definitionActorForTest(otherAdmin))
 		must(t, err)
 		for _, summary := range summaries {
 			if summary.ID == independent.ID {

@@ -59,7 +59,7 @@ func validateTaskTemplateNodeDependencies(template TaskTemplate, parent ProjectW
 	for _, item := range template.Items {
 		target := "task:" + item.ID
 		for _, predecessor := range item.DependsOn {
-			add(target, "task:"+predecessor, item.scheduleLinksPredecessor(predecessor))
+			add(target, "task:"+predecessor, item.ScheduleLinksPredecessor(predecessor))
 		}
 	}
 	for _, dependency := range template.NodeDependencies {

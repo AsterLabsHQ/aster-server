@@ -49,7 +49,7 @@ func TestRelatedViewCollaboratorTemplatePolicies(t *testing.T) {
 		t.Run(probe.name, func(t *testing.T) {
 			changed := source
 			changed.Forms = slices.Clone(source.Forms)
-			layout := sourceLayout.clone()
+			layout := cloneProjectDetailLayout(sourceLayout)
 			changed.Forms[0].DetailLayout = layout
 			layout.Tabs[0].RelatedViews[0].Collaborators.RoleIDs = probe.roles
 			err := normalizeProjectDefinition(&changed)
@@ -63,7 +63,7 @@ func TestRelatedViewCollaboratorTemplatePolicies(t *testing.T) {
 			}
 		})
 	}
-	clone := sourceLayout.clone()
+	clone := cloneProjectDetailLayout(sourceLayout)
 	clone.Tabs[0].RelatedViews[0].Collaborators.RoleIDs[0] = "changed"
 	clone.Tabs[0].RelatedViews[1].Collaborators.AnyMember = true
 

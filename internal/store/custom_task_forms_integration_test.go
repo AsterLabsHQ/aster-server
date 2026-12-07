@@ -33,14 +33,14 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{{ID: "mixed-pack", Name: "实施和审验", ParentTypeID: "deliverable", Items: []store.TaskTemplateItem{
 		{ID: "implement", TypeID: "build-task", Title: "实施交付件"},
 		{ID: "inspect", TypeID: "qa-task", Title: "审验交付件", DependsOn: []string{"implement"},
 			Values: map[string]json.RawMessage{"finding": json.RawMessage(`"待复核的交付证据"`)}},
 	}}}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 
 	form, err := repo.CreateRecordForm(ctx, admin, project.ID, "qa-task")

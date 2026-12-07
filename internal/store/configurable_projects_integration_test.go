@@ -14,7 +14,7 @@ func exerciseConfigurableProjects(t *testing.T, db *sql.DB, repo *store.Store, a
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "研发项目 A"})
 	must(t, err)
-	config, err := repo.Config(ctx, actor, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
 	config.Types = []store.Type{
 		{ID: "requirement", Key: "requirement", Name: "需求", Fields: []store.Field{
@@ -65,9 +65,9 @@ func exerciseConfigurableProjects(t *testing.T, db *sql.DB, repo *store.Store, a
 		Name: "指定执行人的工作", Visibility: "shared", Mode: "list", AssigneeID: actor.MemberID,
 	})
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: project.ID, Name: "研发模板复验"})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{ProjectID: project.ID, Name: "研发模板复验"})
 	must(t, err)
-	projectB, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发项目 B", SpaceID: project.SpaceID, TemplateID: template.ID})
+	projectB, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "研发项目 B", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
 	workspace, err := repo.Workspace(ctx, actor, projectB.ID)
 	must(t, err)

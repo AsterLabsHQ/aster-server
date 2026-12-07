@@ -58,7 +58,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	start, err := repo.Config(ctx, owner, project.ID)
+	start, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	const privateValue = "historical-usage-private-value-marker"
 	const privateTitle = "historical-usage-private-title-marker"
@@ -183,7 +183,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(owner), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID, Cursor: firstPage.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	ownerCursor := list(owner, 1, "").NextCursor
-	blankProject, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "无历史引用的项目", SpaceID: space.ID})
+	blankProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "无历史引用的项目", SpaceID: space.ID})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(owner), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: blankProject.ID, Cursor: ownerCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")

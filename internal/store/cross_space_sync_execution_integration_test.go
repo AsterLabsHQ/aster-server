@@ -19,10 +19,10 @@ import (
 func publishCrossSpaceTestModule(t *testing.T, repo *store.Store, actor store.Principal, project store.Project, typeID string) int64 {
 	t.Helper()
 	ctx := t.Context()
-	config, err := repo.Config(ctx, actor, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
 	modules := append(config.Modules, store.Module{ID: "content-module", TypeID: typeID, Name: "项目模块"})
-	published, err := repo.PublishConfig(ctx, actor, project.ID, store.ProjectContentInput{Revision: config.Revision, Modules: modules})
+	published, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, store.ProjectContentInput{Revision: config.Revision, Modules: modules})
 	must(t, err)
 	if published.Revision <= config.Revision {
 		t.Fatalf("module edit did not advance project revision: %d -> %d", config.Revision, published.Revision)
@@ -443,7 +443,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	// A definition change takes effect when it is published to the source project.
 	adoptSource := func(version definitionVersion) {
 		t.Helper()
-		current, err := repo.Config(ctx, owner, source.ID)
+		current, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), source.ID)
 		must(t, err)
 		_, err = publishDefinitionFixtureToProject(ctx, repo, owner, source.ID, current.Revision, version.Revision)
 		must(t, err)

@@ -30,7 +30,7 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "生成子任务", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{
 		{ID: "fallback", Name: "默认工序", ParentTypeID: "parent", DefaultOnCreate: true,
@@ -42,7 +42,7 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 				{ID: "second", TypeID: "disabled", Title: "再生成停用任务"},
 			}},
 	}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	create := func(input store.CreateRecordInput) (store.Record, error) {
 		input.TypeID = "parent"

@@ -37,7 +37,7 @@ func TestProjectNodeElementRulesUseResolvedAndEligibleCounts(t *testing.T) {
 			for _, outcome := range test.optional {
 				evidence.addElementOutcome(outcome, false)
 			}
-			if got := conclusion.evaluate([]string{"go"}, evidence); got != test.want {
+			if got := evaluateProjectNodeConclusion(conclusion, []string{"go"}, evidence); got != test.want {
 				t.Fatalf("node conclusion = %q, want %q", got, test.want)
 			}
 		})

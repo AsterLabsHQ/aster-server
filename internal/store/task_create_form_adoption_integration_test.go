@@ -30,14 +30,14 @@ func exerciseTaskCreateFormAdoption(t *testing.T, ctx context.Context, repo *sto
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "待采用", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{{ID: "pack", Name: "任务包", ParentTypeID: "bug", Items: []store.TaskTemplateItem{
 		{ID: "step", TypeID: "requirement", Title: "自动使用类型默认值"},
 	}}}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
-	legacyTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: project.ID, Name: "旧版已发布模板"})
+	legacyTemplate, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{ProjectID: project.ID, Name: "旧版已发布模板"})
 	must(t, err)
 
 	saved.Forms[1].Fields = []store.ProjectFormField{{FieldID: "evidence", RequiredWhen: &store.ProjectFormCondition{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}}
@@ -54,14 +54,14 @@ func exerciseTaskCreateFormAdoption(t *testing.T, ctx context.Context, repo *sto
 	}
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	requireDomainError(t, err, http.StatusConflict, "task_template_create_form_incompatible")
-	unchanged, err := repo.Config(ctx, admin, project.ID)
+	unchanged, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	if unchanged.Revision != config.Revision {
 		t.Fatalf("failed adoption changed project configuration: %+v", unchanged)
 	}
 
 	config.TaskTemplates[0].Items[0].Values = map[string]json.RawMessage{"evidence": json.RawMessage(`"verified"`)}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	config, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
@@ -71,7 +71,7 @@ func exerciseTaskCreateFormAdoption(t *testing.T, ctx context.Context, repo *sto
 		string(form.ConditionValues["priority"]) != `"urgent"` {
 		t.Fatalf("adoption did not enable the new form: config=%+v form=%+v", config, form)
 	}
-	cloned, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{TemplateID: legacyTemplate.ID, SpaceID: space.ID, Name: "从旧版模板创建"})
+	cloned, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{TemplateID: legacyTemplate.ID, SpaceID: space.ID, Name: "从旧版模板创建"})
 	must(t, err)
 	clonedForm, err := repo.CreateRecordForm(ctx, admin, cloned.ID, "requirement")
 	must(t, err)

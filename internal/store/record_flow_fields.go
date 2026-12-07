@@ -21,7 +21,7 @@ func projectTypeFields(config ProjectDefinition, kind ProjectWorkItemType) map[s
 	fields := indexBy(config.Fields, func(field ProjectField) string { return field.ID })
 	result := make(map[string]Field, len(kind.FieldBindings))
 	for _, binding := range kind.FieldBindings {
-		result[binding.FieldID] = binding.asProjectField(fields[binding.FieldID])
+		result[binding.FieldID] = binding.AsProjectField(fields[binding.FieldID])
 	}
 	return result
 }

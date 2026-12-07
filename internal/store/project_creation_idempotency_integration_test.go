@@ -121,11 +121,11 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 	must(t, err)
 	_, err = publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{ProjectID: project.ID, Name: "幂等空间模板"})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{ProjectID: project.ID, Name: "幂等空间模板"})
 	must(t, err)
 	fromTemplate := store.CreateProjectInput{Name: "从项目模板建项", SpaceID: space.ID, TemplateID: template.ID, IdempotencyKey: "template-source"}
 	copy := create(owner, fromTemplate)
-	config, err := repo.Config(ctx, owner, copy.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), copy.ID)
 	must(t, err)
 	if create(owner, fromTemplate) != copy {
 		t.Fatalf("template replay lost its pinned version: %+v", config)
@@ -142,7 +142,7 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 	auditQuery := `SELECT count(*) FROM audit_events WHERE tenant_id = $1 AND event_type = 'project.created'`
 	outboxQuery := `SELECT count(*) FROM event_outbox WHERE tenant_id = $1 AND event_type = 'project.created'`
 	auditBefore, outboxBefore := count(auditQuery, owner.TenantID), count(outboxQuery, owner.TenantID)
-	_, err = repo.CreateProject(ctx, owner, rollback)
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), rollback)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "test_reject_creation_key" {
 		t.Fatalf("expected late transaction failure, got %v", err)

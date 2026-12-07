@@ -8,37 +8,39 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type templateUpgradeTestStore struct {
 	Store
-	actor      store.Principal
+	definitionTestService
+	actor      definition.Actor
 	templateID string
 	preview    store.ProjectTemplateUpgradeInput
 	apply      store.ApplyProjectTemplateUpgradeInput
 	calls      int
 }
 
-func (s *templateUpgradeTestStore) TemplateUpgradeProjects(_ context.Context, actor store.Principal, templateID string) ([]store.ProjectTemplateUpgradeProject, error) {
+func (s *templateUpgradeTestStore) TemplateUpgradeProjects(_ context.Context, actor definition.Actor, templateID string) ([]definition.ProjectTemplateUpgradeProject, error) {
 	s.actor, s.templateID = actor, templateID
 	s.calls++
 	return nil, nil
 }
 
-func (s *templateUpgradeTestStore) PreviewTemplateUpgrade(_ context.Context, actor store.Principal, templateID string, input store.ProjectTemplateUpgradeInput) (store.ProjectTemplateUpgradeResult, error) {
+func (s *templateUpgradeTestStore) PreviewTemplateUpgrade(_ context.Context, actor definition.Actor, templateID string, input definition.ProjectTemplateUpgradeInput) (definition.ProjectTemplateUpgradeResult, error) {
 	s.actor, s.templateID, s.preview = actor, templateID, input
 	s.calls++
-	return store.ProjectTemplateUpgradeResult{
+	return definition.ProjectTemplateUpgradeResult{
 		TemplateID: templateID, TemplateRevision: input.TemplateRevision, PreviewHash: strings.Repeat("a", 64),
 		Projects: []store.ProjectTemplateUpgradeEntry{{ProjectID: input.Projects[0].ProjectID, Status: "conflicts"}},
 	}, nil
 }
 
-func (s *templateUpgradeTestStore) ApplyTemplateUpgrade(_ context.Context, actor store.Principal, templateID string, input store.ApplyProjectTemplateUpgradeInput) (store.ProjectTemplateUpgradeResult, error) {
+func (s *templateUpgradeTestStore) ApplyTemplateUpgrade(_ context.Context, actor definition.Actor, templateID string, input definition.ApplyProjectTemplateUpgradeInput) (definition.ProjectTemplateUpgradeResult, error) {
 	s.actor, s.templateID, s.apply = actor, templateID, input
 	s.calls++
-	return store.ProjectTemplateUpgradeResult{
+	return definition.ProjectTemplateUpgradeResult{
 		TemplateID: templateID, TemplateRevision: input.TemplateRevision,
 		Projects: []store.ProjectTemplateUpgradeEntry{{ProjectID: input.Projects[0].ProjectID, Status: "drafted"}},
 	}, nil
@@ -83,7 +85,7 @@ func TestProjectTemplateUpgradeTransport(t *testing.T) {
 			}
 		})
 	}
-	if data.calls != 3 || data.templateID != "template" || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" ||
+	if data.calls != 3 || data.templateID != "template" || data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" ||
 		data.preview.TemplateRevision != 2 || data.preview.Projects[0].ProjectID != "project" ||
 		data.preview.Projects[0].Resolutions["/workflows/release/nodes/approve"] != "template" ||
 		!data.apply.PublishConflictFree || data.apply.PreviewHash != hash {

@@ -8,10 +8,9 @@ import (
 )
 
 type configScope struct {
-	tx           *sql.Tx
-	tenant       string
-	project      string
-	reuseWriteID string
+	tx      *sql.Tx
+	tenant  string
+	project string
 }
 
 func (scope configScope) checkCompatibility(ctx context.Context, previous, next ProjectConfig) error {
@@ -117,7 +116,7 @@ func (scope configScope) checkFields(ctx context.Context, previous, next Type) e
 		}
 	}
 	for _, field := range next.Fields {
-		if field.hasReadRestrictions() && !oldFields[field.ID].hasReadRestrictions() {
+		if field.HasReadRestrictions() && !oldFields[field.ID].HasReadRestrictions() {
 			if err := scope.checkPinnedNodeConditionField(ctx, next.ID, field.ID); err != nil {
 				return err
 			}

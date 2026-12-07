@@ -15,17 +15,6 @@ func remapProjectDefinitionGroups(definition *ProjectDefinition, mappings map[st
 	}
 }
 
-func remapTemplateModuleGroups(modules []Module, mappings map[string]string) {
-	if len(mappings) == 0 {
-		return
-	}
-	for i := range modules {
-		if len(modules[i].VisibleGroupIDs) > 0 {
-			modules[i].VisibleGroupIDs = remappedGroupIDs(modules[i].VisibleGroupIDs, mappings)
-		}
-	}
-}
-
 // definitionGroupReferences copies every group reference list of the definition's types so the
 // caller can rewrite them without touching a shared original.
 func definitionGroupReferences(definition *ProjectDefinition) []*[]string {
@@ -46,7 +35,7 @@ func definitionGroupReferences(definition *ProjectDefinition) []*[]string {
 		if kind.ActionPolicy != nil {
 			policy := *kind.ActionPolicy
 			kind.ActionPolicy = &policy
-			for _, rule := range policy.ruleSlots() {
+			for _, rule := range policy.RuleSlots() {
 				if *rule != nil {
 					copied := **rule
 					*rule = &copied

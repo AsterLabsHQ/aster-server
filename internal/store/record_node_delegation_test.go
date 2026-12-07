@@ -60,11 +60,11 @@ func TestBusinessLineNodeOverridePreservesRecordedVotes(t *testing.T) {
 		{From: "review", To: "publish", Condition: &ProjectNodeCondition{FieldID: "approved", Equals: json.RawMessage("true")}},
 		{From: "review", To: "revise", Otherwise: true},
 	}
-	attempt.finish(edges, map[string]json.RawMessage{"approved": json.RawMessage("true")}, now)
+	finishRecordNodeAttempt(&attempt, edges, map[string]json.RawMessage{"approved": json.RawMessage("true")}, now)
 	if attempt.State != nodeCompleted || attempt.ClosedAt == nil || !slices.Equal(attempt.SelectedSuccessorIDs, []string{"publish"}) {
 		t.Fatalf("closing the attempt did not advance its selected branch: %+v", attempt)
 	}
-	if !slices.Equal(attempt.confirmedMembers(), []string{"existing-voter"}) {
+	if !slices.Equal(attempt.ConfirmedMembers(), []string{"existing-voter"}) {
 		t.Fatalf("closing the attempt changed the voters: %+v", attempt.Votes)
 	}
 }

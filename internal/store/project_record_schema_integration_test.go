@@ -172,10 +172,10 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	must(t, err)
 	assertCatalog(1, false)
 	assertEmptyFeed()
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.Modules = []store.Module{{ID: "bugs", TypeID: "bug", Name: "内部模块名"}}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	// Reproduce a legacy raw-only row inside this subscription's retained interval.
 	changed, err := db.ExecContext(ctx, `UPDATE event_outbox SET customer_visible=true, customer_payload=NULL
@@ -187,13 +187,13 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	if count != 1 {
 		t.Fatalf("expected one raw-only fixture row, got %d", count)
 	}
-	otherConfig, err := repo.Config(ctx, admin, otherProject.ID)
+	otherConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), otherProject.ID)
 	must(t, err)
-	_, err = repo.PublishConfig(ctx, admin, otherProject.ID, projectContent(otherConfig))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), otherProject.ID, projectContent(otherConfig))
 	must(t, err)
 	assertEmptyFeed()
 	config.Modules[0].Name = "新的模块名"
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	assertCatalog(config.Revision, false)
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, v2.Revision)
@@ -234,7 +234,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	}
 
 	adopted.Modules[0].Name = "撤权前发布"
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(adopted))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(adopted))
 	must(t, err)
 	job, err = openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)

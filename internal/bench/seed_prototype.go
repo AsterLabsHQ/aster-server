@@ -93,7 +93,7 @@ type prototypeProjectConfig struct {
 	treeViewSettings, scheduleViewSettings []byte
 }
 
-// buildPrototypeProjectConfig uses the real store.CreateProject(software) +
+// buildPrototypeProjectConfig uses the real definition.Service CreateProject(software) +
 // SaveProjectDefinitionDraft + PublishProjectDefinitionDraft flow on a temporary tenant so
 // every replicated project uses 100% business-validated schema rows and JSON snapshots, then
 // truncates the temporary tenant before deterministic bulk seeding begins.
@@ -118,12 +118,13 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype space actor: %w", err)
 	}
-	spaces := api.NewDefinitionService(tx, identities)
-	space, err := spaces.CreateSpace(ctx, definition.Actor{Subject: subject}, "Prototype Space")
+	actor := definition.Actor{Subject: subject}
+	definitions := api.NewDefinitionService(tx, identities, api.WithDefinitionStore(repo))
+	space, err := definitions.CreateSpace(ctx, actor, "Prototype Space")
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype space: %w", err)
 	}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	project, err := definitions.CreateProject(ctx, actor, store.CreateProjectInput{
 		Name:       "Prototype Software",
 		SpaceID:    space.ID,
 		TemplateID: "software",
@@ -131,7 +132,7 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype project: %w", err)
 	}
-	draft, err := repo.ProjectDefinitionDraft(ctx, admin, project.ID)
+	draft, err := definitions.ProjectDefinitionDraft(ctx, actor, project.ID)
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("read prototype definition draft: %w", err)
 	}
@@ -185,7 +186,7 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 		}
 	}
 	addBenchTreeDefinition(&def)
-	savedDraft, err := repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
+	savedDraft, err := definitions.SaveProjectDefinitionDraft(ctx, actor, project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision:            draft.Revision,
 		BaseProjectRevision: draft.BaseProjectRevision,
 		Configuration:       def,
@@ -193,14 +194,14 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("save prototype definition draft: %w", err)
 	}
-	preview, err := repo.PreviewProjectDefinitionDraft(ctx, admin, project.ID, store.PreviewProjectDefinitionDraftInput{
+	preview, err := definitions.PreviewProjectDefinitionDraft(ctx, actor, project.ID, store.PreviewProjectDefinitionDraftInput{
 		Revision:            savedDraft.Revision,
 		BaseProjectRevision: savedDraft.BaseProjectRevision,
 	})
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("preview prototype definition draft: %w", err)
 	}
-	published, err := repo.PublishProjectDefinitionDraft(ctx, admin, project.ID, store.PublishProjectDefinitionDraftInput{
+	published, err := definitions.PublishProjectDefinitionDraft(ctx, actor, project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision:            savedDraft.Revision,
 		BaseProjectRevision: savedDraft.BaseProjectRevision,
 		PreviewHash:         preview.PreviewHash,

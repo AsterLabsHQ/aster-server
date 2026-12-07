@@ -84,11 +84,11 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	if rule.Action.ChannelID != homeChannel {
 		t.Fatalf("rule did not save its scoped delivery destination: %+v", rule.Action)
 	}
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "从通知项目另存", ProjectID: project.ID,
 	})
 	must(t, err)
-	templateRelease, err := repo.TemplateRelease(ctx, admin, template.ID, template.Revision)
+	templateRelease, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(admin), template.ID, template.Revision)
 	must(t, err)
 	if slices.ContainsFunc(templateRelease.Configuration.AutomationTemplates, func(preset store.AutomationTemplate) bool {
 		return preset.ID == ruleID || preset.Action.Kind == "send_channel_message"

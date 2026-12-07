@@ -329,7 +329,7 @@ func (s *Store) applyTaskTemplateInTransaction(ctx context.Context, tx *sql.Tx, 
 	if template.ParentTypeID != parent.TypeID {
 		return ApplyTaskTemplateResult{}, invalid("task_template_parent_type", "此任务模板不适用于该工作项类型")
 	}
-	if !newParent && template.changesParentPlan() {
+	if !newParent && template.ChangesParentPlan() {
 		var err error
 		ctx, err = authorizePlanTopology(ctx, tx, principal, true)
 		if err != nil {
@@ -339,7 +339,7 @@ func (s *Store) applyTaskTemplateInTransaction(ctx context.Context, tx *sql.Tx, 
 	if err := validateTaskTemplateParentWorkflow(ctx, access, parent, template, !newParent); err != nil {
 		return ApplyTaskTemplateResult{}, err
 	}
-	parentAffected := template.targetsParentNode()
+	parentAffected := template.TargetsParentNode()
 	if err := validateTaskTemplateInput(template, input); err != nil {
 		return ApplyTaskTemplateResult{}, err
 	}
@@ -554,7 +554,7 @@ func instantiateTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAcces
 		for _, before := range entry.DependsOn {
 			item := &items[i]
 			if _, err := tx.ExecContext(ctx, `INSERT INTO task_dependencies (tenant_id, project_id, task_id, predecessor_id, schedule_linked)
-				VALUES ($1, $2, $3, $4, $5)`, principal.TenantID, projectID, item.ID, ids[before], entry.scheduleLinksPredecessor(before)); err != nil {
+				VALUES ($1, $2, $3, $4, $5)`, principal.TenantID, projectID, item.ID, ids[before], entry.ScheduleLinksPredecessor(before)); err != nil {
 				return nil, err
 			}
 			item.PredecessorIDs = append(item.PredecessorIDs, ids[before])

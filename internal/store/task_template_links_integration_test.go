@@ -18,7 +18,7 @@ func TestTaskTemplateLinksOnPostgres(t *testing.T) {
 	_ = store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "内容制作工序关联")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "角色制作模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -50,17 +50,17 @@ func TestTaskTemplateLinksOnPostgres(t *testing.T) {
 				InitialLinks: []store.TaskTemplateInitialLink{{RelationID: "asset_models", Direction: "reverse"}}},
 		}},
 	}
-	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definitions, TaskTemplates: &pack,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	pack[0].Items[1].Title = "新版建模工序"
-	newDraft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	newDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: template.Name, TaskTemplates: &pack,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: newDraft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: newDraft.DraftRevision})
 	must(t, err)
 }

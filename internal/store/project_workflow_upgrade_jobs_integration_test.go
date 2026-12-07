@@ -49,17 +49,17 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	graph.Nodes = graph.Nodes[:2]
 	graph.Edges = graph.Edges[:1]
 	definition.Revision = 0
-	current, err := repo.ProjectDefinitionDraft(ctx, actor, project.ID)
+	current, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
-	draft, err := repo.SaveProjectDefinitionDraft(ctx, actor, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: current.Revision, BaseProjectRevision: current.BaseProjectRevision, Configuration: definition,
 	})
 	must(t, err)
 	input := store.PreviewProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}
-	standard, err := repo.PreviewProjectDefinitionDraft(ctx, actor, project.ID, input)
+	standard, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, input)
 	must(t, err)
 	input.AutoUpgradeUnfinished = true
-	preview, err := repo.PreviewProjectDefinitionDraft(ctx, actor, project.ID, input)
+	preview, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, input)
 	must(t, err)
 	want := store.ProjectWorkflowUpgradeCounts{Eligible: 2, NeedsConfirmation: 1, Completed: 1}
 	if !preview.CanPublish || preview.WorkflowUpgrade == nil || *preview.WorkflowUpgrade != want || preview.PreviewHash == standard.PreviewHash {
@@ -68,16 +68,16 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	publish := store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, AutoUpgradeUnfinished: true, PreviewHash: standard.PreviewHash,
 	}
-	_, err = repo.PublishProjectDefinitionDraft(ctx, actor, project.ID, publish)
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, publish)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")
 	publish.PreviewHash = preview.PreviewHash
-	published, err := repo.PublishProjectDefinitionDraft(ctx, actor, project.ID, publish)
+	published, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, publish)
 	must(t, err)
 	_, err = editProjectDefinition(ctx, repo, actor, project.ID, func(current *store.ProjectDefinition) {
 		current.Fields[0].Name = "调整字段显示名称"
 	})
 	must(t, err)
-	staged, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, "", 10)
+	staged, err := definitionServiceForTest(repo).ProjectWorkflowUpgrade(ctx, definitionActorForTest(actor), project.ID, published.Revision, "", 10)
 	must(t, err)
 	if staged.State != "pending" || len(staged.Items) != 0 {
 		t.Fatalf("upgrade ran before the worker claimed it: %+v", staged)
@@ -85,14 +85,14 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_automatic_upgrade_history
 		CHECK (event_type <> 'work_item.workflow_migrated') NOT VALID`)
 	must(t, err)
-	processed, err := repo.RunNextProjectWorkflowUpgrade(ctx)
+	processed, err := definitionServiceForTest(repo).RunNextProjectWorkflowUpgrade(ctx)
 	if !processed || err == nil {
 		t.Fatalf("worker did not report the failed transaction: %t, %v", processed, err)
 	}
 	var attempts int
 	must(t, db.QueryRowContext(ctx, `SELECT attempts FROM project_workflow_upgrade_jobs
 		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, actor.TenantID, project.ID, published.Revision).Scan(&attempts))
-	failed, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, "", 10)
+	failed, err := definitionServiceForTest(repo).ProjectWorkflowUpgrade(ctx, definitionActorForTest(actor), project.ID, published.Revision, "", 10)
 	must(t, err)
 	old, err := repo.Record(ctx, actor, project.ID, intake.ID)
 	must(t, err)
@@ -104,12 +104,12 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE project_workflow_upgrade_jobs SET available_at=clock_timestamp()
 		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, actor.TenantID, project.ID, published.Revision)
 	must(t, err)
-	processed, err = repo.RunNextProjectWorkflowUpgrade(ctx)
+	processed, err = definitionServiceForTest(repo).RunNextProjectWorkflowUpgrade(ctx)
 	must(t, err)
 	if !processed {
 		t.Fatal("worker did not claim the requested upgrade")
 	}
-	page, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, "", 2)
+	page, err := definitionServiceForTest(repo).ProjectWorkflowUpgrade(ctx, definitionActorForTest(actor), project.ID, published.Revision, "", 2)
 	must(t, err)
 	if page.State != "finished" || page.Upgraded != 2 || page.NeedsConfirmation != 1 || page.Completed != 1 ||
 		len(page.Items) != 2 || page.NextAfter == "" {
@@ -120,7 +120,7 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	if attempts != 0 {
 		t.Fatalf("successful batch left %d consecutive failures", attempts)
 	}
-	tail, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, page.NextAfter, 2)
+	tail, err := definitionServiceForTest(repo).ProjectWorkflowUpgrade(ctx, definitionActorForTest(actor), project.ID, published.Revision, page.NextAfter, 2)
 	must(t, err)
 	if len(tail.Items) != 2 || tail.NextAfter != "" {
 		t.Fatalf("unexpected second result page: %+v", tail)
@@ -152,12 +152,12 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected workflow upgrade history for %q: %+v", item.Title, history)
 		}
 	}
-	processed, err = repo.RunNextProjectWorkflowUpgrade(ctx)
+	processed, err = definitionServiceForTest(repo).RunNextProjectWorkflowUpgrade(ctx)
 	must(t, err)
 	if processed {
 		t.Fatal("finished upgrade was executed twice")
 	}
-	releases, err := repo.ProjectDefinitionReleases(ctx, actor, project.ID, 0, 5)
+	releases, err := definitionServiceForTest(repo).ProjectDefinitionReleases(ctx, definitionActorForTest(actor), project.ID, 0, 5)
 	must(t, err)
 	if !slices.ContainsFunc(releases.Items, func(release store.ProjectDefinitionReleaseSummary) bool {
 		return release.Revision == published.Revision && release.WorkflowUpgradeState == "finished"
@@ -180,17 +180,17 @@ func TestProjectWorkflowUpgradeBlocksAfterConsecutiveFailuresOnPostgres(t *testi
 	item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "旧流程工作项"}, "")
 	must(t, err)
 	reviseWorkflow(&definition.Workflows[0])
-	current, err := repo.ProjectDefinitionDraft(ctx, actor, project.ID)
+	current, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
-	draft, err := repo.SaveProjectDefinitionDraft(ctx, actor, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: current.Revision, BaseProjectRevision: current.BaseProjectRevision, Configuration: definition,
 	})
 	must(t, err)
-	preview, err := repo.PreviewProjectDefinitionDraft(ctx, actor, project.ID, store.PreviewProjectDefinitionDraftInput{
+	preview, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, store.PreviewProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, AutoUpgradeUnfinished: true,
 	})
 	must(t, err)
-	published, err := repo.PublishProjectDefinitionDraft(ctx, actor, project.ID, store.PublishProjectDefinitionDraftInput{
+	published, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 		AutoUpgradeUnfinished: true, PreviewHash: preview.PreviewHash,
 	})
@@ -207,11 +207,11 @@ func TestProjectWorkflowUpgradeBlocksAfterConsecutiveFailuresOnPostgres(t *testi
 	}
 	for attempt := 1; attempt <= 10; attempt++ {
 		makeDue()
-		processed, err := repo.RunNextProjectWorkflowUpgrade(ctx)
+		processed, err := definitionServiceForTest(repo).RunNextProjectWorkflowUpgrade(ctx)
 		if !processed || err == nil {
 			t.Fatalf("attempt %d did not report the migration failure: %t, %v", attempt, processed, err)
 		}
-		status, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, "", 10)
+		status, err := definitionServiceForTest(repo).ProjectWorkflowUpgrade(ctx, definitionActorForTest(actor), project.ID, published.Revision, "", 10)
 		must(t, err)
 		var attempts int
 		var finished bool
@@ -227,7 +227,7 @@ func TestProjectWorkflowUpgradeBlocksAfterConsecutiveFailuresOnPostgres(t *testi
 		}
 	}
 
-	release, err := repo.ProjectDefinitionRelease(ctx, actor, project.ID, published.Revision)
+	release, err := definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(actor), project.ID, published.Revision)
 	must(t, err)
 	if release.WorkflowUpgradeState != "blocked" {
 		t.Fatalf("definition release did not expose blocked upgrade: %+v", release)
@@ -240,7 +240,7 @@ func TestProjectWorkflowUpgradeBlocksAfterConsecutiveFailuresOnPostgres(t *testi
 	_, err = db.ExecContext(ctx, "ALTER TABLE audit_events DROP CONSTRAINT reject_automatic_upgrade_history")
 	must(t, err)
 	makeDue()
-	processed, err := repo.RunNextProjectWorkflowUpgrade(ctx)
+	processed, err := definitionServiceForTest(repo).RunNextProjectWorkflowUpgrade(ctx)
 	must(t, err)
 	if processed {
 		t.Fatal("blocked job was claimed again after the failure went away")

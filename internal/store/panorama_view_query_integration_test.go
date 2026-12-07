@@ -173,7 +173,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	}
 	secondDraft.Workflows[0].Statuses[0].Name = "当前新版待处理"
 	renamed := publishDefinitionFixture(t, repo, owner, second.SpaceID, secondDraft)
-	secondConfig, err := repo.Config(ctx, owner, second.ID)
+	secondConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), second.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, second.ID, secondConfig.Revision, renamed.Revision)
 	must(t, err)
@@ -195,7 +195,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 
 	firstDraft.Types[0].FieldBindings[0].ReadRoleIDs = []string{"qa"}
 	published := publishDefinitionFixture(t, repo, owner, first.SpaceID, firstDraft)
-	config, err := repo.Config(ctx, owner, first.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), first.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, first.ID, config.Revision, published.Revision)
 	must(t, err)

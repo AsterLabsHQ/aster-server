@@ -97,7 +97,7 @@ func TestProjectNodeConclusionRuleEvaluation(t *testing.T) {
 		"one risky":            {[]string{"go", "risk", "go", "go"}, "risk"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := conclusion.evaluate(test.personal, recordNodeConclusionEvidence{}); got != test.want {
+			if got := evaluateProjectNodeConclusion(conclusion, test.personal, recordNodeConclusionEvidence{}); got != test.want {
 				t.Fatalf("evaluate(%v) = %q, want %q", test.personal, got, test.want)
 			}
 		})
@@ -217,11 +217,11 @@ func TestRecordNodeAttemptConfirmKeepsConclusion(t *testing.T) {
 	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
 	attempt := reviewNodeAttempt(RecordNodeVote{MemberID: "ana", ConfirmedAt: now, ConclusionID: "nogo"})
 	blocked := &RecordNodeConclusion{OptionID: "nogo", Outcome: NodeConclusionFailed, Blocked: true}
-	attempt.confirm("ben", false, false, RecordNodeActionInput{ConclusionID: "nogo", Comment: "缺少接口评审"}, blocked, nil, nil, now)
+	confirmRecordNodeAttempt(&attempt, "ben", false, false, RecordNodeActionInput{ConclusionID: "nogo", Comment: "缺少接口评审"}, blocked, nil, nil, now)
 	if attempt.State != nodeActive || attempt.Conclusion != blocked || attempt.Votes[1].Comment != "缺少接口评审" {
 		t.Fatalf("blocked attempt = %+v", attempt)
 	}
-	attempt.confirm("ana", true, true, RecordNodeActionInput{ConclusionID: "go"},
+	confirmRecordNodeAttempt(&attempt, "ana", true, true, RecordNodeActionInput{ConclusionID: "go"},
 		&RecordNodeConclusion{OptionID: "go", Outcome: NodeConclusionPassed}, nil, nil, now)
 	if attempt.State != nodeCompleted || len(attempt.Votes) != 2 || attempt.Votes[0].ConclusionID != "go" || attempt.Conclusion.Blocked {
 		t.Fatalf("revised attempt = %+v", attempt)
@@ -277,7 +277,7 @@ func TestSelectRecordNodeSuccessorsByConclusion(t *testing.T) {
 		}
 	}
 	attempt := RecordNodeAttempt{State: nodeActive, Conclusion: &RecordNodeConclusion{OptionID: "nogo"}}
-	attempt.finish(edges, nil, time.Now())
+	finishRecordNodeAttempt(&attempt, edges, nil, time.Now())
 	if !slices.Equal(attempt.SelectedSuccessorIDs, []string{"rework", "record"}) {
 		t.Fatalf("finish ignored the attempt conclusion: %v", attempt.SelectedSuccessorIDs)
 	}

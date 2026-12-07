@@ -5,46 +5,6 @@ import (
 	"database/sql"
 )
 
-type WorkItemActionPolicy struct {
-	Create       *WorkItemActionRule `json:"create,omitempty"`
-	Update       *WorkItemActionRule `json:"update,omitempty"`
-	BatchUpdate  *WorkItemActionRule `json:"batchUpdate,omitempty"`
-	Export       *WorkItemActionRule `json:"export,omitempty"`
-	Transition   *WorkItemActionRule `json:"transition,omitempty"`
-	Archive      *WorkItemActionRule `json:"archive,omitempty"`
-	Restore      *WorkItemActionRule `json:"restore,omitempty"`
-	Delete       *WorkItemActionRule `json:"delete,omitempty"`
-	Recover      *WorkItemActionRule `json:"recover,omitempty"`
-	TeamWorkTime *WorkItemActionRule `json:"teamWorkTime,omitempty"`
-	TeamWorkload *WorkItemActionRule `json:"teamWorkload,omitempty"`
-}
-
-type WorkItemActionRule struct {
-	ProjectEditors bool     `json:"projectEditors,omitempty"`
-	Creator        bool     `json:"creator,omitempty"`
-	Assignees      bool     `json:"assignees,omitempty"`
-	Applications   bool     `json:"applications,omitempty"`
-	RoleIDs        []string `json:"roleIds,omitempty"`
-	GroupIDs       []string `json:"groupIds,omitempty"`
-}
-
-func (policy *WorkItemActionPolicy) rules() []*WorkItemActionRule {
-	slots := policy.ruleSlots()
-	rules := make([]*WorkItemActionRule, 0, len(slots))
-	for _, slot := range slots {
-		if *slot != nil {
-			rules = append(rules, *slot)
-		}
-	}
-	return rules
-}
-
-func (policy *WorkItemActionPolicy) ruleSlots() []**WorkItemActionRule {
-	return []**WorkItemActionRule{&policy.Create, &policy.Update, &policy.BatchUpdate, &policy.Export,
-		&policy.Transition, &policy.Archive, &policy.Restore, &policy.Delete, &policy.Recover,
-		&policy.TeamWorkTime, &policy.TeamWorkload}
-}
-
 func validateWorkItemActionPolicy(policy *WorkItemActionPolicy) error {
 	if policy == nil {
 		return nil
@@ -68,7 +28,7 @@ func validateWorkItemActionPolicy(policy *WorkItemActionPolicy) error {
 	if rule := policy.TeamWorkload; rule != nil && rule.Applications {
 		return invalid("invalid_work_item_action_policy", "团队工作量汇总仅支持成员身份")
 	}
-	for _, rule := range policy.rules() {
+	for _, rule := range policy.Rules() {
 		if rule == nil {
 			continue
 		}
@@ -99,7 +59,7 @@ func visitSpaceActionPolicyGroups(config ProjectDefinition, visit func(ProjectWo
 		if kind.ActionPolicy == nil {
 			continue
 		}
-		for _, rule := range kind.ActionPolicy.rules() {
+		for _, rule := range kind.ActionPolicy.Rules() {
 			if rule == nil {
 				continue
 			}
@@ -116,7 +76,7 @@ func validateWorkItemActionPolicyBindings(policy *WorkItemActionPolicy, boundRol
 	if policy == nil {
 		return nil
 	}
-	for _, rule := range policy.rules() {
+	for _, rule := range policy.Rules() {
 		if rule == nil {
 			continue
 		}

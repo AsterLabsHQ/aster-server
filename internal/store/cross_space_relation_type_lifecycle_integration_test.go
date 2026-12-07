@@ -35,7 +35,7 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	sourceProject, err := createProjectFromDefinition(ctx, repo, sourceAdmin, store.CreateProjectInput{Name: "研发需求项目", SpaceID: source.ID}, nativeRelease.Revision)
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, targetAdmin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(targetAdmin), store.CreateTemplateInput{
 		Name: "交付生命周期模板", SpaceID: target.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -43,16 +43,16 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 	independent.Types[0].ReadGroupIDs = []string{group.ID}
 	saveTemplate := func(revision int64) store.ProjectTemplateDraft {
 		t.Helper()
-		draft, err := repo.SaveTemplateDraft(ctx, targetAdmin, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(targetAdmin), template.ID, store.SaveProjectTemplateDraftInput{
 			Name: template.Name, DraftRevision: revision, Definition: &independent,
 		})
 		must(t, err)
 		return draft
 	}
 	templateDraft := saveTemplate(1)
-	firstRelease, err := repo.PublishTemplateDraft(ctx, targetAdmin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
+	firstRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(targetAdmin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
-	targetProject, err := repo.CreateProject(ctx, targetAdmin, store.CreateProjectInput{Name: "缺陷交付项目", SpaceID: target.ID,
+	targetProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(targetAdmin), store.CreateProjectInput{Name: "缺陷交付项目", SpaceID: target.ID,
 		TemplateID: template.ID, TemplateRevision: firstRelease.Revision})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(targetAdmin), targetProject.ID, sourceAdmin.MemberID, "viewer")

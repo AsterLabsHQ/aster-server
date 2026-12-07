@@ -43,7 +43,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, secondAdmin.MemberID, "admin")
 	must(t, err)
-	projectConfig, err := repo.Config(ctx, owner, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	projectConfig.TaskTemplates = []store.TaskTemplate{{ID: "protected-template", Name: "私有交付清单", ParentTypeID: "delivery",
 		Items: []store.TaskTemplateItem{{ID: "proof", Title: "交付确认", TypeID: "private-task",
@@ -181,7 +181,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		must(t, err)
 		newRelease, err := publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, newDraft.Revision)
 		must(t, err)
-		current, err := repo.Config(ctx, owner, project.ID)
+		current, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 		must(t, err)
 		_, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, current.Revision, newRelease.Revision)
 		must(t, err)

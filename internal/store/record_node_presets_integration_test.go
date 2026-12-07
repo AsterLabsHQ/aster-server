@@ -63,7 +63,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	secondDateRule.OffsetWorkdays = 4
 	graph.ScheduleRules = []store.ProjectNodeScheduleRule{secondDateRule}
 	second := publishDefinitionFixture(t, repo, owner, space.ID, config)
-	projectConfig, err := repo.Config(ctx, owner, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, projectConfig.Revision, second.Revision)
 	must(t, err)

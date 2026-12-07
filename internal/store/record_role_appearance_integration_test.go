@@ -79,7 +79,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	updatedConfig, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	updatedConfig.Types[0].RoleAppearancePolicies["qa"] = store.RoleAppearancePolicy{Mode: "always"}
-	currentConfig, err := repo.Config(ctx, admin, project.ID)
+	currentConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	updatedRelease := publishDefinitionFixture(t, repo, admin, space.ID, updatedConfig)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, updatedRelease.Revision)

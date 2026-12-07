@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -11,38 +12,55 @@ import (
 
 	definitionapi "ones.local/backend/internal/api/definition"
 	identityapi "ones.local/backend/internal/api/identity"
+	planningapi "ones.local/backend/internal/api/planning"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/domain/definition"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
+	domainviews "ones.local/backend/internal/domain/views"
 	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
 )
 
 // NewDefinitionService connects transactional Identity commands, domain/search
-// catalog indexing, project access, and narrow work-item/event collaborators.
+// catalog indexing, domain/views and domain/planning writers, project access,
+// and narrow work-item/event collaborators.
 func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations, opts ...definition.Option) *definition.Service {
-	all := make([]definition.Option, 0, len(opts)+5)
+	all := make([]definition.Option, 0, len(opts)+12)
 	all = append(all,
 		definition.WithSpacePermissionGroupMutations(identities),
 		definition.WithProjectBusinessLineAccess(authorizeDefinitionProjectBusinessLines),
 		definition.WithSearchWriter(domainsearch.Writer()),
+		definition.WithViewsWriter(domainviews.Writer()),
+		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))),
+		definition.WithRecordNumberSeriesWriter(store.PersistRecordNumberSeriesTx),
+		definition.WithTemplateSampleSeeder(store.DefinitionTemplateSampleSeeder(nil)),
+		definition.WithProjectRoleDefaultCollaborator(store.DefinitionRoleDefaultCollaborator()),
+		definition.WithWorkflowUpgradeBatchExecutor(store.DefinitionWorkflowUpgradeExecutor(nil)),
+		definition.WithConfigRuntime(store.DefinitionConfigRuntime()),
 		definition.WithProjectEventAppender(definitionProjectEventAppender(nil)),
 		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{}),
 	)
+	if tx != nil && tx.DB() != nil {
+		all = append(all, definition.WithCrossSpaceHooks(NewCrossSpaceService(tx.DB()).Hooks()))
+	}
 	all = append(all, opts...)
 	return definition.NewService(tx, all...)
 }
 
 // WithDefinitionStore binds Definition's narrow project-event and work-item
-// member cleanup collaborators to repo's notification and cross-space event hooks.
+// collaborators to repo's notification and cross-space event hooks.
 func WithDefinitionStore(repo *store.Store) definition.Option {
 	return func(svc *definition.Service) {
 		definition.WithProjectEventAppender(definitionProjectEventAppender(repo))(svc)
 		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{repo: repo})(svc)
+		definition.WithTemplateSampleSeeder(store.DefinitionTemplateSampleSeeder(repo))(svc)
+		definition.WithWorkflowUpgradeBatchExecutor(store.DefinitionWorkflowUpgradeExecutor(repo))(svc)
 	}
 }
 
@@ -111,15 +129,28 @@ func (c definitionProjectMemberCleanup) ClearProjectRoleDefaultMember(ctx contex
 
 func (svc service) definitionHandler() *definitionapi.Handler {
 	return definitionapi.NewHandler(svc.definition, definitionapi.Hooks{
-		JSONBodyLimit:            maxJSONBody,
-		ReadJSON:                 readJSONInto,
-		ValidateObject:           validateObject,
-		ValidateObjectMembers:    validateObjectMembers,
-		ValidateObjectProperties: validateObjectProperties,
-		NonnegativeJSONRevision:  nonnegativeJSONRevision,
-		ValidIdentifier:          validIdentifier,
-		ValidIdentifiers:         validIdentifiers,
-		ReadIdempotencyKey:       readIdempotencyKey,
+		JSONBodyLimit:                            maxJSONBody,
+		ConfigJSONBodyLimit:                      maxConfigJSONBody,
+		ReadJSON:                                 readJSONInto,
+		ValidateObject:                           validateObject,
+		ValidateObjectMembers:                    validateObjectMembers,
+		ValidateObjectProperties:                 validateObjectProperties,
+		ValidateConfigurationJSON:                validateConfigurationJSON,
+		ReadConfigurationValue:                   readConfigurationValue,
+		ValidateDefinitionProperties:             validateDefinitionProperties,
+		ValidateCrossProjectDateRuleBindingArray: planningapi.ValidateCrossProjectDateRuleBindingArray,
+		ValidateAutomationTemplates:              automationAuthoringValidation().Templates,
+		ValidateTemplateSavedViewJSON: func(raw json.RawMessage) error {
+			return viewsValidationOnlyHooks().ValidateTemplateSavedViewJSON(raw)
+		},
+		ValidateRoleAppearanceOverrides: validateRoleAppearanceOverridesJSON,
+		NonnegativeJSONRevision:         nonnegativeJSONRevision,
+		ValidIdentifier:                 validIdentifier,
+		ValidIdentifiers:                validIdentifiers,
+		ValidUniqueIdentifiers:          validUniqueIdentifiers,
+		ValidRecordPlanPreviewHash:      validRecordPlanPreviewHash,
+		ValidNodeConclusionComment:      validNodeConclusionComment,
+		ReadIdempotencyKey:              readIdempotencyKey,
 		ReadRecordPageValues: func(ctx kratoshttp.Context, values url.Values, cursorLimit int) (definition.RecordPageQuery, bool) {
 			page, ok := readRecordPageValues(ctx, values, cursorLimit)
 			return definition.RecordPageQuery(page), ok

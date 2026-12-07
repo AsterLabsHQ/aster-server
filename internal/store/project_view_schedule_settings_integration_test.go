@@ -124,14 +124,14 @@ func TestProjectScheduleViewTemplateRoundTripOnPostgres(t *testing.T) {
 	input.Schedule = &store.ProjectViewScheduleSettings{Columns: &schedule, NodeFilter: &store.ProjectViewScheduleNodeFilter{AssigneeIDs: []string{admin.MemberID}}}
 	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	must(t, err)
-	preview, err := repo.PreviewProjectTemplateCapture(ctx, admin, project.ID)
+	preview, err := definitionServiceForTest(repo).PreviewProjectTemplateCapture(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	if len(preview.SharedViews) != 1 || preview.SharedViews[0].Name != "Release window" {
 		t.Fatalf("template exported a nonportable assignee filter or lost the scheduled view: %+v", preview.SharedViews)
 	}
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: project.ID, Name: "Scheduled template"})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{ProjectID: project.ID, Name: "Scheduled template"})
 	must(t, err)
-	derived, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "Scheduled project", SpaceID: project.SpaceID, TemplateID: template.ID})
+	derived, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "Scheduled project", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
 	views, err := viewsReader.Views(ctx, admin, derived.ID)
 	must(t, err)

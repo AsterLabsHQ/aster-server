@@ -90,7 +90,7 @@ func TestTemplateSimulationStopsAfterStatusArchives(t *testing.T) {
 	for _, target := range []string{"active", "closed", "open", "active"} {
 		input.Steps = append(input.Steps, TemplateSimulationStep{ActorID: "sample", Action: "transition", TargetStatusID: target})
 	}
-	result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "", contents, input)
+	result, err := replayDefinitionSimulation(t.Context(), nil, "tenant", "", contents, input, definitionSimulationOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

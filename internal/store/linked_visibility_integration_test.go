@@ -29,7 +29,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "关联权限研发空间")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "研发交付关联权限", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -57,13 +57,13 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 		Rollups: []store.ProjectRollup{{ID: "task-count", Name: "交付任务数", SourceTypeID: "request", Operation: "count",
 			Path: []store.ProjectRollupHop{{RelationID: "request_tasks", Direction: "forward"}}}},
 	}
-	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definitions,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "研发权限验收", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
 	})
 	must(t, err)
@@ -149,7 +149,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, first.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, first.ID), false)
 	must(t, err)
 	assertRead(zhou, task.ID, true)
-	configuration, err := repo.Config(ctx, admin, project.ID)
+	configuration, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	_, err = repo.ReplaceLink(ctx, zhou, project.ID, "request_tasks", store.ReplaceLinkInput{
 		Direction: "inbound", AnchorID: task.ID, PreviousID: first.ID, ReplacementID: second.ID,

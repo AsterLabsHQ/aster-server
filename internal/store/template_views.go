@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"slices"
-
-	"github.com/google/uuid"
 )
 
 // projectTemplateSnapshot is a stored template version: its own definition plus project content.
@@ -16,11 +14,6 @@ type projectTemplateSnapshot struct {
 	RecordNumberSeries  []RecordNumberSeries   `json:"recordNumberSeries,omitzero"`
 	SharedViews         []templateViewSnapshot `json:"sharedViews,omitempty"`
 	Definition          ProjectDefinition      `json:"definition"`
-}
-
-type templateViewSnapshot struct {
-	ViewInput
-	SourceID string `json:"sourceId,omitempty"`
 }
 
 func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *ProjectDefinition) ([]templateViewSnapshot, error) {
@@ -187,7 +180,7 @@ func redactRestrictedTemplateViews(views []templateViewSnapshot, config *Project
 func templateViewFieldsReadable(input ViewInput, definition *ProjectDefinition, fields map[string]map[string]Field, readRollup func(formulaRollupRef) bool) bool {
 	visible := func(typeID string, criteria ViewInput, columns *[]string) bool {
 		bound := fields[typeID]
-		canRead := formulaReadabilityWithRollups(bound, func(id string) bool { return !bound[id].hasReadRestrictions() }, readRollup)
+		canRead := formulaReadabilityWithRollups(bound, func(id string) bool { return !bound[id].HasReadRestrictions() }, readRollup)
 		if slices.ContainsFunc(projectViewExplicitCriteria(criteria), func(id string) bool { return !canRead(id) }) {
 			return false
 		}
@@ -235,7 +228,7 @@ func templateViewRollupReadability(definition *ProjectDefinition, types map[stri
 			}
 			for terminal := range terminals {
 				field, exists := fields[terminal][rollup.FieldID]
-				if !exists || field.hasReadRestrictions() {
+				if !exists || field.HasReadRestrictions() {
 					readable[rollup.ID] = false
 					break
 				}
@@ -243,40 +236,4 @@ func templateViewRollupReadability(definition *ProjectDefinition, types map[stri
 		}
 	}
 	return func(ref formulaRollupRef) bool { return readable[ref.ID] }
-}
-
-func restoreSharedViews(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, views []templateViewSnapshot, definition *ProjectDefinition) (map[string]string, error) {
-	ids := make(map[string]string, len(views))
-	for _, view := range views {
-		input := view.ViewInput
-		if input.Visibility != "shared" {
-			continue
-		}
-		if err := normalizeTemplateViewScope(&input); err != nil {
-			return nil, err
-		}
-		binding, err := bindProjectTreeView(definition, input)
-		if err != nil {
-			return nil, err
-		}
-		body, err := marshalProjectViewSettings(input, binding)
-		if err != nil {
-			return nil, err
-		}
-		id := uuid.NewString()
-		writer, err := viewsWriterFrom(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if err := writer.InsertSharedProjectView(ctx, tx, actor.TenantID, projectID, id, actor.MemberID, string(body)); err != nil {
-			return nil, err
-		}
-		if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", id, input.Name); err != nil {
-			return nil, err
-		}
-		if view.SourceID != "" {
-			ids[view.SourceID] = id
-		}
-	}
-	return ids, nil
 }

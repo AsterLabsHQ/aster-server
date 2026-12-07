@@ -59,10 +59,10 @@ func TestProjectDetailMetricChartRegistryOnPostgres(t *testing.T) {
 
 	pending := chart
 	pending.Key = "pending"
-	draft, err := repo.ProjectDefinitionDraft(ctx, admin, project.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	draft.Configuration.Types[0].DetailMetricCharts = append(draft.Configuration.Types[0].DetailMetricCharts, pending)
-	draft, err = repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	must(t, err)
@@ -73,17 +73,17 @@ func TestProjectDetailMetricChartRegistryOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE project_type_detail_chart_ids ADD CONSTRAINT reject_test_pending_chart
 		CHECK (chart_key <> 'pending') NOT VALID`)
 	must(t, err)
-	if _, err := repo.PublishProjectDefinitionDraft(ctx, admin, project.ID, publish); err == nil {
+	if _, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, publish); err == nil {
 		t.Fatal("definition published without allocating its chart identity")
 	}
-	live, err := repo.Config(ctx, admin, project.ID)
+	live, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	if live.Revision != draft.BaseProjectRevision || chartID(project.ID, pending.Key) != "" {
 		t.Fatalf("failed publication committed configuration or identity changes: %+v", live)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE project_type_detail_chart_ids DROP CONSTRAINT reject_test_pending_chart`)
 	must(t, err)
-	_, err = repo.PublishProjectDefinitionDraft(ctx, admin, project.ID, publish)
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, publish)
 	must(t, err)
 	if got := chartID(project.ID, pending.Key); !store.ValidMetricChartID(got) {
 		t.Fatalf("successful publication did not allocate the added chart identity: %q", got)

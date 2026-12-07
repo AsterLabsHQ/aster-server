@@ -65,7 +65,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 			Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 		}}
 	}
-	config, err := repo.Config(ctx, admin, target.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), target.ID)
 	must(t, err)
 	group := store.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, IdempotencyKey: "atomic-node-group",
 		Items: []store.RecordBatchNodeActionItem{itemFor(last), itemFor(first)}}

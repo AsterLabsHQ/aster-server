@@ -36,7 +36,7 @@ func loadCrossSpaceSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID string,
 	}
 	fields := indexBy(definition.Fields, func(field ProjectField) string { return field.ID })
 	for _, binding := range kind.FieldBindings {
-		if binding.hasReadRestrictions() || len(binding.WriteRoleIDs) > 0 || len(binding.WriteGroupIDs) > 0 {
+		if binding.HasReadRestrictions() || len(binding.WriteRoleIDs) > 0 || len(binding.WriteGroupIDs) > 0 {
 			continue
 		}
 		field := fields[binding.FieldID]

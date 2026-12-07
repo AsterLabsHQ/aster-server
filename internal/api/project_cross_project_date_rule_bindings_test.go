@@ -11,13 +11,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 )
 
 type projectCrossProjectDateRuleBindingsTestStore struct {
 	testStore
-	actor          store.Principal
+	actor          definition.Actor
 	planningActor  planningkit.Actor
 	project        string
 	readCalls      int
@@ -47,18 +48,18 @@ func (s *projectCrossProjectDateRuleBindingsTestStore) ReplaceProjectCrossProjec
 	return s.state, s.err
 }
 
-func (s *projectCrossProjectDateRuleBindingsTestStore) CreateProject(_ context.Context, actor store.Principal, input store.CreateProjectInput) (store.Project, error) {
+func (s *projectCrossProjectDateRuleBindingsTestStore) CreateProject(_ context.Context, actor definition.Actor, input definition.CreateProjectInput) (definition.Project, error) {
 	s.actor, s.createRequest = actor, input
 	s.createCalls++
-	return store.Project{ID: "created", Name: input.Name}, s.err
+	return definition.Project{ID: "created", Name: input.Name}, s.err
 }
 
-func (s *projectCrossProjectDateRuleBindingsTestStore) PreviewProjectCreation(_ context.Context, actor store.Principal, input store.CreateProjectInput) (store.ProjectCreationPreview, error) {
+func (s *projectCrossProjectDateRuleBindingsTestStore) PreviewProjectCreation(_ context.Context, actor definition.Actor, input definition.CreateProjectInput) (definition.ProjectCreationPreview, error) {
 	s.actor, s.previewRequest = actor, input
 	s.previewCalls++
-	return store.ProjectCreationPreview{
+	return definition.ProjectCreationPreview{
 		CanCreate: true, PreviewHash: strings.Repeat("a", 64),
-		Dependencies: store.ProjectCreationDependencies{CrossProjectDateRuleSlots: s.state.Slots},
+		Dependencies: definition.ProjectCreationDependencies{CrossProjectDateRuleSlots: s.state.Slots},
 	}, s.err
 }
 

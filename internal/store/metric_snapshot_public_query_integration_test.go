@@ -191,7 +191,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	must(t, repo.DeleteRecord(ctx, admin, project.ID, restored.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, restored.ID)))
 	checkAvailability(subtaskSnapshot, false)
 
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	for _, workflowID := range []string{alternate.ID, flowID} {
 		current, err := repo.Record(ctx, admin, project.ID, root.ID)

@@ -8,7 +8,7 @@ func (access recordAccess) loadRecordNodeConclusionEvidence(ctx context.Context,
 	node ProjectWorkflowNode,
 ) (recordNodeConclusionEvidence, error) {
 	var evidence recordNodeConclusionEvidence
-	if !node.Conclusion.hasElementRules() {
+	if !node.Conclusion.HasElementRules() {
 		return evidence, nil
 	}
 	type element struct {

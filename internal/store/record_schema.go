@@ -92,7 +92,7 @@ func projectRecordSchema(revision int64, types []Type, relations []Relation, def
 		fields := indexBy(kind.Fields, func(field Field) string { return field.ID })
 		canRead := func(id string) bool {
 			field := fields[id]
-			return admin || !field.hasReadRestrictions() || matchesGroupIDs(groups, field.ReadGroupIDs)
+			return admin || !field.HasReadRestrictions() || matchesGroupIDs(groups, field.ReadGroupIDs)
 		}
 		canReadFormula := formulaReadability(fields, canRead)
 		for _, field := range kind.Fields {
@@ -103,7 +103,7 @@ func projectRecordSchema(revision int64, types []Type, relations []Relation, def
 				HelpText: field.HelpText, HelpLinks: field.HelpLinks, Kind: field.Kind, Required: field.Required, Options: field.Options,
 				Children: field.Children, CompoundLayout: field.CompoundLayout,
 				Formula: field.Formula})
-			if !field.hasReadRestrictions() && field.Kind != formulaFieldKind {
+			if !field.HasReadRestrictions() && field.Kind != formulaFieldKind {
 				definition.PublicFilterFieldIDs = append(definition.PublicFilterFieldIDs, field.ID)
 			}
 			readable[field.ID] = true

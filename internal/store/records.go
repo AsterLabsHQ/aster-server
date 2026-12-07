@@ -497,7 +497,7 @@ func (s *Store) createRecordWithPipelineInTransaction(ctx context.Context, tx *s
 		return Record{}, "", err
 	}
 	if template != nil && creation.flow != nil && creation.flow.NodeFlow != nil {
-		creation.holdInitialNode = template.holdsParentNodeStart(creation.flow.NodeFlow.StartNodeID)
+		creation.holdInitialNode = template.HoldsParentNodeStart(creation.flow.NodeFlow.StartNodeID)
 	}
 	if err := finishRecordWithInitialLinks(ctx, access, creation, initialLinks); err != nil {
 		return Record{}, "", err

@@ -322,15 +322,15 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		must(t, err)
 		act(t, source, "prepare", "confirm", "")
 		live := flow(t, source)
-		template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+		template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 			Name: "并行交付模拟", SpaceID: space.ID, DraftOnly: true,
 		})
 		must(t, err)
-		draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: 1, Name: template.Name, Definition: &configuration,
 		})
 		must(t, err)
-		simulated, err := repo.SimulateTemplateDraft(ctx, admin, template.ID, store.TemplateSimulationInput{
+		simulated, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.TemplateSimulationInput{
 			DraftRevision: draft.DraftRevision, TypeID: source.TypeID, RoleAssignments: assignments,
 			Steps:                       []store.TemplateSimulationStep{{ActorID: admin.MemberID, NodeID: "prepare", Action: "confirm"}},
 			CompletedNodeDeliverableIDs: map[string][]string{"proof-a": {"proof-a"}, "proof-b": {"proof-b"}, "proof-c": {"proof-c"}},

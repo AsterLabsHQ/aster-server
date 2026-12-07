@@ -5,19 +5,6 @@ import (
 	"strings"
 )
 
-type ProjectHierarchyTree struct {
-	ID         string                      `json:"id"`
-	Name       string                      `json:"name"`
-	RootTypeID string                      `json:"rootTypeId"`
-	Levels     []ProjectHierarchyTreeLevel `json:"levels"`
-}
-
-type ProjectHierarchyTreeLevel struct {
-	Kind       string `json:"kind"`
-	TypeID     string `json:"typeId"`
-	RelationID string `json:"relationId,omitempty"`
-}
-
 const (
 	projectHierarchyTreeLevelHierarchy = "hierarchy"
 	projectHierarchyTreeLevelTask      = "task"

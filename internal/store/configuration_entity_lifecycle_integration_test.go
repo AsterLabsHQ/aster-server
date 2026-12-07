@@ -134,7 +134,7 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 		if created.IsZero() || !rootUpdated.Equal(created) || initialDraft.IsZero() {
 			t.Fatalf("unexpected initial template and draft timestamps: %v %v %v", created, rootUpdated, initialDraft)
 		}
-		draft, err := repo.SaveTemplateDraft(ctx, actor, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(actor), template.ID, store.SaveProjectTemplateDraftInput{
 			Name: "Changed draft", DraftRevision: templateDraftRevision(t, repo, actor, template.ID),
 		})
 		must(t, err)
@@ -142,13 +142,13 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 		if !currentCreated.Equal(created) || !currentRoot.Equal(rootUpdated) || !draftUpdated.After(initialDraft) {
 			t.Fatal("saving a draft changed the template root or left the draft timestamp unchanged")
 		}
-		_, err = repo.PublishTemplateDraft(ctx, actor, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+		_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(actor), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		currentCreated, publishedRoot, currentDraft := read()
 		if !currentCreated.Equal(created) || !publishedRoot.After(rootUpdated) || !currentDraft.Equal(draftUpdated) {
 			t.Fatal("publishing changed the draft timestamp or failed to advance the template root")
 		}
-		_, err = repo.PublishTemplateDraft(ctx, actor, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+		_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(actor), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		_, currentRoot, currentDraft = read()
 		if !currentRoot.Equal(publishedRoot) || !currentDraft.Equal(draftUpdated) {

@@ -97,7 +97,7 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	assertIDs(list(reader, home.ID), second.ID, view.ID)
 	assertIDs(list(other, home.ID))
 	assertIDs(list(owner, separate.ID))
-	_, err = repo.Config(ctx, reader, project.ID)
+	_, err = definitionServiceForTest(repo).Config(ctx, definitionActorForTest(reader), project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	updated, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(owner), view.ID)
 	must(t, err)

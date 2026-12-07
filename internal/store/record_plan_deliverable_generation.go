@@ -18,7 +18,7 @@ func (creation recordCreation) planDeliverableBindings() []planDeliverableBindin
 	// workflow upgrade starts a new epoch. Later edits never add or remove generated deliverables.
 	if creation.taskDeliverables != nil {
 		for _, definition := range creation.taskDeliverables.Generate {
-			if definition.appliesTo(creation.Values) {
+			if planDeliverableGenerationAppliesTo(definition, creation.Values) {
 				bindings = append(bindings, planDeliverableBinding{ProjectPlanDeliverableGeneration: definition})
 			}
 		}
@@ -29,7 +29,7 @@ func (creation recordCreation) planDeliverableBindings() []planDeliverableBindin
 				continue
 			}
 			for _, definition := range node.PlanDeliverables.Generate {
-				if definition.appliesTo(creation.Values) {
+				if planDeliverableGenerationAppliesTo(definition, creation.Values) {
 					bindings = append(bindings, planDeliverableBinding{nodeID: node.ID, ProjectPlanDeliverableGeneration: definition})
 				}
 			}

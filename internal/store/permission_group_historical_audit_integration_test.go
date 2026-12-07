@@ -52,7 +52,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	start, err := repo.Config(ctx, owner, project.ID)
+	start, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	const privateValue = "historical-audit-answer-marker"
 	const privateTitle = "historical-audit-title-marker"
@@ -304,7 +304,7 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	first := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点表单历史项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "旧验证节点", RoleAssignments: map[string][]string{"lead": {owner.MemberID}},

@@ -58,7 +58,7 @@ func TestProjectBusinessLineFormConfiguration(t *testing.T) {
 				return
 			}
 			checkError(t, validateProjectPublication(config), test.publishError)
-			if test.publishError == "" && config.Types[0].BusinessLineForm.required(values) != test.requires {
+			if test.publishError == "" && projectBusinessLineFormRequired(config.Types[0].BusinessLineForm, values) != test.requires {
 				t.Fatalf("unexpected requirement for %+v", config.Types[0].BusinessLineForm)
 			}
 		})

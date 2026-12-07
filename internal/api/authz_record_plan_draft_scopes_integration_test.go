@@ -20,7 +20,7 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{
 		ID: "draft-scope-task", Key: "draft-scope-task", Name: "可读排期任务", IsTask: true,
 	})
-	project := authzWorldResult(createDefinedProject(world.ctx, world.repo, world.admin, store.CreateProjectInput{
+	project := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor, store.CreateProjectInput{
 		Name: "计划草稿 scope 检查", SpaceID: world.project.SpaceID,
 	}, definition)).require(t)
 	root := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, project.ID, store.CreateRecordInput{

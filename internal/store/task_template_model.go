@@ -6,26 +6,6 @@ import (
 	"strings"
 )
 
-type TaskTemplate struct {
-	ID               string                       `json:"id"`
-	Name             string                       `json:"name"`
-	ParentTypeID     string                       `json:"parentTypeId"`
-	ParentWorkflowID string                       `json:"parentWorkflowId,omitempty"`
-	Items            []TaskTemplateItem           `json:"items"`
-	NodeDependencies []TaskTemplateNodeDependency `json:"nodeDependencies,omitempty"`
-	ScheduleRules    []TaskTemplateScheduleRule   `json:"scheduleRules,omitempty"`
-	DefaultOnCreate  bool                         `json:"defaultOnCreate,omitempty"`
-	CreateCondition  *TaskTemplateCreateCondition `json:"createCondition,omitempty"`
-}
-
-type TaskTemplateNodeDependency struct {
-	TaskItemID     string `json:"taskItemId"`
-	NodeID         string `json:"nodeId"`
-	Direction      string `json:"direction"`
-	Kind           string `json:"kind"`
-	ScheduleLinked *bool  `json:"scheduleLinked,omitempty"`
-}
-
 func normalizeTaskTemplateNodeDependencies(dependencies []TaskTemplateNodeDependency) []TaskTemplateNodeDependency {
 	cloned := slices.Clone(dependencies)
 	for i := range cloned {
@@ -38,33 +18,6 @@ const (
 	taskTemplateNodeBeforeTask = "node_before_task"
 	taskTemplateTaskBeforeNode = "task_before_node"
 )
-
-type TaskTemplateCreateCondition struct {
-	FieldID  string `json:"fieldId"`
-	OptionID string `json:"optionId"`
-	Priority int    `json:"priority"`
-}
-
-type TaskTemplateItem struct {
-	ID                             string                     `json:"id"`
-	Title                          string                     `json:"title"`
-	ResourceID                     string                     `json:"resourceId,omitempty"`
-	TypeID                         string                     `json:"typeId"`
-	OwnerNodeID                    string                     `json:"ownerNodeId,omitempty"`
-	Values                         map[string]json.RawMessage `json:"values,omitempty"`
-	EstimateMinutes                *int                       `json:"estimateMinutes,omitempty"`
-	DurationWorkdays               *int                       `json:"durationWorkdays,omitempty"`
-	DependsOn                      []string                   `json:"dependsOn,omitempty"`
-	ScheduleExcludedPredecessorIDs []string                   `json:"scheduleExcludedPredecessorIds,omitempty"`
-	InputFieldIDs                  []string                   `json:"inputFieldIds,omitempty"`
-	AssigneeRoleID                 string                     `json:"assigneeRoleId,omitempty"`
-	WorkflowID                     string                     `json:"workflowId,omitempty"`
-	InitialLinks                   []TaskTemplateInitialLink  `json:"initialLinks,omitempty"`
-}
-
-func (item TaskTemplateItem) scheduleLinksPredecessor(id string) bool {
-	return !slices.Contains(item.ScheduleExcludedPredecessorIDs, id)
-}
 
 func normalizeTaskTemplateScheduleExclusions(item *TaskTemplateItem) error {
 	if len(item.ScheduleExcludedPredecessorIDs) == 0 {
@@ -89,12 +42,6 @@ func normalizeTaskTemplateScheduleExclusions(item *TaskTemplateItem) error {
 
 func invalidTaskTemplateScheduleExclusions() error {
 	return invalid("invalid_task_template_dependency", "不参与排期的前置项须来自当前工序的前置任务，且不得重复")
-}
-
-type TaskTemplateInitialLink struct {
-	RelationID   string `json:"relationId"`
-	Direction    string `json:"direction"`
-	TargetItemID string `json:"targetItemId,omitempty"`
 }
 
 type TaskTemplateCatalog struct {

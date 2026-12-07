@@ -36,10 +36,10 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		must(t, err)
 		_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), project.ID, store.ViewInput{Name: "个人视图", TypeID: "bug", Mode: "list", Visibility: "private"})
 		must(t, err)
-		config, err := repo.Config(ctx, owner, project.ID)
+		config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 		must(t, err)
 		config.Modules = []store.Module{{ID: "bugs", TypeID: "bug", Name: moduleName, DefaultViewID: view.ID}}
-		config, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
+		config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 		must(t, err)
 		_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "不应复制的实例",
 			AssigneeIDs: []string{spaceMember.MemberID}, RoleAssignments: map[string][]string{"qa": {spaceMember.MemberID}}}, "")
@@ -52,11 +52,11 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	must(t, err)
 	firstSource, sourceConfig, firstView := newSource("首版来源", v1.Revision, "首版模块")
 	input := store.CreateTemplateInput{ProjectID: firstSource.ID, Name: "未发布模板", Description: "第一版草稿", DraftOnly: true}
-	_, err = repo.CreateTemplate(ctx, spaceMember, input)
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(spaceMember), input)
 	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.CreateTemplate(ctx, projectOnly, input)
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(projectOnly), input)
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
-	template, err := repo.CreateTemplate(ctx, owner, input)
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), input)
 	must(t, err)
 	if template.ID == "" || template.Revision != 0 || template.SpaceID != space.ID {
 		t.Fatalf("draft creation did not allocate an unpublished template: %+v", template)
@@ -76,15 +76,15 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 			t.Fatalf("missing template definition was not rejected by %s: %v", check.constraint, err)
 		}
 	}
-	draft, err := repo.TemplateDraft(ctx, owner, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), template.ID)
 	must(t, err)
 	if draft.DraftRevision != 1 || draft.ProjectID != firstSource.ID || len(draft.Configuration.Modules) != 1 || draft.Configuration.Modules[0].Name != "首版模块" {
 		t.Fatalf("initial draft does not match the source capture: %+v", draft)
 	}
-	_, err = repo.TemplateDraft(ctx, spaceMember, template.ID)
+	_, err = definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(spaceMember), template.ID)
 	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
 	for _, actor := range []store.Principal{owner, spaceAdminOnly, spaceMember, foreign} {
-		drafts, err := repo.TemplateDrafts(ctx, actor)
+		drafts, err := definitionServiceForTest(repo).TemplateDrafts(ctx, definitionActorForTest(actor))
 		must(t, err)
 		index := slices.IndexFunc(drafts, func(item store.ProjectTemplateDraftSummary) bool {
 			return item.ID == template.ID && item.DraftRevision == 1
@@ -97,7 +97,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	}
 	assertListed := func(actor store.Principal, revision int64, name string) {
 		t.Helper()
-		catalog, err := repo.Templates(ctx, actor)
+		catalog, err := definitionServiceForTest(repo).Templates(ctx, definitionActorForTest(actor))
 		must(t, err)
 		index := slices.IndexFunc(catalog, func(item store.Template) bool { return item.ID == template.ID })
 		if revision == 0 && index == -1 {
@@ -109,37 +109,37 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	}
 	assertListed(owner, 0, "")
 	assertListed(spaceMember, 0, "")
-	_, err = repo.TemplateRelease(ctx, owner, template.ID, 1)
+	_, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), template.ID, 1)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "未发布不能建项", SpaceID: space.ID, TemplateID: template.ID})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "未发布不能建项", SpaceID: space.ID, TemplateID: template.ID})
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
 	sourceConfig.Modules[0].Name = "来源草稿之后变动"
-	_, err = repo.PublishConfig(ctx, owner, firstSource.ID, projectContent(sourceConfig))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), firstSource.ID, projectContent(sourceConfig))
 	must(t, err)
-	draft, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: "模板第一版", Description: "固定首版来源",
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision - 1})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision - 1})
 	requireSpaceError(t, err, http.StatusConflict, "stale_template_draft")
-	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	first, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	if first.ID != template.ID || first.Revision != 1 || first.PublishedAt.IsZero() ||
 		len(first.Configuration.Modules) != 1 || first.Configuration.Modules[0].Name != "首版模块" || len(first.SharedViews) != 1 || first.SharedViews[0].Name != firstView.Name {
 		t.Fatalf("publish re-read the source or lost the captured config: %+v", first)
 	}
 	assertListed(spaceMember, 1, first.Name)
-	viewerPreview, err := repo.TemplateRelease(ctx, spaceMember, template.ID, first.Revision)
+	viewerPreview, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(spaceMember), template.ID, first.Revision)
 	must(t, err)
 	if viewerPreview.Definition == nil || viewerPreview.Definition.Types[0].FieldBindings[1].DefaultValue != nil ||
 		first.Definition == nil || first.Definition.Types[0].FieldBindings[1].DefaultValue == nil {
 		t.Fatal("managed preview did not apply restricted default visibility")
 	}
-	_, err = repo.TemplateRelease(ctx, projectOnly, template.ID, first.Revision)
+	_, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(projectOnly), template.ID, first.Revision)
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.TemplateRelease(ctx, foreign, template.ID, first.Revision)
+	_, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(foreign), template.ID, first.Revision)
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.CreateProject(ctx, spaceMember, store.CreateProjectInput{Name: "空间成员建项", SpaceID: space.ID, TemplateID: template.ID})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(spaceMember), store.CreateProjectInput{Name: "空间成员建项", SpaceID: space.ID, TemplateID: template.ID})
 	requireSpaceError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
 
 	latestRequest := store.CreateProjectInput{Name: "发布当时采用首版", SpaceID: space.ID, TemplateID: template.ID, IdempotencyKey: "template-lifecycle-v1"}
@@ -157,10 +157,10 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	secondSource, _, secondView := newSource("其次来源", v2.Revision, "第二版模块")
 	wrongSpaceProject := create(store.CreateProjectInput{Name: "不同项目空间"})
 	secondDraftInput := store.SaveProjectTemplateDraftInput{DraftRevision: draft.DraftRevision, Name: "模板第二版", Description: "同空间重新捕获", ProjectID: wrongSpaceProject.ID}
-	_, err = repo.SaveTemplateDraft(ctx, owner, template.ID, secondDraftInput)
+	_, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, secondDraftInput)
 	requireSpaceError(t, err, http.StatusBadRequest, "template_source_scope_mismatch")
 	secondDraftInput.ProjectID = secondSource.ID
-	nextDraft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, secondDraftInput)
+	nextDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, secondDraftInput)
 	must(t, err)
 	if nextDraft.DraftRevision != draft.DraftRevision+1 || nextDraft.ProjectID != secondSource.ID || nextDraft.Revision != 1 ||
 		len(nextDraft.Configuration.Modules) != 1 || nextDraft.Configuration.Modules[0].Name != "第二版模块" {
@@ -169,7 +169,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	assertListed(owner, 1, first.Name)
 	_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), secondSource.ID, secondSource.LifecycleRevision)
 	must(t, err)
-	ready, err := repo.ValidateTemplateDraftPublication(ctx, spaceAdminOnly, template.ID, nextDraft.DraftRevision)
+	ready, err := definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(spaceAdminOnly), template.ID, nextDraft.DraftRevision)
 	must(t, err)
 	if !ready.CanPublish {
 		t.Fatalf("source lifecycle affected publication readiness: %+v", ready)
@@ -184,14 +184,14 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	for range 2 {
 		go func() {
 			<-start
-			release, err := repo.PublishTemplateDraft(ctx, spaceAdminOnly, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: nextDraft.DraftRevision})
+			release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(spaceAdminOnly), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: nextDraft.DraftRevision})
 			publications <- publication{release, err}
 		}()
 	}
 	staleSave := make(chan error, 1)
 	go func() {
 		<-start
-		_, err := repo.SaveTemplateDraft(ctx, owner, template.ID, secondDraftInput)
+		_, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, secondDraftInput)
 		staleSave <- err
 	}()
 	close(start)
@@ -204,18 +204,18 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		len(second.SharedViews) != 1 || second.SharedViews[0].Name != secondView.Name || second.SourceProjectID != "" {
 		t.Fatalf("concurrent publication changed immutable results: %+v / %+v", firstCall, secondCall)
 	}
-	replayFirst, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	replayFirst, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	if !reflect.DeepEqual(first, replayFirst) {
 		t.Fatalf("old publication replay changed after newer drafts: %+v / %+v", first, replayFirst)
 	}
 	assertListed(owner, 2, second.Name)
-	versions, err := repo.TemplateReleases(ctx, spaceMember, template.ID)
+	versions, err := definitionServiceForTest(repo).TemplateReleases(ctx, definitionActorForTest(spaceMember), template.ID)
 	must(t, err)
 	if len(versions) != 2 || versions[0].Revision != 2 || versions[1].Revision != 1 {
 		t.Fatalf("template versions are not stable/latest first: %+v", versions)
 	}
-	firstAgain, err := repo.TemplateRelease(ctx, owner, template.ID, 1)
+	firstAgain, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), template.ID, 1)
 	must(t, err)
 	if !reflect.DeepEqual(first, firstAgain) {
 		t.Fatalf("older preview changed after the recapture: %+v / %+v", first, firstAgain)
@@ -236,7 +236,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	explicitConflict.TemplateRevision = 1
 	_, err = createProjectInOwnSpace(repo, ctx, owner, explicitConflict)
 	requireSpaceError(t, err, http.StatusConflict, "idempotency_conflict")
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "找不到历史版本", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: 99})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "找不到历史版本", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: 99})
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
 	explicit := create(store.CreateProjectInput{Name: "仍可选择首版", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: 1})
 	latest := create(store.CreateProjectInput{Name: "最新第二版", SpaceID: space.ID, TemplateID: template.ID})
@@ -276,8 +276,8 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	}
 	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(owner), space.ID, spaceMember.MemberID))
 	assertListed(spaceMember, 0, "")
-	_, err = repo.TemplateRelease(ctx, spaceMember, template.ID, 1)
+	_, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(spaceMember), template.ID, 1)
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.TemplateDraft(ctx, spaceMember, template.ID)
+	_, err = definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(spaceMember), template.ID)
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
 }

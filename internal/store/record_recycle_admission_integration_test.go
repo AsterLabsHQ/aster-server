@@ -43,7 +43,7 @@ func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T)
 	visible, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "可见工作项"}, "")
 	must(t, err)
 	visibleRevision := lifecycleFixtureRevision(t, repo, editor, project.ID, visible.ID)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	recoverRequest := batchRecycleInput(t, repo, editor, project.ID, "recover", config.Revision, hidden)
 	read := func() (store.RecordRecycleBinPage, store.RecordBatchLifecyclePreview) {

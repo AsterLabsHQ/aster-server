@@ -180,7 +180,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	must(t, err)
 	peerDraft.Fields[0].Name = "交付优先级新版本"
 	peerRelease := publishDefinitionFixture(t, repo, admin, peerProject.SpaceID, peerDraft)
-	peerConfig, err := repo.Config(ctx, admin, peerProject.ID)
+	peerConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), peerProject.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, peerProject.ID, peerConfig.Revision, peerRelease.Revision)
 	must(t, err)

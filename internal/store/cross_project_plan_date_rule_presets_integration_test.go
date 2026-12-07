@@ -17,11 +17,11 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	operator.RequestID = "apply-portable-date-rule-presets"
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "模板日期规则预设")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "可复用节点排期", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), template.ID)
 	must(t, err)
 	privateGroup, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, store.CreateTenantPermissionGroupInput{
 		Name: "私有计划上级", MemberIDs: []string{admin.MemberID},
@@ -41,11 +41,11 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	definition.Workflows[0].NodeFlow.CrossProjectDateRulePresets = presets
 	publish := func() store.ProjectTemplateRelease {
 		t.Helper()
-		draft, err = repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: draft.DraftRevision, Name: draft.Name, Definition: &definition,
 		})
 		must(t, err)
-		release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+		release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		return release
 	}

@@ -6,26 +6,25 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func DefinitionDBForTest(s *Store) *sql.DB { return s.db }
 
-// AttachSpaceAuditWriterForTest completes a pre-existing Store fixture before
-// it starts using Definition. Some suites supply their own Store options.
-func AttachSpaceAuditWriterForTest(s *Store, writer definitionkit.SpaceAuditWriter) {
-	if s.spaceAuditWriter == nil {
-		s.spaceAuditWriter = writer
-	}
-}
-
 // DefinitionServiceForTest composes the production Definition domain service
 // wired to repo's database pool and event/work-item collaborators for store tests.
 func DefinitionServiceForTest(repo *Store) *definitionfixture.Service {
-	AttachSpaceAuditWriterForTest(repo, definitionfixture.AppendSpaceEventTx)
 	return definitionfixture.New(
 		repo.db,
 		authorizeDefinitionProjectBusinessLinesForTest,
+		definitionfixture.WithPlanningWriter(definitionfixture.NewPlanningWriter(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx))),
+		definitionfixture.WithCrossSpaceHooks(CrossSpaceServiceForTest(repo).Hooks()),
+		definitionfixture.WithRecordNumberSeriesWriter(PersistRecordNumberSeriesTx),
+		definitionfixture.WithTemplateSampleSeeder(DefinitionTemplateSampleSeeder(repo)),
+		definitionfixture.WithProjectRoleDefaultCollaborator(DefinitionRoleDefaultCollaborator()),
+		definitionfixture.WithWorkflowUpgradeBatchExecutor(DefinitionWorkflowUpgradeExecutor(repo)),
+		definitionfixture.WithConfigRuntime(DefinitionConfigRuntime()),
 		definitionfixture.WithProjectEventAppender(definitionProjectEventAppenderForTest(repo)),
 		definitionfixture.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanupForTest{repo: repo}),
 	)

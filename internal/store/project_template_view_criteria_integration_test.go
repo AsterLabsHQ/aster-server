@@ -57,13 +57,13 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	protected := createView("保护的字段条件", &store.RecordQueryFilter{FieldID: "internal-number", Operator: "eq", Value: json.RawMessage("12345")}, nil)
 	containsMember := createView("绑定来源项目成员", &store.RecordQueryFilter{FieldID: "contact", Operator: "eq", Value: json.RawMessage(`"zhou"`)}, nil)
 	memberPresence := createView("是否具有联系人", &store.RecordQueryFilter{FieldID: "contact", Operator: "is_set"}, nil)
-	sourceConfig, err := repo.Config(ctx, admin, source.ID)
+	sourceConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), source.ID)
 	must(t, err)
 	sourceConfig.Modules = []store.Module{{ID: "portfolio-entry", Name: "组合入口", TypeID: "portfolio", DefaultViewID: protected.ID}}
-	_, err = repo.PublishConfig(ctx, admin, source.ID, projectContent(sourceConfig))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), source.ID, projectContent(sourceConfig))
 	must(t, err)
 
-	preview, err := repo.PreviewProjectTemplateCapture(ctx, admin, source.ID)
+	preview, err := definitionServiceForTest(repo).PreviewProjectTemplateCapture(ctx, definitionActorForTest(admin), source.ID)
 	must(t, err)
 	capturedByID := func(views []store.ProjectTemplateSharedView, id string) store.ProjectTemplateSharedView {
 		index := slices.IndexFunc(views, func(view store.ProjectTemplateSharedView) bool { return view.SourceID == id })
@@ -78,15 +78,15 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		capturedByID(preview.SharedViews, containsMember.ID).SourceID != "" || len(preview.SharedViews) != 3 {
 		t.Fatalf("capture omitted portable criteria or included an explicit project member: %+v", preview.SharedViews)
 	}
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "共享视图另存模板", ProjectID: source.ID, DraftOnly: true, CapturePreviewHash: preview.PreviewHash,
 	})
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), template.ID)
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	first, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	visible, err := repo.TemplateRelease(ctx, member, template.ID, first.Revision)
+	visible, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(member), template.ID, first.Revision)
 	must(t, err)
 	if len(visible.SharedViews) != 2 || capturedByID(visible.SharedViews, protected.ID).SourceID != "" ||
 		capturedByID(visible.SharedViews, portable.ID).SourceID == "" || visible.Configuration.Modules[0].DefaultViewID != "" {
@@ -96,7 +96,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		t.Fatalf("admin release lost valid views or actual module default: %+v", first)
 	}
 
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "从共享视图模板创建", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
@@ -140,14 +140,14 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	checkQuery(top, middle)
 	t.Run("module default view uses candidate rollup", func(t *testing.T) {
 		ctx := t.Context()
-		config, err := repo.Config(ctx, admin, project.ID)
+		config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 		must(t, err)
 		for i := range config.Modules {
 			if config.Modules[i].ID == "portfolio-entry" {
 				config.Modules[i].DefaultViewID = copied.ID
 			}
 		}
-		config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+		config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 		must(t, err)
 		extra, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: "另一个公开交付项",
 			Values: map[string]json.RawMessage{"amount": json.RawMessage("0")}}, "")
@@ -155,7 +155,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		_, err = repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "portfolio-work", SourceID: top, TargetID: extra.ID})
 		must(t, err)
 
-		local, err := repo.ProjectDefinitionDraft(ctx, admin, project.ID)
+		local, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID)
 		must(t, err)
 		const newRollup = "new-direct-count"
 		local.Configuration.Rollups = append(local.Configuration.Rollups, store.ProjectRollup{ID: newRollup, Name: "直接关联交付项数量",
@@ -165,16 +165,16 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 				local.Configuration.Fields[i].Formula.Expression.RollupID = newRollup
 			}
 		}
-		local, err = repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
+		local, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.SaveProjectDefinitionDraftInput{
 			Revision: local.Revision, BaseProjectRevision: config.Revision, Configuration: local.Configuration})
 		must(t, err)
-		preview, err := repo.PreviewProjectDefinitionDraft(ctx, admin, project.ID, store.PreviewProjectDefinitionDraftInput{
+		preview, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.PreviewProjectDefinitionDraftInput{
 			Revision: local.Revision, BaseProjectRevision: local.BaseProjectRevision})
 		must(t, err)
 		if !preview.CanPublish || len(preview.Issues) != 0 {
 			t.Fatalf("candidate public rollup invalidated the module default view: %+v", preview.Issues)
 		}
-		published, err := repo.PublishProjectDefinitionDraft(ctx, admin, project.ID, store.PublishProjectDefinitionDraftInput{
+		published, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.PublishProjectDefinitionDraftInput{
 			Revision: local.Revision, BaseProjectRevision: local.BaseProjectRevision, PreviewHash: preview.PreviewHash})
 		must(t, err)
 		if !slices.ContainsFunc(published.Modules, func(module store.Module) bool {
@@ -195,10 +195,10 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 			draft.SharedViews[i].Filter.All[1].Value = json.RawMessage("2.200")
 		}
 	}
-	nextDraft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	nextDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		Name: draft.Name, DraftRevision: draft.DraftRevision, SharedViews: &draft.SharedViews,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: nextDraft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: nextDraft.DraftRevision})
 	must(t, err)
 }

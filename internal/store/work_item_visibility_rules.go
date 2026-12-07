@@ -2,39 +2,9 @@ package store
 
 import (
 	"bytes"
-	"encoding/json"
 	"slices"
 	"strings"
 )
-
-type WorkItemVisibilityRule struct {
-	ID                  string                        `json:"id"`
-	Name                string                        `json:"name"`
-	Match               string                        `json:"match"`
-	Conditions          []WorkItemVisibilityCondition `json:"conditions"`
-	Participants        bool                          `json:"participants,omitempty"`
-	GroupIDs            []string                      `json:"groupIds,omitempty"`
-	RelatedParticipants []WorkItemRelatedParticipant  `json:"relatedParticipants,omitempty"`
-	ManagersOf          []WorkItemManagerAudience     `json:"managersOf,omitempty"`
-}
-
-type WorkItemRelatedParticipant struct {
-	RelationID string   `json:"relationId"`
-	Direction  string   `json:"direction"`
-	RoleIDs    []string `json:"roleIds,omitempty"`
-}
-
-type WorkItemManagerAudience struct {
-	Source string `json:"source"`
-	RoleID string `json:"roleId,omitempty"`
-	Scope  string `json:"scope"`
-}
-
-type WorkItemVisibilityCondition struct {
-	FieldID  string          `json:"fieldId"`
-	Operator string          `json:"operator"`
-	Value    json.RawMessage `json:"value,omitempty"`
-}
 
 func normalizeWorkItemVisibilityRules(rules []WorkItemVisibilityRule, boundFields map[string]Field) error {
 	if len(rules) > 20 {

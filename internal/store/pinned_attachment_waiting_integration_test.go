@@ -95,7 +95,7 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 			} else {
 				must(t, err)
 			}
-			_, err = repo.Config(ctx, admin, project.ID)
+			_, err = definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 			must(t, err)
 		})
 	}

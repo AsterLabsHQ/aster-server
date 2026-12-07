@@ -19,7 +19,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(spaceAdmin), space.ID, projectAdmin.MemberID, "member")
 	must(t, err)
-	project, err := repo.CreateProject(ctx, projectAdmin, store.CreateProjectInput{Name: "配置权限项目", SpaceID: space.ID})
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(projectAdmin), store.CreateProjectInput{Name: "配置权限项目", SpaceID: space.ID})
 	must(t, err)
 
 	definition := sampleProjectDefinition()
@@ -31,12 +31,12 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 	}
 	config, err := publishProjectDefinition(ctx, repo, spaceAdmin, project.ID, definition)
 	must(t, err)
-	config, err = repo.PublishConfig(ctx, spaceAdmin, project.ID, store.ProjectContentInput{
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(spaceAdmin), project.ID, store.ProjectContentInput{
 		Revision: config.Revision,
 		Modules:  []store.Module{{ID: "issues", TypeID: "bug", Name: "缺陷"}},
 	})
 	must(t, err)
-	release, err := repo.ProjectDefinitionRelease(ctx, spaceAdmin, project.ID, config.Revision-1)
+	release, err := definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(spaceAdmin), project.ID, config.Revision-1)
 	must(t, err)
 	if len(release.Configuration.Types) != 2 {
 		t.Fatal("space administrator could not manage this project's own definition")

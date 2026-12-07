@@ -136,7 +136,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	}
 	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "new-after-removal")
 	requireStatus(t, err, http.StatusNotFound)
-	projectConfig, err := repo.Config(ctx, admin, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: alternate.ID}}}

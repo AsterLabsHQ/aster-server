@@ -24,9 +24,9 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, actor.MemberID, "member")
 		must(t, err)
 	}
-	blank, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "空白项目", SpaceID: space.ID})
+	blank, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "空白项目", SpaceID: space.ID})
 	must(t, err)
-	blankConfig, err := repo.Config(ctx, admin, blank.ID)
+	blankConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), blank.ID)
 	must(t, err)
 	blankOptions, err := panoramaWorkloadSourceOptions(repo, ctx, admin, blank.ID)
 	must(t, err)

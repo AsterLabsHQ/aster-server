@@ -101,7 +101,7 @@ func saveRecordNodeState(ctx context.Context, tx *sql.Tx, tenantID, projectID, r
 
 func appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, attempt RecordNodeAttempt) error {
 	if deliverableNodeActivationInheritsCause(ctx, tx, actor, projectID, record, attempt) {
-		cause := mergeAutomationCause(automationCauseFrom(ctx, tx, actor.TenantID), attempt.automationCause)
+		cause := mergeAutomationCause(automationCauseFrom(ctx, tx, actor.TenantID), attempt.AutomationCause)
 		ctx = withAutomationCause(ctx, tx, actor.TenantID, cause)
 	}
 	data := map[string]any{"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": record.WorkflowID}

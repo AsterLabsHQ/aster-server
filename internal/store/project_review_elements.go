@@ -1,39 +1,12 @@
 package store
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 )
 
 const maxProjectReviewElements = 160
-
-type ProjectReviewElementDefinition struct {
-	Key               string                     `json:"key"`
-	TargetTypeID      string                     `json:"targetTypeId"`
-	WorkflowID        string                     `json:"workflowId,omitempty"`
-	Title             string                     `json:"title"`
-	RequireCompletion bool                       `json:"requireCompletion,omitempty"`
-	Values            map[string]json.RawMessage `json:"values,omitempty"`
-	Conditions        []ProjectNodeCondition     `json:"conditions,omitempty"`
-	ConclusionNodeID  string                     `json:"conclusionNodeId,omitempty"`
-	RequireConclusion string                     `json:"requireConclusion,omitempty"`
-	Trimmable         bool                       `json:"trimmable,omitempty"`
-}
-
-type ProjectReviewElementOverrides struct {
-	Conditions        *[]ProjectNodeCondition `json:"conditions,omitempty"`
-	RequireCompletion *bool                   `json:"requireCompletion,omitempty"`
-}
-
-func (element ProjectReviewElementDefinition) generation(id string) ProjectPlanDeliverableGeneration {
-	return ProjectPlanDeliverableGeneration{
-		ID: id, ElementKey: element.Key, TargetTypeID: element.TargetTypeID, WorkflowID: element.WorkflowID, Title: element.Title,
-		RequireCompletion: element.RequireCompletion, Values: element.Values, Conditions: element.Conditions,
-		ConclusionNodeID: element.ConclusionNodeID, RequireConclusion: element.RequireConclusion, Trimmable: element.Trimmable,
-	}
-}
 
 func reviewElementDefinition(entry ProjectPlanDeliverableGeneration) ProjectReviewElementDefinition {
 	return ProjectReviewElementDefinition{
@@ -52,7 +25,7 @@ func normalizeProjectReviewElements(elements []ProjectReviewElementDefinition) e
 		if !configIdentifier.MatchString(element.Key) || seen[element.Key] {
 			return invalid("invalid_review_element_definition", "共享评审要素须使用唯一且有效的键")
 		}
-		entry := element.generation(element.Key)
+		entry := element.Generation(element.Key)
 		if err := normalizePlanDeliverableGeneration(&entry); err != nil {
 			return err
 		}
@@ -89,7 +62,7 @@ func normalizeProjectReviewElementReference(entry *ProjectPlanDeliverableGenerat
 }
 
 func rewriteProjectReviewElement(element ProjectReviewElementDefinition, rewrite func(kind, id string) string) ProjectReviewElementDefinition {
-	return reviewElementDefinition(rewriteProjectPlanDeliverableGeneration(element.generation(element.Key), rewrite))
+	return reviewElementDefinition(rewriteProjectPlanDeliverableGeneration(element.Generation(element.Key), rewrite))
 }
 
 // expandProjectReviewElements compiles authored plans without changing the draft or
@@ -251,7 +224,7 @@ func expandProjectReviewElementPlan(plan, resourcePlan *ProjectPlanDeliverables,
 			return nil, invalid("duplicate_review_element_reference", "同一流程节点或资源不能多次引用同一个共享评审要素")
 		}
 		keys[authored.ElementKey] = true
-		entry := elements[authored.ElementKey].generation(authored.ID)
+		entry := elements[authored.ElementKey].Generation(authored.ID)
 		if overrides := authored.Overrides; overrides != nil {
 			if overrides.Conditions != nil {
 				entry.Conditions = *overrides.Conditions

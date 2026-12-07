@@ -32,10 +32,10 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 		must(t, err)
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, recipient.MemberID, "editor")
 		must(t, err)
-		config, err := repo.Config(ctx, admin, project.ID)
+		config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 		must(t, err)
 		config.RecordNumberSeries = []store.RecordNumberSeries{{ID: "bug-number", Prefix: "BUG", TypeIDs: []string{"bug"}}}
-		_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+		_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 		must(t, err)
 		installation := installStatusAutomationApp(t, repo, admin, project)
 		template := &store.NotificationTemplate{

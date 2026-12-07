@@ -58,5 +58,5 @@ func pinnedCompoundWriteWouldReplaceCurrentData(pinned, current Field, before, s
 }
 
 func pinnedCompoundCellFits(pinned, current CompoundFieldChild, value json.RawMessage) bool {
-	return pinned.Kind == current.Kind && pinned.Kind != "" && validateSnapshotFieldValue(pinned.asField(), value) == nil
+	return pinned.Kind == current.Kind && pinned.Kind != "" && validateSnapshotFieldValue(pinned.AsField(), value) == nil
 }

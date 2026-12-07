@@ -16,7 +16,7 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "父子关系配置")
 	must(t, err)
 
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "关系发布", SpaceID: space.ID})
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "关系发布", SpaceID: space.ID})
 	must(t, err)
 	one := 1
 	first := store.Relation{ID: "first_parent", Name: "子项", ReverseName: "父项",
@@ -42,11 +42,11 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	if got := byID(published, first.ID); !got.Hierarchy || got.TargetMax == nil || *got.TargetMax != 1 {
 		t.Fatalf("published relation did not normalize its parent limit: %+v", got)
 	}
-	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: project.ID, Name: "父子关系模板"})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{ProjectID: project.ID, Name: "父子关系模板"})
 	must(t, err)
-	copyProject, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "模板副本", SpaceID: space.ID, TemplateID: template.ID})
+	copyProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "模板副本", SpaceID: space.ID, TemplateID: template.ID})
 	must(t, err)
-	copyConfig, err := repo.Config(ctx, actor, copyProject.ID)
+	copyConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), copyProject.ID)
 	must(t, err)
 	if got := byID(copyConfig, first.ID); !got.Hierarchy || got.TargetMax == nil || *got.TargetMax != 1 {
 		t.Fatalf("template-derived project did not retain its hierarchy rule: %+v", got)
@@ -68,7 +68,7 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	definition.Relations[0].Hierarchy = true
 	_, err = publishProjectDefinition(ctx, repo, actor, project.ID, definition)
 	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_parent_exists")
-	config, err := repo.Config(ctx, actor, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
 	if config.Revision != published.Revision || byID(config, second.ID).Hierarchy || !byID(config, first.ID).Hierarchy {
 		t.Fatalf("rejected publication changed the live configuration: %+v", config)

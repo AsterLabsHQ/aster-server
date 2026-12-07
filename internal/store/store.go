@@ -9,10 +9,8 @@ import (
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/notificationkit"
-	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
-	"ones.local/backend/internal/viewskit"
 	"slices"
 )
 
@@ -21,18 +19,16 @@ type Store struct {
 	db                 *sql.DB
 	notificationIntent notificationIntentReader
 	notificationWriter notificationkit.Writer
-	planningWriter     planningkit.DateRuleBindingsWriter
+	recordFlowWriter   definitionkit.ProjectRecordFlowWriter
 	regionalHolidays   RegionalHolidayReader
 	reviewWriter       reviewkit.Writer
 	searchWriter       searchkit.Writer
-	spaceAuditWriter   definitionkit.SpaceAuditWriter
-	viewsWriter        viewskit.Writer
 }
 
 type StoreOption func(*Store)
 
 func New(db *sql.DB, options ...StoreOption) *Store {
-	store := &Store{db: db, viewsWriter: defaultTestViewsWriter, planningWriter: defaultTestPlanningWriter}
+	store := &Store{db: db, recordFlowWriter: defaultTestProjectRecordFlowWriter}
 	for _, option := range options {
 		option(store)
 	}
@@ -303,7 +299,7 @@ func redactRestrictedDefinitionData(definition *ProjectDefinition) {
 		kind.FieldBindings = slices.Clone(kind.FieldBindings)
 		for j := range kind.FieldBindings {
 			binding := &kind.FieldBindings[j]
-			if len(kind.ReadGroupIDs) != 0 || binding.hasReadRestrictions() {
+			if len(kind.ReadGroupIDs) != 0 || binding.HasReadRestrictions() {
 				binding.DefaultValue = nil
 			}
 		}

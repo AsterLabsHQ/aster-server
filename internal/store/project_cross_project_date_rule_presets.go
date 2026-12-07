@@ -13,16 +13,6 @@ const (
 	invalidProjectCrossProjectDateRulePreset = "invalid_project_cross_project_date_rule_preset"
 )
 
-type ProjectCrossProjectDateRulePreset struct {
-	ID             string `json:"id"`
-	PeerKey        string `json:"peerKey"`
-	NodeID         string `json:"nodeId"`
-	Direction      string `json:"direction"`
-	SourceDate     string `json:"sourceDate"`
-	TargetDate     string `json:"targetDate"`
-	OffsetWorkdays int    `json:"offsetWorkdays"`
-}
-
 func normalizeProjectCrossProjectDateRulePresets(flow *ProjectNodeFlow) error {
 	if len(flow.CrossProjectDateRulePresets) > maxProjectCrossProjectDateRulePresets {
 		return invalid(invalidProjectCrossProjectDateRulePreset, "每条节点流最多配置 80 条跨项目日期规则预设")

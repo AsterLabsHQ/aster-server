@@ -2,20 +2,6 @@ package store
 
 import "slices"
 
-type ProjectNodeResource struct {
-	ID                   string   `json:"id"`
-	Key                  string   `json:"key"`
-	Name                 string   `json:"name"`
-	Completion           string   `json:"completion"`
-	RoleIDs              []string `json:"roleIds"`
-	FormID               string   `json:"formId,omitempty"`
-	BaseDurationWorkdays *int     `json:"baseDurationWorkdays,omitempty"`
-	// Conclusion is inherited by every node that links this resource.
-	Conclusion *ProjectNodeConclusion `json:"conclusion,omitempty"`
-	// Generated deliverables are inherited by linked nodes at publication and runtime.
-	PlanDeliverables *ProjectPlanDeliverables `json:"planDeliverables,omitempty"`
-}
-
 func normalizeProjectNodeResources(resources []ProjectNodeResource) error {
 	if len(resources) > 160 {
 		return invalid("project_definition_limit", "节点资源库最多配置 160 个资源")

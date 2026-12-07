@@ -67,7 +67,7 @@ func crossSpaceCandidateDraftValues(ctx context.Context, access recordAccess, co
 	preview := make(map[string]json.RawMessage)
 	for _, binding := range bindings {
 		field := fields[binding.FieldID]
-		if binding.hasReadRestrictions() || (field.Kind != "text" && field.Kind != "select" && field.Kind != "multi_select") {
+		if binding.HasReadRestrictions() || (field.Kind != "text" && field.Kind != "select" && field.Kind != "multi_select") {
 			continue
 		}
 		binding.Required = false

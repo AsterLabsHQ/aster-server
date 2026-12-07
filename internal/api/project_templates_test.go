@@ -7,12 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type projectTemplateTestStore struct {
 	configurationTestStore
-	actor         store.Principal
+	actor         definition.Actor
 	template      string
 	draft         store.SaveProjectTemplateDraftInput
 	published     int64
@@ -22,44 +23,44 @@ type projectTemplateTestStore struct {
 	validationErr error
 }
 
-func (s *projectTemplateTestStore) TemplateDrafts(_ context.Context, actor store.Principal) ([]store.ProjectTemplateDraftSummary, error) {
+func (s *projectTemplateTestStore) TemplateDrafts(_ context.Context, actor definition.Actor) ([]definition.ProjectTemplateDraftSummary, error) {
 	s.actor = actor
 	return nil, nil
 }
 
-func (s *projectTemplateTestStore) TemplateDraft(_ context.Context, actor store.Principal, template string) (store.ProjectTemplateDraft, error) {
+func (s *projectTemplateTestStore) TemplateDraft(_ context.Context, actor definition.Actor, template string) (definition.ProjectTemplateDraft, error) {
 	s.actor, s.template = actor, template
-	return store.ProjectTemplateDraft{}, nil
+	return definition.ProjectTemplateDraft{}, nil
 }
 
-func (s *projectTemplateTestStore) SaveTemplateDraft(_ context.Context, actor store.Principal, template string, draft store.SaveProjectTemplateDraftInput) (store.ProjectTemplateDraft, error) {
+func (s *projectTemplateTestStore) SaveTemplateDraft(_ context.Context, actor definition.Actor, template string, draft definition.SaveProjectTemplateDraftInput) (definition.ProjectTemplateDraft, error) {
 	s.actor, s.template, s.draft = actor, template, draft
-	return store.ProjectTemplateDraft{}, nil
+	return definition.ProjectTemplateDraft{}, nil
 }
 
-func (s *projectTemplateTestStore) PublishTemplateDraft(_ context.Context, actor store.Principal, template string, input store.PublishProjectTemplateDraftInput) (store.ProjectTemplateRelease, error) {
+func (s *projectTemplateTestStore) PublishTemplateDraft(_ context.Context, actor definition.Actor, template string, input definition.PublishProjectTemplateDraftInput) (definition.ProjectTemplateRelease, error) {
 	s.actor, s.template, s.published = actor, template, input.DraftRevision
 	s.publishedAuto = input.AutoUpgradeUnfinished
-	return store.ProjectTemplateRelease{}, nil
+	return definition.ProjectTemplateRelease{}, nil
 }
 
-func (s *projectTemplateTestStore) ValidateTemplateDraftPublication(_ context.Context, actor store.Principal, template string, revision int64) (store.ProjectTemplatePublicationPreview, error) {
+func (s *projectTemplateTestStore) ValidateTemplateDraftPublication(_ context.Context, actor definition.Actor, template string, revision int64) (definition.ProjectTemplatePublicationPreview, error) {
 	s.actor, s.template, s.validated = actor, template, revision
-	return store.ProjectTemplatePublicationPreview{DraftRevision: revision, CanPublish: false,
+	return definition.ProjectTemplatePublicationPreview{DraftRevision: revision, CanPublish: false,
 		Issues: []store.TemplatePublicationIssue{
 			{Code: "invalid_module_type", Message: "Missing type", Location: &store.TemplatePublicationLocation{Section: "modules", ID: "project-nav", Name: "Project nav"}},
 			{Code: "invalid_workflow_role", Message: "Missing role", Location: &store.TemplatePublicationLocation{Section: "workflows", ID: "review", ItemID: "verification"}},
 		}}, s.validationErr
 }
 
-func (s *projectTemplateTestStore) TemplateReleases(_ context.Context, actor store.Principal, template string) ([]store.Template, error) {
+func (s *projectTemplateTestStore) TemplateReleases(_ context.Context, actor definition.Actor, template string) ([]definition.Template, error) {
 	s.actor, s.template = actor, template
-	return []store.Template{{ID: template, Name: "Reusable", Revision: 2}}, nil
+	return []definition.Template{{ID: template, Name: "Reusable", Revision: 2}}, nil
 }
 
-func (s *projectTemplateTestStore) TemplateRelease(_ context.Context, actor store.Principal, template string, revision int64) (store.ProjectTemplateRelease, error) {
+func (s *projectTemplateTestStore) TemplateRelease(_ context.Context, actor definition.Actor, template string, revision int64) (definition.ProjectTemplateRelease, error) {
 	s.actor, s.template, s.previewed = actor, template, revision
-	return store.ProjectTemplateRelease{}, nil
+	return definition.ProjectTemplateRelease{}, nil
 }
 
 func TestProjectTemplateRoutes(t *testing.T) {
@@ -97,7 +98,7 @@ func TestProjectTemplateRoutes(t *testing.T) {
 			t.Fatalf("%s %s: got %d %q, want %d containing %q", test.method, test.path, response.Code, response.Body, test.status, test.contains)
 		}
 	}
-	if data.template != "configured" || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" ||
+	if data.template != "configured" || data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" ||
 		!data.newTemplate.DraftOnly || data.draft.DraftRevision != 1 || data.draft.ProjectID != "source" ||
 		data.draft.Modules == nil || len(*data.draft.Modules) != 0 || data.draft.SharedViews != nil ||
 		data.published != 3 || !data.publishedAuto || data.previewed != 2 || data.newProject.TemplateRevision != 1 || !data.newProject.IncludeSampleData ||
@@ -287,7 +288,7 @@ func TestProjectTemplatePublicationValidationRoute(t *testing.T) {
 			}
 		})
 	}
-	if data.template != "configured" || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" {
+	if data.template != "configured" || data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" {
 		t.Fatalf("validation did not forward the template and member: %+v", data)
 	}
 }

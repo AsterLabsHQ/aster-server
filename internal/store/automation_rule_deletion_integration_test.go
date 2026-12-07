@@ -32,10 +32,10 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 		NotificationTemplate: &store.NotificationTemplate{Title: "查看工作项"}}
 	preset := store.AutomationTemplate{ID: "creation-notice", Name: "创建通知",
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"}, Action: notice}
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.AutomationTemplates = []store.AutomationTemplate{preset}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	activation := automationkit.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: config.Revision, InstallationID: installationID}
 	rule, err := store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, preset.ID, activation)

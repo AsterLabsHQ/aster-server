@@ -7,13 +7,15 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type projectDefinitionDraftHTTPStore struct {
 	applicationHTTPTestStore
+	definitionTestService
 	projectID string
-	actor     store.Principal
+	actor     definition.Actor
 	save      store.SaveProjectDefinitionDraftInput
 	preview   store.PreviewProjectDefinitionDraftInput
 	publish   store.PublishProjectDefinitionDraftInput
@@ -25,25 +27,25 @@ type projectDefinitionDraftHTTPStore struct {
 
 const projectDefinitionPreviewTestHash = "a16e66e215d2976197aa1f3056c68e5cb1c5d9857d9d7c99789007bf7c9e9fed"
 
-func (s *projectDefinitionDraftHTTPStore) ProjectDefinitionDraft(_ context.Context, actor store.Principal, projectID string) (store.ProjectDefinitionDraft, error) {
+func (s *projectDefinitionDraftHTTPStore) ProjectDefinitionDraft(_ context.Context, actor definition.Actor, projectID string) (definition.ProjectDefinitionDraft, error) {
 	s.projectID, s.actor = projectID, actor
 	s.reads++
-	return store.ProjectDefinitionDraft{ProjectID: projectID, Revision: 0, BaseProjectRevision: 4}, nil
+	return definition.ProjectDefinitionDraft{ProjectID: projectID, Revision: 0, BaseProjectRevision: 4}, nil
 }
 
-func (s *projectDefinitionDraftHTTPStore) SaveProjectDefinitionDraft(_ context.Context, actor store.Principal, projectID string, input store.SaveProjectDefinitionDraftInput) (store.ProjectDefinitionDraft, error) {
+func (s *projectDefinitionDraftHTTPStore) SaveProjectDefinitionDraft(_ context.Context, actor definition.Actor, projectID string, input definition.SaveProjectDefinitionDraftInput) (definition.ProjectDefinitionDraft, error) {
 	s.projectID, s.actor, s.save = projectID, actor, input
 	s.saves++
-	return store.ProjectDefinitionDraft{ProjectID: projectID, Revision: input.Revision + 1, BaseProjectRevision: input.BaseProjectRevision, Configuration: input.Configuration}, nil
+	return definition.ProjectDefinitionDraft{ProjectID: projectID, Revision: input.Revision + 1, BaseProjectRevision: input.BaseProjectRevision, Configuration: input.Configuration}, nil
 }
 
-func (s *projectDefinitionDraftHTTPStore) PreviewProjectDefinitionDraft(_ context.Context, actor store.Principal, projectID string, input store.PreviewProjectDefinitionDraftInput) (store.ProjectDefinitionPublishPreview, error) {
+func (s *projectDefinitionDraftHTTPStore) PreviewProjectDefinitionDraft(_ context.Context, actor definition.Actor, projectID string, input definition.PreviewProjectDefinitionDraftInput) (definition.ProjectDefinitionPublishPreview, error) {
 	s.projectID, s.actor, s.preview = projectID, actor, input
 	s.previews++
 	if input.BaseProjectRevision != 4 {
-		return store.ProjectDefinitionPublishPreview{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
+		return definition.ProjectDefinitionPublishPreview{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
 	}
-	preview := store.ProjectDefinitionPublishPreview{
+	preview := definition.ProjectDefinitionPublishPreview{
 		ProjectID: projectID, DraftRevision: input.Revision, BaseProjectRevision: input.BaseProjectRevision,
 		Changes: []store.ProjectDefinitionPublishChange{
 			{Kind: "field", ID: "priority", Name: "优先级", Action: "updated"},
@@ -64,16 +66,16 @@ func (s *projectDefinitionDraftHTTPStore) PreviewProjectDefinitionDraft(_ contex
 	return preview, nil
 }
 
-func (s *projectDefinitionDraftHTTPStore) PublishProjectDefinitionDraft(_ context.Context, actor store.Principal, projectID string, input store.PublishProjectDefinitionDraftInput) (store.ProjectConfig, error) {
+func (s *projectDefinitionDraftHTTPStore) PublishProjectDefinitionDraft(_ context.Context, actor definition.Actor, projectID string, input definition.PublishProjectDefinitionDraftInput) (definition.ProjectConfig, error) {
 	s.projectID, s.actor, s.publish = projectID, actor, input
 	s.publishes++
 	if input.Revision != 1 {
-		return store.ProjectConfig{}, &store.Error{Status: http.StatusConflict, Code: "stale_project_definition_draft", Message: "the project definition draft changed"}
+		return definition.ProjectConfig{}, &store.Error{Status: http.StatusConflict, Code: "stale_project_definition_draft", Message: "the project definition draft changed"}
 	}
 	if input.PreviewHash != "" && input.PreviewHash != projectDefinitionPreviewTestHash {
-		return store.ProjectConfig{}, &store.Error{Status: http.StatusConflict, Code: "stale_project_definition_preview", Message: "the project definition preview changed"}
+		return definition.ProjectConfig{}, &store.Error{Status: http.StatusConflict, Code: "stale_project_definition_preview", Message: "the project definition preview changed"}
 	}
-	return store.ProjectConfig{Revision: input.BaseProjectRevision + 1}, nil
+	return definition.ProjectConfig{Revision: input.BaseProjectRevision + 1}, nil
 }
 
 func TestProjectDefinitionDraftRoutes(t *testing.T) {
@@ -116,7 +118,7 @@ func TestProjectDefinitionDraftRoutes(t *testing.T) {
 			if data.reads != tc.reads || data.saves != tc.saves || data.publishes != tc.publishes {
 				t.Fatalf("unexpected store calls: %d reads, %d saves, %d publishes", data.reads, data.saves, data.publishes)
 			}
-			if tc.reads+tc.saves+tc.publishes != 0 && (data.projectID != "allowed" || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.actor.RequestID != response.Header().Get("X-Request-ID")) {
+			if tc.reads+tc.saves+tc.publishes != 0 && (data.projectID != "allowed" || data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.actor.RequestID != response.Header().Get("X-Request-ID")) {
 				t.Fatalf("unexpected store scope: project %s, actor %+v", data.projectID, data.actor)
 			}
 			if tc.saves != 0 && (data.save.Revision != 0 || data.save.BaseProjectRevision != 4 || data.save.Configuration.Workflows == nil) {
@@ -202,7 +204,7 @@ func TestProjectDefinitionDraftPreviewRoutes(t *testing.T) {
 			if data.previews != tc.previews || data.publishes != tc.publishes || data.publish.PreviewHash != tc.expectedHash {
 				t.Fatalf("unexpected call results: %d previews, %d publishes, hash %q", data.previews, data.publishes, data.publish.PreviewHash)
 			}
-			if tc.previews+tc.publishes != 0 && (data.projectID != "allowed" || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.actor.RequestID != response.Header().Get("X-Request-ID")) {
+			if tc.previews+tc.publishes != 0 && (data.projectID != "allowed" || data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" || data.actor.RequestID != response.Header().Get("X-Request-ID")) {
 				t.Fatalf("unexpected store scope: project %s, actor %+v", data.projectID, data.actor)
 			}
 			if tc.previews != 0 && (data.preview.Revision != tc.expectedPreviewRevision || (tc.status == 200 && data.preview.BaseProjectRevision != 4)) {

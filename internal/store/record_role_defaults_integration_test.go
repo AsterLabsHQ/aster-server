@@ -41,17 +41,17 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	taskTemplates := []store.TaskTemplate{{ID: "quality-pack", Name: "验证工序", ParentTypeID: issue.ID, Items: []store.TaskTemplateItem{
 		{ID: "validation", TypeID: child.ID, Title: "验收", AssigneeRoleID: "qa"},
 	}}}
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "可移植人员模板", SpaceID: space.ID, DraftOnly: true})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{Name: "可移植人员模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
-	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &configuration, TaskTemplates: &taskTemplates,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	createProject := func(name string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
+		project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
 		})
 		must(t, err)

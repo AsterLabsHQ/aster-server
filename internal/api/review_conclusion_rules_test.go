@@ -42,7 +42,7 @@ func TestReviewConclusionRuleConfigurationTransport(t *testing.T) {
 			if err := validateConfigurationJSON([]byte(workflow)); (err == nil) != tc.valid {
 				t.Fatalf("workflow conclusion validation = %v, want accepted=%t", err, tc.valid)
 			}
-			if err := validateTemplateDraftJSON([]byte(`{"definition":` + resource + `}`)); (err == nil) != tc.valid {
+			if err := (service{}).definitionHandler().ValidateTemplateDraftJSON([]byte(`{"definition":` + resource + `}`)); (err == nil) != tc.valid {
 				t.Fatalf("template node resource conclusion validation = %v, want accepted=%t", err, tc.valid)
 			}
 		})

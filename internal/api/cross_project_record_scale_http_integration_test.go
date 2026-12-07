@@ -55,7 +55,9 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	}
 	memberAuth := "Bearer " + memberToken.Token
 
-	space, err := newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, admin), "多项目发布管理")
+	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
+	adminActor := definitionActorForAPITest(t, admin)
+	space, err := definitions.CreateSpace(ctx, adminActor, "多项目发布管理")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +76,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	projects := make([]queryworkitem.CrossRecordProjectQuery, 0, projectCount+1)
 	records := make([]string, 0, projectCount)
 	for i := range projectCount + 1 {
-		project, err := createDefinedProject(ctx, repo, admin, store.CreateProjectInput{
+		project, err := createDefinedProject(ctx, definitions, adminActor, store.CreateProjectInput{
 			Name: fmt.Sprintf("交付项目 %03d", i+1), SpaceID: space.ID,
 		}, definition)
 		if err != nil {

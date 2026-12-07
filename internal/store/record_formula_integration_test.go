@@ -178,7 +178,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{"subtotal": json.RawMessage(`null`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "formula_field_read_only")
-	currentConfig, err := repo.Config(ctx, admin, project.ID)
+	currentConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	batch, err := repo.PreviewRecordBatchUpdate(ctx, admin, project.ID, store.RecordBatchUpdateInput{
 		ExpectedConfigRevision: currentConfig.Revision, Items: []store.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID)}},
@@ -203,7 +203,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	must(t, err)
 	draft.Fields[4] = formula("subtotal", operation("add", ref("amount"), number("3")))
 	second := publish()
-	cfg, err := repo.Config(ctx, admin, project.ID)
+	cfg, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, cfg.Revision, second.Revision)
 	must(t, err)
@@ -251,7 +251,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 	must(t, err)
-	configuration, err := repo.Config(ctx, admin, project.ID)
+	configuration, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	configuration.TaskTemplates = []store.TaskTemplate{{ID: "bundle", Name: "报价工序", ParentTypeID: "entry",
 		Items: []store.TaskTemplateItem{{ID: "child", Title: "报价子任务", TypeID: "entry",

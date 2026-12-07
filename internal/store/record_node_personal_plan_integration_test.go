@@ -202,7 +202,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		t.Fatalf("explicit clear exposed an older schedule: %+v", cleared)
 	}
 
-	projectConfig, err := repo.Config(ctx, admin, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	for _, workflowID := range []string{alternate.ID, config.Workflows[0].ID} {
 		beforeMigration := read(first)

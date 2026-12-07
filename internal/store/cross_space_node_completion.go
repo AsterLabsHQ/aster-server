@@ -75,7 +75,7 @@ func (command crossSpaceNodeCompletion) completionAudit(before, after Record, st
 	for _, attempt := range state.Attempts[mutation.openedFrom:] {
 		if attempt.State == nodeActive {
 			audit.activated[recordNodeAttemptRef{NodeID: attempt.NodeID, Attempt: attempt.Attempt}] =
-				mergeAutomationCause(audit.cause, attempt.automationCause)
+				mergeAutomationCause(audit.cause, attempt.AutomationCause)
 		}
 	}
 	return audit, nil
@@ -123,7 +123,7 @@ func (audit crossSpaceNodeCompletionAudit) appendEvents(ctx context.Context, act
 	}
 	for _, attempt := range attempts {
 		if attempt.State == nodeActive {
-			cause := mergeAutomationCause(automationCauseFrom(ctx, audit.command.tx, actor.TenantID), attempt.automationCause)
+			cause := mergeAutomationCause(automationCauseFrom(ctx, audit.command.tx, actor.TenantID), attempt.AutomationCause)
 			activationContext := withAutomationCause(ctx, audit.command.tx, actor.TenantID, cause)
 			if err := appendEvent(activationContext, "work_item.node_activated", map[string]any{
 				"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": audit.command.workflowID,

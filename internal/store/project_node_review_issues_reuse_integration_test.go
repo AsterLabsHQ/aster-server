@@ -27,13 +27,13 @@ func TestProjectNodeReviewIssueTypeReuseOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "Review issue reuse")
 	must(t, err)
-	source, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "Source of review settings", SpaceID: space.ID})
+	source, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "Source of review settings", SpaceID: space.ID})
 	must(t, err)
-	target, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "Target of review settings", SpaceID: space.ID})
+	target, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "Target of review settings", SpaceID: space.ID})
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, source.ID, portableReviewIssueConfiguration())
 	must(t, err)
-	link, err := repo.CreateWorkItemTypeReuse(ctx, admin, target.ID, store.CreateWorkItemTypeReuseInput{
+	link, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(admin), target.ID, store.CreateWorkItemTypeReuseInput{
 		SourceProjectID: source.ID, SourceTypeID: "requirement",
 	})
 	must(t, err)
@@ -43,7 +43,7 @@ func TestProjectNodeReviewIssueTypeReuseOnPostgres(t *testing.T) {
 	}
 	readDefinition := func() store.ProjectDefinition {
 		t.Helper()
-		draft, err := repo.ProjectDefinitionDraft(ctx, admin, target.ID)
+		draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(admin), target.ID)
 		must(t, err)
 		return draft.Configuration
 	}

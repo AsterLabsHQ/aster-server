@@ -35,35 +35,6 @@ const (
 	maxNodeConclusionComment = 1000
 )
 
-// ProjectNodeConclusion asks each node owner for a personal conclusion and derives the node's
-// overall conclusion from them, as a review node does.
-type ProjectNodeConclusion struct {
-	Options          []ProjectNodeConclusionOption `json:"options"`
-	Comment          string                        `json:"comment"`
-	Overall          string                        `json:"overall,omitempty"`
-	Rules            []ProjectNodeConclusionRule   `json:"rules,omitempty"`
-	FallbackOptionID string                        `json:"fallbackOptionId,omitempty"`
-	RequirePass      bool                          `json:"requirePass,omitempty"`
-}
-
-type ProjectNodeConclusionOption struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Outcome string `json:"outcome"`
-}
-
-// ProjectNodeConclusionRule matches personal options or generated review elements' outcomes.
-// Rules are evaluated in order and the first match decides.
-type ProjectNodeConclusionRule struct {
-	OptionID             string   `json:"optionId"`
-	WhenOptionIDs        []string `json:"whenOptionIds"`
-	Comparison           string   `json:"comparison"`
-	Percent              *int     `json:"percent,omitempty"`
-	Quorum               *int     `json:"quorum,omitempty"`
-	Source               string   `json:"source,omitempty"`
-	RequiredElementsOnly bool     `json:"requiredElementsOnly,omitempty"`
-}
-
 // Eligible counts include every applicable, attached conclusion-bound element,
 // including those that have yet to record a result. Outcome slices hold only results.
 type recordNodeConclusionEvidence struct {
@@ -85,17 +56,6 @@ func (evidence *recordNodeConclusionEvidence) addElementOutcome(outcome string, 
 	if requiresCompletion {
 		evidence.RequiredElements = append(evidence.RequiredElements, outcome)
 	}
-}
-
-// RecordNodeConclusion is the overall conclusion of one node attempt.
-type RecordNodeConclusion struct {
-	OptionID          string    `json:"optionId"`
-	Outcome           string    `json:"outcome"`
-	Source            string    `json:"source"`
-	DecidedAt         time.Time `json:"decidedAt"`
-	DecidedByMemberID string    `json:"decidedByMemberId"`
-	// Blocked marks an overall failure that kept a requirePass node open.
-	Blocked bool `json:"blocked,omitempty"`
 }
 
 func invalidProjectNodeConclusion(message string) error {
@@ -246,14 +206,8 @@ func validNodeConclusionOutcome(outcome string) bool {
 	return outcome == NodeConclusionPassed || outcome == NodeConclusionFailed || outcome == NodeConclusionNeutral
 }
 
-func (conclusion *ProjectNodeConclusion) hasElementRules() bool {
-	return conclusion != nil && slices.ContainsFunc(conclusion.Rules, func(rule ProjectNodeConclusionRule) bool {
-		return rule.Source == NodeConclusionRuleSourceElements
-	})
-}
-
 func validateProjectNodeConclusionElements(node ProjectWorkflowNode) error {
-	if !node.Conclusion.hasElementRules() {
+	if !node.Conclusion.HasElementRules() {
 		return nil
 	}
 	if plan := node.PlanDeliverables; plan == nil || !slices.ContainsFunc(plan.Generate, func(entry ProjectPlanDeliverableGeneration) bool {
@@ -264,16 +218,8 @@ func validateProjectNodeConclusionElements(node ProjectWorkflowNode) error {
 	return nil
 }
 
-func (conclusion ProjectNodeConclusion) option(id string) (ProjectNodeConclusionOption, bool) {
-	index := slices.IndexFunc(conclusion.Options, func(option ProjectNodeConclusionOption) bool { return option.ID == id })
-	if index < 0 {
-		return ProjectNodeConclusionOption{}, false
-	}
-	return conclusion.Options[index], true
-}
-
 // evaluate applies the ordered rules to the effective evidence of one attempt.
-func (conclusion ProjectNodeConclusion) evaluate(personal []string, evidence recordNodeConclusionEvidence) string {
+func evaluateProjectNodeConclusion(conclusion ProjectNodeConclusion, personal []string, evidence recordNodeConclusionEvidence) string {
 	for _, rule := range conclusion.Rules {
 		results, eligible := personal, len(personal)
 		if rule.Source == NodeConclusionRuleSourceElements {
@@ -291,26 +237,11 @@ func (conclusion ProjectNodeConclusion) evaluate(personal []string, evidence rec
 				matched++
 			}
 		}
-		if rule.matches(matched, len(results), eligible) {
+		if rule.Matches(matched, len(results), eligible) {
 			return rule.OptionID
 		}
 	}
 	return conclusion.FallbackOptionID
-}
-
-func (rule ProjectNodeConclusionRule) matches(matched, resolved, eligible int) bool {
-	switch rule.Comparison {
-	case NodeConclusionVeto:
-		return matched > 0
-	case NodeConclusionUnanimous:
-		return matched == resolved && resolved == eligible
-	case NodeConclusionMoreThan, NodeConclusionAtLeast:
-		// Compare integers so 1 of 3 is never rounded to 33%.
-		share, threshold := matched*100, *rule.Percent*resolved
-		return share > threshold || (rule.Comparison == NodeConclusionAtLeast && share == threshold && matched > 0)
-	default:
-		return false
-	}
 }
 
 func validNodeConclusionComment(comment string) bool {
@@ -318,8 +249,8 @@ func validNodeConclusionComment(comment string) bool {
 }
 
 // checkPersonal validates a personal conclusion and its comment.
-func (conclusion ProjectNodeConclusion) checkPersonal(optionID, comment string) error {
-	if _, ok := conclusion.option(optionID); !ok {
+func checkPersonalNodeConclusion(conclusion ProjectNodeConclusion, optionID, comment string) error {
+	if _, ok := conclusion.Option(optionID); !ok {
 		return invalid("node_conclusion_required", "请选择本节点的个人完成结论")
 	}
 	switch {
@@ -350,7 +281,7 @@ func decideRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAtte
 	input RecordNodeActionInput, overriding bool, now time.Time, evidence recordNodeConclusionEvidence) (*RecordNodeConclusion, error) {
 	config := *node.Conclusion
 	decided := func(optionID, source string) (*RecordNodeConclusion, error) {
-		option, ok := config.option(optionID)
+		option, ok := config.Option(optionID)
 		if !ok {
 			return nil, invalid("node_overall_conclusion_required", "请选择本节点的整体结论")
 		}
@@ -373,7 +304,7 @@ func decideRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAtte
 		if single {
 			return decided(input.ConclusionID, NodeConclusionSourceSingle)
 		}
-		return decided(config.evaluate(personal, evidence), NodeConclusionSourceRule)
+		return decided(evaluateProjectNodeConclusion(config, personal, evidence), NodeConclusionSourceRule)
 	}
 	return decided(input.OverallConclusionID, NodeConclusionSourceIndependent)
 }
@@ -394,7 +325,7 @@ func checkRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAttem
 		if input.ConclusionID != "" || input.Comment != "" {
 			return nil, false, invalid("invalid_node_conclusion", "代为完成节点时只需选择整体结论")
 		}
-	} else if err := config.checkPersonal(input.ConclusionID, input.Comment); err != nil {
+	} else if err := checkPersonalNodeConclusion(*config, input.ConclusionID, input.Comment); err != nil {
 		return nil, false, err
 	}
 	if !votesComplete {
@@ -471,7 +402,7 @@ func validateProjectNodeEdgeConclusions(edge ProjectNodeEdge, source ProjectWork
 		return invalid("invalid_project_node_edge_conclusion", "按结论分支的连线须从配置了完成结论的节点出发")
 	}
 	for _, id := range edge.ConclusionIDs {
-		if _, ok := source.Conclusion.option(id); !ok {
+		if _, ok := source.Conclusion.Option(id); !ok {
 			return invalid("invalid_project_node_edge_conclusion", "分支结论须是来源节点的结论选项")
 		}
 	}

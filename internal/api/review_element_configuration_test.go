@@ -109,7 +109,7 @@ func TestReviewElementTemplateImportRenameTransport(t *testing.T) {
 		{`{"kind":"reviewElement","id":"checklist","targetName":"Copy"}`, false},
 		{`{"kind":"reviewElement","id":"checklist","targetName":"Copy","targetKey":"copy"}`, true},
 	} {
-		if err := validateTemplateImportJSON(json.RawMessage(options+test.rename+`]}`), false); (err == nil) != test.valid {
+		if err := (service{}).definitionHandler().ValidateTemplateImportJSON(json.RawMessage(options+test.rename+`]}`), false); (err == nil) != test.valid {
 			t.Fatalf("rename %s returned %v, want accepted=%t", test.rename, err, test.valid)
 		}
 	}

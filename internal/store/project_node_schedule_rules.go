@@ -7,14 +7,6 @@ import (
 
 const maxProjectNodeScheduleRules = 250
 
-type ProjectNodeScheduleRule struct {
-	SourceNodeID   string `json:"sourceNodeId"`
-	TargetNodeID   string `json:"targetNodeId"`
-	SourceDate     string `json:"sourceDate"`
-	TargetDate     string `json:"targetDate"`
-	OffsetWorkdays int    `json:"offsetWorkdays"`
-}
-
 func normalizeProjectNodeScheduleRules(flow *ProjectNodeFlow) error {
 	if len(flow.ScheduleRules) > maxProjectNodeScheduleRules {
 		return invalid("invalid_project_node_schedule_rule", "每条节点流最多配置 250 条日期规则")

@@ -20,7 +20,7 @@ func formulaTestOp(op string, args ...FormulaExpression) FormulaExpression {
 }
 
 func formulaTestField(id, kind string, expression FormulaExpression) Field {
-	return Field{ID: id, Key: id, Name: id, Kind: formulaFieldKind, Formula: &FormulaDefinition{kind, expression}}
+	return Field{ID: id, Key: id, Name: id, Kind: formulaFieldKind, Formula: &FormulaDefinition{ResultKind: kind, Expression: expression}}
 }
 
 func formulaTestErrCode(err error) string {

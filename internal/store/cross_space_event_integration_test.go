@@ -184,7 +184,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 			}
 		}
 		release := publishDefinitionFixture(t, repo, owner, project.SpaceID, draft)
-		current, err := repo.Config(ctx, owner, project.ID)
+		current, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 		must(t, err)
 		_, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, current.Revision, release.Revision)
 		must(t, err)

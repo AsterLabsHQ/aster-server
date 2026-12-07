@@ -478,14 +478,14 @@ func exerciseBoundedNodeHistory(t *testing.T, db *sql.DB, repo *store.Store, act
 func exerciseNodeTaskPredecessors(t *testing.T, repo *store.Store, actor store.Principal, projectID, parentID string) {
 	t.Helper()
 	ctx := t.Context()
-	config, err := repo.Config(ctx, actor, projectID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), projectID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{{ID: "node-steps", Name: "节点任务模板", ParentTypeID: "delivery",
 		Items: []store.TaskTemplateItem{
 			{ID: "prepare", TypeID: "step", Title: "准备"},
 			{ID: "deliver", TypeID: "step", Title: "提交", DependsOn: []string{"prepare"}},
 		}}}
-	config, err = repo.PublishConfig(ctx, actor, projectID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), projectID, projectContent(config))
 	must(t, err)
 	application, err := repo.ApplyTaskTemplate(ctx, actor, projectID, parentID, "node-steps", store.ApplyTaskTemplateInput{})
 	must(t, err)

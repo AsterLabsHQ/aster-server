@@ -174,13 +174,13 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 		t.Fatalf("adopted release did not resolve its new readable empty mapping: %+v", adopted)
 	}
 
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "独立聚合模板", SpaceID: space.ID, DraftOnly: true})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{Name: "独立聚合模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
-	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{Name: template.Name, DraftRevision: 1, Definition: &firstRelease.Configuration})
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{Name: template.Name, DraftRevision: 1, Definition: &firstRelease.Configuration})
 	must(t, err)
-	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	templateRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	templateProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模板项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision})
+	templateProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "模板项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision})
 	must(t, err)
 	grantMember(templateProject)
 	templateAnchor, templateLocal := localRows(templateProject)

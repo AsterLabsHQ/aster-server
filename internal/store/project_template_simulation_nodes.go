@@ -129,7 +129,7 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 			}
 			values, branchValues = updated, submitted
 		}
-		attempt.confirm(step.ActorID, alreadyConfirmed, complete, input, conclusion, graph.outgoing[node.ID], branchValues, now)
+		confirmRecordNodeAttempt(attempt, step.ActorID, alreadyConfirmed, complete, input, conclusion, graph.outgoing[node.ID], branchValues, now)
 		if complete {
 			graph.advanceWithStartGate(next, current, now, presetNodeStartBlocks(*flow.NodeFlow, *next, current))
 		}
@@ -164,7 +164,7 @@ func advanceTemplateSimulationDeliverableNodes(record *Record, flow recordFlowSn
 				nextCurrent = maps.Clone(current)
 			}
 			now := nodeActionTime()
-			next.Attempts[index].finish(graph.outgoing[node.ID], record.Values, now)
+			finishRecordNodeAttempt(&next.Attempts[index], graph.outgoing[node.ID], record.Values, now)
 			graph.advanceWithStartGate(next, nextCurrent, now, presetNodeStartBlocks(*flow.NodeFlow, *next, nextCurrent))
 			status := next.status(flow, nextCurrent)
 			if deliverables.taskBlock != nil && statusCategory(record.Workflow, record.Status) != "done" && statusCategory(record.Workflow, status) == "done" {

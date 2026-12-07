@@ -20,7 +20,7 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	must(t, err)
 	group, err := identityServiceForTest(repo).CreateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, store.CreateTenantPermissionGroupInput{Name: "建项预检审核组"})
 	must(t, err)
-	identity, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	identity, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "建项预检模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -30,15 +30,15 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	shared := []store.ProjectTemplateSharedView{{SourceID: "preview-view", ViewInput: store.ViewInput{
 		Name: "缺陷视图", TypeID: "bug", Mode: "list", Visibility: "shared",
 	}}}
-	draft, err := repo.SaveTemplateDraft(ctx, owner, identity.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), identity.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: identity.Name, Definition: &definitions, Modules: &modules, SharedViews: &shared,
 	})
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, owner, identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	first, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	parts := []string{"modules"}
 	input := store.CreateProjectInput{Name: "预检后创建", SpaceID: space.ID, TemplateID: identity.ID, TemplateParts: &parts}
-	_, err = repo.PreviewProjectCreation(ctx, editor, input)
+	_, err = definitionServiceForTest(repo).PreviewProjectCreation(ctx, definitionActorForTest(editor), input)
 	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
 	_, err = previewProjectInOwnSpace(repo, ctx, foreign, input)
 	requireStatus(t, err, http.StatusNotFound)
@@ -65,11 +65,11 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	}
 
 	definitions.Fields[0].Name = "新版配置字段"
-	draft, err = repo.SaveTemplateDraft(ctx, owner, identity.ID, store.SaveProjectTemplateDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), identity.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: identity.Name, Definition: &definitions,
 	})
 	must(t, err)
-	second, err := repo.PublishTemplateDraft(ctx, owner, identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	second, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	latest := input
 	latest.PreviewHash = preview.PreviewHash

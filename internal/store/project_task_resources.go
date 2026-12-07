@@ -10,17 +10,6 @@ import (
 const maxProjectTaskResources = 80
 const maxExpandedTaskResourceBytes = 4 << 20
 
-type ProjectTaskResource struct {
-	ID              string                     `json:"id"`
-	Key             string                     `json:"key"`
-	Name            string                     `json:"name"`
-	TypeID          string                     `json:"typeId"`
-	WorkflowID      string                     `json:"workflowId,omitempty"`
-	InputFieldIDs   []string                   `json:"inputFieldIds,omitempty"`
-	Values          map[string]json.RawMessage `json:"values,omitempty"`
-	EstimateMinutes *int                       `json:"estimateMinutes,omitempty"`
-}
-
 func normalizeProjectTaskResources(resources []ProjectTaskResource) error {
 	if len(resources) > maxProjectTaskResources {
 		return invalid("task_resource_limit", "最多可配置 80 个工序资源")
@@ -70,7 +59,7 @@ func visitProjectTaskResourceIssues(config ProjectDefinition, visit projectPubli
 		bound := Type{ID: kind.ID, IsTask: true}
 		for _, binding := range kind.FieldBindings {
 			if field, exists := fields[binding.FieldID]; exists {
-				bound.Fields = append(bound.Fields, binding.asProjectField(field))
+				bound.Fields = append(bound.Fields, binding.AsProjectField(field))
 			}
 		}
 		if err := validateTaskTemplateValues(bound, TaskTemplateItem{Values: resource.Values, InputFieldIDs: resource.InputFieldIDs}); err != nil &&

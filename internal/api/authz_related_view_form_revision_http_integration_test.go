@@ -13,7 +13,7 @@ import (
 func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	const formID, viewID, sourceID, relationID = "ticket-detail", "revision-links", "linked-tickets", "revision-related"
-	draft := authzWorldResult(world.repo.ProjectDefinitionDraft(world.ctx, world.admin, world.project.ID)).require(t)
+	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Relations = append(definition.Relations, store.Relation{
 		ID: relationID, Name: "关联工作项", ReverseName: "被关联工作项", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world",
@@ -35,9 +35,9 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 			Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "关联工作项", RelationID: relationID, Direction: "outbound"}},
 		}},
 	}}}
-	draft = authzWorldResult(world.repo.SaveProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
-	authzWorldResult(world.repo.PublishProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 
 	anchor := world.ticket("Visible anchor", "Hidden anchor input", "1", false)

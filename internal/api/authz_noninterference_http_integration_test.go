@@ -17,6 +17,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domain "ones.local/backend/internal/domain/openplatform"
@@ -30,19 +31,21 @@ import (
 )
 
 type authzWorkItemWorld struct {
-	ctx      context.Context
-	db       *sql.DB
-	repo     *store.Store
-	identity *domainidentity.Service
-	importer *domainimportexport.Service
-	platform *domain.Service
-	admin    store.Principal
-	editor   store.Principal
-	project  store.Project
-	owner    string
-	reader   string
-	readOnly string
-	http     configurationHTTP
+	ctx         context.Context
+	db          *sql.DB
+	repo        *store.Store
+	definitions *definition.Service
+	identity    *domainidentity.Service
+	importer    *domainimportexport.Service
+	platform    *domain.Service
+	admin       store.Principal
+	adminActor  definition.Actor
+	editor      store.Principal
+	project     store.Project
+	owner       string
+	reader      string
+	readOnly    string
+	http        configurationHTTP
 }
 
 func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) authzWorkItemWorld {
@@ -66,16 +69,17 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	}
 	editor, viewer := addMember("world-editor"), addMember("world-viewer")
 	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
-	space := authzWorldResult(definitions.CreateSpace(ctx, definitionActorForAPITest(t, admin), "授权观察空间")).require(t)
-	definition := workItemDeliveryDefinition("world", "交付条目", "公开填写说明")
-	definition.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
+	adminActor := definitionActorForAPITest(t, admin)
+	space := authzWorldResult(definitions.CreateSpace(ctx, adminActor, "授权观察空间")).require(t)
+	projectDef := workItemDeliveryDefinition("world", "交付条目", "公开填写说明")
+	projectDef.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
 		Export: &store.WorkItemActionRule{ProjectEditors: true}, Recover: &store.WorkItemActionRule{ProjectEditors: true},
 	}
-	definition.Types = append(definition.Types,
+	projectDef.Types = append(projectDef.Types,
 		store.ProjectWorkItemType{ID: "public-plan-task", Key: "public-plan-task", Name: "公开工序", IsTask: true},
 		store.ProjectWorkItemType{ID: "private-plan-task", Key: "private-plan-task", Name: "隐私工序", IsTask: true, Visibility: "participants"},
 	)
-	project := authzWorldResult(createDefinedProject(ctx, repo, admin, store.CreateProjectInput{Name: "授权观察项目", SpaceID: space.ID}, definition)).require(t)
+	project := authzWorldResult(createDefinedProject(ctx, definitions, adminActor, store.CreateProjectInput{Name: "授权观察项目", SpaceID: space.ID}, projectDef)).require(t)
 	for _, grant := range []struct {
 		actor store.Principal
 		role  string
@@ -106,7 +110,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return authzWorkItemWorld{
-		ctx: ctx, db: db, repo: repo, identity: identity, importer: importer, platform: platform, admin: admin, editor: editor, project: project,
+		ctx: ctx, db: db, repo: repo, definitions: definitions, identity: identity, importer: importer, platform: platform, admin: admin, adminActor: adminActor, editor: editor, project: project,
 		owner: auth(admin), reader: auth(editor), readOnly: auth(viewer), http: configurationHTTP{t, ctx, server},
 	}
 }

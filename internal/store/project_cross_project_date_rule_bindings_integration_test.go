@@ -21,11 +21,11 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		Items: []store.BusinessLineDefinition{{ID: "release-team", Name: "交付协作", Active: true, RoutingKey: "coordinated"}},
 	})
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "日期规则默认绑定模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), template.ID)
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "peer-task", Key: "peer-task", Name: "协作任务", IsTask: true})
@@ -45,11 +45,11 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	definition.Types[0].WorkflowSelectionRules = []store.WorkflowSelectionRule{
 		{ID: "coordinated-delivery", WorkflowID: workflow, BusinessLineKey: "coordinated"},
 	}
-	draft, err = repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: draft.Name, Definition: &definition,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	projectInput := func(name string) store.CreateProjectInput {
 		return store.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}

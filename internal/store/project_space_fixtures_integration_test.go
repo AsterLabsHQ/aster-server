@@ -47,7 +47,7 @@ func createProjectInOwnSpace(repo *store.Store, ctx context.Context, actor store
 	if err != nil {
 		return store.Project{}, err
 	}
-	return repo.CreateProject(ctx, actor, input)
+	return definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), input)
 }
 
 // previewProjectInOwnSpace previews creation in the project's own test space unless the input names one.
@@ -56,5 +56,5 @@ func previewProjectInOwnSpace(repo *store.Store, ctx context.Context, actor stor
 	if err != nil {
 		return store.ProjectCreationPreview{}, err
 	}
-	return repo.PreviewProjectCreation(ctx, actor, input)
+	return definitionServiceForTest(repo).PreviewProjectCreation(ctx, definitionActorForTest(actor), input)
 }

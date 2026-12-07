@@ -39,16 +39,16 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 			"evidence": json.RawMessage("\"已逾期\""),
 		}},
 	}
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "期限自动化模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	presets := []store.AutomationTemplate{preset}
-	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &config, AutomationTemplates: &presets,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	parts := []string{"automationTemplates"}
 	create := store.CreateProjectInput{Name: "期限自动化验证", SpaceID: space.ID, TemplateID: template.ID,
@@ -291,7 +291,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	must(t, err)
 	newRecord("暂停后不会执行", nextDate.Format(time.DateOnly), "", "\"urgent\"")
 
-	projectConfig, err := repo.Config(ctx, admin, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	custom, err := store.AutomationServiceForTest(repo).ActivateProjectAutomationTemplate(ctx, store.AutomationActorForTest(admin), project.ID, preset.ID, automationkit.ActivateProjectAutomationTemplateInput{
 		ExpectedConfigRevision: projectConfig.Revision, InstallationID: installationID,
