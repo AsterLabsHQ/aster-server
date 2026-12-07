@@ -76,7 +76,7 @@ func validateTemplateDraftJSON(raw []byte) error {
 				return err
 			}
 			for _, view := range views {
-				if err := validateSavedViewJSON(view, savedViewTemplate); err != nil {
+				if err := viewsValidationOnlyHooks().ValidateTemplateSavedViewJSON(view); err != nil {
 					return err
 				}
 			}

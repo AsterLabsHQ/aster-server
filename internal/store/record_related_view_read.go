@@ -124,7 +124,7 @@ func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, 
 		if treeInput == nil {
 			return RecordRelatedViewPage{}, invalid("record_related_view_tree_query_required", "详情树请使用关联视图查询接口")
 		}
-		if requested.active() || skipViewDefaults {
+		if requested != nil && requested.Active() || skipViewDefaults {
 			return RecordRelatedViewPage{}, invalid("invalid_related_tree_query", "详情树查询不能使用列表筛选、排序或设置覆盖")
 		}
 		page, err := readConfiguredDetailTree(ctx, anchor, view, *treeInput)
@@ -145,7 +145,7 @@ func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, 
 	if requested != nil {
 		operations = *requested
 	}
-	implicit := !operations.active() && !skipViewDefaults
+	implicit := !operations.Active() && !skipViewDefaults
 	var settings RecordRelatedViewSettings
 	settingsScope := implicit && view.definition.Collaborators != nil
 	if settingsScope {
@@ -159,12 +159,12 @@ func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, 
 			return RecordRelatedViewPage{}, err
 		}
 	}
-	effective := settings.effectiveOperations(view.definition)
-	inherited := implicit && !settings.HasOverride && effective != nil && effective.active()
+	effective := effectiveRecordRelatedViewOperations(settings, view.definition)
+	inherited := implicit && !settings.HasOverride && effective != nil && effective.Active()
 	if implicit && effective != nil {
 		operations = *effective
 	}
-	activeOperations := operations.active()
+	activeOperations := operations.Active()
 	var position detailRelatedPosition
 	var operationPosition relatedViewOperationCursor
 	var operationScope string
@@ -174,7 +174,7 @@ func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, 
 		} else if inherited {
 			operationScope = recordQueryChecksum([]byte(scope + "\x00configured-defaults"))
 		} else {
-			operationScope = operations.scope(scope)
+			operationScope = recordRelatedViewOperationsScope(operations, scope)
 		}
 		operationPosition, err = decodeRelatedViewOperationCursor(input.Cursor, operationScope, graph)
 	} else {

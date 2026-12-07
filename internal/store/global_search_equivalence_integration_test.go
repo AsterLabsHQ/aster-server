@@ -295,17 +295,17 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	}
 
 	// Catalog items (shared view + private view + metric board) to verify all-categories search too.
-	sharedView, err := repo.CreateView(ctx, admin, projHigh.ID, store.ViewInput{
+	sharedView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), projHigh.ID, store.ViewInput{
 		Name: "共用词共享视图", TypeID: "bug", Visibility: "shared", Mode: "list",
 	})
 	must(t, err)
 	canon.register(sharedView.ID, "VIEW_SHARED")
-	privateView, err := repo.CreateView(ctx, editor, projHigh.ID, store.ViewInput{
+	privateView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(editor), projHigh.ID, store.ViewInput{
 		Name: "共用词个人视图", TypeID: "bug", Visibility: "private", Mode: "list",
 	})
 	must(t, err)
 	canon.register(privateView.ID, "VIEW_PRIVATE")
-	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: projHigh.ID}, store.MetricBoardInput{
+	board, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{ProjectID: projHigh.ID}, store.MetricBoardInput{
 		Name: "共用词项目看板",
 	})
 	must(t, err)

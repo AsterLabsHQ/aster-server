@@ -72,19 +72,19 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	pins := []string{first.ID, second.ID, outdated.ID, atUpperBound.ID, wrongMember.ID, wrongFormula.ID, lowAmount.ID}
 	viewInput := store.ViewInput{Name: "固定范围的公式视图", Visibility: "shared", Mode: "metrics", TypeID: "delivery", Scope: "fixed", RecordIDs: &pins,
 		Filter: &store.RecordQueryFilter{FieldID: "eligible", Operator: "eq", Value: json.RawMessage("true")}}
-	view, err := repo.CreateView(ctx, admin, home.ID, viewInput)
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), home.ID, viewInput)
 	must(t, err)
 	filters := store.MetricBoardFilters{CreatedFrom: &from, CreatedBefore: &before,
 		AssigneeMemberIDs: []string{secondAssignee, firstAssignee}, WorkItemTypes: []store.MetricBoardTypeFilter{
 			{ProjectID: home.ID, TypeID: "delivery"}, {ProjectID: other.ID, TypeID: "delivery"},
 		}}
-	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: home.ID}, store.MetricBoardInput{
+	board, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{ProjectID: home.ID}, store.MetricBoardInput{
 		Name: "统一筛选", Filters: filters,
 	})
 	must(t, err)
 	createChart := func(name string, source store.MetricBoardChartSource, query store.PanoramaMetricQueryInput) store.MetricBoardChart {
 		t.Helper()
-		chart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, store.MetricBoardChartInput{Source: source,
+		chart, err := viewsServiceForTest(repo).CreateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, store.MetricBoardChartInput{Source: source,
 			MetricChartInput: store.MetricChartInput{Name: name, Query: query, Display: store.MetricChartDisplay{Type: "table"}}})
 		must(t, err)
 		return chart
@@ -108,9 +108,9 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 		{ProjectID: other.ID, TypeID: "delivery", FieldID: "amount"},
 	}}}}
 	crossChart := createChart("跨空间来源金额", crossSource, amountQuery("effort"))
-	spaceBoard, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{SpaceID: home.SpaceID}, store.MetricBoardInput{Name: "空间范围看板"})
+	spaceBoard, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{SpaceID: home.SpaceID}, store.MetricBoardInput{Name: "空间范围看板"})
 	must(t, err)
-	_, err = repo.CreateMetricBoardChart(ctx, admin, spaceBoard.ID, store.MetricBoardChartInput{Source: crossSource,
+	_, err = viewsServiceForTest(repo).CreateMetricBoardChart(ctx, viewsActorForTest(admin), spaceBoard.ID, store.MetricBoardChartInput{Source: crossSource,
 		MetricChartInput: store.MetricChartInput{Name: "跨出空间", Query: amountQuery("effort"), Display: store.MetricChartDisplay{Type: "table"}}})
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 
@@ -169,7 +169,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	_, err = drilldownMetricBoardChart(repo, ctx, app, board.ID, viewChart.ID, foreignCursor)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	viewInput.Name, viewInput.RecordIDs = "重命名关联视图", nil
-	_, err = repo.UpdateView(ctx, admin, home.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), home.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
 	must(t, err)
 	_, err = drilldownMetricBoardChart(repo, ctx, reader, board.ID, viewChart.ID, continuation)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_board_source")
@@ -177,11 +177,11 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	_, err = drilldownMetricBoardChart(repo, ctx, reader, board.ID, viewChart.ID, continuation)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_board_source")
 	filters.WorkItemTypes = []store.MetricBoardTypeFilter{{ProjectID: home.ID, TypeID: "delivery"}}
-	board, err = repo.UpdateMetricBoard(ctx, admin, board.ID, store.MetricBoardInput{Name: board.Name, Filters: filters, Revision: board.Revision})
+	board, err = viewsServiceForTest(repo).UpdateMetricBoard(ctx, viewsActorForTest(admin), board.ID, store.MetricBoardInput{Name: board.Name, Filters: filters, Revision: board.Revision})
 	must(t, err)
 	verify(app, crossChart, "80", first.ID, second.ID, outsidePins.ID)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, other.ID))
-	charts, err := repo.MetricBoardCharts(ctx, app, board.ID)
+	charts, err := viewsServiceForTest(repo).MetricBoardCharts(ctx, viewsActorForTest(app), board.ID)
 	must(t, err)
 	crossIndex := slices.IndexFunc(charts, func(chart store.MetricBoardChart) bool { return chart.ID == crossChart.ID })
 	viewIndex := slices.IndexFunc(charts, func(chart store.MetricBoardChart) bool { return chart.ID == viewChart.ID })
@@ -193,7 +193,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	verify(app, viewChart, "30", first.ID, second.ID)
 
-	_, err = repo.UpdateMetricBoardAccess(ctx, admin, board.ID, store.ViewAccessInput{Revision: board.Revision,
+	_, err = viewsServiceForTest(repo).UpdateMetricBoardAccess(ctx, viewsActorForTest(admin), board.ID, store.ViewAccessInput{Revision: board.Revision,
 		ViewAccessSettings: store.ViewAccessSettings{Mode: "project", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)
@@ -206,7 +206,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 		admin.TenantID, other.ID).Scan(&heldProjectID))
 	unauthorizedCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	_, err = repo.CreateMetricBoardChart(unauthorizedCtx, reader, board.ID, store.MetricBoardChartInput{
+	_, err = viewsServiceForTest(repo).CreateMetricBoardChart(unauthorizedCtx, viewsActorForTest(reader), board.ID, store.MetricBoardChartInput{
 		MetricChartInput: store.MetricChartInput{Name: "无权访问的来源", Query: amountQuery("amount"), Display: store.MetricChartDisplay{Type: "table"}},
 		Source:           store.MetricBoardChartSource{Kind: "project", ProjectID: other.ID},
 	})

@@ -159,7 +159,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	if len(second.Items) != 1 || second.Items[0].RecordID == first.Items[0].RecordID {
 		t.Fatalf("all-source continuation repeated the first item: %+v", second)
 	}
-	saved, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "已保存选定来源", SpaceID: home.ID, Visibility: "shared",
+	saved, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{Name: "已保存选定来源", SpaceID: home.ID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: localProject.ID, TypeID: "timeline-task"}},
 	})
 	must(t, err)

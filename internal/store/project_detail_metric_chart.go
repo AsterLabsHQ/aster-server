@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 const MaxProjectDetailMetricCharts = 50
@@ -203,23 +205,24 @@ func validatePublishedProjectDetailMetricChart(definition ProjectDefinition, anc
 // The project lock and definition publication transaction serialize allocation.
 // Unused keys stay reserved as long as the owning type exists.
 func (scope configScope) persistProjectDetailMetricChartIDs(ctx context.Context, definition ProjectDefinition) error {
-	var types, keys, ids []string
+	var entries []viewskit.DetailMetricChartIDEntry
 	for _, kind := range definition.Types {
 		for _, chart := range kind.DetailMetricCharts {
 			id, err := newSystemID()
 			if err != nil {
 				return err
 			}
-			types, keys, ids = append(types, kind.ID), append(keys, chart.Key), append(ids, id)
+			entries = append(entries, viewskit.DetailMetricChartIDEntry{TypeID: kind.ID, ChartKey: chart.Key, ID: id})
 		}
 	}
-	if len(ids) == 0 {
+	if len(entries) == 0 {
 		return nil
 	}
-	return scope.exec(ctx, `INSERT INTO project_type_detail_chart_ids (tenant_id,project_id,type_id,chart_key,id)
-		SELECT $1,$2,chart.type_id,chart.chart_key,chart.id
-		FROM unnest($3::text[],$4::text[],$5::uuid[]) AS chart(type_id,chart_key,id)
-		ON CONFLICT (tenant_id,project_id,type_id,chart_key) DO NOTHING`, types, keys, ids)
+	writer, err := viewsWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	return writer.PersistProjectDetailMetricChartIDs(ctx, scope.tx, scope.tenant, scope.project, entries)
 }
 
 func loadProjectDetailMetricChartIDs(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string) (map[string]string, error) {

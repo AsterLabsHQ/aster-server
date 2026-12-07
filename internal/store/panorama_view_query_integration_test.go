@@ -96,7 +96,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 			}},
 		},
 	}
-	view, err := repo.CreatePanoramaView(ctx, owner, settings)
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), settings)
 	must(t, err)
 	query := func(actor store.Principal, input panoramafixture.ViewQueryInput) panoramafixture.ViewPage {
 		t.Helper()
@@ -161,7 +161,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	}
 	checkOrder("title_asc")
 	for _, sort := range []string{"title_desc", "created_asc", "created_desc"} {
-		view, err = repo.UpdatePanoramaView(ctx, owner, view.ID, store.PanoramaViewEditInput{Revision: view.Revision, Sort: &sort})
+		view, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(owner), view.ID, store.PanoramaViewEditInput{Revision: view.Revision, Sort: &sort})
 		must(t, err)
 		checkOrder(sort)
 	}

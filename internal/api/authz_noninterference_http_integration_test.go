@@ -93,7 +93,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	handler := kratoshttp.NewServer(serverOptions...)
 	if err := api.Register(handler, repo, api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
-		OpenPlatform: platform, Views: api.NewViewsReader(db),
+		OpenPlatform: platform, Views: api.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), SearchWriter: api.NewSearchWriter(db),
 		Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db), ImportExport: importer,
@@ -245,7 +245,7 @@ func TestAuthorizationWorkItemHTTPNoninterferenceOnPostgres(t *testing.T) {
 	world.ticket("共同前缀 omega", "", "3", false)
 	world.delete(world.ticket("已删除的可见条目 1", "", "1", false))
 	world.delete(world.ticket("已删除的可见条目 2", "", "1", false))
-	panorama := authzWorldResult(world.repo.CreatePanoramaView(world.ctx, world.admin, store.PanoramaViewInput{
+	panorama := authzWorldResult(newViewsTestService(world.db).CreatePanoramaView(world.ctx, viewsActorForAPITest(t, world.admin), store.PanoramaViewInput{
 		Name: "授权观察全景", SpaceID: world.project.SpaceID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: world.project.ID, TypeID: "ticket-world"}},
 	})).require(t)

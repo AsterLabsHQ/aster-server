@@ -3,41 +3,17 @@ package store
 import (
 	"encoding/json"
 	"slices"
+
+	"ones.local/backend/internal/viewskit"
 )
 
-type MetricChartDisplay struct {
-	Type       string            `json:"type"`
-	Dimensions []int             `json:"dimensions,omitempty"`
-	MeasureIDs []string          `json:"measureIds,omitempty"`
-	Sort       *MetricChartSort  `json:"sort,omitempty"`
-	TopN       int               `json:"topN,omitempty"`
-	ShowValues bool              `json:"showValues,omitempty"`
-	Pivot      *MetricChartPivot `json:"pivot,omitempty"`
-}
-
-type MetricChartSort struct {
-	Dimension *int   `json:"dimension,omitempty"`
-	MeasureID string `json:"measureId,omitempty"`
-	Direction string `json:"direction"`
-}
-
-type MetricChartPivot struct {
-	RowDimensions    []int `json:"rowDimensions"`
-	ColumnDimensions []int `json:"columnDimensions"`
-}
-
-type MetricChartPivotResult struct {
-	Rows    [][]*string            `json:"rows"`
-	Columns [][]*string            `json:"columns"`
-	Cells   []MetricChartPivotCell `json:"cells"`
-}
-
-type MetricChartPivotCell struct {
-	Row      int                `json:"row"`
-	Column   int                `json:"column"`
-	RowCount int64              `json:"rowCount"`
-	Values   map[string]*string `json:"values"`
-}
+type (
+	MetricChartDisplay     = viewskit.MetricChartDisplay
+	MetricChartSort        = viewskit.MetricChartSort
+	MetricChartPivot       = viewskit.MetricChartPivot
+	MetricChartPivotResult = viewskit.MetricChartPivotResult
+	MetricChartPivotCell   = viewskit.MetricChartPivotCell
+)
 
 func invalidMetricChartDisplay(message string) error {
 	return invalid("invalid_metric_chart_display", message)

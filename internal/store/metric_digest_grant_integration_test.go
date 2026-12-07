@@ -30,11 +30,12 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	ok(db.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, DemoProjectID).Scan(&homeSpaceID))
 	source, err := repo.CreateProject(ctx, admin, CreateProjectInput{SpaceID: homeSpaceID, Name: "授权撤销测试来源"})
 	ok(err)
+	viewsSvc := ViewsServiceForTest(repo)
 	makeChart := func(projectID, name string) MetricChartRef {
 		t.Helper()
-		view, err := repo.CreateView(ctx, admin, projectID, ViewInput{Name: name, Mode: "metrics", Visibility: "shared"})
+		view, err := viewsSvc.CreateView(ctx, ViewsActor(admin), projectID, ViewInput{Name: name, Mode: "metrics", Visibility: "shared"})
 		ok(err)
-		chart, err := repo.CreateProjectViewMetricChart(ctx, admin, projectID, view.ID, MetricChartInput{
+		chart, err := viewsSvc.CreateProjectViewMetricChart(ctx, ViewsActor(admin), projectID, view.ID, MetricChartInput{
 			Name: name, Display: MetricChartDisplay{Type: "indicator"},
 			Query: PanoramaMetricQueryInput{Measures: []PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
 		})

@@ -18,7 +18,7 @@ func WithCrossSpaceHooks(hooks crossspacekit.Hooks) StoreOption {
 }
 
 func (s *Store) withCrossSpaceHooks(ctx context.Context) context.Context {
-	return crossspacekit.WithHooks(ctx, s.crossSpaceHooks)
+	return s.withViewsWriter(crossspacekit.WithHooks(ctx, s.crossSpaceHooks))
 }
 
 // CrossSpaceCollaborators adapts legacy transaction participants to the cross-space service.

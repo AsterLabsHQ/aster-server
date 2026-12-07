@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"ones.local/backend/internal/api"
+	platformdb "ones.local/backend/internal/platform/db"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
@@ -46,14 +48,15 @@ func addBenchTreeDefinition(definition *store.ProjectDefinition) {
 }
 
 func buildBenchTreeViewSettings(ctx context.Context, db *sql.DB, admin store.Principal, projectID string) (tree, schedule []byte, err error) {
-	repo := newBenchStore(db)
+	viewsService := api.NewViewsService(platformdb.NewTxManager(db), benchRegionalHolidayReader)
+	actor := store.ViewsActor(admin)
 	rootColumns := []string{"__status", "__assignees"}
 	childColumns := []string{"__status", "requirement_priority"}
 	view := store.ViewInput{Name: "Bench Delivery Tree", Visibility: "shared", TypeID: "iteration", Mode: "tree", Columns: &rootColumns,
 		Tree: &store.ProjectTreeViewSettings{TreeID: benchTreeID, Depth: 2, RootSort: "created_desc",
 			Levels: []store.ProjectTreeViewLevel{{Level: 2, Columns: &childColumns}}}}
 	read := func(input store.ViewInput) ([]byte, error) {
-		saved, err := repo.CreateView(ctx, admin, projectID, input)
+		saved, err := viewsService.CreateView(ctx, actor, projectID, input)
 		if err != nil {
 			return nil, err
 		}

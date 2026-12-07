@@ -60,7 +60,7 @@ func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 						Name: "最近访问部门授权 " + order, DepartmentIDs: &departments,
 					})
 					must(t, err)
-					view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+					view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 						Name: "最近访问部门视图", TypeID: "bug", Visibility: "shared", Mode: "list",
 						Access: &store.ViewAccessSettings{
 							Mode: "restricted", GroupGrants: []store.ViewAccessGroupGrant{{GroupID: group.ID, Role: "viewer"}},

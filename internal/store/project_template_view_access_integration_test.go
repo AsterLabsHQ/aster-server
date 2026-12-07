@@ -78,9 +78,9 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	grouped := viewByName(project.ID, groupedName)
 	applyAccess := func(view store.SavedView, settings store.ViewAccessSettings) store.ViewAccessInput {
 		t.Helper()
-		current, err := repo.ProjectViewAccess(ctx, admin, project.ID, view.ID)
+		current, err := viewsServiceForTest(repo).ProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID)
 		must(t, err)
-		result, err := repo.UpdateProjectViewAccess(ctx, admin, project.ID, view.ID, store.ViewAccessInput{
+		result, err := viewsServiceForTest(repo).UpdateProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID, store.ViewAccessInput{
 			Revision: current.Revision, ViewAccessSettings: settings,
 		})
 		must(t, err)
@@ -134,7 +134,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	must(t, err)
 	for _, projectView := range []store.SavedView{delegated, grouped} {
 		copied := viewByName(copyProject.ID, projectView.Name)
-		copiedAccess, err := repo.ProjectViewAccess(ctx, admin, copyProject.ID, copied.ID)
+		copiedAccess, err := viewsServiceForTest(repo).ProjectViewAccess(ctx, viewsActorForTest(admin), copyProject.ID, copied.ID)
 		must(t, err)
 		if copied.ID == projectView.ID || copiedAccess.Mode != "project" || len(copiedAccess.Grants) != 0 || len(copiedAccess.GroupGrants) != 0 {
 			t.Fatalf("copied project inherited origin view permissions: %+v", copiedAccess)

@@ -36,13 +36,13 @@ func mergePanoramaVisibleColumns(stored, projected PanoramaView, retained []Pano
 		}
 	}
 	if requested == nil && len(removed) == 0 {
-		return stored.Columns, stored.columnKinds, nil
+		return stored.Columns, stored.ColumnKinds, nil
 	}
 
 	visible := indexBy(projected.Columns, func(column PanoramaViewColumn) string { return column.ID })
 	updates := make(map[string]PanoramaViewColumn, len(requested))
 	var added []PanoramaViewColumn
-	kinds := maps.Clone(stored.columnKinds)
+	kinds := maps.Clone(stored.ColumnKinds)
 	if kinds == nil {
 		kinds = make(map[string]string)
 	}

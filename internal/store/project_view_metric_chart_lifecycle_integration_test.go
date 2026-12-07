@@ -26,21 +26,21 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "图表来源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	viewInput := store.ViewInput{Name: "共享工作项视图", TypeID: "work", Mode: "list", Visibility: "shared"}
-	view, err := repo.CreateView(ctx, admin, project.ID, viewInput)
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, viewInput)
 	must(t, err)
 	input := store.MetricChartInput{Name: "工作项数量", Display: store.MetricChartDisplay{Type: "table"},
 		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
-	chart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, input)
+	chart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, input)
 	must(t, err)
 	before, err := queryProjectViewMetricChart(repo, ctx, admin, project.ID, view.ID, chart.ID)
 	must(t, err)
 	snapshotInput := input
 	snapshotInput.Name, snapshotInput.UpdateMode = "工作项快照", "snapshot"
-	snapshotChart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, snapshotInput)
+	snapshotChart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, snapshotInput)
 	must(t, err)
-	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "图表看板"})
+	board, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "图表看板"})
 	must(t, err)
-	boardChart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, store.MetricBoardChartInput{MetricChartInput: input,
+	boardChart, err := viewsServiceForTest(repo).CreateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, store.MetricBoardChartInput{MetricChartInput: input,
 		Source: store.MetricBoardChartSource{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID}})
 	must(t, err)
 	_, err = queryMetricBoardChart(repo, ctx, admin, board.ID, boardChart.ID)
@@ -48,7 +48,7 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 
 	update := viewInput
 	update.Mode, update.Tree = "tree", &store.ProjectTreeViewSettings{TreeID: "portfolio", Depth: 1}
-	converted, err := repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: update,
+	converted, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: update,
 		Revision: view.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	if !converted.CanQuery {
@@ -56,7 +56,7 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 	}
 	_, err = newTestViewsReader(t, db, repo).QueryProjectViewTree(ctx, admin, project.ID, view.ID, store.RecordTreeQuery{})
 	must(t, err)
-	listed, err := repo.ProjectViewMetricCharts(ctx, admin, project.ID, view.ID)
+	listed, err := viewsServiceForTest(repo).ProjectViewMetricCharts(ctx, viewsActorForTest(admin), project.ID, view.ID)
 	must(t, err)
 	if len(listed) != 2 {
 		t.Fatalf("conversion lost saved charts: %+v", listed)
@@ -72,20 +72,20 @@ func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
 		MeasureID: "count", Keys: []*string{}, ViewRevision: before.ViewRevision, ChartRevision: chart.Revision,
 	})
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
-	_, err = repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, input)
+	_, err = viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	_, err = queryMetricBoardChart(repo, ctx, admin, board.ID, boardChart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
-	metadata, err := repo.MetricBoardChart(ctx, admin, board.ID, boardChart.ID)
+	metadata, err := viewsServiceForTest(repo).MetricBoardChart(ctx, viewsActorForTest(admin), board.ID, boardChart.ID)
 	must(t, err)
 	if metadata.Available {
 		t.Fatalf("board chart still advertises the underlying tree source: %+v", metadata)
 	}
-	must(t, repo.DeleteProjectViewMetricChart(ctx, admin, project.ID, view.ID, snapshotChart.ID, snapshotChart.Revision))
-	_, err = repo.RestoreProjectViewMetricChartFromRecycleBin(ctx, admin, project.ID, view.ID, snapshotChart.ID, snapshotChart.Revision+1)
+	must(t, viewsServiceForTest(repo).DeleteProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, snapshotChart.ID, snapshotChart.Revision))
+	_, err = viewsServiceForTest(repo).RestoreProjectViewMetricChartFromRecycleBin(ctx, viewsActorForTest(admin), project.ID, view.ID, snapshotChart.ID, snapshotChart.Revision+1)
 	must(t, err)
 
-	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput,
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput,
 		Revision: converted.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	_, err = queryProjectViewMetricChart(repo, ctx, admin, project.ID, view.ID, chart.ID)
@@ -120,36 +120,36 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	viewInput := store.ViewInput{Name: "项目共享视图", TypeID: "work", Mode: "list", Visibility: "shared", Access: &store.ViewAccessSettings{
 		Mode: "project", Grants: []store.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}},
 	}}
-	shared, err := repo.CreateView(ctx, admin, project.ID, viewInput)
+	shared, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, viewInput)
 	must(t, err)
 	viewInput.Name, viewInput.Access = "其他项目共享视图", nil
-	otherView, err := repo.CreateView(ctx, admin, other.ID, viewInput)
+	otherView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), other.ID, viewInput)
 	must(t, err)
 	viewInput.Name, viewInput.Visibility = "查看者的个人视图", "private"
-	private, err := repo.CreateView(ctx, reader, project.ID, viewInput)
+	private, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(reader), project.ID, viewInput)
 	must(t, err)
 	viewInput.Name, viewInput.Visibility = "仅授权成员共享视图", "shared"
 	viewInput.Access = &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}}
-	restricted, err := repo.CreateView(ctx, admin, project.ID, viewInput)
+	restricted, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, viewInput)
 	must(t, err)
 
 	input := store.MetricChartInput{Name: "工作项数量", Display: store.MetricChartDisplay{Type: "table"},
 		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
-	_, err = repo.CreateProjectViewMetricChart(ctx, reader, project.ID, shared.ID, input)
+	_, err = viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(reader), project.ID, shared.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	chart, err := repo.CreateProjectViewMetricChart(ctx, collaborator, project.ID, shared.ID, input)
+	chart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(collaborator), project.ID, shared.ID, input)
 	must(t, err)
 	owner := store.MetricChartOwner{Kind: "project_view", ProjectID: project.ID, ID: shared.ID}
 	if chart.Owner != owner || !store.ValidMetricChartID(chart.ID) || chart.Revision != 1 || chart.Query == nil {
 		t.Fatalf("invalid saved project chart: %+v", chart)
 	}
-	privateChart, err := repo.CreateProjectViewMetricChart(ctx, reader, project.ID, private.ID, input)
+	privateChart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(reader), project.ID, private.ID, input)
 	must(t, err)
-	_, err = repo.CreateProjectViewMetricChart(ctx, admin, project.ID, restricted.ID, input)
+	_, err = viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, restricted.ID, input)
 	must(t, err)
-	_, err = repo.ProjectViewMetricChart(ctx, admin, project.ID, private.ID, privateChart.ID)
+	_, err = viewsServiceForTest(repo).ProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, private.ID, privateChart.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.ProjectViewMetricChart(ctx, admin, other.ID, otherView.ID, chart.ID)
+	_, err = viewsServiceForTest(repo).ProjectViewMetricChart(ctx, viewsActorForTest(admin), other.ID, otherView.ID, chart.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
 	_, err = db.ExecContext(ctx, `UPDATE metric_charts SET project_id=$3 WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, chart.ID, other.ID)
 	var fk *pgconn.PgError
@@ -161,70 +161,70 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	credential := installLinkTestApplication(t, repo, admin, project, "图表只读应用", "viewer", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 	for _, principal := range []store.Principal{reader, app} {
-		charts, err := repo.ProjectViewMetricCharts(ctx, principal, project.ID, shared.ID)
+		charts, err := viewsServiceForTest(repo).ProjectViewMetricCharts(ctx, viewsActorForTest(principal), project.ID, shared.ID)
 		must(t, err)
 		if len(charts) != 1 || charts[0].Owner != owner || !charts[0].Available || charts[0].Query != nil || charts[0].Display == nil {
 			t.Fatalf("project chart reader projection returned the wrong settings: %+v", charts)
 		}
 	}
-	_, err = repo.ProjectViewMetricCharts(ctx, app, project.ID, private.ID)
+	_, err = viewsServiceForTest(repo).ProjectViewMetricCharts(ctx, viewsActorForTest(app), project.ID, private.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.ProjectViewMetricCharts(ctx, app, project.ID, restricted.ID)
+	_, err = viewsServiceForTest(repo).ProjectViewMetricCharts(ctx, viewsActorForTest(app), project.ID, restricted.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	requireDomainError(t, repo.DeleteProjectViewMetricChart(ctx, app, project.ID, shared.ID, chart.ID, chart.Revision), http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.ProjectViewMetricChartRecycleBin(ctx, reader, project.ID, shared.ID, store.RecordPageQuery{})
+	requireDomainError(t, viewsServiceForTest(repo).DeleteProjectViewMetricChart(ctx, viewsActorForTest(app), project.ID, shared.ID, chart.ID, chart.Revision), http.StatusForbidden, "application_operation_forbidden")
+	_, err = viewsServiceForTest(repo).ProjectViewMetricChartRecycleBin(ctx, viewsActorForTest(reader), project.ID, shared.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 
 	input.Revision = chart.Revision
-	unchanged, err := repo.UpdateProjectViewMetricChart(ctx, collaborator, project.ID, shared.ID, chart.ID, input)
+	unchanged, err := viewsServiceForTest(repo).UpdateProjectViewMetricChart(ctx, viewsActorForTest(collaborator), project.ID, shared.ID, chart.ID, input)
 	must(t, err)
 	if unchanged.Revision != chart.Revision {
 		t.Fatalf("equivalent chart update advanced the revision: %+v", unchanged)
 	}
 	input.Display.ShowValues = true
-	updated, err := repo.UpdateProjectViewMetricChart(ctx, admin, project.ID, shared.ID, chart.ID, input)
+	updated, err := viewsServiceForTest(repo).UpdateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, shared.ID, chart.ID, input)
 	must(t, err)
 	if updated.Revision != chart.Revision+1 || updated.Display == nil || !updated.Display.ShowValues {
 		t.Fatalf("display-only update did not advance revision: %+v", updated)
 	}
-	_, err = repo.UpdateProjectViewMetricChart(ctx, collaborator, project.ID, shared.ID, chart.ID, input)
+	_, err = viewsServiceForTest(repo).UpdateProjectViewMetricChart(ctx, viewsActorForTest(collaborator), project.ID, shared.ID, chart.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_chart_revision")
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT fail_project_chart_delete
 		CHECK(event_type <> 'project.metric_chart_deleted') NOT VALID`)
 	must(t, err)
-	if err := repo.DeleteProjectViewMetricChart(ctx, collaborator, project.ID, shared.ID, chart.ID, updated.Revision); err == nil || !strings.Contains(err.Error(), "fail_project_chart_delete") {
+	if err := viewsServiceForTest(repo).DeleteProjectViewMetricChart(ctx, viewsActorForTest(collaborator), project.ID, shared.ID, chart.ID, updated.Revision); err == nil || !strings.Contains(err.Error(), "fail_project_chart_delete") {
 		t.Fatalf("expected chart transaction to fail with its outbox: %v", err)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT fail_project_chart_delete`)
 	must(t, err)
-	live, err := repo.ProjectViewMetricChart(ctx, admin, project.ID, shared.ID, chart.ID)
+	live, err := viewsServiceForTest(repo).ProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, shared.ID, chart.ID)
 	must(t, err)
 	if live.Revision != updated.Revision {
 		t.Fatalf("failed outbox partially deleted chart: %+v", live)
 	}
-	must(t, repo.DeleteProjectViewMetricChart(ctx, collaborator, project.ID, shared.ID, chart.ID, updated.Revision))
-	page, err := repo.ProjectViewMetricChartRecycleBin(ctx, collaborator, project.ID, shared.ID, store.RecordPageQuery{})
+	must(t, viewsServiceForTest(repo).DeleteProjectViewMetricChart(ctx, viewsActorForTest(collaborator), project.ID, shared.ID, chart.ID, updated.Revision))
+	page, err := viewsServiceForTest(repo).ProjectViewMetricChartRecycleBin(ctx, viewsActorForTest(collaborator), project.ID, shared.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].Owner != owner || page.Items[0].Revision != updated.Revision+1 || page.Items[0].DeletedByMemberID != collaborator.MemberID {
 		t.Fatalf("invalid chart recycle entry: %+v", page)
 	}
 	_, err = queryProjectViewMetricChart(repo, ctx, app, project.ID, shared.ID, chart.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
-	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.LifecycleRevision))
-	_, err = repo.RestoreProjectViewMetricChartFromRecycleBin(ctx, collaborator, project.ID, shared.ID, chart.ID, updated.Revision+1)
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(admin), project.ID, shared.ID, shared.LifecycleRevision))
+	_, err = viewsServiceForTest(repo).RestoreProjectViewMetricChartFromRecycleBin(ctx, viewsActorForTest(collaborator), project.ID, shared.ID, chart.ID, updated.Revision+1)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, projectViewTombstoneRevisionFixture(t, repo, admin, project.ID, shared.ID))
+	_, err = viewsServiceForTest(repo).RestoreViewFromRecycleBin(ctx, viewsActorForTest(admin), project.ID, shared.ID, projectViewTombstoneRevisionFixture(t, repo, admin, project.ID, shared.ID))
 	must(t, err)
-	restored, err := repo.RestoreProjectViewMetricChartFromRecycleBin(ctx, collaborator, project.ID, shared.ID, chart.ID, updated.Revision+1)
+	restored, err := viewsServiceForTest(repo).RestoreProjectViewMetricChartFromRecycleBin(ctx, viewsActorForTest(collaborator), project.ID, shared.ID, chart.ID, updated.Revision+1)
 	must(t, err)
 	if restored.Owner != owner || restored.Revision != updated.Revision+2 {
 		t.Fatalf("invalid chart restoration receipt: %+v", restored)
 	}
-	_, err = repo.UpdateProjectViewAccess(ctx, admin, project.ID, shared.ID, store.ViewAccessInput{
+	_, err = viewsServiceForTest(repo).UpdateProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, shared.ID, store.ViewAccessInput{
 		Revision: shared.Revision + 2, ViewAccessSettings: store.ViewAccessSettings{Mode: "project"},
 	})
 	must(t, err)
-	requireDomainError(t, repo.DeleteProjectViewMetricChart(ctx, collaborator, project.ID, shared.ID, chart.ID, restored.Revision),
+	requireDomainError(t, viewsServiceForTest(repo).DeleteProjectViewMetricChart(ctx, viewsActorForTest(collaborator), project.ID, shared.ID, chart.ID, restored.Revision),
 		http.StatusForbidden, "project_admin_required")
 
 	var sharedEvents, safeEvents, privateEvents int

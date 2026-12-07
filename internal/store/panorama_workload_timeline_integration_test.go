@@ -110,7 +110,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 		Values: map[string]json.RawMessage{"dates": json.RawMessage(`{"startDate":"2026-12-07","endDate":"2026-12-09"}`), "minutes": json.RawMessage(`75`)},
 	}, "")
 	must(t, err)
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "团队在同一时间轴", Visibility: "shared", SpaceID: space.ID,
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{Name: "团队在同一时间轴", Visibility: "shared", SpaceID: space.ID,
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}, {ProjectID: project.ID, TypeID: "timeline-work"}},
 	})
 	must(t, err)
@@ -241,7 +241,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	selectedTask := nested(parent, "")
 	outer := newParent("外层节点容器")
 	nested(outer, "intake")
-	nestedView, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	nestedView, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "直接选中有节点的任务", Visibility: "shared", SpaceID: space.ID,
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "timeline-nested"}},
 	})
@@ -262,7 +262,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("an expanded-only task lost its native schedule: %+v", expandedOnly)
 	}
-	combinedView, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	combinedView, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "任务来源与父项展开", Visibility: "shared", SpaceID: space.ID,
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}, {ProjectID: project.ID, TypeID: "timeline-nested"}},
 	})

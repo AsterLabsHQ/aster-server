@@ -60,7 +60,7 @@ func (projection projectViewSettingsProjection) metadata(ctx context.Context, vi
 func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.Context, view *SavedView) error {
 	tree, err := resolveProjectTreeView(projection.catalog.definition, *view)
 	if err != nil {
-		view.treeRevisionState = "stale"
+		view.TreeRevisionState = "stale"
 		if view.Tree != nil && !projection.access.admin {
 			settings := *view.Tree
 			// The current type at this position may have a different field ACL
@@ -75,7 +75,7 @@ func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.
 		}
 		return nil
 	}
-	view.treeRevisionState = view.treeBinding
+	view.TreeRevisionState = view.TreeBinding
 	if projection.access.admin {
 		return nil
 	}
@@ -93,10 +93,10 @@ func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.
 			return err
 		}
 		if !visible {
-			view.treeRevisionState = ""
+			view.TreeRevisionState = ""
 			continue
 		}
-		override := view.Tree.level(number + 2)
+		override := view.Tree.Level(number + 2)
 		projected := projectSavedViewFieldSettings(ViewInput{Filter: override.Filter, FormulaSort: override.FormulaSort, Columns: override.Columns}, fields)
 		override.Filter, override.FormulaSort, override.Columns = projected.Filter, projected.FormulaSort, projected.Columns
 		if override.Filter != nil || override.FormulaSort != nil || override.Columns != nil || override.Sort != "" {
@@ -104,7 +104,7 @@ func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.
 		}
 		if schedule != nil {
 			level := number + 2
-			if columns := view.Schedule.columns(level); columns != nil {
+			if columns := view.Schedule.ColumnsForLevel(level); columns != nil {
 				visible := projectSavedViewFieldSettings(ViewInput{Columns: columns}, fields).Columns
 				schedule.Levels = append(schedule.Levels, ProjectViewScheduleLevel{Level: level, Columns: visible})
 			}

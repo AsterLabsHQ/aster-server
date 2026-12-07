@@ -12,7 +12,7 @@ const unmatchedProjectViewLifecycleRevision store.ProjectViewLifecycleRevision =
 
 func projectViewTombstoneRevisionFixture(t *testing.T, repo *store.Store, actor store.Principal, projectID, viewID string) store.ProjectViewLifecycleRevision {
 	t.Helper()
-	page, err := repo.ViewRecycleBin(t.Context(), actor, projectID, store.RecordPageQuery{Limit: 100})
+	page, err := viewsServiceForTest(repo).ViewRecycleBin(t.Context(), viewsActorForTest(actor), projectID, store.RecordPageQuery{Limit: 100})
 	must(t, err)
 	for _, entry := range page.Items {
 		if entry.ID == viewID && store.ValidProjectViewLifecycleRevision(entry.Revision) {
@@ -61,18 +61,18 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected recycled views: %+v", page)
 		}
 	}
-	shared, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "共享的固定清单", Mode: "list", TypeID: "delivery",
+	shared, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{Name: "共享的固定清单", Mode: "list", TypeID: "delivery",
 		Visibility: "shared", Scope: "fixed", RecordIDs: &[]string{record.ID},
 		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}},
 	})
 	must(t, err)
-	personal, err := repo.CreateView(ctx, reader, project.ID, store.ViewInput{Name: "个人清单", Mode: "list", TypeID: "delivery", Visibility: "private"})
+	personal, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(reader), project.ID, store.ViewInput{Name: "个人清单", Mode: "list", TypeID: "delivery", Visibility: "private"})
 	must(t, err)
-	second, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "另一个共享清单", Mode: "list", TypeID: "delivery", Visibility: "shared"})
+	second, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{Name: "另一个共享清单", Mode: "list", TypeID: "delivery", Visibility: "shared"})
 	must(t, err)
-	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.LifecycleRevision))
-	must(t, repo.DeleteView(ctx, admin, project.ID, second.ID, second.LifecycleRevision))
-	must(t, repo.DeleteView(ctx, reader, project.ID, personal.ID, personal.LifecycleRevision))
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(admin), project.ID, shared.ID, shared.LifecycleRevision))
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(admin), project.ID, second.ID, second.LifecycleRevision))
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(reader), project.ID, personal.ID, personal.LifecycleRevision))
 	viewsReader := newTestViewsReader(t, db, repo)
 	_, err = viewsReader.View(ctx, reader, project.ID, shared.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
@@ -83,31 +83,31 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	if len(active) != 0 {
 		t.Fatalf("deleted views still appear in active list: %+v", active)
 	}
-	page, err := repo.ViewRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{Limit: 1})
+	page, err := viewsServiceForTest(repo).ViewRecycleBin(ctx, viewsActorForTest(admin), project.ID, store.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("project recycle bin did not page: %+v", page)
 	}
 	assertEntry(page.Items[0], second.ID, second.Name, "shared", admin.MemberID)
-	_, err = repo.ViewRecycleBin(ctx, other, project.ID, store.RecordPageQuery{Cursor: page.NextCursor})
+	_, err = viewsServiceForTest(repo).ViewRecycleBin(ctx, viewsActorForTest(other), project.ID, store.RecordPageQuery{Cursor: page.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	next, err := repo.ViewRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
+	next, err := viewsServiceForTest(repo).ViewRecycleBin(ctx, viewsActorForTest(admin), project.ID, store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
 	must(t, err)
 	if len(next.Items) != 1 || next.NextCursor != "" {
 		t.Fatalf("unstable recycle pagination: %+v", next)
 	}
 	assertEntry(next.Items[0], shared.ID, shared.Name, "shared", admin.MemberID)
-	mine, err := repo.ViewRecycleBin(ctx, reader, project.ID, store.RecordPageQuery{})
+	mine, err := viewsServiceForTest(repo).ViewRecycleBin(ctx, viewsActorForTest(reader), project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(mine.Items) != 1 {
 		t.Fatalf("project recycle bin leaked another owner's entry: %+v", mine)
 	}
 	assertEntry(mine.Items[0], personal.ID, personal.Name, "private", reader.MemberID)
-	_, err = repo.RestoreViewFromRecycleBin(ctx, reader, project.ID, shared.ID, next.Items[0].Revision)
+	_, err = viewsServiceForTest(repo).RestoreViewFromRecycleBin(ctx, viewsActorForTest(reader), project.ID, shared.ID, next.Items[0].Revision)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, shared.LifecycleRevision)
+	_, err = viewsServiceForTest(repo).RestoreViewFromRecycleBin(ctx, viewsActorForTest(admin), project.ID, shared.ID, shared.LifecycleRevision)
 	requireDomainError(t, err, http.StatusConflict, "stale_view_revision")
-	restored, err := repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, next.Items[0].Revision)
+	restored, err := viewsServiceForTest(repo).RestoreViewFromRecycleBin(ctx, viewsActorForTest(admin), project.ID, shared.ID, next.Items[0].Revision)
 	must(t, err)
 	assertEntry(restored, shared.ID, shared.Name, "shared", admin.MemberID)
 	restoredView, err := viewsReader.View(ctx, admin, project.ID, shared.ID)
@@ -123,9 +123,9 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	}
 	_, err = viewsReader.View(ctx, other, project.ID, shared.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.RestoreViewFromRecycleBin(ctx, reader, project.ID, personal.ID, mine.Items[0].Revision)
+	_, err = viewsServiceForTest(repo).RestoreViewFromRecycleBin(ctx, viewsActorForTest(reader), project.ID, personal.ID, mine.Items[0].Revision)
 	must(t, err)
-	mine, err = repo.ViewRecycleBin(ctx, reader, project.ID, store.RecordPageQuery{})
+	mine, err = viewsServiceForTest(repo).ViewRecycleBin(ctx, viewsActorForTest(reader), project.ID, store.RecordPageQuery{})
 	must(t, err)
 	assertEmpty(mine)
 	var audited int
@@ -135,19 +135,19 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 		t.Fatalf("project view restoration did not enter configuration audit: %d", audited)
 	}
 
-	panorama, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "空间固定清单", Visibility: "shared", SpaceID: space.ID,
+	panorama, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{Name: "空间固定清单", Visibility: "shared", SpaceID: space.ID,
 		Scope: "fixed", Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
 		Records: &[]store.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: record.ID}},
 	})
 	must(t, err)
-	panorama, err = repo.PanoramaView(ctx, admin, panorama.ID)
+	panorama, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(admin), panorama.ID)
 	must(t, err)
-	must(t, repo.DeletePanoramaView(ctx, admin, panorama.ID, panorama.Revision))
-	_, err = repo.PanoramaView(ctx, reader, panorama.ID)
+	must(t, viewsServiceForTest(repo).DeletePanoramaView(ctx, viewsActorForTest(admin), panorama.ID, panorama.Revision))
+	_, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(reader), panorama.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = queryPanoramaView(repo, ctx, admin, panorama.ID, panoramafixture.ViewQueryInput{})
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	spacePage, err := repo.PanoramaViewRecycleBin(ctx, admin, space.ID, store.RecordPageQuery{})
+	spacePage, err := viewsServiceForTest(repo).PanoramaViewRecycleBin(ctx, viewsActorForTest(admin), space.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(spacePage.Items) != 1 {
 		t.Fatalf("missing recycled panorama view: %+v", spacePage)
@@ -158,43 +158,43 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 		!store.ValidPanoramaRecycleRevision(tombstone.Revision) {
 		t.Fatalf("wrong panorama recycle entry: %+v", tombstone)
 	}
-	spacePage, err = repo.PanoramaViewRecycleBin(ctx, reader, space.ID, store.RecordPageQuery{})
+	spacePage, err = viewsServiceForTest(repo).PanoramaViewRecycleBin(ctx, viewsActorForTest(reader), space.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(spacePage.Items) != 0 || spacePage.NextCursor != "" {
 		t.Fatalf("shared tombstone appeared for a space member: %+v", spacePage)
 	}
-	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, reader, space.ID, panorama.ID, tombstone.Revision)
+	_, err = viewsServiceForTest(repo).RestorePanoramaViewFromRecycleBin(ctx, viewsActorForTest(reader), space.ID, panorama.ID, tombstone.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, separate.ID, panorama.ID, tombstone.Revision)
+	_, err = viewsServiceForTest(repo).RestorePanoramaViewFromRecycleBin(ctx, viewsActorForTest(admin), separate.ID, panorama.ID, tombstone.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, panorama.ID, store.PanoramaRecycleRevision(panorama.Revision))
+	_, err = viewsServiceForTest(repo).RestorePanoramaViewFromRecycleBin(ctx, viewsActorForTest(admin), space.ID, panorama.ID, store.PanoramaRecycleRevision(panorama.Revision))
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
-	back, err := repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, panorama.ID, tombstone.Revision)
+	back, err := viewsServiceForTest(repo).RestorePanoramaViewFromRecycleBin(ctx, viewsActorForTest(admin), space.ID, panorama.ID, tombstone.Revision)
 	must(t, err)
-	reloaded, err := repo.PanoramaView(ctx, admin, panorama.ID)
+	reloaded, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(admin), panorama.ID)
 	must(t, err)
 	if back.ID != panorama.ID || back.Name != panorama.Name || back.Visibility != "shared" || back.Scope != "fixed" ||
 		!store.ValidPanoramaSettingsRevision(back.Revision) || back.Revision != reloaded.Revision || back.Revision == panorama.Revision {
 		t.Fatalf("restore did not return the live view settings: %+v", back)
 	}
 	staleName := "来自回收前版本的修改"
-	_, err = repo.UpdatePanoramaView(ctx, admin, back.ID, store.PanoramaViewEditInput{Revision: panorama.Revision, Name: &staleName})
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), back.ID, store.PanoramaViewEditInput{Revision: panorama.Revision, Name: &staleName})
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
-	requireDomainError(t, repo.DeletePanoramaView(ctx, admin, back.ID, panorama.Revision),
+	requireDomainError(t, viewsServiceForTest(repo).DeletePanoramaView(ctx, viewsActorForTest(admin), back.ID, panorama.Revision),
 		http.StatusConflict, "stale_panorama_view_revision")
 	panoramic, err := queryPanoramaView(repo, ctx, reader, panorama.ID, panoramafixture.ViewQueryInput{})
 	must(t, err)
 	if len(panoramic.Items) != 1 || panoramic.Items[0].Record.ID != record.ID {
 		t.Fatalf("restoring panorama view lost its fixed membership: %+v", panoramic)
 	}
-	must(t, repo.DeletePanoramaView(ctx, admin, back.ID, back.Revision))
-	spacePage, err = repo.PanoramaViewRecycleBin(ctx, admin, space.ID, store.RecordPageQuery{})
+	must(t, viewsServiceForTest(repo).DeletePanoramaView(ctx, viewsActorForTest(admin), back.ID, back.Revision))
+	spacePage, err = viewsServiceForTest(repo).PanoramaViewRecycleBin(ctx, viewsActorForTest(admin), space.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(spacePage.Items) != 1 || spacePage.Items[0].ID != back.ID || spacePage.Items[0].Revision == tombstone.Revision {
 		t.Fatalf("second deletion did not produce a fresh tombstone: %+v", spacePage)
 	}
-	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, back.ID, tombstone.Revision)
+	_, err = viewsServiceForTest(repo).RestorePanoramaViewFromRecycleBin(ctx, viewsActorForTest(admin), space.ID, back.ID, tombstone.Revision)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
-	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, back.ID, spacePage.Items[0].Revision)
+	_, err = viewsServiceForTest(repo).RestorePanoramaViewFromRecycleBin(ctx, viewsActorForTest(admin), space.ID, back.ID, spacePage.Items[0].Revision)
 	must(t, err)
 }

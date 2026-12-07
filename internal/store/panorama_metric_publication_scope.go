@@ -4,18 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 // A saved chart publishes a frozen source configuration. Its host ACL and
 // the grants on the frozen sources are checked again on each published read.
-type panoramaMetricSourcePublication struct {
-	Sort              string                  `json:"sort"`
-	Scope             string                  `json:"scope,omitempty"`
-	Sources           []PanoramaViewSource    `json:"sources"`
-	Columns           []PanoramaViewColumn    `json:"columns,omitempty"`
-	ColumnKinds       map[string]string       `json:"columnKinds,omitempty"`
-	DefaultOperations *PanoramaViewOperations `json:"defaultOperations,omitempty"`
-}
+type panoramaMetricSourcePublication = viewskit.PanoramaMetricSourcePublication
 
 func capturePanoramaMetricPublication(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView) (*panoramaMetricSourcePublication, error) {
 	catalog, err := loadPanoramaSourceCatalogForPrincipal(ctx, tx, actor, view.Sources, false)
@@ -27,7 +22,7 @@ func capturePanoramaMetricPublication(ctx context.Context, tx *sql.Tx, actor Pri
 	}
 	return &panoramaMetricSourcePublication{
 		Sort: view.Sort, Scope: view.Scope, Sources: view.Sources, Columns: view.Columns,
-		ColumnKinds: view.columnKinds, DefaultOperations: view.DefaultOperations,
+		ColumnKinds: view.ColumnKinds, DefaultOperations: view.DefaultOperations,
 	}, nil
 }
 
@@ -53,7 +48,7 @@ func panoramaPublishedPairsComplete(published []PanoramaViewSource, visible map[
 	})
 }
 
-func (publication *panoramaMetricSourcePublication) apply(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView) (PanoramaView, error) {
+func applyPanoramaMetricPublication(ctx context.Context, tx *sql.Tx, actor Principal, publication *panoramaMetricSourcePublication, view PanoramaView) (PanoramaView, error) {
 	if publication == nil {
 		return PanoramaView{}, missing("metric_chart_not_found", "图表不存在或无法访问")
 	}
@@ -72,13 +67,13 @@ func (publication *panoramaMetricSourcePublication) apply(ctx context.Context, t
 	}
 	view.Sort, view.Scope = publication.Sort, publication.Scope
 	view.Sources, view.Columns = publication.Sources, publication.Columns
-	view.columnKinds, view.DefaultOperations = publication.ColumnKinds, publication.DefaultOperations
+	view.ColumnKinds, view.DefaultOperations = publication.ColumnKinds, publication.DefaultOperations
 	return view, nil
 }
 
 func panoramaSavedMetricReadScope(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart MetricChart) (PanoramaView, error) {
 	if actor.IsApplication() || chart.UpdateMode == metricChartSnapshotMode {
-		return chart.panoramaPublication.apply(ctx, tx, actor, view)
+		return applyPanoramaMetricPublication(ctx, tx, actor, chart.PanoramaPublication, view)
 	}
 	return view, nil
 }

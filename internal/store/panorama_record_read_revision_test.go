@@ -3,7 +3,7 @@ package store
 import "testing"
 
 func TestPanoramaRecordReadRevisionFollowsEffectiveState(t *testing.T) {
-	view := PanoramaView{ID: "portfolio", rowRevision: 2, PanoramaViewInput: PanoramaViewInput{Sort: "title_asc"}}
+	view := PanoramaView{ID: "portfolio", RowRevision: 2, PanoramaViewInput: PanoramaViewInput{Sort: "title_asc"}}
 	visible := []panoramaRecordReadSource{{ProjectID: "project", TypeID: "task"}}
 	revision := func() PanoramaReadRevision {
 		t.Helper()
@@ -14,7 +14,7 @@ func TestPanoramaRecordReadRevisionFollowsEffectiveState(t *testing.T) {
 		return got
 	}
 	initial := revision()
-	view.rowRevision++
+	view.RowRevision++
 	view.Sources = []PanoramaViewSource{{ProjectID: "hidden", TypeID: "task"}}
 	if len(initial) != 64 || revision() != initial {
 		t.Fatal("raw view changes altered the effective read revision")

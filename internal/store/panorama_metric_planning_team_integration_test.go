@@ -126,13 +126,13 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	must(t, err)
 	sources := []store.PanoramaViewSource{{ProjectID: local.ID, TypeID: "delivery"}, {ProjectID: linked.ID, TypeID: "delivery"},
 		{ProjectID: external.ID, TypeID: "delivery"}, {ProjectID: projectOnly.ID, TypeID: "delivery"}}
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "人员排期团队筛选", Visibility: "shared", SpaceID: home.ID, Sources: sources})
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{Name: "人员排期团队筛选", Visibility: "shared", SpaceID: home.ID, Sources: sources})
 	must(t, err)
 	query := store.PanoramaMetricQueryInput{Object: "work_item_team_workload", IncludeDirectSubtasks: true, TeamIDs: []string{team.ID},
 		Dimensions: []store.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "memberId"}},
 		Measures:   []store.PanoramaMetricMeasure{{ID: "planned", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "团队实时计划", Query: query})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "团队实时计划", Query: query})
 	must(t, err)
 	assertBucket := func(result metricsfixture.PanoramaMetricResult, projectID, memberID string, rows int64, total string) {
 		t.Helper()
@@ -181,9 +181,9 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	private.TeamIDs = []string{privateTeam.ID}
 	_, err = queryPanoramaMetrics(repo, ctx, analyst, view.ID, private)
 	requireDomainError(t, err, http.StatusNotFound, "planning_team_unavailable")
-	privateChart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "私有团队图表", Query: private})
+	privateChart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "私有团队图表", Query: private})
 	must(t, err)
-	projected, err := repo.PanoramaMetricChart(ctx, analyst, view.ID, privateChart.ID)
+	projected, err := viewsServiceForTest(repo).PanoramaMetricChart(ctx, viewsActorForTest(analyst), view.ID, privateChart.ID)
 	must(t, err)
 	if projected.Available || projected.Query != nil {
 		t.Fatalf("shared chart exposed an unavailable team definition: %+v", projected)

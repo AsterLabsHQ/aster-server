@@ -9,12 +9,13 @@ import (
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/reviewfixture"
 	"ones.local/backend/internal/testworld/searchfixture"
+	"ones.local/backend/internal/testworld/viewsfixture"
 )
 
 func NewTestAutomationStore(db *sql.DB, opts ...StoreOption) *Store {
-	all := make([]StoreOption, 0, len(opts)+4)
+	all := make([]StoreOption, 0, len(opts)+5)
 	all = append(all, WithNotificationWriter(notificationfixture.Writer()), WithSpaceAuditWriter(definitionfixture.AppendSpaceEventTx),
-		WithReviewWriter(reviewfixture.DomainWriter()), WithSearchWriter(searchfixture.Writer()))
+		WithReviewWriter(reviewfixture.DomainWriter()), WithSearchWriter(searchfixture.Writer()), WithViewsWriter(viewsfixture.Writer()))
 	return New(db, append(all, opts...)...)
 }
 

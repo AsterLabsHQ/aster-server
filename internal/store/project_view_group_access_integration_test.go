@@ -80,7 +80,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	input := store.ViewInput{Name: "限定团队评审", TypeID: "gate", Visibility: "shared", Mode: "list", Scope: "fixed", RecordIDs: &selected, Access: &settings}
 	invalidInput := input
 	invalidInput.Access = &store.ViewAccessSettings{Mode: "restricted", GroupGrants: []store.ViewAccessGroupGrant{{GroupID: wrongScopeGroup.ID, Role: "collaborator"}}}
-	_, err = repo.CreateView(ctx, admin, project.ID, invalidInput)
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, invalidInput)
 	requireStatus(t, err, http.StatusBadRequest)
 	viewsReader := newTestViewsReader(t, db, repo)
 	views, err := viewsReader.Views(ctx, admin, project.ID)
@@ -88,7 +88,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	if len(views) != 0 {
 		t.Fatal("invalid group grant left a view in the project")
 	}
-	view, err := repo.CreateView(ctx, admin, project.ID, input)
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -136,24 +136,24 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	}
 	assertAccess(reader, false)
 	current := assertAccess(collaborator, true)
-	_, err = repo.ProjectViewAccess(ctx, collaborator, project.ID, view.ID)
+	_, err = viewsServiceForTest(repo).ProjectViewAccess(ctx, viewsActorForTest(collaborator), project.ID, view.ID)
 	requireStatus(t, err, http.StatusForbidden)
 	updatedInput := current.ViewInput
 	updatedInput.Name = "评审小组更新视图名称"
-	updated, err := repo.UpdateView(ctx, collaborator, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: updatedInput, Revision: current.SettingsRevision})
+	updated, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(collaborator), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: updatedInput, Revision: current.SettingsRevision})
 	must(t, err)
 	if updated.Name != updatedInput.Name || updated.Revision != view.Revision+1 || updated.SettingsRevision == current.SettingsRevision {
 		t.Fatalf("view settings were not saved by group collaborator: %+v", updated)
 	}
 	operation := store.FixedViewMembershipInput{Revision: updated.MembershipRevision, AddRecordIDs: []string{addition.ID}}
-	_, err = repo.UpdateFixedViewMembership(ctx, reader, project.ID, view.ID, operation)
+	_, err = viewsServiceForTest(repo).UpdateFixedViewMembership(ctx, viewsActorForTest(reader), project.ID, view.ID, operation)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.UpdateFixedViewMembership(ctx, collaborator, project.ID, view.ID, operation)
+	_, err = viewsServiceForTest(repo).UpdateFixedViewMembership(ctx, viewsActorForTest(collaborator), project.ID, view.ID, operation)
 	requireDomainError(t, err, http.StatusForbidden, "fixed_view_add_authority_required")
 	adminView, err := viewsReader.View(ctx, admin, project.ID, view.ID)
 	must(t, err)
 	operation.Revision = adminView.MembershipRevision
-	updated, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, operation)
+	updated, err = viewsServiceForTest(repo).UpdateFixedViewMembership(ctx, viewsActorForTest(admin), project.ID, view.ID, operation)
 	must(t, err)
 	fields := []string{"private-note"}
 	page, err := queryRecords(repo, ctx, collaborator, project.ID, store.RecordQueryInput{ViewID: view.ID, FieldIDs: &fields})
@@ -178,7 +178,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	if collaboratorCSV.Count != 2 || strings.Contains(string(collaboratorCSV.CSV), "评审备注保密") {
 		t.Fatalf("collaborator export elevated underlying field access: %s", collaboratorCSV.CSV)
 	}
-	typeView, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	typeView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "受限类型视图", TypeID: "private-type", Visibility: "shared", Mode: "list",
 		Access: &store.ViewAccessSettings{Mode: "restricted", GroupGrants: settings.GroupGrants},
 	})
@@ -189,7 +189,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 
 	priorClient := store.ViewAccessInput{Revision: updated.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{}}}
-	policy, err := repo.UpdateProjectViewAccess(ctx, admin, project.ID, view.ID, priorClient)
+	policy, err := viewsServiceForTest(repo).UpdateProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID, priorClient)
 	must(t, err)
 	if len(policy.GroupGrants) != 2 || len(policy.Grants) != 0 {
 		t.Fatalf("omitting group grants lost existing permissions: %+v", policy)
@@ -220,7 +220,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		change.Name = "被撤权后不能写入"
 		result := make(chan error, 1)
 		go func() {
-			_, err := repo.UpdateView(context.WithValue(ctx, viewGroupWriteSpan{}, true), collaborator, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: change, Revision: unchanged.SettingsRevision})
+			_, err := viewsServiceForTest(repo).UpdateView(context.WithValue(ctx, viewGroupWriteSpan{}, true), viewsActorForTest(collaborator), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: change, Revision: unchanged.SettingsRevision})
 			result <- err
 		}()
 		var pid int32
@@ -275,12 +275,12 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	assertHidden(reader)
 	assertHidden(collaborator)
-	policy, err = repo.ProjectViewAccess(ctx, admin, project.ID, view.ID)
+	policy, err = viewsServiceForTest(repo).ProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID)
 	must(t, err)
 	if len(policy.GroupGrants) != 2 || policy.Revision != priorClient.Revision+1 {
 		t.Fatalf("group lifecycle changed the view's saved policy: %+v", policy)
 	}
-	cleared, err := repo.UpdateProjectViewAccess(ctx, admin, project.ID, view.ID, store.ViewAccessInput{
+	cleared, err := viewsServiceForTest(repo).UpdateProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID, store.ViewAccessInput{
 		Revision: policy.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{}, GroupGrants: []store.ViewAccessGroupGrant{}},
 	})
 	must(t, err)

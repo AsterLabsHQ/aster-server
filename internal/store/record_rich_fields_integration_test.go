@@ -248,7 +248,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	}
 	view := func(needle string) string {
 		t.Helper()
-		saved, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "查找 " + needle, Search: needle, TypeID: "entry", Mode: "list", Visibility: "shared"})
+		saved, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{Name: "查找 " + needle, Search: needle, TypeID: "entry", Mode: "list", Visibility: "shared"})
 		must(t, err)
 		return saved.ID
 	}

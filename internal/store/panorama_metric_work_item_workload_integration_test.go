@@ -142,14 +142,14 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	for _, kind := range []string{statusType.ID, privateType.ID, "ordinary-task", "unshared-task", "delivery"} {
 		sources = append(sources, store.PanoramaViewSource{ProjectID: project.ID, TypeID: kind})
 	}
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "跨类型的工作项排期", Visibility: "shared", SpaceID: space.ID, Sources: sources})
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{Name: "跨类型的工作项排期", Visibility: "shared", SpaceID: space.ID, Sources: sources})
 	must(t, err)
 	input := store.PanoramaMetricQueryInput{Object: "work_item_team_workload",
 		DateRange:  &store.PanoramaMetricDateRange{StartDate: monday, EndDate: tuesday},
 		Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "memberId"}},
 		Measures:   []store.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"}, {ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "按人员统计状态项与普通任务", Query: input})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "按人员统计状态项与普通任务", Query: input})
 	must(t, err)
 	assertBucket := func(result metricsfixture.PanoramaMetricResult, memberID string, rows int64, raw, window string) {
 		t.Helper()
@@ -187,7 +187,7 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	if len(result.Buckets) != 1 {
 		t.Fatalf("personal query showed another member: %+v", result)
 	}
-	fixed, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	fixed, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "只读取清单中的工作项", Visibility: "shared", SpaceID: space.ID, Sources: sources, Scope: "fixed", Records: &refs,
 	})
 	must(t, err)

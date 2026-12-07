@@ -13,8 +13,10 @@ import (
 	"ones.local/backend/internal/platform/errs"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
+const metricBoardsPath = "/open/v1/metric-boards/"
 const testMetricBoardID = "019951e3-2c18-7000-8000-000000000021"
 const testMetricBoardPath = metricBoardsPath + testMetricBoardID
 const testMetricBoardChartsPath = testMetricBoardPath + "/charts"
@@ -37,47 +39,47 @@ func (s *metricBoardHTTPStore) captureBoardRequest(actor store.Principal, boardI
 	s.calls++
 }
 
-func (s *metricBoardHTTPStore) MetricBoards(_ context.Context, actor store.Principal, scope store.MetricBoardScope) ([]store.MetricBoard, error) {
-	s.captureBoardRequest(actor, "", "")
+func (s *metricBoardHTTPStore) MetricBoards(_ context.Context, actor viewskit.Actor, scope store.MetricBoardScope) ([]store.MetricBoard, error) {
+	s.captureBoardRequest(viewsActorPrincipal(actor), "", "")
 	s.scope = scope
 	return nil, nil
 }
 
-func (s *metricBoardHTTPStore) MetricBoard(_ context.Context, actor store.Principal, boardID string) (store.MetricBoard, error) {
-	s.captureBoardRequest(actor, boardID, "")
+func (s *metricBoardHTTPStore) MetricBoard(_ context.Context, actor viewskit.Actor, boardID string) (store.MetricBoard, error) {
+	s.captureBoardRequest(viewsActorPrincipal(actor), boardID, "")
 	return store.MetricBoard{MetricBoardScope: store.MetricBoardScope{SpaceID: "business", ProjectID: "delivery"},
 		ID: boardID, Name: "Review", AccessMode: "project", Revision: 4}, nil
 }
 
-func (s *metricBoardHTTPStore) CreateMetricBoard(_ context.Context, actor store.Principal, scope store.MetricBoardScope,
+func (s *metricBoardHTTPStore) CreateMetricBoard(_ context.Context, actor viewskit.Actor, scope store.MetricBoardScope,
 	input store.MetricBoardInput,
 ) (store.MetricBoard, error) {
-	s.captureBoardRequest(actor, "", "")
+	s.captureBoardRequest(viewsActorPrincipal(actor), "", "")
 	s.scope, s.boardInput = scope, input
 	return store.MetricBoard{MetricBoardScope: scope, ID: testMetricBoardID, Name: input.Name, Filters: input.Filters,
 		Revision: 1, AccessMode: "space", CanEdit: true, CanDelete: true, CanManageAccess: true}, nil
 }
 
-func (s *metricBoardHTTPStore) UpdateMetricBoardAccess(_ context.Context, actor store.Principal, boardID string,
+func (s *metricBoardHTTPStore) UpdateMetricBoardAccess(_ context.Context, actor viewskit.Actor, boardID string,
 	input store.ViewAccessInput,
 ) (store.ViewAccessInput, error) {
-	s.captureBoardRequest(actor, boardID, "")
+	s.captureBoardRequest(viewsActorPrincipal(actor), boardID, "")
 	s.boardRevision = input.Revision
 	input.Revision++
 	return input, nil
 }
 
-func (s *metricBoardHTTPStore) MetricBoardChartRecycleBin(_ context.Context, actor store.Principal, boardID string,
+func (s *metricBoardHTTPStore) MetricBoardChartRecycleBin(_ context.Context, actor viewskit.Actor, boardID string,
 	input store.RecordPageQuery,
 ) (store.MetricChartRecycleBinPage, error) {
-	s.captureBoardRequest(actor, boardID, "")
+	s.captureBoardRequest(viewsActorPrincipal(actor), boardID, "")
 	return store.MetricChartRecycleBinPage{NextCursor: input.Cursor}, nil
 }
 
-func (s *metricBoardHTTPStore) CreateMetricBoardChart(_ context.Context, actor store.Principal, boardID string,
+func (s *metricBoardHTTPStore) CreateMetricBoardChart(_ context.Context, actor viewskit.Actor, boardID string,
 	input store.MetricBoardChartInput,
 ) (store.MetricBoardChart, error) {
-	s.captureBoardRequest(actor, boardID, "")
+	s.captureBoardRequest(viewsActorPrincipal(actor), boardID, "")
 	s.boardChart = input
 	return store.MetricBoardChart{MetricChart: store.MetricChart{ID: testMetricChartID, Name: input.Name,
 		Owner: store.MetricChartOwner{Kind: "metric_board", ID: boardID}, Revision: 1, Available: true,

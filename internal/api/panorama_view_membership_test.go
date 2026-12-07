@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 const panoramaPinsFirst = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -28,23 +29,23 @@ func (s *panoramaMembershipHTTPStore) ResolveApplicationToken(ctx context.Contex
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *panoramaMembershipHTTPStore) CreatePanoramaView(_ context.Context, actor store.Principal, input store.PanoramaViewInput) (store.PanoramaView, error) {
-	s.actor, s.viewInput = actor, input
+func (s *panoramaMembershipHTTPStore) CreatePanoramaView(_ context.Context, actor viewskit.Actor, input store.PanoramaViewInput) (store.PanoramaView, error) {
+	s.actor, s.viewInput = viewsActorPrincipal(actor), input
 	input.Records = nil
 	s.view = store.PanoramaView{PanoramaViewInput: input, ID: "portfolio", Revision: panoramaPinsFirst, CanEdit: true, CanDelete: true}
 	return s.view, nil
 }
 
-func (s *panoramaMembershipHTTPStore) UpdatePanoramaView(_ context.Context, actor store.Principal, viewID string, input store.PanoramaViewEditInput) (store.PanoramaView, error) {
-	s.actor = actor
+func (s *panoramaMembershipHTTPStore) UpdatePanoramaView(_ context.Context, actor viewskit.Actor, viewID string, input store.PanoramaViewEditInput) (store.PanoramaView, error) {
+	s.actor = viewsActorPrincipal(actor)
 	if viewID != s.view.ID || input.Revision != s.view.Revision {
 		return store.PanoramaView{}, &store.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
 	}
 	return s.view, nil
 }
 
-func (s *panoramaMembershipHTTPStore) UpdatePanoramaViewMembership(_ context.Context, actor store.Principal, viewID string, input store.PanoramaViewMembershipInput) (store.PanoramaView, error) {
-	s.actor, s.membership = actor, &input
+func (s *panoramaMembershipHTTPStore) UpdatePanoramaViewMembership(_ context.Context, actor viewskit.Actor, viewID string, input store.PanoramaViewMembershipInput) (store.PanoramaView, error) {
+	s.actor, s.membership = viewsActorPrincipal(actor), &input
 	if viewID != s.view.ID {
 		return store.PanoramaView{}, &store.Error{Code: "panorama_view_not_found", Status: http.StatusNotFound}
 	}

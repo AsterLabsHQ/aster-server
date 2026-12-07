@@ -10,6 +10,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 const panoramaACLFirst = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -28,8 +29,8 @@ func (s *panoramaAccessHTTPStore) ResolveApplicationToken(ctx context.Context, t
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *panoramaAccessHTTPStore) CreatePanoramaView(_ context.Context, actor store.Principal, input store.PanoramaViewInput) (store.PanoramaView, error) {
-	s.actor, s.viewInput = actor, input
+func (s *panoramaAccessHTTPStore) CreatePanoramaView(_ context.Context, actor viewskit.Actor, input store.PanoramaViewInput) (store.PanoramaView, error) {
+	s.actor, s.viewInput = viewsActorPrincipal(actor), input
 	s.policy = store.PanoramaViewAccessInput{ViewAccessSettings: store.ViewAccessSettings{
 		Mode: "space", Grants: []store.ViewAccessGrant{}, GroupGrants: []store.ViewAccessGroupGrant{},
 	}, Revision: panoramaACLFirst}
@@ -44,8 +45,8 @@ func (s *panoramaAccessHTTPStore) CreatePanoramaView(_ context.Context, actor st
 	return view, nil
 }
 
-func (s *panoramaAccessHTTPStore) PanoramaViewAccess(_ context.Context, actor store.Principal, viewID string) (store.PanoramaViewAccessInput, error) {
-	s.actor = actor
+func (s *panoramaAccessHTTPStore) PanoramaViewAccess(_ context.Context, actor viewskit.Actor, viewID string) (store.PanoramaViewAccessInput, error) {
+	s.actor = viewsActorPrincipal(actor)
 	s.reads++
 	if viewID != "portfolio" {
 		return store.PanoramaViewAccessInput{}, &store.Error{Code: "panorama_view_not_found", Status: http.StatusNotFound}
@@ -53,8 +54,8 @@ func (s *panoramaAccessHTTPStore) PanoramaViewAccess(_ context.Context, actor st
 	return s.policy, nil
 }
 
-func (s *panoramaAccessHTTPStore) UpdatePanoramaViewAccess(_ context.Context, actor store.Principal, viewID string, input store.PanoramaViewAccessInput) (store.PanoramaViewAccessInput, error) {
-	s.actor, s.update = actor, &input
+func (s *panoramaAccessHTTPStore) UpdatePanoramaViewAccess(_ context.Context, actor viewskit.Actor, viewID string, input store.PanoramaViewAccessInput) (store.PanoramaViewAccessInput, error) {
+	s.actor, s.update = viewsActorPrincipal(actor), &input
 	if viewID != "portfolio" {
 		return store.PanoramaViewAccessInput{}, &store.Error{Code: "space_admin_required", Status: http.StatusForbidden}
 	}

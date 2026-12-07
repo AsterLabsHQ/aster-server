@@ -1,19 +1,15 @@
 package store
 
-import "strings"
+import (
+	"strings"
+
+	"ones.local/backend/internal/viewskit"
+)
 
 // PanoramaViewEditInput updates the caller's visible portion of saved settings.
 // Omitted sections keep their existing value. An empty list clears the visible
 // entries in its section, and an empty defaults object explicitly clears it.
-type PanoramaViewEditInput struct {
-	Revision                 PanoramaSettingsRevision          `json:"revision"`
-	Name                     *string                           `json:"name,omitempty"`
-	Sort                     *string                           `json:"sort,omitempty"`
-	Sources                  *[]PanoramaViewSource             `json:"sources,omitempty"`
-	Columns                  *[]PanoramaViewColumn             `json:"columns,omitempty"`
-	DefaultOperations        *PanoramaViewOperations           `json:"defaultOperations,omitempty"`
-	WorkloadTimelineDefaults *PanoramaWorkloadTimelineDefaults `json:"workloadTimelineDefaults,omitempty"`
-}
+type PanoramaViewEditInput = viewskit.PanoramaViewEditInput
 
 func normalizePanoramaViewEdit(input PanoramaViewEditInput) (PanoramaViewEditInput, error) {
 	if !ValidPanoramaSettingsRevision(input.Revision) {

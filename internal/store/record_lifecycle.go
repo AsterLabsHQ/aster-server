@@ -10,12 +10,10 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/viewskit"
 )
 
-type RecordPageQuery struct {
-	Limit  int    `json:"limit,omitempty"`
-	Cursor string `json:"cursor,omitempty"`
-}
+type RecordPageQuery = viewskit.RecordPageQuery
 
 type ArchivedRecordPage struct {
 	Items      []Record `json:"items"`

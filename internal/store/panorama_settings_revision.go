@@ -4,22 +4,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 // PanoramaSettingsRevision is the version of a caller's editable settings.
 // The SQL row revision stays private to the persistence transaction.
-type PanoramaSettingsRevision string
+type PanoramaSettingsRevision = viewskit.PanoramaSettingsRevision
 
 func ValidPanoramaSettingsRevision(revision PanoramaSettingsRevision) bool {
-	if len(revision) != sha256.Size*2 {
-		return false
-	}
-	for _, char := range revision {
-		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
-			return false
-		}
-	}
-	return true
+	return viewskit.ValidPanoramaSettingsRevision(revision)
 }
 
 func panoramaSettingsRevisionFor(actor Principal, projected PanoramaView) (PanoramaSettingsRevision, error) {
@@ -39,10 +33,10 @@ func panoramaSettingsRevisionFor(actor Principal, projected PanoramaView) (Panor
 		Tenant: actor.TenantID, Member: actor.MemberID,
 		Application: actor.AppID, Installation: actor.InstallationID,
 		View: projected.ID, Space: projected.SpaceID, Name: projected.Name, Visibility: projected.Visibility,
-		ActiveGeneration: projected.activeGeneration,
+		ActiveGeneration: projected.ActiveGeneration,
 		Scope:            projected.Scope, Sort: projected.Sort, Sources: projected.Sources, Columns: projected.Columns,
 		Operations: projected.DefaultOperations, Workload: projected.WorkloadTimelineDefaults,
-		Membership: projected.membershipFingerprint, HasWorkloadDefaults: projected.HasWorkloadTimelineDefaults,
+		Membership: projected.MembershipFingerprint, HasWorkloadDefaults: projected.HasWorkloadTimelineDefaults,
 		PublishedNavigation: projected.WorkloadNavigationPublished,
 	}
 	encoded, err := json.Marshal(scope)

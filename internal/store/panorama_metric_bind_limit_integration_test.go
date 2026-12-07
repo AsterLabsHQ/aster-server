@@ -60,7 +60,7 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	view, err := repo.CreatePanoramaView(ctx, owner, viewInput)
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), viewInput)
 	must(t, err)
 	query := store.PanoramaMetricQueryInput{Filter: filter(mappedRank, 0)}
 	for i := range 8 {

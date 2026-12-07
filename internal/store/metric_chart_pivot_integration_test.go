@@ -53,7 +53,7 @@ func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
 		columns = append(columns, store.PanoramaViewColumn{ID: field.ID, Name: field.Name,
 			Mappings: []store.PanoramaViewColumnMapping{{ProjectID: project.ID, TypeID: typeID, FieldID: field.ID}}})
 	}
-	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), store.PanoramaViewInput{
 		Name: "项目透视", SpaceID: space.ID, Visibility: "private", Columns: columns,
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: typeID}},
 	})
@@ -64,7 +64,7 @@ func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
 			{ID: "count", Operation: "count"}, {ID: "cost", Operation: "sum", ColumnID: "cost"},
 		},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.MetricChartInput{
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, store.MetricChartInput{
 		Name: "交付两维透视", Query: query,
 		Display: store.MetricChartDisplay{Type: "pivot", MeasureIDs: []string{"count"}, TopN: 1,
 			Sort:  &store.MetricChartSort{MeasureID: "count", Direction: "desc"},

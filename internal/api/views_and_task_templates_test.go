@@ -13,12 +13,14 @@ import (
 	"ones.local/backend/internal/platform/errs"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 const savedViewSettingsRevisionFixture = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 type viewsAndTemplatesTestStore struct {
 	Store
+	viewsWriteTestService
 	view             store.ViewInput
 	settingsRevision store.ProjectViewSettingsRevision
 	viewID           string
@@ -74,13 +76,13 @@ func (s *viewsAndTemplatesTestStore) QueryProjectViewTree(context.Context, query
 	return queryviews.TreePage{}, nil
 }
 
-func (s *viewsAndTemplatesTestStore) CreateView(_ context.Context, actor store.Principal, project string, input store.ViewInput) (store.SavedView, error) {
-	s.actor, s.project, s.viewID, s.view = actor, project, "view-a", input
+func (s *viewsAndTemplatesTestStore) CreateView(_ context.Context, actor viewskit.Actor, project string, input store.ViewInput) (store.SavedView, error) {
+	s.actor, s.project, s.viewID, s.view = viewsActorPrincipal(actor), project, "view-a", input
 	return s.viewResponse(), nil
 }
 
-func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor store.Principal, project, view string, input store.ProjectViewEditInput) (store.SavedView, error) {
-	s.actor, s.project, s.viewID, s.view = actor, project, view, input.ViewInput
+func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor viewskit.Actor, project, view string, input store.ProjectViewEditInput) (store.SavedView, error) {
+	s.actor, s.project, s.viewID, s.view = viewsActorPrincipal(actor), project, view, input.ViewInput
 	s.settingsRevision = input.Revision
 	return s.viewResponse(), nil
 }
@@ -88,8 +90,8 @@ func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor store.P
 const fixedViewMembershipRevisionFixture = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const updatedFixedViewMembershipRevisionFixture = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
-func (s *viewsAndTemplatesTestStore) UpdateFixedViewMembership(_ context.Context, actor store.Principal, project, view string, input store.FixedViewMembershipInput) (store.SavedView, error) {
-	s.actor, s.project, s.viewID, s.membership = actor, project, view, &input
+func (s *viewsAndTemplatesTestStore) UpdateFixedViewMembership(_ context.Context, actor viewskit.Actor, project, view string, input store.FixedViewMembershipInput) (store.SavedView, error) {
+	s.actor, s.project, s.viewID, s.membership = viewsActorPrincipal(actor), project, view, &input
 	viewResult := s.viewResponse()
 	viewResult.MembershipRevision = updatedFixedViewMembershipRevisionFixture
 	return viewResult, nil
@@ -184,7 +186,7 @@ func TestFixedSavedViewTransport(t *testing.T) {
 
 const testViewLifecycleRevision = "9494949494949494949494949494949494949494949494949494949494949494"
 
-func (s *viewsAndTemplatesTestStore) DeleteView(_ context.Context, _ store.Principal, _, view string, revision store.ProjectViewLifecycleRevision) error {
+func (s *viewsAndTemplatesTestStore) DeleteView(_ context.Context, _ viewskit.Actor, _, view string, revision store.ProjectViewLifecycleRevision) error {
 	s.viewID, s.viewRevision = view, revision
 	return nil
 }

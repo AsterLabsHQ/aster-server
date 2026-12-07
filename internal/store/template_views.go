@@ -69,7 +69,7 @@ func validateTemplateViewPortability(input ViewInput, catalog viewCatalog) error
 	if input.AssigneeID != "" {
 		return invalid("invalid_template_shared_view", "可复用模板视图不能筛选项目中的具体执行人员")
 	}
-	if len(input.Schedule.assignees()) != 0 {
+	if len(input.Schedule.Assignees()) != 0 {
 		return invalid("invalid_template_shared_view", "可复用模板视图不能筛选项目中的具体节点负责人")
 	}
 	if err := templateViewBusinessLineFilter(input.BusinessLineFilter); err != nil {
@@ -264,10 +264,11 @@ func restoreSharedViews(ctx context.Context, tx *sql.Tx, actor Principal, projec
 			return nil, err
 		}
 		id := uuid.NewString()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO project_views
-			(tenant_id, project_id, id, created_by_member_id, visibility, revision, settings)
-			VALUES ($1, $2, $3, $4, 'shared', 1, $5)`,
-			actor.TenantID, projectID, id, actor.MemberID, string(body)); err != nil {
+		writer, err := viewsWriterFrom(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := writer.InsertSharedProjectView(ctx, tx, actor.TenantID, projectID, id, actor.MemberID, string(body)); err != nil {
 			return nil, err
 		}
 		if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", id, input.Name); err != nil {

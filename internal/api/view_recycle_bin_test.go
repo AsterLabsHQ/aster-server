@@ -10,10 +10,12 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 type viewRecycleBinHTTPStore struct {
 	testStore
+	viewsWriteTestService
 	actor                  store.Principal
 	kind, targetID, viewID string
 	query                  store.RecordPageQuery
@@ -36,34 +38,34 @@ func (s *viewRecycleBinHTTPStore) capture(actor store.Principal, kind, targetID 
 	s.calls++
 }
 
-func (s *viewRecycleBinHTTPStore) ViewRecycleBin(_ context.Context, actor store.Principal, projectID string,
+func (s *viewRecycleBinHTTPStore) ViewRecycleBin(_ context.Context, actor viewskit.Actor, projectID string,
 	query store.RecordPageQuery,
 ) (store.ViewRecycleBinPage, error) {
-	s.capture(actor, "project", projectID)
+	s.capture(viewsActorPrincipal(actor), "project", projectID)
 	s.query = query
 	return s.page, s.err
 }
 
-func (s *viewRecycleBinHTTPStore) PanoramaViewRecycleBin(_ context.Context, actor store.Principal, spaceID string,
+func (s *viewRecycleBinHTTPStore) PanoramaViewRecycleBin(_ context.Context, actor viewskit.Actor, spaceID string,
 	query store.RecordPageQuery,
 ) (store.PanoramaViewRecycleBinPage, error) {
-	s.capture(actor, "panorama", spaceID)
+	s.capture(viewsActorPrincipal(actor), "panorama", spaceID)
 	s.query = query
 	return s.panoramaPage, s.err
 }
 
-func (s *viewRecycleBinHTTPStore) RestoreViewFromRecycleBin(_ context.Context, actor store.Principal, projectID, viewID string,
+func (s *viewRecycleBinHTTPStore) RestoreViewFromRecycleBin(_ context.Context, actor viewskit.Actor, projectID, viewID string,
 	revision store.ProjectViewLifecycleRevision,
 ) (store.ViewRecycleBinEntry, error) {
-	s.capture(actor, "project", projectID)
+	s.capture(viewsActorPrincipal(actor), "project", projectID)
 	s.viewID, s.revision = viewID, revision
 	return s.entry, s.err
 }
 
-func (s *viewRecycleBinHTTPStore) RestorePanoramaViewFromRecycleBin(_ context.Context, actor store.Principal, spaceID, viewID string,
+func (s *viewRecycleBinHTTPStore) RestorePanoramaViewFromRecycleBin(_ context.Context, actor viewskit.Actor, spaceID, viewID string,
 	revision store.PanoramaRecycleRevision,
 ) (store.PanoramaView, error) {
-	s.capture(actor, "panorama", spaceID)
+	s.capture(viewsActorPrincipal(actor), "panorama", spaceID)
 	s.viewID, s.panoramaRevision = viewID, revision
 	return s.panoramaEntry, s.err
 }

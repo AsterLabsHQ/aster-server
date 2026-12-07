@@ -9,6 +9,7 @@ import (
 
 	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 const testProjectViewChartProjectID = "release"
@@ -34,21 +35,21 @@ func (s *projectViewChartsHTTPStore) captureProjectChart(actor store.Principal, 
 	s.calls++
 }
 
-func (s *projectViewChartsHTTPStore) ProjectViewMetricCharts(ctx context.Context, actor store.Principal, projectID, viewID string) ([]store.MetricChart, error) {
-	s.captureProjectChart(actor, projectID, viewID, "")
+func (s *projectViewChartsHTTPStore) ProjectViewMetricCharts(ctx context.Context, actor viewskit.Actor, projectID, viewID string) ([]store.MetricChart, error) {
+	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, "")
 	if s.readError != nil {
 		return nil, s.readError
 	}
 	return s.PanoramaMetricCharts(ctx, actor, viewID)
 }
 
-func (s *projectViewChartsHTTPStore) ProjectViewMetricChart(ctx context.Context, actor store.Principal, projectID, viewID, chartID string) (store.MetricChart, error) {
-	s.captureProjectChart(actor, projectID, viewID, chartID)
+func (s *projectViewChartsHTTPStore) ProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID, chartID string) (store.MetricChart, error) {
+	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, chartID)
 	return s.PanoramaMetricChart(ctx, actor, viewID, chartID)
 }
 
-func (s *projectViewChartsHTTPStore) CreateProjectViewMetricChart(ctx context.Context, actor store.Principal, projectID, viewID string, input store.MetricChartInput) (store.MetricChart, error) {
-	s.captureProjectChart(actor, projectID, viewID, "")
+func (s *projectViewChartsHTTPStore) CreateProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID string, input store.MetricChartInput) (store.MetricChart, error) {
+	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, "")
 	chart, err := s.CreatePanoramaMetricChart(ctx, actor, viewID, input)
 	if err == nil {
 		chart.Owner = store.MetricChartOwner{Kind: "project_view", ID: viewID, ProjectID: projectID}
@@ -57,25 +58,25 @@ func (s *projectViewChartsHTTPStore) CreateProjectViewMetricChart(ctx context.Co
 	return chart, err
 }
 
-func (s *projectViewChartsHTTPStore) UpdateProjectViewMetricChart(ctx context.Context, actor store.Principal, projectID, viewID, chartID string, input store.MetricChartInput) (store.MetricChart, error) {
-	s.captureProjectChart(actor, projectID, viewID, chartID)
+func (s *projectViewChartsHTTPStore) UpdateProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID, chartID string, input store.MetricChartInput) (store.MetricChart, error) {
+	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, chartID)
 	return s.UpdatePanoramaMetricChart(ctx, actor, viewID, chartID, input)
 }
 
-func (s *projectViewChartsHTTPStore) DeleteProjectViewMetricChart(ctx context.Context, actor store.Principal, projectID, viewID, chartID string, revision int64) error {
-	s.captureProjectChart(actor, projectID, viewID, chartID)
+func (s *projectViewChartsHTTPStore) DeleteProjectViewMetricChart(ctx context.Context, actor viewskit.Actor, projectID, viewID, chartID string, revision int64) error {
+	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, chartID)
 	s.revision = revision
 	return s.DeletePanoramaMetricChart(ctx, actor, viewID, chartID, revision)
 }
 
-func (s *projectViewChartsHTTPStore) ProjectViewMetricChartRecycleBin(_ context.Context, actor store.Principal, projectID, viewID string, query store.RecordPageQuery) (store.MetricChartRecycleBinPage, error) {
-	s.captureProjectChart(actor, projectID, viewID, "")
+func (s *projectViewChartsHTTPStore) ProjectViewMetricChartRecycleBin(_ context.Context, actor viewskit.Actor, projectID, viewID string, query store.RecordPageQuery) (store.MetricChartRecycleBinPage, error) {
+	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, "")
 	s.pageQuery = query
 	return s.page, nil
 }
 
-func (s *projectViewChartsHTTPStore) RestoreProjectViewMetricChartFromRecycleBin(_ context.Context, actor store.Principal, projectID, viewID, chartID string, revision int64) (store.MetricChartRecycleBinEntry, error) {
-	s.captureProjectChart(actor, projectID, viewID, chartID)
+func (s *projectViewChartsHTTPStore) RestoreProjectViewMetricChartFromRecycleBin(_ context.Context, actor viewskit.Actor, projectID, viewID, chartID string, revision int64) (store.MetricChartRecycleBinEntry, error) {
+	s.captureProjectChart(viewsActorPrincipal(actor), projectID, viewID, chartID)
 	s.revision = revision
 	return s.entry, nil
 }

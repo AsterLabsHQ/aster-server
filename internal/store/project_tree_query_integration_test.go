@@ -87,7 +87,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	cols := []string{"include"}
 	createView := func(name string, hide bool) store.SavedView {
 		t.Helper()
-		view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+		view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 			Name: name, Visibility: "private", Mode: "tree", TypeID: "group", Filter: filter, Columns: &cols,
 			GroupFieldID: "category",
 			Tree: &store.ProjectTreeViewSettings{
@@ -168,7 +168,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 		t.Fatalf("search did not retain only the necessary ancestor context: %+v", search.Rows)
 	}
 
-	formulaView, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	formulaView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "公式筛选和排序", Visibility: "private", Mode: "tree", TypeID: "group", Filter: filter,
 		FormulaSort: &store.RecordFormulaSort{FieldID: "rank-formula", Direction: "desc"},
 		Tree: &store.ProjectTreeViewSettings{
@@ -196,7 +196,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 		Values: map[string]json.RawMessage{"include": json.RawMessage("false")},
 	}, "")
 	must(t, err)
-	deep, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	deep, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "保留连续的任务分支", Mode: "tree", Visibility: "private", TypeID: "group", Filter: filter,
 		Tree: &store.ProjectTreeViewSettings{
 			TreeID: "delivery", Depth: 3, HideEmptyAncestors: true,
@@ -239,7 +239,7 @@ func TestProjectTreeBatchExpansionIsBoundedOnPostgres(t *testing.T) {
 	INSERT INTO record_links(tenant_id,project_id,relation_id,source_type_id,target_type_id,source_id,target_id,hierarchy)
 	SELECT tenant_id,project_id,'sub-issue',type_id,type_id,$3,id,true FROM added`, admin.TenantID, project.ID, root.ID)
 	must(t, err)
-	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "批量展开", Mode: "tree", Visibility: "private", TypeID: "issue",
 		Tree: &store.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
 	})

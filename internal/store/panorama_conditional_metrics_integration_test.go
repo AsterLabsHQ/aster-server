@@ -114,9 +114,9 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 	conditionalOnly := store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{
 		{ID: "second-count", Operation: "count", Filter: &store.RecordQueryFilter{FieldID: "second-effort", Operator: "is_set"}},
 	}}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "第二来源有估分记录", Query: conditionalOnly})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "第二来源有估分记录", Query: conditionalOnly})
 	must(t, err)
-	stored, err := repo.PanoramaMetricChart(ctx, owner, view.ID, chart.ID)
+	stored, err := viewsServiceForTest(repo).PanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, chart.ID)
 	must(t, err)
 	if stored.Query == nil || stored.Query.Measures[0].Filter == nil || stored.Query.Measures[0].Filter.FieldID != "second-effort" {
 		t.Fatalf("saved chart lost its measure-level condition: %+v", stored)
@@ -137,7 +137,7 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 			t.Errorf("restore reader's project membership: %v", err)
 		}
 	}()
-	unavailable, err := repo.PanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	unavailable, err := viewsServiceForTest(repo).PanoramaMetricChart(ctx, viewsActorForTest(reader), view.ID, chart.ID)
 	must(t, err)
 	if unavailable.Available || unavailable.Query != nil {
 		t.Fatalf("condition on an unavailable source left the saved chart usable: %+v", unavailable)
@@ -146,5 +146,5 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	_, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, savedDrill)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
-	must(t, repo.DeletePanoramaMetricChart(ctx, owner, view.ID, chart.ID, chart.Revision))
+	must(t, viewsServiceForTest(repo).DeletePanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, chart.ID, chart.Revision))
 }

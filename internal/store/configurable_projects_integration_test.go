@@ -55,13 +55,13 @@ func exerciseConfigurableProjects(t *testing.T, db *sql.DB, repo *store.Store, a
 	_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "task", Title: "独立任务"}, "")
 	must(t, err)
 
-	portable, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+	portable, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{
 		Name: "待排期需求", Visibility: "shared", TypeID: "requirement", Mode: "board", StatusID: "backlog",
 	})
 	must(t, err)
-	_, err = repo.CreateView(ctx, actor, project.ID, store.ViewInput{Name: "个人笔记", Visibility: "private", Mode: "list"})
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{Name: "个人笔记", Visibility: "private", Mode: "list"})
 	must(t, err)
-	_, err = repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{
 		Name: "指定执行人的工作", Visibility: "shared", Mode: "list", AssigneeID: actor.MemberID,
 	})
 	must(t, err)

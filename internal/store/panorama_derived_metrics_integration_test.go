@@ -100,7 +100,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_metric_formula")
 	}
 
-	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "跨项目完成率", Query: input})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "跨项目完成率", Query: input})
 	must(t, err)
 	saved, err := queryPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID)
 	must(t, err)
@@ -206,7 +206,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 	noSourceReader := store.Principal{TenantID: owner.TenantID, MemberID: "fang"}
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), view.SpaceID, noSourceReader.MemberID, "member")
 	must(t, err)
-	spaceView, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
+	spaceView, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), store.PanoramaViewInput{
 		Name: "无来源权限的浏览场景", SpaceID: view.SpaceID, Visibility: "shared", Sources: view.Sources,
 	})
 	must(t, err)
@@ -216,6 +216,6 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 		t.Fatalf("constant-only formulas require an empty grand total even without readable sources: %+v", withoutSources)
 	}
 	assertValues(withoutSources.Buckets[0], map[string]string{"literal": "0.875", "zero-denominator": ""})
-	must(t, repo.DeletePanoramaView(ctx, owner, spaceView.ID, spaceView.Revision))
-	must(t, repo.DeletePanoramaMetricChart(ctx, owner, view.ID, chart.ID, chart.Revision))
+	must(t, viewsServiceForTest(repo).DeletePanoramaView(ctx, viewsActorForTest(owner), spaceView.ID, spaceView.Revision))
+	must(t, viewsServiceForTest(repo).DeletePanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, chart.ID, chart.Revision))
 }

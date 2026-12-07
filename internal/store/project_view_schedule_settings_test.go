@@ -71,8 +71,8 @@ func TestProjectViewScheduleTemplateImportRewritesIndependentColumns(t *testing.
 	field.ID = "local-planned"
 	got := imported.Definition.(ProjectTemplateSharedView)
 	if !slices.Contains(imported.Dependencies, field) || !slices.Equal(*got.Columns, ordinaryColumns) ||
-		!slices.Equal(*got.Schedule.columns(1), []string{"__schedule", "local-planned"}) ||
-		!slices.Equal(*got.Schedule.columns(2), []string{"__schedule", "local-planned"}) || got.Schedule.columns(3) != nil ||
+		!slices.Equal(*got.Schedule.ColumnsForLevel(1), []string{"__schedule", "local-planned"}) ||
+		!slices.Equal(*got.Schedule.ColumnsForLevel(2), []string{"__schedule", "local-planned"}) || got.Schedule.ColumnsForLevel(3) != nil ||
 		!got.Schedule.ShowTasks || got.Schedule.NodeFilter.ScheduleRequired == nil || *got.Schedule.NodeFilter.ScheduleRequired {
 		t.Fatalf("template import did not preserve independent schedule columns and filters: %+v", got.Schedule)
 	}

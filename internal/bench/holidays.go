@@ -10,6 +10,7 @@ import (
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
+	domainviews "ones.local/backend/internal/domain/views"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
@@ -31,7 +32,8 @@ func newBenchStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
 		store.WithCrossSpaceHooks(crossSpace.Hooks()),
 		store.WithReviewWriter(review.Writer()),
 		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
-		store.WithSearchWriter(domainsearch.Writer()))
+		store.WithSearchWriter(domainsearch.Writer()),
+		store.WithViewsWriter(domainviews.Writer()))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }

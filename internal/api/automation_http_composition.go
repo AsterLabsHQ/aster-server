@@ -4,6 +4,7 @@ import (
 	"context"
 
 	automationapi "ones.local/backend/internal/api/automation"
+	viewsapi "ones.local/backend/internal/api/views"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
 	domain "ones.local/backend/internal/domain/automation"
@@ -16,7 +17,7 @@ func automationAuthoringValidation() automationapi.AuthoringValidation {
 		ValidateObjectMembers:        validateObjectMembers,
 		ValidateFieldAssignments:     validateFieldAssignmentsJSON,
 		ValidateIdentifierList:       validatePlanningIdentifierList,
-		DecodeMetricChartRef:         decodeMetricChartRefJSON,
+		DecodeMetricChartRef:         viewsapi.DecodeMetricChartRefJSON,
 		ValidateRecipients:           store.ValidateAutomationNotificationRecipients,
 		ValidateNotificationTemplate: store.ValidateNotificationTemplate,
 	}

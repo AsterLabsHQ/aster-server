@@ -118,7 +118,7 @@ func TestProjectTemplateUpgradeOrdinaryDraftPublicationOnPostgres(t *testing.T) 
 	must(t, err)
 	update := savedViews[0].ViewInput
 	update.Name = "项目自行修改了队列"
-	_, err = repo.UpdateView(ctx, owner, project.ID, savedViews[0].ID, store.ProjectViewEditInput{ViewInput: update, Revision: savedViews[0].SettingsRevision})
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(owner), project.ID, savedViews[0].ID, store.ProjectViewEditInput{ViewInput: update, Revision: savedViews[0].SettingsRevision})
 	must(t, err)
 	_, err = repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, PreviewHash: projectPreview.PreviewHash,

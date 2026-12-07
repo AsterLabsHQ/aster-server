@@ -107,7 +107,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 			t.Fatalf("permitted subset disclosed an unavailable record: %+v", permitted)
 		}
 	}
-	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "需导出的缺陷", TypeID: "bug", Visibility: "shared", Search: "FORMULA", Mode: "list"})
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{Name: "需导出的缺陷", TypeID: "bug", Visibility: "shared", Search: "FORMULA", Mode: "list"})
 	must(t, err)
 	result, err = exportRecords(repo, ctx, editor, project.ID, recordExportInput{Query: &store.RecordQueryInput{ViewID: view.ID}})
 	must(t, err)

@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 const (
@@ -16,16 +18,10 @@ const (
 	maxPanoramaMetricRationalBits = 131072
 )
 
-type PanoramaMetricFormula struct {
-	Operator string                       `json:"operator"`
-	Left     PanoramaMetricFormulaOperand `json:"left"`
-	Right    PanoramaMetricFormulaOperand `json:"right"`
-}
-
-type PanoramaMetricFormulaOperand struct {
-	MeasureID string  `json:"measureId,omitempty"`
-	Value     *string `json:"value,omitempty"`
-}
+type (
+	PanoramaMetricFormula        = viewskit.PanoramaMetricFormula
+	PanoramaMetricFormulaOperand = viewskit.PanoramaMetricFormulaOperand
+)
 
 func invalidPanoramaMetricFormula(message string) error {
 	return invalid("invalid_panorama_metric_formula", message)

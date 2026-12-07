@@ -1,0 +1,356 @@
+package views
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	"ones.local/backend/internal/viewskit"
+)
+
+type savedViewJSONOperation uint8
+
+const (
+	savedViewCreate savedViewJSONOperation = iota
+	savedViewUpdate
+	savedViewTemplate
+)
+
+func (h *WriteHandler) CreateView(ctx kratoshttp.Context, actor viewskit.Actor) error {
+	var input viewskit.ViewInput
+	if !h.hooks.ReadJSON(ctx, h.hooks.RecordValueJSONBodyLimit, &input, func(raw []byte) error {
+		return h.hooks.validateSavedViewJSON(raw, savedViewCreate)
+	}) {
+		return nil
+	}
+	if !h.ensureService(ctx, actor.RequestID) {
+		return nil
+	}
+	projectID := ctx.Vars().Get("projectId")
+	result, err := h.service.CreateView(ctx, actor, projectID, input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	ctx.Response().Header().Set("Location", "/open/v1/projects/"+url.PathEscape(projectID)+"/views/"+url.PathEscape(result.ID))
+	return ctx.JSON(http.StatusCreated, result.Settings())
+}
+
+func (h *WriteHandler) UpdateView(ctx kratoshttp.Context, actor viewskit.Actor) error {
+	var input viewskit.ProjectViewEditInput
+	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
+		return h.hooks.validateSavedViewJSON(raw, savedViewUpdate)
+	}) {
+		return nil
+	}
+	if !viewskit.ValidProjectViewSettingsRevision(input.Revision) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view settings revision")
+	}
+	if !h.ensureService(ctx, actor.RequestID) {
+		return nil
+	}
+	vars := ctx.Vars()
+	result, err := h.service.UpdateView(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result.Settings())
+}
+
+func (h *WriteHandler) UpdateFixedViewMembership(ctx kratoshttp.Context, actor viewskit.Actor) error {
+	var input viewskit.FixedViewMembershipInput
+	if !h.hooks.ReadJSON(ctx, h.hooks.RecordValueJSONBodyLimit, &input, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, "revision", "addRecordIds", "removeRecordIds")
+	}) {
+		return nil
+	}
+	if !viewskit.ValidProjectViewMembershipRevision(input.Revision) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current fixed membership revision")
+	}
+	if len(input.AddRecordIDs)+len(input.RemoveRecordIDs) == 0 || !h.hooks.validFixedViewRecordIDs(input.AddRecordIDs, input.RemoveRecordIDs) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_fixed_view_membership", "supply 1 to 500 distinct work item identifiers across addRecordIds and removeRecordIds")
+	}
+	if !h.ensureService(ctx, actor.RequestID) {
+		return nil
+	}
+	vars := ctx.Vars()
+	result, err := h.service.UpdateFixedViewMembership(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result.Settings())
+}
+
+func (h *WriteHandler) DeleteView(ctx kratoshttp.Context, actor viewskit.Actor) error {
+	values := ctx.Request().URL.Query()["revision"]
+	if len(values) != 1 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current view revision")
+	}
+	revision := viewskit.ProjectViewLifecycleRevision(values[0])
+	if !viewskit.ValidProjectViewLifecycleRevision(revision) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "invalid view lifecycle revision")
+	}
+	if !h.ensureService(ctx, actor.RequestID) {
+		return nil
+	}
+	vars := ctx.Vars()
+	if err := h.service.DeleteView(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), revision); err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *WriteHandler) ProjectViewAccess(ctx kratoshttp.Context, actor viewskit.Actor) error {
+	if !h.ensureService(ctx, actor.RequestID) {
+		return nil
+	}
+	vars := ctx.Vars()
+	access, err := h.service.ProjectViewAccess(ctx, actor, vars.Get("projectId"), vars.Get("viewId"))
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, access)
+}
+
+func (h *WriteHandler) UpdateProjectViewAccess(ctx kratoshttp.Context, actor viewskit.Actor) error {
+	var input viewskit.ViewAccessInput
+	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
+		return h.hooks.validateViewAccessJSON(raw, "project", true)
+	}) {
+		return nil
+	}
+	if input.Revision < 1 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
+	}
+	if !h.ensureService(ctx, actor.RequestID) {
+		return nil
+	}
+	vars := ctx.Vars()
+	access, err := h.service.UpdateProjectViewAccess(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, access)
+}
+
+func (h *WriteHandler) ViewRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+	query, ok := h.hooks.ReadRecycleBinPage(ctx)
+	if !ok {
+		return nil
+	}
+	if !h.ensureService(ctx, actor.RequestID) {
+		return nil
+	}
+	page, err := h.service.ViewRecycleBin(ctx, actor, ctx.Vars().Get("projectId"), query)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	if page.Items == nil {
+		page.Items = []viewskit.ViewRecycleBinEntry{}
+	}
+	return ctx.JSON(http.StatusOK, page)
+}
+
+func (h *WriteHandler) RestoreViewFromRecycleBin(ctx kratoshttp.Context, actor viewskit.Actor) error {
+	var input struct {
+		Revision *viewskit.ProjectViewLifecycleRevision `json:"revision"`
+	}
+	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, "revision")
+	}) {
+		return nil
+	}
+	if input.Revision == nil {
+		h.hooks.WriteJSONError(ctx, errors.New("revision is required"))
+		return nil
+	}
+	if !viewskit.ValidProjectViewLifecycleRevision(*input.Revision) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current deleted view revision")
+	}
+	if !h.ensureService(ctx, actor.RequestID) {
+		return nil
+	}
+	vars := ctx.Vars()
+	entry, err := h.service.RestoreViewFromRecycleBin(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), *input.Revision)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, entry)
+}
+
+// ValidateTemplateSavedViewJSON validates a shared view object inside a
+// project template draft payload.
+func (hooks Hooks) ValidateTemplateSavedViewJSON(raw []byte) error {
+	return hooks.validateSavedViewJSON(raw, savedViewTemplate)
+}
+
+func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOperation) error {
+	if err := hooks.ValidateObject(raw); err != nil {
+		return err
+	}
+	var typeID json.RawMessage
+	var visibility json.RawMessage
+	noncanonicalVisibility := false
+	var scope string
+	hasRecordIDs := false
+	hasAccess := false
+	requiresType := false
+	err := hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch {
+		case strings.EqualFold(name, "revision"):
+			if name != "revision" || operation != savedViewUpdate {
+				return errors.New("revision can only be specified when updating project view settings")
+			}
+			var revision viewskit.ProjectViewSettingsRevision
+			if json.Unmarshal(value, &revision) != nil || !viewskit.ValidProjectViewSettingsRevision(revision) {
+				return errors.New("invalid project view settings revision")
+			}
+		case strings.EqualFold(name, "replaceCriteria"):
+			if name != "replaceCriteria" || operation != savedViewUpdate || (string(value) != "true" && string(value) != "false") {
+				return errors.New("replaceCriteria can only be specified as a boolean when updating view settings")
+			}
+		case strings.EqualFold(name, "typeId"):
+			typeID = value
+		case strings.EqualFold(name, "visibility"):
+			if name == "visibility" {
+				visibility = value
+			} else {
+				noncanonicalVisibility = true
+			}
+		case strings.EqualFold(name, "access"):
+			if name != "access" || operation != savedViewCreate {
+				return errors.New("access can only be specified when creating a shared project view")
+			}
+			hasAccess = true
+			return hooks.validateViewAccessJSON(value, "project", false)
+		case strings.EqualFold(name, "scope"):
+			if name != "scope" || json.Unmarshal(value, &scope) != nil ||
+				(scope != "condition" && scope != "fixed") || (scope == "fixed" && operation == savedViewTemplate) {
+				return errors.New("invalid saved view scope")
+			}
+		case strings.EqualFold(name, "tree"):
+			if name != "tree" {
+				return errors.New("use the tree saved view property")
+			}
+			requiresType = true
+			return hooks.ValidateTreeSettings(value)
+		case strings.EqualFold(name, "schedule"):
+			if name != "schedule" {
+				return errors.New("use the schedule saved view property")
+			}
+			return hooks.ValidateScheduleSettings(value, operation == savedViewTemplate)
+		case strings.EqualFold(name, "recordIds"):
+			if name != "recordIds" || operation != savedViewCreate {
+				return errors.New("recordIds can only seed a new fixed view")
+			}
+			var ids []string
+			if json.Unmarshal(value, &ids) != nil || !hooks.validFixedViewRecordIDs(ids, nil) {
+				return errors.New("recordIds must contain up to 500 distinct work item identifiers")
+			}
+			hasRecordIDs = true
+		case strings.EqualFold(name, "businessLineFilter"):
+			if name != "businessLineFilter" {
+				return errors.New("invalid business line filter property")
+			}
+			return hooks.ValidateBusinessLine(value)
+		case strings.EqualFold(name, "filter"):
+			if name != "filter" {
+				return errors.New("invalid saved view filter property")
+			}
+			requiresType = true
+			return hooks.ValidateRecordFilter(value)
+		case strings.EqualFold(name, "formulaSort"):
+			if name != "formulaSort" {
+				return errors.New("invalid saved view formulaSort property")
+			}
+			requiresType = true
+			return hooks.ValidateFormulaSort(value)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if hasRecordIDs && scope != "fixed" {
+		return errors.New("recordIds requires a fixed view scope")
+	}
+	if hasAccess {
+		var visibilityValue string
+		if noncanonicalVisibility || json.Unmarshal(visibility, &visibilityValue) != nil || visibilityValue != "shared" {
+			return errors.New("access requires shared visibility")
+		}
+	}
+	if requiresType || scope == "fixed" {
+		var selectedType string
+		if json.Unmarshal(typeID, &selectedType) != nil || !hooks.ValidIdentifier(selectedType) {
+			return errors.New("a saved filter, formulaSort, or fixed scope requires a valid typeId")
+		}
+	}
+	return nil
+}
+
+func (hooks Hooks) validFixedViewRecordIDs(first, second []string) bool {
+	count := len(first) + len(second)
+	if count > 500 {
+		return false
+	}
+	seen := make(map[string]struct{}, count)
+	for _, ids := range [][]string{first, second} {
+		for _, id := range ids {
+			if _, exists := seen[id]; exists || !hooks.ValidIdentifier(id) {
+				return false
+			}
+			seen[id] = struct{}{}
+		}
+	}
+	return true
+}
+
+func (hooks Hooks) validateViewAccessJSON(raw []byte, defaultMode string, allowRevision bool) error {
+	properties := []string{"mode", "grants", "groupGrants"}
+	if allowRevision {
+		properties = append(properties, "revision")
+	}
+	if err := hooks.ValidateObjectProperties(raw, properties...); err != nil {
+		return err
+	}
+	var settings struct {
+		Mode        string            `json:"mode"`
+		Grants      []json.RawMessage `json:"grants"`
+		GroupGrants []json.RawMessage `json:"groupGrants"`
+	}
+	if json.Unmarshal(raw, &settings) != nil || settings.Grants == nil || len(settings.Grants)+len(settings.GroupGrants) > 200 ||
+		(settings.Mode != defaultMode && settings.Mode != "restricted") {
+		return errors.New("supply a view access mode and up to 200 member and permission group grants combined")
+	}
+	if err := hooks.validateViewAccessGrants(settings.Grants, "memberId"); err != nil {
+		return err
+	}
+	return hooks.validateViewAccessGrants(settings.GroupGrants, "groupId")
+}
+
+func (hooks Hooks) validateViewAccessGrants(grants []json.RawMessage, idProperty string) error {
+	seen := make(map[string]struct{}, len(grants))
+	for _, rawGrant := range grants {
+		if err := hooks.ValidateObjectProperties(rawGrant, idProperty, "role"); err != nil {
+			return err
+		}
+		var grant map[string]string
+		if err := json.Unmarshal(rawGrant, &grant); err != nil {
+			return err
+		}
+		id, role := grant[idProperty], grant["role"]
+		if !hooks.ValidIdentifier(id) || (role != "viewer" && role != "collaborator") {
+			return errors.New("supply a valid view access grant identifier and role")
+		}
+		if _, ok := seen[id]; ok {
+			return errors.New("duplicate view access grant identifier")
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
+}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 type RecordQueryInput struct {
@@ -28,10 +30,7 @@ type RecordQueryInput struct {
 	Cursor                string              `json:"cursor,omitempty"`
 }
 
-type RecordFormulaSort struct {
-	FieldID   string `json:"fieldId"`
-	Direction string `json:"direction"`
-}
+type RecordFormulaSort = viewskit.RecordFormulaSort
 
 type RecordQueryItem struct {
 	ID                    string                     `json:"id"`

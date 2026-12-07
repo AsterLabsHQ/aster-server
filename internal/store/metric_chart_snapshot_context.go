@@ -46,7 +46,7 @@ func panoramaSnapshotChart(ctx context.Context, tx *sql.Tx, holidays RegionalHol
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}
-	view, err = chart.panoramaPublication.apply(ctx, tx, actor, view)
+	view, err = applyPanoramaMetricPublication(ctx, tx, actor, chart.PanoramaPublication, view)
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}
@@ -55,7 +55,7 @@ func panoramaSnapshotChart(ctx context.Context, tx *sql.Tx, holidays RegionalHol
 		prepareErr = metricBoardSourceUnavailable()
 	}
 	return newMetricSnapshotChart(actor, metricSnapshotScope{Ref: ref, SpaceID: view.SpaceID}, chart, plan,
-		panoramaSnapshotSourceProjects(view.Sources), panoramaSnapshotSourcePairs(view.Sources), chart.panoramaPublication,
+		panoramaSnapshotSourceProjects(view.Sources), panoramaSnapshotSourcePairs(view.Sources), chart.PanoramaPublication,
 		panoramaMetricChartQueryError(prepareErr))
 }
 
@@ -83,13 +83,13 @@ func boardSnapshotChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolida
 		return metricSnapshotChart{}, err
 	}
 	scope := metricSnapshotScope{Ref: ref, ProjectID: board.ProjectID, SpaceID: board.SpaceID}
-	source := chart.board.Source
-	plan, err := prepareMetricBoardChartPlan(ctx, tx, holidays, actor, board, source, chart.panoramaPublication, true, *chart.Query, false)
+	source := chart.BoardSettings.Source
+	plan, err := prepareMetricBoardChartPlan(ctx, tx, holidays, actor, board, source, chart.PanoramaPublication, true, *chart.Query, false)
 	err = metricBoardChartQueryError(err)
 	if err != nil {
 		return newMetricSnapshotChart(actor, scope, chart, plan, nil, nil, nil, err)
 	}
-	projects, sourceScope, viewCriteria, err := snapshotBoardSources(ctx, tx, actor, source, chart.panoramaPublication)
+	projects, sourceScope, viewCriteria, err := snapshotBoardSources(ctx, tx, actor, source, chart.PanoramaPublication)
 	return newMetricSnapshotChart(actor, scope, chart, plan, projects, sourceScope,
 		[]any{board.Filters, source, viewCriteria}, metricBoardSourceError(err))
 }
@@ -103,7 +103,7 @@ func snapshotBoardSources(ctx context.Context, tx *sql.Tx, actor Principal, sour
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		view, err = publication.apply(ctx, tx, actor, view)
+		view, err = applyPanoramaMetricPublication(ctx, tx, actor, publication, view)
 		if err != nil {
 			return nil, nil, nil, err
 		}

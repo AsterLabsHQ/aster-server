@@ -31,7 +31,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	ordinary := []string{"__assignees"}
 	rootColumns := []string{"__status", "private-a"}
 	childColumns := []string{"private-a", "__type"}
-	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "Timeline", TypeID: "issue", Visibility: "shared", Mode: "tree", Columns: &ordinary,
 		Tree: &store.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
 		Schedule: &store.ProjectViewScheduleSettings{Columns: &rootColumns,
@@ -52,7 +52,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	editCols := []string{"__schedule"}
 	edit.Schedule = &store.ProjectViewScheduleSettings{Columns: &editCols,
 		Levels: []store.ProjectViewScheduleLevel{{Level: 2, Columns: &editCols}}, ShowTasks: true}
-	updated, err := repo.UpdateView(ctx, editor, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: edit, Revision: visible.SettingsRevision})
+	updated, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(editor), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: edit, Revision: visible.SettingsRevision})
 	must(t, err)
 	if !slices.Equal(*updated.Columns, ordinary) || !slices.Equal(*updated.Schedule.Columns, editCols) ||
 		!slices.Equal(*updated.Schedule.Levels[0].Columns, editCols) || !slices.Equal(updated.Schedule.NodeFilter.Statuses, []string{"active"}) {
@@ -68,7 +68,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	rootColumns, childColumns = []string{"__schedule", "private-b"}, []string{"private-b", "__schedule"}
 	adminEdit.Schedule = &store.ProjectViewScheduleSettings{Columns: &rootColumns,
 		Levels: []store.ProjectViewScheduleLevel{{Level: 2, Columns: &childColumns}}, NodeFilter: adminView.Schedule.NodeFilter, ShowTasks: true}
-	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	newVisible, err := viewsReader.View(ctx, editor, project.ID, view.ID)
 	must(t, err)
@@ -77,7 +77,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	}
 	edit = newVisible.ViewInput
 	edit.Schedule.NodeFilter = &store.ProjectViewScheduleNodeFilter{Statuses: []string{"completed"}}
-	_, err = repo.UpdateView(ctx, editor, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: edit, Revision: newVisible.SettingsRevision})
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(editor), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: edit, Revision: newVisible.SettingsRevision})
 	requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
 
 	adminView, err = viewsReader.View(ctx, admin, project.ID, view.ID)
@@ -85,7 +85,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	adminEdit = adminView.ViewInput
 	adminEdit.CriteriaAudience = "project_administrators"
 	adminEdit.Schedule.NodeFilter = &store.ProjectViewScheduleNodeFilter{AssigneeIDs: []string{admin.MemberID}}
-	adminView, err = repo.UpdateView(ctx, admin, project.ID, view.ID,
+	adminView, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, view.ID,
 		store.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	adminsOnly, err := viewsReader.View(ctx, editor, project.ID, view.ID)
@@ -95,7 +95,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	}
 	adminEdit = adminView.ViewInput
 	adminEdit.Schedule.NodeFilter = &store.ProjectViewScheduleNodeFilter{AssigneeIDs: []string{editor.MemberID}}
-	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID,
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, view.ID,
 		store.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	newVisible, err = viewsReader.View(ctx, editor, project.ID, view.ID)
@@ -118,11 +118,11 @@ func TestProjectScheduleViewTemplateRoundTripOnPostgres(t *testing.T) {
 	ordinary, schedule := []string{"__assignees"}, []string{"__schedule"}
 	input := store.ViewInput{Name: "Release window", TypeID: "issue", Visibility: "shared", Mode: "list", Columns: &ordinary,
 		Schedule: &store.ProjectViewScheduleSettings{Columns: &schedule, ShowDependencies: true}}
-	_, err = repo.CreateView(ctx, admin, project.ID, input)
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	must(t, err)
 	input.Name = "Named member window"
 	input.Schedule = &store.ProjectViewScheduleSettings{Columns: &schedule, NodeFilter: &store.ProjectViewScheduleNodeFilter{AssigneeIDs: []string{admin.MemberID}}}
-	_, err = repo.CreateView(ctx, admin, project.ID, input)
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	must(t, err)
 	preview, err := repo.PreviewProjectTemplateCapture(ctx, admin, project.ID)
 	must(t, err)

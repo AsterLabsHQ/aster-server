@@ -42,7 +42,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 			Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 		})
 		must(t, err)
-		view, err := repo.CreateView(ctx, owner, project.ID, store.ViewInput{
+		view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), project.ID, store.ViewInput{
 			Name: viewName, TypeID: "bug", Mode: "list", Visibility: "shared",
 			BusinessLineFilter: &store.BusinessLineFilter{RoutingKeys: []string{"work"}},
 		})
@@ -58,9 +58,9 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, firstSource.ID, spaceMember.MemberID, "editor")
 	must(t, err)
-	private, err := repo.CreateView(ctx, owner, firstSource.ID, store.ViewInput{Name: "来源人的个人视图", TypeID: "bug", Mode: "list", Visibility: "private"})
+	private, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), firstSource.ID, store.ViewInput{Name: "来源人的个人视图", TypeID: "bug", Mode: "list", Visibility: "private"})
 	must(t, err)
-	_, err = repo.CreateView(ctx, owner, firstSource.ID, store.ViewInput{Name: "依赖来源业务线标识的视图", TypeID: "bug", Mode: "list", Visibility: "shared",
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), firstSource.ID, store.ViewInput{Name: "依赖来源业务线标识的视图", TypeID: "bug", Mode: "list", Visibility: "shared",
 		BusinessLineFilter: &store.BusinessLineFilter{LineIDs: []string{"local-line"}},
 	})
 	must(t, err)
@@ -107,7 +107,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		t.Helper()
 		input := view.ViewInput
 		input.Name = name
-		updated, err := repo.UpdateView(ctx, owner, projectID, view.ID, store.ProjectViewEditInput{ViewInput: input, Revision: view.SettingsRevision})
+		updated, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(owner), projectID, view.ID, store.ProjectViewEditInput{ViewInput: input, Revision: view.SettingsRevision})
 		must(t, err)
 		return updated
 	}

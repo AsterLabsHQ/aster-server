@@ -7,18 +7,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/viewskit"
 )
 
-type PanoramaViewOperations struct {
-	Filter        *RecordQueryFilter `json:"filter,omitempty"`
-	SortColumnID  string             `json:"sortColumnId,omitempty"`
-	SortDirection string             `json:"sortDirection,omitempty"`
-	GroupColumnID string             `json:"groupColumnId,omitempty"`
-}
-
-func (operations PanoramaViewOperations) active() bool {
-	return operations.Filter != nil || operations.SortColumnID != "" || operations.GroupColumnID != ""
-}
+type PanoramaViewOperations = viewskit.PanoramaViewOperations
 
 func normalizePanoramaOperations(input PanoramaViewOperations) (PanoramaViewOperations, error) {
 	filter, err := normalizeRecordQueryFilter(input.Filter)
@@ -52,7 +45,7 @@ func panoramaOperationKinds(view PanoramaView, sources []panoramaQuerySource) ma
 	}
 	result := make(map[string]string, len(view.Columns))
 	for _, column := range view.Columns {
-		kind := view.columnKinds[column.ID]
+		kind := view.ColumnKinds[column.ID]
 		switch kind {
 		case "text", "number", "percentage", "date", "boolean", "select":
 		default:

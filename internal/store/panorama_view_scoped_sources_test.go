@@ -19,7 +19,7 @@ func TestPanoramaSettingsProjectsMappingsIndependentlyOfSource(t *testing.T) {
 				{ID: "protected", Mappings: []PanoramaViewColumnMapping{protectedMapping}},
 			},
 		},
-		columnKinds: map[string]string{"priority": "number", "protected": "text"},
+		ColumnKinds: map[string]string{"priority": "number", "protected": "text"},
 	}
 	visibility := panoramaSettingsVisibility{
 		panoramaSettingsSourceID(visible): {"priority": {ID: "priority", Kind: "number"}},

@@ -45,7 +45,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		if filter != nil && filter.FieldID == "internal-number" {
 			input.CriteriaAudience = "project_administrators"
 		}
-		view, err := repo.CreateView(ctx, admin, source.ID, input)
+		view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), source.ID, input)
 		must(t, err)
 		return view
 	}

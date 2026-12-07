@@ -7,7 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"time"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 const (
@@ -17,25 +18,11 @@ const (
 	metricBoardSourcePanoramaView = "panorama_view"
 )
 
-type MetricBoardTypeFilter struct {
-	ProjectID string `json:"projectId"`
-	TypeID    string `json:"typeId"`
-}
-
-type MetricBoardFilters struct {
-	CreatedFrom       *time.Time              `json:"createdFrom,omitempty"`
-	CreatedBefore     *time.Time              `json:"createdBefore,omitempty"`
-	AssigneeMemberIDs []string                `json:"assigneeMemberIds,omitempty"`
-	WorkItemTypes     []MetricBoardTypeFilter `json:"workItemTypes,omitempty"`
-}
-
-type MetricBoardChartSource struct {
-	Kind      string               `json:"kind"`
-	ProjectID string               `json:"projectId,omitempty"`
-	ViewID    string               `json:"viewId,omitempty"`
-	Sources   []PanoramaViewSource `json:"sources,omitempty"`
-	Columns   []PanoramaViewColumn `json:"columns,omitempty"`
-}
+type (
+	MetricBoardTypeFilter  = viewskit.MetricBoardTypeFilter
+	MetricBoardFilters     = viewskit.MetricBoardFilters
+	MetricBoardChartSource = viewskit.MetricBoardChartSource
+)
 
 func normalizeMetricBoardFilters(input MetricBoardFilters) (MetricBoardFilters, error) {
 	if len(input.AssigneeMemberIDs) > MaxPanoramaSources || len(input.WorkItemTypes) > MaxPanoramaSources {
@@ -102,7 +89,7 @@ func normalizeMetricBoardChartSource(input MetricBoardChartSource) (MetricBoardC
 	return MetricBoardChartSource{}, invalid("invalid_metric_board_chart_source", "请选择有效的项目、跨项目来源或已有视图")
 }
 
-func (filters MetricBoardFilters) addRecordCriteria(source PanoramaViewSource, query *recordQueryStatement) {
+func addMetricBoardRecordCriteria(filters MetricBoardFilters, source PanoramaViewSource, query *recordQueryStatement) {
 	if len(filters.WorkItemTypes) != 0 && !slices.Contains(filters.WorkItemTypes, MetricBoardTypeFilter{ProjectID: source.ProjectID, TypeID: source.TypeID}) {
 		query.predicates = append(query.predicates, "false")
 	}
@@ -260,7 +247,7 @@ func resolveMetricBoardCrossProjectSource(ctx context.Context, tx *sql.Tx, actor
 	if err != nil {
 		return metricBoardResolvedSource{}, err
 	}
-	view := PanoramaView{PanoramaViewInput: PanoramaViewInput{Sources: source.Sources, Columns: source.Columns}, columnKinds: kinds}
+	view := PanoramaView{PanoramaViewInput: PanoramaViewInput{Sources: source.Sources, Columns: source.Columns}, ColumnKinds: kinds}
 	sources := panoramaQuerySourcesFromCatalog(view, catalog, true)
 	if input.Object != "" {
 		kinds = panoramaMetricKinds(view, sources, input)
@@ -320,7 +307,7 @@ func resolveMetricBoardPanoramaSource(ctx context.Context, tx *sql.Tx, actor Pri
 		return metricBoardResolvedSource{}, err
 	}
 	if published {
-		view, err = publication.apply(ctx, tx, actor, view)
+		view, err = applyPanoramaMetricPublication(ctx, tx, actor, publication, view)
 		if err != nil {
 			return metricBoardResolvedSource{}, err
 		}
@@ -421,7 +408,7 @@ func lockMetricBoardChartSourceProjects(ctx context.Context, tx *sql.Tx, actor P
 			return nil, metricBoardSourceError(err)
 		}
 		source.Sources = view.Sources
-		panoramaRevision = view.rowRevision
+		panoramaRevision = view.RowRevision
 	}
 	for _, item := range source.Sources {
 		projects = append(projects, item.ProjectID)
@@ -445,7 +432,7 @@ func lockMetricBoardChartSourceProjects(ctx context.Context, tx *sql.Tx, actor P
 	if err != nil {
 		return nil, metricBoardSourceError(err)
 	}
-	if view.rowRevision != panoramaRevision {
+	if view.RowRevision != panoramaRevision {
 		return nil, conflict("stale_view_revision", "全景视图已更改，请刷新后重试")
 	}
 	return capturePanoramaMetricPublication(ctx, tx, actor, view)

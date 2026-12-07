@@ -12,11 +12,13 @@ import (
 	"ones.local/backend/internal/authz"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 type panoramaWorkloadNavigationHTTPStore struct {
 	testStore
 	panoramaapi.Reader
+	viewsWriteTestService
 	subject     authz.Subject
 	actor       store.Principal
 	spaceID     string
@@ -37,14 +39,14 @@ func (s *panoramaWorkloadNavigationHTTPStore) PanoramaWorkloadNavigation(_ conte
 	return s.navigation, s.err
 }
 
-func (s *panoramaWorkloadNavigationHTTPStore) PanoramaView(_ context.Context, _ store.Principal, _ string) (store.PanoramaView, error) {
+func (s *panoramaWorkloadNavigationHTTPStore) PanoramaView(_ context.Context, _ viewskit.Actor, _ string) (store.PanoramaView, error) {
 	return s.detail, s.err
 }
 
-func (s *panoramaWorkloadNavigationHTTPStore) SetPanoramaWorkloadNavigation(_ context.Context, actor store.Principal, viewID string,
+func (s *panoramaWorkloadNavigationHTTPStore) SetPanoramaWorkloadNavigation(_ context.Context, actor viewskit.Actor, viewID string,
 	input store.PanoramaWorkloadNavigationPublication,
 ) (store.PanoramaWorkloadNavigationPublication, error) {
-	s.actor, s.viewID, s.input = actor, viewID, &input
+	s.actor, s.viewID, s.input = viewsActorPrincipal(actor), viewID, &input
 	return s.publication, s.err
 }
 

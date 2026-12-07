@@ -12,8 +12,10 @@ import (
 	contract "ones.local/backend/api"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
+const metricChartSnapshotsPath = "/open/v1/metric-chart-snapshots"
 const testMetricChartSnapshotID = "019951e3-2c18-7000-8000-000000000051"
 
 type metricChartSnapshotsHTTPStore struct {
@@ -27,9 +29,9 @@ type metricChartSnapshotsHTTPStore struct {
 	readError *store.Error
 }
 
-func (s *metricChartSnapshotsHTTPStore) RefreshMetricChartSnapshot(_ context.Context, actor store.Principal, input store.MetricChartSnapshotRefreshInput) (store.MetricChartSnapshot, error) {
+func (s *metricChartSnapshotsHTTPStore) RefreshMetricChartSnapshot(_ context.Context, actor viewskit.Actor, input store.MetricChartSnapshotRefreshInput) (store.MetricChartSnapshot, error) {
 	s.calls++
-	s.actor, s.ref, s.revision = actor, input.Chart, input.ChartRevision
+	s.actor, s.ref, s.revision = viewsActorPrincipal(actor), input.Chart, input.ChartRevision
 	if input.ChartRevision != s.result.ChartRevision {
 		return store.MetricChartSnapshot{}, &store.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}

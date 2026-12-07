@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 type panoramaMetricChartRecycleBinHTTPStore struct {
@@ -21,18 +22,18 @@ type panoramaMetricChartRecycleBinHTTPStore struct {
 	err      error
 }
 
-func (s *panoramaMetricChartRecycleBinHTTPStore) PanoramaMetricChartRecycleBin(_ context.Context, actor store.Principal,
+func (s *panoramaMetricChartRecycleBinHTTPStore) PanoramaMetricChartRecycleBin(_ context.Context, actor viewskit.Actor,
 	viewID string, query store.RecordPageQuery,
 ) (store.MetricChartRecycleBinPage, error) {
-	s.actor, s.viewID, s.query = actor, viewID, query
+	s.actor, s.viewID, s.query = viewsActorPrincipal(actor), viewID, query
 	s.calls++
 	return s.page, s.err
 }
 
-func (s *panoramaMetricChartRecycleBinHTTPStore) RestorePanoramaMetricChartFromRecycleBin(_ context.Context, actor store.Principal,
+func (s *panoramaMetricChartRecycleBinHTTPStore) RestorePanoramaMetricChartFromRecycleBin(_ context.Context, actor viewskit.Actor,
 	viewID, chartID string, revision int64,
 ) (store.MetricChartRecycleBinEntry, error) {
-	s.actor, s.viewID, s.chartID, s.revision = actor, viewID, chartID, revision
+	s.actor, s.viewID, s.chartID, s.revision = viewsActorPrincipal(actor), viewID, chartID, revision
 	s.calls++
 	return s.entry, s.err
 }

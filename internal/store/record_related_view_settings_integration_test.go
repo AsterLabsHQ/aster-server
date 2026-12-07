@@ -76,7 +76,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	must(t, err)
 	get := func(actor store.Principal, viewID string) store.RecordRelatedViewSettings {
 		t.Helper()
-		state, err := repo.GetRecordRelatedViewSettings(ctx, actor, project.ID, anchor.ID, viewID)
+		state, err := viewsServiceForTest(repo).GetRecordRelatedViewSettings(ctx, viewsActorForTest(actor), project.ID, anchor.ID, viewID)
 		must(t, err)
 		return state
 	}
@@ -103,20 +103,20 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		t.Helper()
 		next := input
 		next.ExpectedRevision, next.Operations, next.ResetToDefaults = revision, operations, operations == nil
-		state, err := repo.PutRecordRelatedViewSettings(ctx, actor, project.ID, anchor.ID, sharedView, next)
+		state, err := viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(actor), project.ID, anchor.ID, sharedView, next)
 		must(t, err)
 		return state
 	}
 	bad := input
 	bad.Operations = &store.RecordRelatedViewOperations{}
-	_, err = repo.PutRecordRelatedViewSettings(ctx, admin, project.ID, anchor.ID, "disabled-view", bad)
+	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(admin), project.ID, anchor.ID, "disabled-view", bad)
 	requireDomainError(t, err, http.StatusForbidden, "related_view_settings_forbidden")
 	bad.ExpectedFormID = "wrong-form"
-	_, err = repo.PutRecordRelatedViewSettings(ctx, creator, project.ID, anchor.ID, sharedView, bad)
+	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(creator), project.ID, anchor.ID, sharedView, bad)
 	requireDomainError(t, err, http.StatusConflict, "stale_related_view_settings")
 	bad.ExpectedFormID = initial.FormID
 	bad.ResetToDefaults = true
-	_, err = repo.PutRecordRelatedViewSettings(ctx, creator, project.ID, anchor.ID, sharedView, bad)
+	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(creator), project.ID, anchor.ID, sharedView, bad)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_related_view_settings")
 
 	read := func(actor store.Principal, cursor string, limit int) store.RecordRelatedViewPage {
@@ -189,7 +189,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	private := &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{FieldID: "secret", Operator: "eq", Value: json.RawMessage(`"` + secretOperand + `"`)}}
 	bad = input
 	bad.ExpectedRevision, bad.Operations = reset.Revision, private
-	_, err = repo.PutRecordRelatedViewSettings(ctx, creator, project.ID, anchor.ID, sharedView, bad)
+	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(creator), project.ID, anchor.ID, sharedView, bad)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_related_view_column")
 	protected := update(admin, reset.Revision, private)
 	memberRead := get(creator, sharedView)
@@ -201,7 +201,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	installation := installLinkTestApplication(t, repo, admin, project, "只读取实例视图的应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
 	app := issueEventTestPrincipal(t, repo, installation, nil)
 	assertIDs(read(app, "", 20))
-	_, err = repo.GetRecordRelatedViewSettings(ctx, app, project.ID, anchor.ID, sharedView)
+	_, err = viewsServiceForTest(repo).GetRecordRelatedViewSettings(ctx, viewsActorForTest(app), project.ID, anchor.ID, sharedView)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	contest := input
@@ -209,7 +209,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	errors := make(chan error, 2)
 	for range 2 {
 		go func() {
-			_, err := repo.PutRecordRelatedViewSettings(ctx, creator, project.ID, anchor.ID, sharedView, contest)
+			_, err := viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(creator), project.ID, anchor.ID, sharedView, contest)
 			errors <- err
 		}()
 	}
@@ -241,7 +241,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	if fresh.ConfigRevision <= initial.ConfigRevision || fresh.Revision != 0 || fresh.HasOverride {
 		t.Fatalf("configuration version inherited a different scope's settings: %+v", fresh)
 	}
-	_, err = repo.PutRecordRelatedViewSettings(ctx, creator, project.ID, anchor.ID, sharedView, contest)
+	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(creator), project.ID, anchor.ID, sharedView, contest)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 	assertIDs(read(creator, "", 20), second.ID, first.ID)
 }

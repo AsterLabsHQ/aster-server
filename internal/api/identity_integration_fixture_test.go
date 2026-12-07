@@ -10,8 +10,10 @@ import (
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
+	domainviews "ones.local/backend/internal/domain/views"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 func newIdentityTestRepository(db *sql.DB, options ...store.StoreOption) (*store.Store, *domainidentity.Service) {
@@ -21,6 +23,7 @@ func newIdentityTestRepository(db *sql.DB, options ...store.StoreOption) (*store
 		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
 		store.WithReviewWriter(review.Writer()),
 		store.WithSearchWriter(domainsearch.Writer()),
+		store.WithViewsWriter(domainviews.Writer()),
 	)...)
 	return repo, identity
 }
@@ -45,4 +48,17 @@ func definitionActorForAPITest(t *testing.T, principal store.Principal) definiti
 		t.Fatal(err)
 	}
 	return definition.Actor{Subject: subject, RequestID: principal.RequestID}
+}
+
+func newViewsTestService(db *sql.DB, holidays ...store.RegionalHolidayReader) *domainviews.Service {
+	var holidayReader store.RegionalHolidayReader
+	if len(holidays) > 0 {
+		holidayReader = holidays[0]
+	}
+	return api.NewViewsService(platformdb.NewTxManager(db), holidayReader)
+}
+
+func viewsActorForAPITest(t *testing.T, principal store.Principal) viewskit.Actor {
+	t.Helper()
+	return store.ViewsActor(principal)
 }

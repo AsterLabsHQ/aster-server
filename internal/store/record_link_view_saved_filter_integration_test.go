@@ -80,7 +80,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 1 {
 		t.Fatalf("source adjustment was not planned: %+v", preview)
 	}
-	_, err = repo.PutRecordRelatedViewSettings(ctx, editor, project.ID, anchor.ID, viewID, store.RecordRelatedViewSettingsInput{
+	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(editor), project.ID, anchor.ID, viewID, store.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: &store.RecordRelatedViewOperations{
 			Filter: &store.RecordQueryFilter{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"include-title"`)},
 		},
@@ -154,7 +154,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: conflicting.ID})
 	must(t, err)
-	_, err = repo.PutRecordRelatedViewSettings(ctx, admin, project.ID, anchor.ID, mergedViewID, store.RecordRelatedViewSettingsInput{
+	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(admin), project.ID, anchor.ID, mergedViewID, store.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: &store.RecordRelatedViewOperations{
 			Filter: &store.RecordQueryFilter{FieldID: "decision", Operator: "eq", Value: json.RawMessage(`"include"`)},
 		},

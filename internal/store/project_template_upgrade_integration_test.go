@@ -203,9 +203,9 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", customized.ID, customized.Name)
 	edit := customized.ViewInput
 	edit.Name = "项目改名后的模板视图"
-	customized, err = repo.UpdateView(ctx, owner, project.ID, customized.ID, store.ProjectViewEditInput{ViewInput: edit, Revision: customized.SettingsRevision})
+	customized, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(owner), project.ID, customized.ID, store.ProjectViewEditInput{ViewInput: edit, Revision: customized.SettingsRevision})
 	must(t, err)
-	local, err := repo.CreateView(ctx, owner, project.ID, store.ViewInput{
+	local, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), project.ID, store.ViewInput{
 		Name: "项目自己新建的共享视图", Visibility: "shared", TypeID: "issue", Mode: "list", Search: "本地关键词",
 	})
 	must(t, err)
@@ -270,7 +270,7 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	must(t, err)
 	added := getInherited(addition.Name)
 	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", added.ID, added.Name)
-	recycled, err := repo.ViewRecycleBin(ctx, owner, project.ID, store.RecordPageQuery{})
+	recycled, err := viewsServiceForTest(repo).ViewRecycleBin(ctx, viewsActorForTest(owner), project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(recycled.Items) != 1 || recycled.Items[0].ID != obsolete.ID {
 		t.Fatalf("upgrade should recycle only the unchanged removed template view: %+v", recycled.Items)

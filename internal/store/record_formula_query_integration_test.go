@@ -237,7 +237,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	viewInput := store.ViewInput{Name: "公式查询共享视图", TypeID: "portfolio", Mode: "list", Visibility: "shared",
 		Filter: leaf("saved-score", "gte", "9007199254740993.11"), FormulaSort: &store.RecordFormulaSort{FieldID: "saved-score", Direction: "asc"}}
-	view, err := repo.CreateView(ctx, admin, project.ID, viewInput)
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, viewInput)
 	must(t, err)
 	saved := store.RecordQueryInput{ViewID: view.ID, FieldIDs: &scoreOnly}
 	checkPage(query(reader, saved), ascending[:3]...)
@@ -273,7 +273,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 		t.Fatal("formula view query has no continuation")
 	}
 	viewInput.Name = "已更新的公式查询视图"
-	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
 	must(t, err)
 	_, err = queryRecords(repo, ctx, reader, project.ID, viewPage)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

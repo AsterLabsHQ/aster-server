@@ -5,59 +5,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"time"
+
+	"ones.local/backend/internal/viewskit"
 )
 
-type PanoramaViewSource struct {
-	ProjectID string             `json:"projectId"`
-	TypeID    string             `json:"typeId"`
-	Filter    *RecordQueryFilter `json:"filter,omitempty"`
-}
-
-type PanoramaViewColumnMapping struct {
-	ProjectID string `json:"projectId"`
-	TypeID    string `json:"typeId"`
-	FieldID   string `json:"fieldId"`
-}
-
-type PanoramaViewColumn struct {
-	ID             string                      `json:"id"`
-	Name           string                      `json:"name"`
-	Mappings       []PanoramaViewColumnMapping `json:"mappings,omitempty"`
-	OperationsKind string                      `json:"operationsKind,omitempty"`
-}
-
-type PanoramaViewInput struct {
-	Name                     string                            `json:"name"`
-	SpaceID                  string                            `json:"spaceId"`
-	Visibility               string                            `json:"visibility"`
-	Scope                    string                            `json:"scope,omitempty"`
-	Sort                     string                            `json:"sort"`
-	Sources                  []PanoramaViewSource              `json:"sources,omitempty"`
-	Columns                  []PanoramaViewColumn              `json:"columns,omitempty"`
-	DefaultOperations        *PanoramaViewOperations           `json:"defaultOperations,omitempty"`
-	WorkloadTimelineDefaults *PanoramaWorkloadTimelineDefaults `json:"workloadTimelineDefaults,omitempty"`
-	Access                   *ViewAccessSettings               `json:"access,omitempty"`
-	Records                  *[]PanoramaViewRecordRef          `json:"records,omitempty"`
-}
-
-type PanoramaView struct {
-	PanoramaViewInput
-	Revision                    PanoramaSettingsRevision `json:"revision"`
-	ID                          string                   `json:"id"`
-	AccessMode                  string                   `json:"accessMode,omitempty"`
-	CanEdit                     bool                     `json:"canEdit"`
-	CanDelete                   bool                     `json:"canDelete"`
-	CanManageAccess             bool                     `json:"canManageAccess"`
-	HasWorkloadTimelineDefaults bool                     `json:"hasWorkloadTimelineDefaults,omitempty"`
-	WorkloadNavigationPublished bool                     `json:"workloadNavigationPublished,omitempty"`
-	columnKinds                 map[string]string
-	memberGrantDirect           bool
-	rowRevision                 int64
-	activeGeneration            int64
-	membershipFingerprint       string
-	visibleMembershipCount      int
-}
+type (
+	PanoramaViewSource        = viewskit.PanoramaViewSource
+	PanoramaViewColumnMapping = viewskit.PanoramaViewColumnMapping
+	PanoramaViewColumn        = viewskit.PanoramaViewColumn
+	PanoramaViewInput         = viewskit.PanoramaViewInput
+	PanoramaView              = viewskit.PanoramaView
+)
 
 type panoramaViewSettingsData struct {
 	PanoramaViewInput
@@ -91,15 +49,15 @@ func scanPanoramaView(row scanner) (PanoramaView, error) {
 	var view PanoramaView
 	var spaceID, visibility string
 	var settings []byte
-	if err := row.Scan(&view.ID, &spaceID, &visibility, &view.rowRevision, &view.activeGeneration, &settings, &view.AccessMode,
-		&view.CanEdit, &view.CanDelete, &view.CanManageAccess, &view.memberGrantDirect); err != nil {
+	if err := row.Scan(&view.ID, &spaceID, &visibility, &view.RowRevision, &view.ActiveGeneration, &settings, &view.AccessMode,
+		&view.CanEdit, &view.CanDelete, &view.CanManageAccess, &view.MemberGrantDirect); err != nil {
 		return PanoramaView{}, err
 	}
 	var stored panoramaViewSettingsData
 	if err := json.Unmarshal(settings, &stored); err != nil {
 		return PanoramaView{}, err
 	}
-	view.PanoramaViewInput, view.columnKinds = stored.PanoramaViewInput, stored.ColumnKinds
+	view.PanoramaViewInput, view.ColumnKinds = stored.PanoramaViewInput, stored.ColumnKinds
 	view.SpaceID, view.Visibility = spaceID, visibility
 	view.Access, view.Records = nil, nil
 	view.HasWorkloadTimelineDefaults = view.WorkloadTimelineDefaults != nil
@@ -119,51 +77,6 @@ func findPanoramaView(ctx context.Context, tx *sql.Tx, actor Principal, viewID s
 		err = panoramaViewMissing()
 	}
 	return view, err
-}
-
-func (s *Store) PanoramaViews(ctx context.Context, actor Principal) ([]PanoramaView, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	if err := requireTenantMember(ctx, tx, actor); err != nil {
-		return nil, err
-	}
-	authorization, err := panoramaMemberReadScope(tx, actor)
-	if err != nil {
-		return nil, err
-	}
-	views, err := queryRows(ctx, authorization.Transaction(), scanPanoramaView, panoramaViewSelect+" ORDER BY v.settings->>'name', v.id",
-		authorization.TenantID(), authorization.Subject().MemberID())
-	if err != nil {
-		return nil, err
-	}
-	for i := range views {
-		visible, err := projectPanoramaViewDetail(ctx, tx, actor, views[i])
-		if err != nil {
-			return nil, err
-		}
-		views[i] = summarizePanoramaView(visible)
-	}
-	return views, tx.Commit()
-}
-
-func (s *Store) PanoramaView(ctx context.Context, actor Principal, viewID string) (PanoramaView, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	defer tx.Rollback()
-	view, err := findPanoramaView(ctx, tx, actor, viewID)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	visible, err := projectPanoramaViewDetail(ctx, tx, actor, view)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	return visible, tx.Commit()
 }
 
 func projectPanoramaViewDetail(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView) (PanoramaView, error) {
@@ -196,7 +109,7 @@ func projectPanoramaViewDetail(ctx context.Context, tx *sql.Tx, actor Principal,
 			visible.DefaultOperations = view.DefaultOperations
 		}
 		if visible.Scope == viewScopeFixed {
-			visible.membershipFingerprint, visible.visibleMembershipCount, err = panoramaVisibleMembershipFingerprint(ctx, tx, sources)
+			visible.MembershipFingerprint, visible.VisibleMembershipCount, err = panoramaVisibleMembershipFingerprint(ctx, tx, sources)
 			if err != nil {
 				return PanoramaView{}, err
 			}
@@ -224,201 +137,4 @@ func projectPanoramaViewDetail(ctx context.Context, tx *sql.Tx, actor Principal,
 	}
 	visible.Revision, err = panoramaSettingsRevisionFor(actor, visible)
 	return visible, err
-}
-
-func (s *Store) CreatePanoramaView(ctx context.Context, actor Principal, input PanoramaViewInput) (PanoramaView, error) {
-	ctx = s.withSearchWriter(ctx)
-	if err := normalizePanoramaViewScope(&input); err != nil {
-		return PanoramaView{}, err
-	}
-	input, err := normalizePanoramaView(input)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	access, err := initialPanoramaViewAccess(input)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	seed, err := panoramaViewMembershipSeed(input)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	input.Access, input.Records = nil, nil
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	defer tx.Rollback()
-	if err := lockPanoramaTenant(ctx, tx, actor); err != nil {
-		return PanoramaView{}, err
-	}
-	if err := panoramaViewSpaceWriteAccess(ctx, tx, actor, input, false); err != nil {
-		return PanoramaView{}, err
-	}
-	workloadTeams, err := lockPanoramaWorkloadDefaultTeams(ctx, tx, actor, input.SpaceID, input.WorkloadTimelineDefaults)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	if !workloadTeams {
-		return PanoramaView{}, invalidPanoramaWorkloadTimelineDefaults()
-	}
-	if err := lockPanoramaProjectsForWrite(ctx, tx, actor, nil, input.Sources); err != nil {
-		return PanoramaView{}, err
-	}
-	if err := panoramaViewSpaceWriteAccess(ctx, tx, actor, input, true); err != nil {
-		return PanoramaView{}, err
-	}
-	if err := lockPanoramaSourceGroupsForWrite(ctx, tx, actor, nil, input.Sources); err != nil {
-		return PanoramaView{}, err
-	}
-	kinds, err := validatePanoramaSourcesForWrite(ctx, tx, actor, input)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	if err := checkPanoramaViewRecords(ctx, tx, actor, input.Sources, nil, seed, true); err != nil {
-		return PanoramaView{}, err
-	}
-	id, err := newSystemID()
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	view := PanoramaView{PanoramaViewInput: input, ID: id, rowRevision: 1, activeGeneration: 1,
-		CanEdit: true, CanDelete: true, columnKinds: kinds}
-	if view.Visibility == "shared" {
-		view.AccessMode, view.CanManageAccess = access.Mode, true
-	}
-	if view.DefaultOperations != nil && !view.DefaultOperations.active() {
-		view.DefaultOperations = nil
-	}
-	checked, err := projectPanoramaViewDetail(ctx, tx, actor, view)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	if view.DefaultOperations != nil && checked.DefaultOperations == nil {
-		return PanoramaView{}, invalid("invalid_panorama_view_defaults", "默认筛选、排序或分组须使用当前可用的聚合列和匹配的比较值")
-	}
-	if view.WorkloadTimelineDefaults != nil && checked.WorkloadTimelineDefaults == nil {
-		return PanoramaView{}, invalidPanoramaWorkloadTimelineDefaults()
-	}
-	data, err := marshalPanoramaViewSettings(view.PanoramaViewInput, kinds, false)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	if len(data) > maxProjectDefinitionBytes {
-		return PanoramaView{}, invalid("panorama_view_limit", "全景视图配置最多 1 MiB")
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO panorama_views (tenant_id, space_id, id, created_by_member_id, visibility, revision, settings, access_mode)
-		VALUES ($1,$2,$3,$4,$5,1,$6,$7)`, actor.TenantID, view.SpaceID, view.ID, actor.MemberID, view.Visibility, string(data), access.Mode)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	if err := replacePanoramaViewGrants(ctx, tx, actor.TenantID, view, ViewAccessSettings{}, access); err != nil {
-		return PanoramaView{}, err
-	}
-	if _, err := insertPanoramaViewRecords(ctx, tx, actor.TenantID, view.ID, seed); err != nil {
-		return PanoramaView{}, err
-	}
-	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, "", "view", view.ID, view.Name); err != nil {
-		return PanoramaView{}, err
-	}
-	if err := s.appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_created"); err != nil {
-		return PanoramaView{}, err
-	}
-	visible, err := projectPanoramaViewDetail(ctx, tx, actor, view)
-	if err != nil {
-		return PanoramaView{}, err
-	}
-	return visible, tx.Commit()
-}
-
-func (s *Store) DeletePanoramaView(ctx context.Context, actor Principal, viewID string, revision PanoramaSettingsRevision) error {
-	ctx = s.withSearchWriter(ctx)
-	if !configIdentifier.MatchString(viewID) || !ValidPanoramaSettingsRevision(revision) {
-		return invalid("invalid_panorama_view_revision", "请选择有效的全景视图和当前修订号")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := lockPanoramaTenant(ctx, tx, actor); err != nil {
-		return err
-	}
-	view, err := findPanoramaView(ctx, tx, actor, viewID)
-	if err != nil {
-		return err
-	}
-	if !view.CanDelete {
-		return &Error{Code: "space_admin_required", Message: "需要空间管理员权限", Status: 403}
-	}
-	command := view.PanoramaViewInput
-	if err := panoramaViewSpaceWriteAccess(ctx, tx, actor, command, true); err != nil {
-		return err
-	}
-	view, err = findPanoramaView(ctx, tx, actor, viewID)
-	if err != nil {
-		return err
-	}
-	if !view.CanDelete {
-		return &Error{Code: "space_admin_required", Message: "需要空间管理员权限", Status: 403}
-	}
-	visible, err := projectPanoramaViewDetail(ctx, tx, actor, view)
-	if err != nil {
-		return err
-	}
-	if visible.Revision != revision {
-		return stalePanoramaViewRevision()
-	}
-	err = tx.QueryRowContext(ctx, `UPDATE panorama_views SET deleted_at=clock_timestamp(),deleted_by_member_id=$5,revision=revision+1
-		WHERE (tenant_id,space_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NULL RETURNING revision`,
-		actor.TenantID, view.SpaceID, view.ID, view.rowRevision, actor.MemberID).Scan(&view.rowRevision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return stalePanoramaViewRevision()
-	}
-	if err != nil {
-		return err
-	}
-	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, "", "view", view.ID, ""); err != nil {
-		return err
-	}
-	if err := s.appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_deleted"); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func lockPanoramaTenant(ctx context.Context, tx *sql.Tx, actor Principal) error {
-	if actor.IsApplication() {
-		return applicationOperationForbidden()
-	}
-	return lockTenantDirectory(ctx, tx, actor.TenantID, false)
-}
-
-func panoramaViewSpaceWriteAccess(ctx context.Context, tx *sql.Tx, actor Principal, input PanoramaViewInput, lock bool) error {
-	authorization, err := panoramaSpaceScope(tx, actor, input.SpaceID, "panorama_view.edit")
-	if err != nil {
-		return err
-	}
-	if input.Visibility == "shared" {
-		_, err := requireSpaceAdmin(ctx, authorization.Transaction(), actor, authorization.SpaceID(), lock)
-		return err
-	}
-	_, err = spaceAccess(ctx, authorization.Transaction(), actor, authorization.SpaceID(), lock)
-	return err
-}
-
-func marshalPanoramaViewSettings(input PanoramaViewInput, kinds map[string]string, workloadNavigationPublished bool) ([]byte, error) {
-	input.Access, input.Records = nil, nil
-	return json.Marshal(panoramaViewSettingsData{
-		PanoramaViewInput: input, ColumnKinds: kinds, WorkloadNavigationPublished: workloadNavigationPublished,
-	})
-}
-
-func (s *Store) appendPanoramaViewEvent(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, eventType string) error {
-	if view.Visibility != "shared" {
-		return nil
-	}
-	resource := eventResource{Type: "panorama_view", ID: view.ID}
-	data := map[string]any{"viewId": view.ID}
-	return s.appendSpaceEvent(ctx, tx, actor, view.SpaceID, eventType, resource, time.Now().UTC(), data, data)
 }

@@ -206,7 +206,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 1 || preview.Items[0].Changes[0].FieldID != "ready-id" {
 		t.Fatalf("expected a source-filter adjustment only: %+v", preview)
 	}
-	settings, err := repo.GetRecordRelatedViewSettings(ctx, admin, left.ID, anchor.ID, viewID)
+	settings, err := viewsServiceForTest(repo).GetRecordRelatedViewSettings(ctx, viewsActorForTest(admin), left.ID, anchor.ID, viewID)
 	must(t, err)
 	settingsInput := store.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: settings.ConfigRevision, ExpectedFormID: settings.FormID, ExpectedRevision: settings.Revision,
@@ -214,7 +214,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 			FieldID: "title", Operator: "contains", Value: json.RawMessage(`"授权通过"`),
 		}},
 	}
-	saved, err := repo.PutRecordRelatedViewSettings(ctx, admin, left.ID, anchor.ID, viewID, settingsInput)
+	saved, err := viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(admin), left.ID, anchor.ID, viewID, settingsInput)
 	must(t, err)
 	before = counts()
 	_, err = crossSpace.ConfirmCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(editor), left.ID, anchor.ID, guard, targets, preview.PreviewHash)
@@ -225,7 +225,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 		t.Fatalf("saved filter rejection persisted the preview's source adjustment, edge or events: counts=%v want=%v record=%+v", actual, before, unchanged)
 	}
 	settingsInput.ExpectedRevision, settingsInput.Operations, settingsInput.ResetToDefaults = saved.Revision, nil, true
-	_, err = repo.PutRecordRelatedViewSettings(ctx, admin, left.ID, anchor.ID, viewID, settingsInput)
+	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(admin), left.ID, anchor.ID, viewID, settingsInput)
 	must(t, err)
 	preview, err = crossSpace.PreviewCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(editor), left.ID, anchor.ID, guard, targets)
 	must(t, err)

@@ -82,7 +82,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	createTask("", "open-task", newSchedule(tuesday, tuesday, 999), first.MemberID)
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "共享个人负载", Visibility: "shared", SpaceID: space.ID,
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
 	})
@@ -93,7 +93,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 		Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"},
 			{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"}, {ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "按节点和任务日期分摊", Query: query})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "按节点和任务日期分摊", Query: query})
 	must(t, err)
 	assertBucket := func(result metricsfixture.PanoramaMetricResult, memberID string, count int64, total, window string) {
 		t.Helper()

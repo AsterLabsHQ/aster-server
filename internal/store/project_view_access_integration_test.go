@@ -57,7 +57,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	input := store.ViewInput{Name: "指定人员评审", TypeID: "gate", Visibility: "shared", Mode: "list", Scope: "fixed", RecordIDs: &selected, Access: &settings}
 	invalidInput := input
 	invalidInput.Access = &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: "fang", Role: "viewer"}}}
-	_, err = repo.CreateView(ctx, admin, project.ID, invalidInput)
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, invalidInput)
 	requireStatus(t, err, http.StatusBadRequest)
 	viewsReader := newTestViewsReader(t, db, repo)
 	views, err := viewsReader.Views(ctx, admin, project.ID)
@@ -65,7 +65,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	if len(views) != 0 {
 		t.Fatal("failed restricted create left a shared view")
 	}
-	view, err := repo.CreateView(ctx, admin, project.ID, input)
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	must(t, err)
 	if view.AccessMode != "restricted" || !view.CanEdit || !view.CanDelete || !view.CanManageAccess || view.Access != nil {
 		t.Fatalf("invalid admin view response: %+v", view)
@@ -119,32 +119,32 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	if strings.Contains(string(encoded), `"grants"`) || strings.Contains(string(encoded), reader.MemberID) || strings.Contains(string(encoded), `"recordIds"`) {
 		t.Fatalf("view metadata exposes raw grants or members: %s", encoded)
 	}
-	_, err = repo.ProjectViewAccess(ctx, collaborator, project.ID, view.ID)
+	_, err = viewsServiceForTest(repo).ProjectViewAccess(ctx, viewsActorForTest(collaborator), project.ID, view.ID)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.UpdateProjectViewAccess(ctx, collaborator, project.ID, view.ID,
+	_, err = viewsServiceForTest(repo).UpdateProjectViewAccess(ctx, viewsActorForTest(collaborator), project.ID, view.ID,
 		store.ViewAccessInput{Revision: 1, ViewAccessSettings: store.ViewAccessSettings{Mode: "project", Grants: []store.ViewAccessGrant{}}})
 	requireStatus(t, err, http.StatusForbidden)
-	requireStatus(t, repo.DeleteView(ctx, collaborator, project.ID, view.ID, unmatchedProjectViewLifecycleRevision), http.StatusForbidden)
+	requireStatus(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(collaborator), project.ID, view.ID, unmatchedProjectViewLifecycleRevision), http.StatusForbidden)
 
 	operation := store.FixedViewMembershipInput{Revision: editable.MembershipRevision, AddRecordIDs: []string{unselected.ID}}
-	_, err = repo.UpdateFixedViewMembership(ctx, collaborator, project.ID, view.ID, operation)
+	_, err = viewsServiceForTest(repo).UpdateFixedViewMembership(ctx, viewsActorForTest(collaborator), project.ID, view.ID, operation)
 	requireDomainError(t, err, http.StatusForbidden, "fixed_view_add_authority_required")
 	operation.AddRecordIDs = []string{candidate.ID}
-	_, err = repo.UpdateFixedViewMembership(ctx, reader, project.ID, view.ID, operation)
+	_, err = viewsServiceForTest(repo).UpdateFixedViewMembership(ctx, viewsActorForTest(reader), project.ID, view.ID, operation)
 	requireStatus(t, err, http.StatusForbidden)
 	changed := editable.ViewInput
 	changed.Name = "已由协作者维护"
-	updated, err := repo.UpdateView(ctx, collaborator, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: changed, Revision: editable.SettingsRevision})
+	updated, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(collaborator), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: changed, Revision: editable.SettingsRevision})
 	must(t, err)
 	if updated.Revision != 2 || updated.Name != changed.Name || updated.AccessMode != "restricted" {
 		t.Fatalf("delegated settings update lost restricted access: %+v", updated)
 	}
 	operation.Revision = updated.MembershipRevision
-	_, err = repo.UpdateFixedViewMembership(ctx, collaborator, project.ID, view.ID, operation)
+	_, err = viewsServiceForTest(repo).UpdateFixedViewMembership(ctx, viewsActorForTest(collaborator), project.ID, view.ID, operation)
 	requireDomainError(t, err, http.StatusForbidden, "fixed_view_add_authority_required")
 	adminView := readView(admin)
 	operation.Revision = adminView.MembershipRevision
-	addedByAdmin, err := repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, operation)
+	addedByAdmin, err := viewsServiceForTest(repo).UpdateFixedViewMembership(ctx, viewsActorForTest(admin), project.ID, view.ID, operation)
 	must(t, err)
 	added := readView(collaborator)
 	if addedByAdmin.Revision != 3 || added.MembershipRevision == updated.MembershipRevision || !added.CanEdit || added.CanManageAccess || added.CanAddFixedMembers {
@@ -170,18 +170,18 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	newPolicy := store.ViewAccessInput{Revision: 3, ViewAccessSettings: store.ViewAccessSettings{Mode: "project", Grants: settings.Grants}}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_project_view_access_event CHECK (event_type <> 'project.view_updated') NOT VALID`)
 	must(t, err)
-	if _, err := repo.UpdateProjectViewAccess(ctx, admin, project.ID, view.ID, newPolicy); err == nil {
+	if _, err := viewsServiceForTest(repo).UpdateProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID, newPolicy); err == nil {
 		t.Fatal("permission change bypassed the failed audit event")
 	}
 	assertHidden(outside)
-	prior, err := repo.ProjectViewAccess(ctx, admin, project.ID, view.ID)
+	prior, err := viewsServiceForTest(repo).ProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID)
 	must(t, err)
 	if prior.Revision != 3 || prior.Mode != "restricted" || len(prior.Grants) != 2 {
 		t.Fatalf("permission event failure leaked a mode or revision change: %+v", prior)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_project_view_access_event`)
 	must(t, err)
-	public, err := repo.UpdateProjectViewAccess(ctx, admin, project.ID, view.ID, newPolicy)
+	public, err := viewsServiceForTest(repo).UpdateProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID, newPolicy)
 	must(t, err)
 	if public.Revision != 4 || !readView(collaborator).CanEdit || readView(outside).CanEdit {
 		t.Fatalf("project-wide read with delegated edit did not persist: %+v", public)
@@ -192,11 +192,11 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	changedPolicy := store.ViewAccessInput{Revision: public.Revision, ViewAccessSettings: store.ViewAccessSettings{
 		Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: outside.MemberID, Role: "viewer"}},
 	}}
-	restricted, err := repo.UpdateProjectViewAccess(ctx, admin, project.ID, view.ID, changedPolicy)
+	restricted, err := viewsServiceForTest(repo).UpdateProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID, changedPolicy)
 	must(t, err)
 	assertHidden(collaborator)
 	changedPolicy.Revision = restricted.Revision
-	noOp, err := repo.UpdateProjectViewAccess(ctx, admin, project.ID, view.ID, changedPolicy)
+	noOp, err := viewsServiceForTest(repo).UpdateProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID, changedPolicy)
 	must(t, err)
 	if noOp.Revision != restricted.Revision {
 		t.Fatalf("same grant policy advanced revision: %+v", noOp)
@@ -205,7 +205,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, outside.MemberID, "editor")
 	must(t, err)
 	assertHidden(outside)
-	state, err := repo.ProjectViewAccess(ctx, admin, project.ID, view.ID)
+	state, err := viewsServiceForTest(repo).ProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID)
 	must(t, err)
 	if len(state.Grants) != 0 || state.Mode != "restricted" {
 		t.Fatalf("rejoining unexpectedly restored a prior grant: %+v", state)
@@ -218,7 +218,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 		t.Fatalf("shared view audit exposed IDs or permission details in %d events", exposedEvents)
 	}
 
-	typeGate, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "固定类型隔离", Visibility: "shared", TypeID: "sensitive", Mode: "list",
+	typeGate, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{Name: "固定类型隔离", Visibility: "shared", TypeID: "sensitive", Mode: "list",
 		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)

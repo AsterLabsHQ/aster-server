@@ -11,6 +11,7 @@ import (
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
+	"ones.local/backend/internal/viewskit"
 	"slices"
 )
 
@@ -23,12 +24,13 @@ type Store struct {
 	reviewWriter       reviewkit.Writer
 	searchWriter       searchkit.Writer
 	spaceAuditWriter   definitionkit.SpaceAuditWriter
+	viewsWriter        viewskit.Writer
 }
 
 type StoreOption func(*Store)
 
 func New(db *sql.DB, options ...StoreOption) *Store {
-	store := &Store{db: db}
+	store := &Store{db: db, viewsWriter: defaultTestViewsWriter}
 	for _, option := range options {
 		option(store)
 	}

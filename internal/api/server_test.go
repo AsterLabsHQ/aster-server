@@ -27,6 +27,7 @@ import (
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 const testToken = domainidentity.MemberAccessTokenPrefix + "test-only-key-not-for-deployment"
@@ -237,6 +238,7 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	t.Helper()
 	server := kratoshttp.NewServer(options...)
 	viewsReader, _ := data.(viewsapi.Reader)
+	viewsWrite, _ := data.(viewsapi.WriteService)
 	scheduleReader, _ := data.(scheduleapi.Reader)
 	searchReader, _ := data.(searchapi.Reader)
 	searchWriter, _ := data.(searchapi.Writer)
@@ -257,7 +259,7 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data),
 		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime, Planning: planningSvc,
-		Views: viewsReader, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader,
+		Views: viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader,
 		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Review: reviews, Definition: definition,
 	}); err != nil {
 		t.Fatal(err)
@@ -270,6 +272,12 @@ type automationTestService = automationapi.Service
 type crossSpaceTestService = crossspaceapi.Service
 
 type definitionTestService = definitionapi.Service
+
+type viewsWriteTestService = viewsapi.WriteService
+
+func viewsActorPrincipal(actor viewskit.Actor) store.Principal {
+	return store.PrincipalFromViewsActor(actor)
+}
 
 type testInstallationResolver interface {
 	ResolveApplicationToken(context.Context, string) (authz.InstallationBearer, error)

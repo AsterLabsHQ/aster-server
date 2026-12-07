@@ -40,9 +40,9 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {owner.MemberID}, "qa": {owner.MemberID}},
 	}, "")
 	must(t, err)
-	private, err := repo.CreateView(ctx, owner, project.ID, store.ViewInput{Name: "个人视图", Visibility: "private", Mode: "list"})
+	private, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), project.ID, store.ViewInput{Name: "个人视图", Visibility: "private", Mode: "list"})
 	must(t, err)
-	shared, err := repo.CreateView(ctx, owner, project.ID, store.ViewInput{Name: "共享视图", Visibility: "shared", Mode: "list"})
+	shared, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), project.ID, store.ViewInput{Name: "共享视图", Visibility: "shared", Mode: "list"})
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{ProjectID: project.ID, Name: "从项目另存"})
 	must(t, err)

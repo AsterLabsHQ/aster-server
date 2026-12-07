@@ -33,16 +33,16 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		Name: "来源视图项目", SpaceID: source.ID}, release.Revision)
 	must(t, err)
 	portable := &store.BusinessLineFilter{RoutingKeys: []string{"review"}, IncludeDescendants: true, IncludeUnassigned: true}
-	shared, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	shared, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "共享审批视图", Visibility: "shared", TypeID: "issue", Mode: "list", BusinessLineFilter: portable,
 	})
 	must(t, err)
-	_, err = repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "原空间本地视图", Visibility: "shared", TypeID: "issue", Mode: "list",
 		BusinessLineFilter: &store.BusinessLineFilter{LineIDs: []string{"source-line"}},
 	})
 	must(t, err)
-	_, err = repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "个人审批视图", Visibility: "private", TypeID: "issue", Mode: "list", BusinessLineFilter: portable,
 	})
 	must(t, err)

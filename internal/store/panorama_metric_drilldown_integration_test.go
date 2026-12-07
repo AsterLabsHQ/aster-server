@@ -87,7 +87,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 			{ProjectID: first.ID, TypeID: "issue", FieldID: id}, {ProjectID: second.ID, TypeID: "issue", FieldID: id},
 		}}
 	}
-	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), store.PanoramaViewInput{
 		Name: "跨项目多维图表", SpaceID: home.ID, Visibility: "shared", Scope: "fixed", Sort: "title_asc", Records: &selection,
 		Sources: []store.PanoramaViewSource{
 			{ProjectID: first.ID, TypeID: "issue"}, {ProjectID: first.ID, TypeID: "private"},
@@ -246,7 +246,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	must(t, err)
 	assertItems(page.Items, map[string]string{c.RecordID: "0"})
 
-	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "多维发布检查", Query: input})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "多维发布检查", Query: input})
 	must(t, err)
 	saved, err := queryPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID)
 	must(t, err)
@@ -268,7 +268,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	assertItems(page.Items, nil)
 	_, err = repo.SetProjectMember(ctx, owner, second.ID, reader.MemberID, "viewer")
 	must(t, err)
-	updated, err := repo.UpdatePanoramaMetricChart(ctx, owner, view.ID, chart.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"},
+	updated, err := viewsServiceForTest(repo).UpdatePanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, chart.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"},
 		Name: "多维发布检查已修改", Query: input, Revision: saved.ChartRevision,
 	})
 	must(t, err)
@@ -279,7 +279,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	page, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, request)
 	must(t, err)
 	assertItems(page.Items, map[string]string{e.RecordID: "1.25", f.RecordID: "7"})
-	_, err = repo.UpdatePanoramaViewMembership(ctx, owner, view.ID, store.PanoramaViewMembershipInput{
+	_, err = viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(owner), view.ID, store.PanoramaViewMembershipInput{
 		Revision: view.Revision, RemoveRecords: []store.PanoramaViewRecordRef{e},
 	})
 	must(t, err)

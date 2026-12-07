@@ -53,13 +53,13 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
 
 	columns := []string{"evidence", "__status"}
-	portable, err := repo.CreateView(ctx, owner, source.ID, store.ViewInput{Name: "紧急修复待分诊", TypeID: "bug", StatusID: "triage", Columns: &columns,
+	portable, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), source.ID, store.ViewInput{Name: "紧急修复待分诊", TypeID: "bug", StatusID: "triage", Columns: &columns,
 		Mode: "board", Visibility: "shared"})
 	must(t, err)
-	assignedView, err := repo.CreateView(ctx, owner, source.ID, store.ViewInput{Name: "来源专属执行人", TypeID: "bug", AssigneeID: editor.MemberID,
+	assignedView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), source.ID, store.ViewInput{Name: "来源专属执行人", TypeID: "bug", AssigneeID: editor.MemberID,
 		Mode: "list", Visibility: "shared"})
 	must(t, err)
-	_, err = repo.CreateView(ctx, owner, source.ID, store.ViewInput{Name: "个人工作", Visibility: "private", Mode: "list"})
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), source.ID, store.ViewInput{Name: "个人工作", Visibility: "private", Mode: "list"})
 	must(t, err)
 	sourceConfig, err := repo.Config(ctx, owner, source.ID)
 	must(t, err)

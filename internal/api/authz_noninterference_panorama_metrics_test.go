@@ -28,7 +28,7 @@ func TestAuthorizationPanoramaMetricsHiddenDonorNoninterferenceOnPostgres(t *tes
 
 	visibleDonor := store.PanoramaViewSource{ProjectID: world.project.ID, TypeID: "ticket-world"}
 	hiddenDonor := store.PanoramaViewSource{ProjectID: hiddenWorld.project.ID, TypeID: "ticket-world"}
-	view := authzWorldResult(world.repo.CreatePanoramaView(world.ctx, world.admin, store.PanoramaViewInput{
+	view := authzWorldResult(newViewsTestService(world.db).CreatePanoramaView(world.ctx, viewsActorForAPITest(t, world.admin), store.PanoramaViewInput{
 		Name: "Metric donor observation fixture", SpaceID: world.project.SpaceID, Visibility: "shared",
 		Sort: "title_asc", Sources: []store.PanoramaViewSource{visibleDonor},
 	})).require(t)

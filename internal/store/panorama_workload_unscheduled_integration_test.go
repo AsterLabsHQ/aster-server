@@ -120,7 +120,7 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 		{ProjectID: project.ID, RecordID: blank.ID}, {ProjectID: project.ID, RecordID: mixed.ID}, {ProjectID: project.ID, RecordID: untracked.ID},
 		{ProjectID: project.ID, RecordID: direct.ID}, {ProjectID: project.ID, RecordID: status.ID}, {ProjectID: project.ID, RecordID: confidential.ID},
 	}
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "个人和团队待排期", Visibility: "shared", SpaceID: space.ID,
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{Name: "个人和团队待排期", Visibility: "shared", SpaceID: space.ID,
 		Scope: "fixed", Records: &selection,
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}, {ProjectID: project.ID, TypeID: "pending-task"},
 			{ProjectID: project.ID, TypeID: workType.ID}, {ProjectID: project.ID, TypeID: privateType.ID}},
