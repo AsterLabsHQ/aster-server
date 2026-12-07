@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testing.T) {
@@ -155,7 +156,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 		t.Helper()
 		current, err := repo.RecordNodeFlow(ctx, admin, project.ID, id)
 		must(t, err)
-		flow, err := repo.TrimRecordReviewElement(ctx, admin, project.ID, id, "review", store.TrimRecordReviewElementInput{
+		flow, err := store.ReviewForTest(repo).TrimRecordReviewElement(ctx, admin, project.ID, id, "review", reviewfixture.TrimRecordReviewElementInput{
 			Revision: requireNodeState(t, current, "review", "active").TrimReviewElementRevision, Attempt: 1, DeliverableID: childID(id, "private-proof"),
 		})
 		must(t, err)
@@ -169,7 +170,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	supplemented := create("追加项进入全票计算")
 	decide(childID(supplemented.ID, "published-proof"), "go")
 	flow := trimPrivate(supplemented.ID)
-	_, err = repo.AddRecordReviewElement(ctx, admin, project.ID, supplemented.ID, "review", store.AddRecordReviewElementInput{
+	_, err = store.ReviewForTest(repo).AddRecordReviewElement(ctx, admin, project.ID, supplemented.ID, "review", reviewfixture.AddRecordReviewElementInput{
 		Revision: requireNodeState(t, flow, "review", "active").AddReviewElementRevision, Attempt: 1, ElementKey: "extra-proof",
 	})
 	must(t, err)

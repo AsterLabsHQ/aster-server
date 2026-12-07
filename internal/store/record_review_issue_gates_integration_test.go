@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testing.T) {
@@ -71,11 +72,11 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		must(t, err)
 		return result
 	}
-	raise := func(t *testing.T, id string) store.RecordReviewIssue {
+	raise := func(t *testing.T, id string) reviewfixture.RecordReviewIssue {
 		t.Helper()
 		current := flow(t, id)
 		active := requireNodeState(t, current, "review", "active")
-		raised, err := repo.RaiseRecordReviewIssue(ctx, admin, project.ID, id, "review", store.RaiseRecordReviewIssueInput{
+		raised, err := store.ReviewForTest(repo).RaiseRecordReviewIssue(ctx, admin, project.ID, id, "review", reviewfixture.RaiseRecordReviewIssueInput{
 			Title: "Resolve before completion", Revision: active.RaiseReviewIssueRevision, Attempt: active.Attempt,
 		})
 		must(t, err)
@@ -160,7 +161,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 			{name: "unrelated workflow reuses a node ID", workflowID: "unrelated-flow", nodeID: "review"},
 		}
 		records := make([]store.Record, len(cases))
-		issues := make([]store.RecordReviewIssue, len(cases))
+		issues := make([]reviewfixture.RecordReviewIssue, len(cases))
 		for i := range cases {
 			records[i] = create(t, "manual")
 			issues[i] = raise(t, records[i].ID)

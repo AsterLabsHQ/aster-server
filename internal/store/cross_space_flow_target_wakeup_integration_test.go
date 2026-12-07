@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
@@ -224,7 +225,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	link(source1.ID, first.ID, receiver.ID)
 	act(receiver.ID, "prepare", "confirm", "")
 	active := flow(receiver.ID)
-	issue, err := repo.RaiseRecordReviewIssue(ctx, owner, target.ID, receiver.ID, gateID, store.RaiseRecordReviewIssueInput{
+	issue, err := store.ReviewForTest(repo).RaiseRecordReviewIssue(ctx, owner, target.ID, receiver.ID, gateID, reviewfixture.RaiseRecordReviewIssueInput{
 		Revision: requireNodeState(t, active, gateID, "active").RaiseReviewIssueRevision, Attempt: 1, Title: "处理后再完成",
 	})
 	must(t, err)

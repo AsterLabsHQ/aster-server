@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func portableReviewIssueConfiguration() store.ProjectDefinition {
@@ -56,7 +57,7 @@ func TestProjectNodeReviewIssueTypeReuseOnPostgres(t *testing.T) {
 	parent, err := repo.CreateRecord(ctx, admin, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "Imported review",
 		RoleAssignments: map[string][]string{local.Roles[0].ID: {admin.MemberID}}}, "")
 	must(t, err)
-	issue, err := repo.RaiseRecordReviewIssue(ctx, admin, target.ID, parent.ID, "review", store.RaiseRecordReviewIssueInput{
+	issue, err := store.ReviewForTest(repo).RaiseRecordReviewIssue(ctx, admin, target.ID, parent.ID, "review", reviewfixture.RaiseRecordReviewIssueInput{
 		Title:    "Retained after source removes the option",
 		Revision: reviewNodeFixture(t, repo, admin, target.ID, parent.ID, "review").RaiseReviewIssueRevision, Attempt: 1,
 	})

@@ -2,38 +2,47 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/store"
+	domainreview "ones.local/backend/internal/domain/review"
 )
 
 type recordReviewIssueHTTPStore struct {
 	applicationHTTPTestStore
-	actor                     store.Principal
+	actor                     domainreview.Actor
 	projectID, recordID, node string
-	raise                     store.RaiseRecordReviewIssueInput
-	page                      store.RecordPageQuery
+	raise                     domainreview.RaiseRecordReviewIssueInput
+	page                      domainreview.RecordReviewIssueQuery
 	attempt                   int
 	reads, writes             int
 }
 
-func (s *recordReviewIssueHTTPStore) RaiseRecordReviewIssue(_ context.Context, actor store.Principal, projectID, recordID, node string, in store.RaiseRecordReviewIssueInput) (store.RaisedRecordReviewIssue, error) {
+func (s *recordReviewIssueHTTPStore) TrimRecordReviewElement(_ context.Context, _ domainreview.Actor, _, _, _ string, _ domainreview.TrimRecordReviewElementInput) (json.RawMessage, error) {
+	return json.RawMessage(`{}`), nil
+}
+
+func (s *recordReviewIssueHTTPStore) AddRecordReviewElement(_ context.Context, _ domainreview.Actor, _, _, _ string, _ domainreview.AddRecordReviewElementInput) (json.RawMessage, error) {
+	return json.RawMessage(`{}`), nil
+}
+
+func (s *recordReviewIssueHTTPStore) RaiseRecordReviewIssue(_ context.Context, actor domainreview.Actor, projectID, recordID, node string, in domainreview.RaiseRecordReviewIssueInput) (domainreview.RaisedRecordReviewIssue, error) {
 	s.writes++
 	s.actor, s.projectID, s.recordID, s.node, s.raise = actor, projectID, recordID, node, in
-	return store.RaisedRecordReviewIssue{SourceNodeRevision: httpTestNextReviewIssueRevision, Issue: store.RecordReviewIssue{
+	return domainreview.RaisedRecordReviewIssue{SourceNodeRevision: httpTestNextReviewIssueRevision, Issue: domainreview.RecordReviewIssue{
 		RecordID: httpTestPeerRecordID, TypeID: "issue", Title: in.Title, Status: "todo", AssigneeIDs: in.AssigneeIDs,
 		WorkflowID: "review-flow", Attempt: in.Attempt, RaisedAt: time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC),
 	}}, nil
 }
 
-func (s *recordReviewIssueHTTPStore) RecordReviewIssues(_ context.Context, actor store.Principal, projectID, recordID, node string, attempt int, query store.RecordPageQuery) (store.RecordReviewIssuePage, error) {
+func (s *recordReviewIssueHTTPStore) RecordReviewIssues(_ context.Context, actor domainreview.Actor, projectID, recordID, node string, attempt int, query domainreview.RecordReviewIssueQuery) (domainreview.RecordReviewIssuePage, error) {
 	s.reads++
 	s.actor, s.projectID, s.recordID, s.node, s.attempt, s.page = actor, projectID, recordID, node, attempt, query
-	return store.RecordReviewIssuePage{NextCursor: "next"}, nil
+	return domainreview.RecordReviewIssuePage{NextCursor: "next"}, nil
 }
 
 func TestReviewIssueHTTPTransport(t *testing.T) {
@@ -73,7 +82,7 @@ func TestReviewIssueHTTPTransport(t *testing.T) {
 	}
 	created := send(http.MethodPost, "", testToken, command, http.StatusCreated)
 	if !strings.Contains(created.Body.String(), `"sourceNodeRevision":"`+httpTestNextReviewIssueRevision+`"`) ||
-		strings.Contains(created.Body.String(), `"sourceRevision"`) || strings.Contains(created.Body.String(), `"revision"`) || data.writes != 1 || data.actor.MemberID != "member" ||
+		strings.Contains(created.Body.String(), `"sourceRevision"`) || strings.Contains(created.Body.String(), `"revision"`) || data.writes != 1 || data.actor.MemberID() != "member" ||
 		data.raise.Attempt != 2 || data.raise.Revision != httpTestReviewIssueRevision || data.raise.ElementRecordID != httpTestPeerRecordID ||
 		string(data.raise.Values["note"]) != "null" || len(data.raise.AssigneeIDs) != 1 {
 		t.Fatalf("unexpected review issue command: %+v, %s", data, created.Body)

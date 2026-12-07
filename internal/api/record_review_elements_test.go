@@ -2,35 +2,45 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	domainreview "ones.local/backend/internal/domain/review"
 	"ones.local/backend/internal/store"
 )
 
 type recordReviewElementHTTPStore struct {
 	applicationHTTPTestStore
-	actor                     store.Principal
+	actor                     domainreview.Actor
 	projectID, recordID, node string
-	trim                      store.TrimRecordReviewElementInput
-	add                       store.AddRecordReviewElementInput
+	trim                      domainreview.TrimRecordReviewElementInput
+	add                       domainreview.AddRecordReviewElementInput
 	changes                   int
 }
 
-func (s *recordReviewElementHTTPStore) TrimRecordReviewElement(_ context.Context, actor store.Principal, projectID, recordID, nodeID string, input store.TrimRecordReviewElementInput) (store.RecordNodeFlow, error) {
+func (s *recordReviewElementHTTPStore) TrimRecordReviewElement(_ context.Context, actor domainreview.Actor, projectID, recordID, nodeID string, input domainreview.TrimRecordReviewElementInput) (json.RawMessage, error) {
 	s.actor, s.projectID, s.recordID, s.node = actor, projectID, recordID, nodeID
 	s.trim = input
 	s.changes++
-	return store.RecordNodeFlow{RecordID: recordID}, nil
+	return json.Marshal(store.RecordNodeFlow{RecordID: recordID})
 }
 
-func (s *recordReviewElementHTTPStore) AddRecordReviewElement(_ context.Context, actor store.Principal, projectID, recordID, nodeID string, input store.AddRecordReviewElementInput) (store.RecordNodeFlow, error) {
+func (s *recordReviewElementHTTPStore) AddRecordReviewElement(_ context.Context, actor domainreview.Actor, projectID, recordID, nodeID string, input domainreview.AddRecordReviewElementInput) (json.RawMessage, error) {
 	s.actor, s.projectID, s.recordID, s.node = actor, projectID, recordID, nodeID
 	s.add = input
 	s.changes++
-	return store.RecordNodeFlow{RecordID: recordID}, nil
+	return json.Marshal(store.RecordNodeFlow{RecordID: recordID})
+}
+
+func (s *recordReviewElementHTTPStore) RaiseRecordReviewIssue(_ context.Context, _ domainreview.Actor, _, _, _ string, _ domainreview.RaiseRecordReviewIssueInput) (domainreview.RaisedRecordReviewIssue, error) {
+	return domainreview.RaisedRecordReviewIssue{}, nil
+}
+
+func (s *recordReviewElementHTTPStore) RecordReviewIssues(_ context.Context, _ domainreview.Actor, _, _, _ string, _ int, _ domainreview.RecordReviewIssueQuery) (domainreview.RecordReviewIssuePage, error) {
+	return domainreview.RecordReviewIssuePage{}, nil
 }
 
 const (
@@ -74,7 +84,7 @@ func TestRecordReviewElementMutationRoutes(t *testing.T) {
 	}
 	send("trim", testToken, trim, http.StatusOK)
 	send("add", testToken, add, http.StatusOK)
-	if data.changes != 2 || data.actor.MemberID != "member" || data.projectID != "project" ||
+	if data.changes != 2 || data.actor.MemberID() != "member" || data.projectID != "project" ||
 		data.recordID != httpTestRecordID || data.node != "review" || data.trim.Revision != httpTestReviewTrimRevision || data.trim.Attempt != 2 ||
 		data.trim.DeliverableID != httpTestPeerRecordID || data.add.Revision != httpTestReviewAddRevision || data.add.Attempt != 2 || data.add.ElementKey != "checklist" {
 		t.Fatalf("transport changed the authorized mutation inputs: %+v", data)

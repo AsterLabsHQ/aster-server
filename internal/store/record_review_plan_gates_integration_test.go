@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
@@ -105,7 +106,7 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 	source := createReview("接口评审")
 	decide(source.ID, "accepted", "go")
 	decide(source.ID, "failed", "nogo")
-	_, err = repo.TrimRecordReviewElement(ctx, admin, project.ID, source.ID, "review", store.TrimRecordReviewElementInput{
+	_, err = store.ReviewForTest(repo).TrimRecordReviewElement(ctx, admin, project.ID, source.ID, "review", reviewfixture.TrimRecordReviewElementInput{
 		Revision: reviewNodeFixture(t, repo, admin, project.ID, source.ID, "review").TrimReviewElementRevision,
 		Attempt:  1, DeliverableID: bindingID(source.ID, "trimmed"),
 	})

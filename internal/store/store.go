@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
 	"slices"
 )
@@ -19,6 +20,7 @@ type Store struct {
 	notificationIntent notificationIntentReader
 	notificationWriter notificationkit.Writer
 	regionalHolidays   RegionalHolidayReader
+	reviewWriter       reviewkit.Writer
 	searchWriter       searchkit.Writer
 	spaceAuditWriter   definitionkit.SpaceAuditWriter
 }

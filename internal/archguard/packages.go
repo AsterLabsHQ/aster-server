@@ -98,7 +98,10 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/api", "internal/api/automation"}:            "HTTP composition root mounts the automation adapter",
 	{"internal/api", "internal/api/notification"}:          "HTTP composition root mounts the notification adapter",
 	{"internal/importexportkit", "internal/authz"}:         "import collaborators carry authenticated subjects and installation proof",
+	{"internal/reviewkit", "internal/authz"}:               "review collaborators carry authenticated subjects and installation proof",
+	{"internal/reviewkit", "internal/notificationkit"}:     "review operations consume scoped node mutation revisions",
 	{"internal/api", "internal/api/importexport"}:          "HTTP composition root mounts the import adapter",
+	{httpAdapterRoot, httpAdapterRoot + "/review"}:         "HTTP composition root mounts the review adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/workitemquery"}:  "HTTP composition root mounts the work-item read/export adapter",
 	{"internal/query/workitem", "internal/query/views"}:    "work-item query reuses read-only saved view lookup",
 }
@@ -140,6 +143,10 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/planningfixture", "internal/domain/planning"}:         "integration fixtures exercise the planning service",
 	{"internal/testworld/planningfixture", "internal/platform/db"}:             "integration fixtures use the domain transaction manager",
 	{"internal/testworld/planningfixture", "internal/authz"}:                   "integration fixtures construct planning subjects",
+	{"internal/testworld/reviewfixture", "internal/domain/review"}:             "integration fixtures exercise the review service",
+	{"internal/testworld/reviewfixture", "internal/reviewkit"}:                 "integration fixtures share review transaction contracts",
+	{"internal/testworld/reviewfixture", "internal/platform/db"}:               "integration fixtures use the domain transaction manager",
+	{"internal/testworld/reviewfixture", "internal/authz"}:                     "integration fixtures construct review subjects",
 	{"internal/testworld/workitemqueryfixture", "internal/query/workitem"}:     "integration fixtures exercise the work-item query service",
 	{"internal/testworld/workitemqueryfixture", "internal/query/views"}:        "integration fixtures share query caller and filter types",
 	{"internal/testworld/workitemqueryfixture", "internal/platform/db"}:        "integration fixtures use the work-item query transaction manager",
@@ -241,13 +248,13 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
 	case legacyStorePath:
 		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
-	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/metricsfixture", "internal/testworld/planningfixture", "internal/testworld/workitemqueryfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture", "internal/testworld/importexportfixture", "internal/testworld/definitionfixture":
+	case testSupportPath, "internal/testworld/openplatformfixture", "internal/testworld/searchfixture", "internal/testworld/panoramafixture", "internal/testworld/metricsfixture", "internal/testworld/planningfixture", "internal/testworld/reviewfixture", "internal/testworld/workitemqueryfixture", "internal/testworld/notificationfixture", "internal/testworld/identityfixture", "internal/testworld/automationfixture", "internal/testworld/crossspacefixture", "internal/testworld/importexportfixture", "internal/testworld/definitionfixture":
 		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
 	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
 	case "internal/eventbus", "internal/kafkaevents", "internal/memberoidc", "internal/webhook":
 		return packagePolicy{layer: 1, sql: SQLForbidden}, true
-	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit", "internal/importexportkit", "internal/definitionkit", "internal/searchkit":
+	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit", "internal/importexportkit", "internal/definitionkit", "internal/reviewkit", "internal/searchkit":
 		return packagePolicy{layer: 2, sql: SQLForbidden}, true
 	case "cmd/ones", "internal/api", "internal/bench":
 		return packagePolicy{layer: 5, sql: SQLUnmanaged}, true

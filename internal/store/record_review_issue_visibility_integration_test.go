@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
@@ -48,12 +49,12 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {admin.MemberID}},
 		}, "")
 		must(t, err)
-		input := store.RaiseRecordReviewIssueInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, source.ID, "review").RaiseReviewIssueRevision, Attempt: 1, Title: "Sensitive finding"}
+		input := reviewfixture.RaiseRecordReviewIssueInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, source.ID, "review").RaiseReviewIssueRevision, Attempt: 1, Title: "Sensitive finding"}
 		if attach {
 			must(t, db.QueryRowContext(ctx, `SELECT deliverable_id FROM record_plan_generated_deliverables
 				WHERE (tenant_id,project_id,source_id,binding_id)=($1,$2,$3,'ux')`, admin.TenantID, project.ID, source.ID).Scan(&input.ElementRecordID))
 		}
-		raised, err := repo.RaiseRecordReviewIssue(ctx, admin, project.ID, source.ID, "review", input)
+		raised, err := store.ReviewForTest(repo).RaiseRecordReviewIssue(ctx, admin, project.ID, source.ID, "review", input)
 		must(t, err)
 		return source.ID, raised.Issue.RecordID
 	}

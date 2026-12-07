@@ -6,6 +6,7 @@ import (
 
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
 )
 
@@ -21,7 +22,7 @@ func (s *Store) withCrossSpaceHooks(ctx context.Context) context.Context {
 }
 
 // CrossSpaceCollaborators adapts legacy transaction participants to the cross-space service.
-func CrossSpaceCollaborators(writer notificationkit.Writer, searchWriters ...searchkit.Writer) crossspacekit.Collaborators {
+func CrossSpaceCollaborators(writer notificationkit.Writer, reviewWriter reviewkit.Writer, searchWriters ...searchkit.Writer) crossspacekit.Collaborators {
 	var searchWriter searchkit.Writer
 	for _, candidate := range searchWriters {
 		if candidate != nil {
@@ -30,9 +31,9 @@ func CrossSpaceCollaborators(writer notificationkit.Writer, searchWriters ...sea
 	}
 	return crossspacekit.Collaborators{
 		WithNotificationWriter: func(ctx context.Context) context.Context {
-			return searchkit.WithWriter(context.WithValue(ctx, notificationWriterKey{}, writer), searchWriter)
+			return reviewkit.WithWriter(searchkit.WithWriter(context.WithValue(ctx, notificationWriterKey{}, writer), searchWriter), reviewWriter)
 		},
-		LoadClosedReviewGate: loadCrossSpaceClosedReviewGate,
+		LoadClosedReviewGate: loadCrossSpaceClosedReviewGateWithWriter(reviewWriter),
 		Worker:               crossSpaceWorkerCollaborators(),
 		LinkWrite:            crossSpaceLinkWriteCollaborators(),
 		LinkRead:             crossSpaceLinkReadCollaborators(),

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
@@ -44,7 +45,8 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 	oldFlow, err := repo.RecordNodeFlow(ctx, owner, project.ID, withIssue.ID)
 	must(t, err)
 	oldRound := requireNodeState(t, oldFlow, "review", "active").Attempt
-	issue, err := repo.RaiseRecordReviewIssue(ctx, owner, project.ID, withIssue.ID, "review", store.RaiseRecordReviewIssueInput{
+	reviews := store.ReviewForTest(repo)
+	issue, err := reviews.RaiseRecordReviewIssue(ctx, owner, project.ID, withIssue.ID, "review", reviewfixture.RaiseRecordReviewIssueInput{
 		Revision: requireNodeState(t, oldFlow, "review", "active").RaiseReviewIssueRevision, Attempt: oldRound, Title: "Issue in the restricted round",
 		AssigneeIDs: []string{viewer.MemberID},
 	})
@@ -53,8 +55,8 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 		t.Fatalf("fixture must grant the viewer access to the issue work item, separately from its review pin: %+v, %v", readable, err)
 	}
 
-	query := func(actor store.Principal, recordID string, round int) (store.RecordReviewIssuePage, error) {
-		return repo.RecordReviewIssues(ctx, actor, project.ID, recordID, "review", round, store.RecordPageQuery{Limit: 1})
+	query := func(actor store.Principal, recordID string, round int) (reviewfixture.RecordReviewIssuePage, error) {
+		return reviews.RecordReviewIssues(ctx, actor, project.ID, recordID, "review", round, store.RecordPageQuery{Limit: 1})
 	}
 	for _, item := range []store.Record{withoutIssue, withIssue} {
 		_, err = query(viewer, item.ID, oldRound)

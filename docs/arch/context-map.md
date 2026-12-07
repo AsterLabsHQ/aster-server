@@ -8,7 +8,7 @@
 | `definition` | 空间/项目、发布配置和模板生命周期、类型及不可变流程快照 | 向工作项提供发布版本、类型和固定工作流，向所有查询提供范围和可用配置坐标。 [空间治理](../../internal/domain/definition/spaces.go) · [项目定义](../../internal/store/project_definition.go) |
 | `workitem` | 工作项、任务、普通关联、角色与指派、节点执行台账、附件绑定、工作项生命周期 | 给计划/评审提供窄工作项与节点命令，公开按主体投影的节点和工作项数据。 [写路径](../../internal/store/records.go) · [节点](../../internal/store/record_node_runtime.go) |
 | `planning` | 排期、依赖、草稿/发布、基线、区域节假日、计划团队和生成交付物关系 | 提供可用时段、节点计划门禁和图依赖事实。变更工作项或节点运行态经用例协调。 [排期](../../internal/store/record_plan_schedule.go) · [交付物](../../internal/store/record_plan_deliverable_generation.go) |
-| `review` | 评审要素与问题关系、轮次结论、问题闭合门禁 | 提供可阻断节点完成的计划与评审事实。新问题的工作项和评审绑定在同一用例事务。 [问题写入](../../internal/store/record_review_issues.go) · [问题门禁](../../internal/store/record_review_issue_gates.go) |
+| `review` | 评审要素与问题关系、轮次结论、问题闭合门禁 | 提供可阻断节点完成的计划与评审事实。新问题的工作项和评审绑定在同一用例事务。 [问题写入](../../internal/domain/review/issues.go) · [问题门禁](../../internal/domain/review/gates.go) |
 | `crossspace` | 空间关系、双端方向授权、字段/流转/节点同步规则、同步任务和收据 | 以双端授权与当前版本证明调用目标域命令。收据可供当前端授权查看。 成员或安装凭据经 HTTP 授权后进入域服务。 [HTTP 适配器](../../internal/api/crossspace/handler.go) · [事务协作者](../../internal/api/crossspace_composition.go#L15) · [同步领取](../../internal/domain/crossspace/worker.go#L31) |
 | `automation` | 规则版本、触发器、运行记录、消费水位与定时事件 | 规则执行发布者和应用安装需有当前业务权限。经用例触发工作项、通知等动作。 [事件 worker](../../internal/domain/automation/worker.go) |
 | `notification` | 成员收件、未读归并、标读、渠道配置和渠道发件 | 接收域事件作为来源并生成按受众呈现的内容。标读与是否可读都使用当前作用域权限。 [收件事实](../../internal/domain/notification/member_notifications.go) · [归并](../../internal/domain/notification/member_notification_merge.go) |

@@ -16,6 +16,7 @@ import (
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	panoramaapi "ones.local/backend/internal/api/panorama"
 	planningapi "ones.local/backend/internal/api/planning"
+	reviewapi "ones.local/backend/internal/api/review"
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
@@ -25,6 +26,7 @@ import (
 	"ones.local/backend/internal/domain/definition"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
+	domainreview "ones.local/backend/internal/domain/review"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
@@ -306,6 +308,19 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		},
 		WriteError:  writeError,
 		HandleError: svc.storeError,
+	})
+	reviewHandler := reviewapi.NewHandler(svc.review, reviewapi.Hooks{
+		ReadJSON: func(ctx kratoshttp.Context, sizeLimit int64, target any, validate func([]byte) error) bool {
+			return readJSONInto(ctx, sizeLimit, validate, target)
+		},
+		ValidateObjectMembers:    validateObjectMembers,
+		ValidateObjectProperties: validateObjectProperties,
+		ValidateFieldAssignments: validateFieldAssignmentsJSON,
+		ValidIdentifier:          validIdentifier,
+		ValidUniqueIdentifiers:   validUniqueIdentifiers,
+		ValidWorkItemID:          store.ValidWorkItemID,
+		WriteError:               writeError,
+		HandleError:              svc.storeError,
 	})
 	bindings := []authorizationHTTPBinding{
 		raw(http.MethodGet, "/healthz", authz.CredentialAnonymous, svc.health),
@@ -660,10 +675,24 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:act", svc.actOnRecordNode),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:actFromNotification", svc.actOnRecordNodeFromNotification),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/record-node-intents/{intentId}:withdraw", svc.withdrawRecordNodeIntent),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-elements:trim", svc.trimRecordReviewElement),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-elements:add", svc.addRecordReviewElement),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues", svc.raiseRecordReviewIssue),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues", svc.listRecordReviewIssues, workItemsRead),
+	)
+	for _, route := range reviewHandler.Routes(workItemsRead) {
+		bindings = append(bindings, authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
+				actor := domainreview.Actor{Subject: subject, RequestID: request.actor.RequestID}
+				if subject.Kind() == authz.Installation {
+					bearer, err := request.actor.InstallationBearer()
+					if err != nil {
+						return svc.storeError(ctx, actor.RequestID, err)
+					}
+					actor.Bearer = bearer
+				}
+				return route.Handler(ctx, actor)
+			}),
+		})
+	}
+	bindings = append(bindings,
 		member(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/assignees", svc.setRecordNodeAssignees),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:archive", svc.setRecordArchived(true)),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:restore", svc.setRecordArchived(false)),

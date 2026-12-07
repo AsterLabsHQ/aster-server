@@ -6,6 +6,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
@@ -33,11 +34,11 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 		}
 		return source
 	}
-	raise := func(source store.Record) (store.RaisedRecordReviewIssue, error) {
+	raise := func(source store.Record) (reviewfixture.RaisedRecordReviewIssue, error) {
 		t.Helper()
 		flow, err := repo.RecordNodeFlow(ctx, admin, project.ID, source.ID)
 		must(t, err)
-		return repo.RaiseRecordReviewIssue(ctx, admin, project.ID, source.ID, "review", store.RaiseRecordReviewIssueInput{
+		return store.ReviewForTest(repo).RaiseRecordReviewIssue(ctx, admin, project.ID, source.ID, "review", reviewfixture.RaiseRecordReviewIssueInput{
 			Revision: requireNodeState(t, flow, "review", "active").RaiseReviewIssueRevision, Attempt: 1, Title: "Resolve API error codes", AssigneeIDs: []string{assignee.MemberID},
 		})
 	}

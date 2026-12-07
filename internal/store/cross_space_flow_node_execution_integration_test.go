@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
@@ -190,7 +191,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	act("prepare", "confirm", "")
 	act("verify", "confirm", "")
 	pending := flow()
-	issue, err := repo.RaiseRecordReviewIssue(ctx, owner, target.ID, receiver.ID, automaticID, store.RaiseRecordReviewIssueInput{
+	issue, err := store.ReviewForTest(repo).RaiseRecordReviewIssue(ctx, owner, target.ID, receiver.ID, automaticID, reviewfixture.RaiseRecordReviewIssueInput{
 		Revision: requireNodeState(t, pending, automaticID, "active").RaiseReviewIssueRevision, Attempt: 1, Title: "Fix before receiving",
 	})
 	must(t, err)

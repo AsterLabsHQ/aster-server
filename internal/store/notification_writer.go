@@ -14,7 +14,7 @@ func WithNotificationWriter(writer notificationkit.Writer) StoreOption {
 }
 
 func (s *Store) withNotificationWriter(ctx context.Context) context.Context {
-	return s.withSearchWriter(s.withCrossSpaceHooks(context.WithValue(ctx, notificationWriterKey{}, s.notificationWriter)))
+	return s.withReviewWriter(s.withSearchWriter(s.withCrossSpaceHooks(context.WithValue(ctx, notificationWriterKey{}, s.notificationWriter))))
 }
 
 func notificationWriterFrom(ctx context.Context) notificationkit.Writer {
