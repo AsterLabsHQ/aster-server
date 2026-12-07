@@ -98,6 +98,7 @@ func (s *Store) PanoramaViewRecycleBin(ctx context.Context, actor Principal, spa
 }
 
 func (s *Store) RestorePanoramaViewFromRecycleBin(ctx context.Context, actor Principal, spaceID, viewID string, revision PanoramaRecycleRevision) (PanoramaView, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return PanoramaView{}, applicationOperationForbidden()
 	}

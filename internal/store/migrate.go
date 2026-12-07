@@ -78,7 +78,7 @@ func Migrate(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
 	return tx.Commit()
 }
 
-func SeedDemo(ctx context.Context, db *sql.DB) error {
+func SeedDemo(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -95,11 +95,13 @@ func SeedDemo(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, demoSQL); err != nil {
 			return fmt.Errorf("seed demo: %w", err)
 		}
-		if err := seedDemoRecordSearchDocuments(ctx, tx); err != nil {
-			return fmt.Errorf("index demo work items: %w", err)
-		}
-		if err := seedDemoCatalogSearchDocuments(ctx, tx); err != nil {
-			return fmt.Errorf("index demo project: %w", err)
+		for _, hook := range hooks {
+			if hook == nil {
+				continue
+			}
+			if err := hook(ctx, tx); err != nil {
+				return err
+			}
 		}
 	}
 	if err := ensureFixtureTenantAdmin(ctx, tx, DemoTenantID, DemoMemberID, uuid.MustParse("019b76da-a801-7a87-858d-5ed207400001")); err != nil {

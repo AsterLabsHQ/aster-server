@@ -21,7 +21,7 @@ func AttachCrossSpaceForTest(repo *Store) *Store {
 
 // CrossSpaceServiceForTest runs extracted cross-space commands with the fixture's writers.
 func CrossSpaceServiceForTest(repo *Store) *crossspacefixture.Service {
-	return crossspacefixture.New(repo.db, CrossSpaceCollaborators(repo.notificationWriter))
+	return crossspacefixture.New(repo.db, CrossSpaceCollaborators(repo.notificationWriter, repo.searchWriter))
 }
 
 // CrossSpaceActorForTest retains the credential proof held by a Store fixture principal.

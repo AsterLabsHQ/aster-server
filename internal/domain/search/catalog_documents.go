@@ -1,4 +1,4 @@
-package store
+package search
 
 import (
 	"context"
@@ -11,10 +11,10 @@ func writeCatalogSearchTitle(ctx context.Context, tx *sql.Tx, tenantID, projectI
 	}, title, false)
 }
 
-func seedDemoCatalogSearchDocuments(ctx context.Context, tx *sql.Tx) error {
+func seedDemoCatalogSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string) error {
 	var name string
-	if err := tx.QueryRowContext(ctx, `SELECT name FROM projects WHERE (tenant_id,id)=($1,$2)`, DemoTenantID, DemoProjectID).Scan(&name); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT name FROM projects WHERE (tenant_id,id)=($1,$2)`, tenantID, projectID).Scan(&name); err != nil {
 		return err
 	}
-	return writeCatalogSearchTitle(ctx, tx, DemoTenantID, DemoProjectID, "project", DemoProjectID, name)
+	return writeCatalogSearchTitle(ctx, tx, tenantID, projectID, "project", projectID, name)
 }

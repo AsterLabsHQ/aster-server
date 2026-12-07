@@ -148,6 +148,7 @@ func (s *Store) UpdateProjectViewMetricChart(ctx context.Context, actor Principa
 func (s *Store) saveProjectViewMetricChart(ctx context.Context, actor Principal, projectID, viewID, chartID string,
 	input MetricChartInput,
 ) (MetricChart, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return MetricChart{}, applicationOperationForbidden()
 	}
@@ -180,6 +181,7 @@ func (s *Store) saveProjectViewMetricChart(ctx context.Context, actor Principal,
 }
 
 func (s *Store) DeleteProjectViewMetricChart(ctx context.Context, actor Principal, projectID, viewID, chartID string, revision int64) error {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return applicationOperationForbidden()
 	}
@@ -233,6 +235,7 @@ func (s *Store) ProjectViewMetricChartRecycleBin(ctx context.Context, actor Prin
 func (s *Store) RestoreProjectViewMetricChartFromRecycleBin(ctx context.Context, actor Principal, projectID, viewID, chartID string,
 	revision int64,
 ) (MetricChartRecycleBinEntry, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return MetricChartRecycleBinEntry{}, applicationOperationForbidden()
 	}

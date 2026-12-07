@@ -7,9 +7,10 @@ import (
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/searchkit"
 )
 
-func automationWorkerCollaborators(crossSpace crossspacekit.Hooks) automationkit.WorkerCollaborators {
+func automationWorkerCollaborators(crossSpace crossspacekit.Hooks, searchWriter searchkit.Writer) automationkit.WorkerCollaborators {
 	return automationkit.WorkerCollaborators{
 		LockedProjectScopeActive: lockedProjectScopeActive,
 		LoadExecution: func(ctx context.Context, tx *sql.Tx, rule automationkit.AutomationRuleRevision, lock bool) (context.Context, automationkit.Actor, error) {
@@ -21,13 +22,13 @@ func automationWorkerCollaborators(crossSpace crossspacekit.Hooks) automationkit
 		ValidateRecurrenceConditions: validateAutomationRecurrenceConditionsTx,
 		ValidateMetricDigest:         validateMetricDigestAutomation,
 		TransitionWorkItem: func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-			return transitionAutomationWorkItem(crossspacekit.WithHooks(ctx, crossSpace), tx, input)
+			return transitionAutomationWorkItem(searchkit.WithWriter(crossspacekit.WithHooks(ctx, crossSpace), searchWriter), tx, input)
 		},
 		UpdateWorkItemFields: func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-			return updateAutomationWorkItemFields(crossspacekit.WithHooks(ctx, crossSpace), tx, input)
+			return updateAutomationWorkItemFields(searchkit.WithWriter(crossspacekit.WithHooks(ctx, crossSpace), searchWriter), tx, input)
 		},
 		CreateWorkItem: func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-			return createAutomationWorkItem(crossspacekit.WithHooks(ctx, crossSpace), tx, input)
+			return createAutomationWorkItem(searchkit.WithWriter(crossspacekit.WithHooks(ctx, crossSpace), searchWriter), tx, input)
 		},
 		LoadNotificationRecipients: loadAutomationWorkerRecipients,
 		LoadNotificationChannel:    loadAutomationWorkerChannel,

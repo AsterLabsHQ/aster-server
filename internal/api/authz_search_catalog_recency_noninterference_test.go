@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	domainsearch "ones.local/backend/internal/domain/search"
 	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
@@ -26,7 +27,7 @@ func TestSearchCatalogRecencyIgnoresHiddenViewWritesOnPostgres(t *testing.T) {
 		Sources: []store.PanoramaViewSource{visibleSource},
 	}, http.StatusCreated)
 	viewPath, panoramaPath := viewCollection+"/"+view.ID, panoramaCollection+"/"+panorama.ID
-	for _, ref := range []store.RecentSearchItemRef{
+	for _, ref := range []domainsearch.RecentSearchItemRef{
 		{Kind: "view", ID: view.ID, ProjectID: world.project.ID},
 		{Kind: "view", ID: panorama.ID},
 	} {

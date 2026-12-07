@@ -170,3 +170,53 @@ migrations:
     from_source: internal/store/tenant_provisioning.go
     to_function: CreateTenant
     to_source: internal/domain/identity/tenant_provisioning.go
+  - kind: maintenance
+    entry: seed-demo
+    owner: search
+    operation: delete
+    tables:
+      - search_documents
+    from_function: upsertSearchDocuments
+    from_source: internal/store/search_documents.go
+    to_function: upsertSearchDocuments
+    to_source: internal/domain/search/documents.go
+  - kind: maintenance
+    entry: search-reindex
+    owner: search
+    operation: delete
+    tables:
+      - search_documents
+    from_function: upsertSearchDocuments
+    from_source: internal/store/search_documents.go
+    to_function: upsertSearchDocuments
+    to_source: internal/domain/search/documents.go
+  - kind: maintenance
+    entry: seed-demo
+    owner: search
+    operation: insert
+    tables:
+      - search_documents
+    from_function: upsertSearchDocuments
+    from_source: internal/store/search_documents.go
+    to_function: upsertSearchDocuments
+    to_source: internal/domain/search/documents.go
+  - kind: maintenance
+    entry: search-reindex
+    owner: search
+    operation: insert
+    tables:
+      - search_documents
+    from_function: upsertSearchDocuments
+    from_source: internal/store/search_documents.go
+    to_function: upsertSearchDocuments
+    to_source: internal/domain/search/documents.go
+  - kind: maintenance
+    entry: search-reindex
+    owner: search
+    operation: delete
+    tables:
+      - search_documents
+    from_function: removeRecordSearchDocuments
+    from_source: internal/store/search_record_documents.go
+    to_function: removeRecordSearchDocuments
+    to_source: internal/domain/search/record_documents.go

@@ -6,6 +6,7 @@ import (
 
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/searchkit"
 )
 
 var errMissingCrossSpaceWriter = errors.New("cross-space transaction writer is required")
@@ -20,10 +21,16 @@ func (s *Store) withCrossSpaceHooks(ctx context.Context) context.Context {
 }
 
 // CrossSpaceCollaborators adapts legacy transaction participants to the cross-space service.
-func CrossSpaceCollaborators(writer notificationkit.Writer) crossspacekit.Collaborators {
+func CrossSpaceCollaborators(writer notificationkit.Writer, searchWriters ...searchkit.Writer) crossspacekit.Collaborators {
+	var searchWriter searchkit.Writer
+	for _, candidate := range searchWriters {
+		if candidate != nil {
+			searchWriter = candidate
+		}
+	}
 	return crossspacekit.Collaborators{
 		WithNotificationWriter: func(ctx context.Context) context.Context {
-			return context.WithValue(ctx, notificationWriterKey{}, writer)
+			return searchkit.WithWriter(context.WithValue(ctx, notificationWriterKey{}, writer), searchWriter)
 		},
 		LoadClosedReviewGate: loadCrossSpaceClosedReviewGate,
 		Worker:               crossSpaceWorkerCollaborators(),

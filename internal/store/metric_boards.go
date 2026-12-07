@@ -323,6 +323,7 @@ func normalizeMetricBoardInput(input MetricBoardInput) (MetricBoardInput, []byte
 }
 
 func (s *Store) CreateMetricBoard(ctx context.Context, actor Principal, scope MetricBoardScope, input MetricBoardInput) (MetricBoard, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return MetricBoard{}, applicationOperationForbidden()
 	}
@@ -382,6 +383,7 @@ func (s *Store) CreateMetricBoard(ctx context.Context, actor Principal, scope Me
 }
 
 func (s *Store) UpdateMetricBoard(ctx context.Context, actor Principal, id string, input MetricBoardInput) (MetricBoard, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return MetricBoard{}, applicationOperationForbidden()
 	}

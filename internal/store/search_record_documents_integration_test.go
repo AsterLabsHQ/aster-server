@@ -13,7 +13,7 @@ import (
 func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	var fixtureCount int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM search_documents
@@ -130,7 +130,7 @@ func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T
 func TestRecordNodeSubmissionUpdatesSearchFragmentsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "节点表单搜索片段"})
 	must(t, err)
@@ -161,7 +161,7 @@ func TestRecordNodeSubmissionUpdatesSearchFragmentsOnPostgres(t *testing.T) {
 func TestSearchReindexRetainsUnboundDescriptionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "解绑字段索引"})
 	must(t, err)
@@ -202,7 +202,7 @@ func TestSearchReindexRetainsUnboundDescriptionOnPostgres(t *testing.T) {
 	projectDefinition.Types[0].FieldBindings = nil
 	_, err = publishProjectDefinition(ctx, repo, actor, project.ID, projectDefinition)
 	must(t, err)
-	_, err = repo.ReindexSearch(ctx, project.ID)
+	_, err = reindexSearch(repo, ctx, project.ID)
 	must(t, err)
 	assertFragment(false)
 

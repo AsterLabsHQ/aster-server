@@ -46,7 +46,7 @@ func drainRecordImports(t *testing.T, ctx context.Context, importer *importexpor
 func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	importer := importExportServiceForTest(db, repo)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}

@@ -23,6 +23,7 @@ import (
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
+	domainsearch "ones.local/backend/internal/domain/search"
 	platformdb "ones.local/backend/internal/platform/db"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	querypanorama "ones.local/backend/internal/query/panorama"
@@ -279,6 +280,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		planningSvc := api.NewPlanningService(tx)
 		platform := openplatform.NewService(tx)
 		searchSvc := querysearch.NewService(tx)
+		searchWriteSvc := domainsearch.NewService(tx)
 		if err := api.Register(kratosSrv, repo, api.Config{
 			PlainHTTP:        true,
 			HolidayCalendars: planningSvc,
@@ -289,6 +291,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			Views:            viewsSvc,
 			Schedule:         scheduleSvc,
 			Search:           searchSvc,
+			SearchWriter:     searchWriteSvc,
 			Panorama:         panoramaSvc,
 			Metrics:          metricsSvc,
 			WorkItemQuery:    workItemSvc,

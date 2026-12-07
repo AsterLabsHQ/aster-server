@@ -34,8 +34,8 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	}
 	chart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, chartInput)
 	must(t, err)
-	boardRef := store.RecentSearchItemRef{Kind: "dashboard", ID: board.ID}
-	must(t, repo.RecordRecentSearchItem(ctx, reader, boardRef))
+	boardRef := searchfixture.RecentSearchItemRef{Kind: "dashboard", ID: board.ID}
+	must(t, recordRecentSearchItem(repo, ctx, reader, boardRef))
 
 	input := searchfixture.GlobalSearchInput{
 		Query: term, Categories: []string{searchfixture.SearchProjects, searchfixture.SearchCharts},

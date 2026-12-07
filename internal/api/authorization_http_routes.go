@@ -125,6 +125,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	searchHandler := searchapi.NewHandler(
 		svc.search,
+		searchapi.WithWriter(svc.searchWriter),
 		searchapi.WithErrorCodeObserver(captureAccessLogErrorCode),
 		searchapi.WithFailureLogger(logRequestFailure),
 	)
@@ -357,7 +358,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	bindings = append(bindings,
 		authorizationHTTPBinding{entry: meEntry, handler: meHandler},
 		mountSearch(searchHandler.RecentSearchItemsRoute()),
-		member(http.MethodPost, "/open/v1/me/recent-items", svc.recordRecentSearchItem),
+		mountSearch(searchHandler.RecordRecentSearchItemRoute()),
 	)
 	mountNotification(notificationHandler.InboxOverviewRoutes()...)
 	bindings = append(bindings, member(http.MethodGet, "/open/v1/me/followed-work-items", svc.followedRecords))

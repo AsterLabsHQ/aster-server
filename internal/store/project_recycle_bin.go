@@ -107,6 +107,7 @@ func (s *Store) RestoreProjectFromRecycleBin(ctx context.Context, actor Principa
 }
 
 func (s *Store) changeProjectLifecycle(ctx context.Context, actor Principal, projectID string, revision int64, deleting bool) (ProjectRecycleBinEntry, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return ProjectRecycleBinEntry{}, applicationOperationForbidden()
 	}

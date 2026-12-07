@@ -6,6 +6,7 @@ import (
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/searchkit"
 )
 
 func principalFromAutomationActor(actor automationkit.Actor) Principal {
@@ -16,7 +17,13 @@ func principalFromAutomationActor(actor automationkit.Actor) Principal {
 }
 
 // AutomationCollaborators shares live policy checks and work-item reads with automation.
-func AutomationCollaborators(crossSpace crossspacekit.Hooks) automationkit.Collaborators {
+func AutomationCollaborators(crossSpace crossspacekit.Hooks, searchWriters ...searchkit.Writer) automationkit.Collaborators {
+	var searchWriter searchkit.Writer
+	for _, candidate := range searchWriters {
+		if candidate != nil {
+			searchWriter = candidate
+		}
+	}
 	return automationkit.Collaborators{
 		AuthorizeConfiguration:         authorizeAutomationConfigurationTx,
 		LoadProjectTemplates:           loadAutomationTemplatesTx,
@@ -28,7 +35,7 @@ func AutomationCollaborators(crossSpace crossspacekit.Hooks) automationkit.Colla
 		LockProjectNotificationChannel: lockAutomationProjectNotificationChannelTx,
 		AppendRuleEvent:                appendAutomationRuleEventTx,
 		Preview:                        automationPreviewCollaborators(),
-		Worker:                         automationWorkerCollaborators(crossSpace),
+		Worker:                         automationWorkerCollaborators(crossSpace, searchWriter),
 	}
 }
 

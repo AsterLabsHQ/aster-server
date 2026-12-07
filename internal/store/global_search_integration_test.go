@@ -82,7 +82,7 @@ func searchFixtureRecord(t *testing.T, repo *store.Store, actor store.Principal,
 func TestGlobalSearchRanksMatchesAndPaginatesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	definition := sampleProjectDefinition()
 	definition.Fields[1].Kind = "rich_text"
@@ -203,7 +203,7 @@ func TestGlobalSearchRanksMatchesAndPaginatesOnPostgres(t *testing.T) {
 func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -371,7 +371,7 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	project := newSearchAcceptanceProject(t, repo, admin, "搜索筛选项目", sampleProjectDefinition())
@@ -447,7 +447,7 @@ func TestGlobalSearchForcesCustomPlanModeOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	db.SetMaxOpenConns(1)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project := newSearchAcceptanceProject(t, repo, admin, "自定义计划模式验证", sampleProjectDefinition())
 	rec := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
@@ -472,7 +472,7 @@ func TestGlobalSearchForcesCustomPlanModeOnPostgres(t *testing.T) {
 func TestGlobalSearchShortSpacedPinyinSkipsTrigramOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project := newSearchAcceptanceProject(t, repo, admin, "拼音短查询边界验证", sampleProjectDefinition())
 	han := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
@@ -499,7 +499,7 @@ func TestGlobalSearchShortSpacedPinyinSkipsTrigramOnPostgres(t *testing.T) {
 func TestGlobalSearchAuthorizedPaginationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	definition := sampleProjectDefinition()

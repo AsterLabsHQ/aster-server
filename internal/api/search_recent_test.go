@@ -11,23 +11,28 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	domainsearch "ones.local/backend/internal/domain/search"
 	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
 )
 
-const recentSearchItemPath = "/open/v1/me/recent-items"
+const (
+	recentSearchItemPath        = "/open/v1/me/recent-items"
+	maxRecentSearchItemTestBody = 4 << 10
+)
 
 type recentSearchHTTPStore struct {
 	applicationHTTPTestStore
 	caller    querysearch.Caller
-	reports   []store.RecentSearchItemRef
+	subject   authz.Subject
+	reports   []domainsearch.RecentSearchItemRef
 	items     []querysearch.RecentSearchItem
 	readCalls int
 	err       error
 }
 
-func (s *recentSearchHTTPStore) RecordRecentSearchItem(_ context.Context, actor store.Principal, ref store.RecentSearchItemRef) error {
-	s.actor = actor
+func (s *recentSearchHTTPStore) RecordRecentSearchItem(_ context.Context, subject authz.Subject, ref domainsearch.RecentSearchItemRef) error {
+	s.subject = subject
 	s.reports = append(s.reports, ref)
 	return s.err
 }
@@ -77,14 +82,14 @@ func TestRecentSearchItemsHTTPTransport(t *testing.T) {
 			t.Fatalf("report returned %d %s", res.Code, res.Body)
 		}
 	}
-	want := []store.RecentSearchItemRef{
+	want := []domainsearch.RecentSearchItemRef{
 		{Kind: "work_item", ID: httpTestRecordID, ProjectID: "project"},
 		{Kind: "view", ID: "project-view", ProjectID: "project"},
 		{Kind: "view", ID: "panorama-view"},
 		{Kind: "dashboard", ID: httpTestRecordID},
 	}
-	if !reflect.DeepEqual(repo.reports, want) || repo.actor.MemberID != "member" || repo.actor.TenantID != "tenant" {
-		t.Fatalf("recent item references or actor changed at the boundary: %+v / %+v", repo.reports, repo.actor)
+	if !reflect.DeepEqual(repo.reports, want) || repo.subject.MemberID() != "member" || repo.subject.TenantID() != "tenant" {
+		t.Fatalf("recent item references or actor changed at the boundary: %+v / %+v", repo.reports, repo.subject)
 	}
 
 	res := doRecentSearchRequest(server, http.MethodGet, recentSearchItemPath, testToken, "")
@@ -136,7 +141,7 @@ func TestRecentSearchItemTransportRejectsInvalidAndApplicationCalls(t *testing.T
 		})
 	}
 	const good = `{"kind":"view","id":"view"}`
-	if res := doRecentSearchRequest(server, http.MethodPost, recentSearchItemPath, testToken, strings.Repeat(" ", maxRecentSearchItemBody)+good); res.Code != http.StatusRequestEntityTooLarge {
+	if res := doRecentSearchRequest(server, http.MethodPost, recentSearchItemPath, testToken, strings.Repeat(" ", maxRecentSearchItemTestBody)+good); res.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized reference returned %d %s", res.Code, res.Body)
 	}
 	for _, method := range []string{http.MethodPost, http.MethodGet} {

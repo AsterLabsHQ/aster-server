@@ -8,6 +8,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
+	domainsearch "ones.local/backend/internal/domain/search"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
@@ -15,7 +16,10 @@ import (
 func newIdentityTestRepository(db *sql.DB, options ...store.StoreOption) (*store.Store, *domainidentity.Service) {
 	identity := domainidentity.NewService(platformdb.NewTxManager(db),
 		domainidentity.WithProjectMemberDeactivation(store.ApplyProjectMemberDeactivation))
-	repo := store.New(db, append(options, store.WithSpaceAuditWriter(definition.AppendSpaceEventTx))...)
+	repo := store.New(db, append(options,
+		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
+		store.WithSearchWriter(domainsearch.Writer()),
+	)...)
 	return repo, identity
 }
 

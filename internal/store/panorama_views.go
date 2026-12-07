@@ -227,6 +227,7 @@ func projectPanoramaViewDetail(ctx context.Context, tx *sql.Tx, actor Principal,
 }
 
 func (s *Store) CreatePanoramaView(ctx context.Context, actor Principal, input PanoramaViewInput) (PanoramaView, error) {
+	ctx = s.withSearchWriter(ctx)
 	if err := normalizePanoramaViewScope(&input); err != nil {
 		return PanoramaView{}, err
 	}
@@ -331,6 +332,7 @@ func (s *Store) CreatePanoramaView(ctx context.Context, actor Principal, input P
 }
 
 func (s *Store) DeletePanoramaView(ctx context.Context, actor Principal, viewID string, revision PanoramaSettingsRevision) error {
+	ctx = s.withSearchWriter(ctx)
 	if !configIdentifier.MatchString(viewID) || !ValidPanoramaSettingsRevision(revision) {
 		return invalid("invalid_panorama_view_revision", "请选择有效的全景视图和当前修订号")
 	}

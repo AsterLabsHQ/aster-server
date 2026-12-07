@@ -9,7 +9,7 @@ import (
 func TestSearchReindexProjectAndDatabaseOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	count := func(projectID string) int {
 		t.Helper()
 		var result int
@@ -24,7 +24,7 @@ func TestSearchReindexProjectAndDatabaseOnPostgres(t *testing.T) {
 	_, err := db.ExecContext(ctx, `DELETE FROM search_documents`)
 	must(t, err)
 	for range 2 {
-		result, err := repo.ReindexSearch(ctx, store.DemoProjectID)
+		result, err := reindexSearch(repo, ctx, store.DemoProjectID)
 		must(t, err)
 		if result.Projects != 1 || result.Records == 0 || count(store.DemoProjectID) != projectCount {
 			t.Fatalf("unexpected project reconstruction %+v", result)
@@ -32,11 +32,11 @@ func TestSearchReindexProjectAndDatabaseOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `DELETE FROM search_documents`)
 	must(t, err)
-	result, err := repo.ReindexSearch(ctx, "")
+	result, err := reindexSearch(repo, ctx, "")
 	must(t, err)
 	if result.Projects == 0 || count("") < projectCount {
 		t.Fatalf("unexpected database reconstruction %+v", result)
 	}
-	_, err = repo.ReindexSearch(ctx, "missing-search-project")
+	_, err = reindexSearch(repo, ctx, "missing-search-project")
 	requireStatus(t, err, 404)
 }

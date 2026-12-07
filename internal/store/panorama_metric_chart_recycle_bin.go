@@ -55,6 +55,7 @@ func (s *Store) PanoramaMetricChartRecycleBin(ctx context.Context, actor Princip
 func (s *Store) RestorePanoramaMetricChartFromRecycleBin(ctx context.Context, actor Principal,
 	viewID, chartID string, revision int64,
 ) (MetricChartRecycleBinEntry, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return MetricChartRecycleBinEntry{}, applicationOperationForbidden()
 	}

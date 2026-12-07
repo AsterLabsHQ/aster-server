@@ -13,6 +13,7 @@ import (
 
 	searchapi "ones.local/backend/internal/api/search"
 	"ones.local/backend/internal/authz"
+	domainsearch "ones.local/backend/internal/domain/search"
 	"ones.local/backend/internal/platform/errs"
 	querysearch "ones.local/backend/internal/query/search"
 )
@@ -26,6 +27,18 @@ type stubSearchReader struct {
 	recentCalls  int
 	recentItems  []querysearch.RecentSearchItem
 	err          error
+}
+
+type stubSearchWriter struct {
+	subject authz.Subject
+	reports []domainsearch.RecentSearchItemRef
+	err     error
+}
+
+func (s *stubSearchWriter) RecordRecentSearchItem(_ context.Context, subject authz.Subject, ref domainsearch.RecentSearchItemRef) error {
+	s.subject = subject
+	s.reports = append(s.reports, ref)
+	return s.err
 }
 
 func (s *stubSearchReader) GlobalSearch(_ context.Context, caller querysearch.Caller, input querysearch.GlobalSearchInput) (querysearch.GlobalSearchResult, error) {
@@ -49,13 +62,14 @@ func (s *stubSearchReader) RecentSearchItems(_ context.Context, caller querysear
 	return s.recentItems, s.err
 }
 
-func mountTestSearchServer(t *testing.T, reader searchapi.Reader, caller querysearch.Caller) *kratoshttp.Server {
+func mountTestSearchServer(t *testing.T, reader searchapi.Reader, writer searchapi.Writer, caller querysearch.Caller) *kratoshttp.Server {
 	t.Helper()
-	h := searchapi.NewHandler(reader)
+	h := searchapi.NewHandler(reader, searchapi.WithWriter(writer))
 	srv := kratoshttp.NewServer()
 	root := srv.Route("/")
 	for _, route := range []searchapi.Route{
 		h.RecentSearchItemsRoute(),
+		h.RecordRecentSearchItemRoute(),
 		h.GlobalSearchRoute(),
 		h.SuggestSearchRoute(),
 	} {
@@ -73,7 +87,8 @@ func TestSearchAdapterRoutesAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := &stubSearchReader{}
-	srv := mountTestSearchServer(t, reader, querysearch.MemberCaller(subject))
+	writer := &stubSearchWriter{}
+	srv := mountTestSearchServer(t, reader, writer, querysearch.MemberCaller(subject))
 
 	// Valid POST /open/v1/search
 	req := httptest.NewRequest(http.MethodPost, "/open/v1/search", strings.NewReader(`{"query":"接口","categories":["work_items"],"limit":5}`))
@@ -158,6 +173,70 @@ func TestSearchAdapterRoutesAndValidation(t *testing.T) {
 	if got := h.RecentSearchItemsRoute().Entry; got.Method != http.MethodGet || got.Path != "/open/v1/me/recent-items" ||
 		got.Credentials != authz.MemberCredentials || len(got.ApplicationScopes) != 0 {
 		t.Fatalf("RecentSearchItemsRoute entry mismatch: %+v", got)
+	}
+	if got := h.RecordRecentSearchItemRoute().Entry; got.Method != http.MethodPost || got.Path != "/open/v1/me/recent-items" ||
+		got.Credentials != authz.MemberCredentials || len(got.ApplicationScopes) != 0 {
+		t.Fatalf("RecordRecentSearchItemRoute entry mismatch: %+v", got)
+	}
+
+	// Valid POST /open/v1/me/recent-items
+	const validUUID = "019b76da-a800-7000-8001-000000000001"
+	for _, body := range []string{
+		`{"kind":"work_item","id":"` + validUUID + `","projectId":"proj-1"}`,
+		`{"kind":"view","id":"view-1","projectId":"proj-1"}`,
+		`{"kind":"view","id":"panorama-1"}`,
+		`{"kind":"dashboard","id":"` + validUUID + `"}`,
+	} {
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/me/recent-items", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res = httptest.NewRecorder()
+		srv.ServeHTTP(res, req)
+		if res.Code != http.StatusNoContent || res.Body.Len() != 0 {
+			t.Fatalf("valid POST recent-items failed for %s: %d %s", body, res.Code, res.Body)
+		}
+	}
+	wantReports := []domainsearch.RecentSearchItemRef{
+		{Kind: "work_item", ID: validUUID, ProjectID: "proj-1"},
+		{Kind: "view", ID: "view-1", ProjectID: "proj-1"},
+		{Kind: "view", ID: "panorama-1"},
+		{Kind: "dashboard", ID: validUUID},
+	}
+	if !reflect.DeepEqual(writer.reports, wantReports) || writer.subject != subject {
+		t.Fatalf("writer reports mismatch: %+v / %+v", writer.reports, writer.subject)
+	}
+
+	// Reject query string, bad media type, invalid payloads, and map domain errors
+	req = httptest.NewRequest(http.MethodPost, "/open/v1/me/recent-items?limit=1", strings.NewReader(`{"kind":"view","id":"v1"}`))
+	req.Header.Set("Content-Type", "application/json")
+	res = httptest.NewRecorder()
+	srv.ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_query"`) {
+		t.Fatalf("expected invalid_query on POST recent-items with query: %d %s", res.Code, res.Body)
+	}
+	for _, body := range []string{
+		`{"kind":"chart","id":"` + validUUID + `"}`,
+		`{"kind":"work_item","id":"` + validUUID + `"}`,
+		`{"kind":"view","id":"v1","projectId":""}`,
+		`{"kind":"view","id":"v1","extra":1}`,
+	} {
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/me/recent-items", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res = httptest.NewRecorder()
+		srv.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_json"`) {
+			t.Fatalf("invalid recent-item body %s was not rejected: %d %s", body, res.Code, res.Body)
+		}
+	}
+	if len(writer.reports) != len(wantReports) {
+		t.Fatalf("invalid recent-item requests reached writer: %d", len(writer.reports))
+	}
+	writer.err = errs.Concealed("recent_item_not_found", "item unavailable")
+	req = httptest.NewRequest(http.MethodPost, "/open/v1/me/recent-items", strings.NewReader(`{"kind":"view","id":"v1"}`))
+	req.Header.Set("Content-Type", "application/json")
+	res = httptest.NewRecorder()
+	srv.ServeHTTP(res, req)
+	if res.Code != http.StatusNotFound || !strings.Contains(res.Body.String(), `"code":"recent_item_not_found"`) {
+		t.Fatalf("recent-item domain error mapping failed: %d %s", res.Code, res.Body)
 	}
 
 	// Recent item serialization keeps flattened fields

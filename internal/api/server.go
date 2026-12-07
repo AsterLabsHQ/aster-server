@@ -28,6 +28,7 @@ import (
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
+	domainsearch "ones.local/backend/internal/domain/search"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	querymetrics "ones.local/backend/internal/query/metrics"
@@ -160,7 +161,6 @@ type Store interface {
 	Record(context.Context, store.Principal, string, string) (store.Record, error)
 	UploadWorkItemAttachment(context.Context, store.Principal, string, string, []byte) (store.WorkItemAttachment, error)
 	DownloadWorkItemAttachment(context.Context, store.Principal, string, string, string) (store.WorkItemAttachment, []byte, error)
-	RecordRecentSearchItem(context.Context, store.Principal, store.RecentSearchItemRef) error
 	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
 	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error)
 	PreviewRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error)
@@ -282,6 +282,9 @@ type Config struct {
 	// Search serves the read-only global search, suggestion, and recent item
 	// routes owned by internal/query/search.
 	Search searchapi.Reader
+	// SearchWriter serves the mutating recent search item route owned by
+	// internal/domain/search.
+	SearchWriter searchapi.Writer
 	// Panorama serves the read-only panorama view query, workload timeline,
 	// workload navigation, and workload source options routes owned by
 	// internal/query/panorama.
@@ -309,6 +312,11 @@ func NewSearchReader(db *sql.DB) searchapi.Reader {
 	return querysearch.NewService(platformdb.NewTxManager(db))
 }
 
+// NewSearchWriter constructs the search write service backed by db.
+func NewSearchWriter(db *sql.DB) searchapi.Writer {
+	return domainsearch.NewService(platformdb.NewTxManager(db))
+}
+
 // NewPanoramaReader constructs the read-only panorama query service backed by db.
 func NewPanoramaReader(db *sql.DB) panoramaapi.Reader {
 	return querypanorama.NewService(platformdb.NewTxManager(db))
@@ -334,6 +342,7 @@ type service struct {
 	views            viewsapi.Reader
 	schedule         scheduleapi.Reader
 	search           searchapi.Reader
+	searchWriter     searchapi.Writer
 	panorama         panoramaapi.Reader
 	metrics          metricsapi.Reader
 	workItemQuery    workitemqueryapi.Reader
@@ -364,6 +373,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		views:            cfg.Views,
 		schedule:         cfg.Schedule,
 		search:           cfg.Search,
+		searchWriter:     cfg.SearchWriter,
 		panorama:         cfg.Panorama,
 		metrics:          cfg.Metrics,
 		workItemQuery:    cfg.WorkItemQuery,
