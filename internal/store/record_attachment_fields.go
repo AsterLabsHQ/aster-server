@@ -82,7 +82,10 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return err
 	}
-	if len(fields) > 0 && automationExecutionForActor(ctx, actor) != nil {
+	if len(fields) == 0 {
+		return nil
+	}
+	if automationExecutionForActor(ctx, actor) != nil {
 		return invalidAttachmentReference()
 	}
 	memberID, installationID := actor.MemberID, ""
@@ -90,12 +93,6 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Princip
 		memberID, installationID = "", actor.InstallationID
 	}
 	var claimWriter workitemkit.AttachmentClaimWriter
-	if !preview {
-		claimWriter, err = attachmentClaimWriterFrom(ctx)
-		if err != nil {
-			return err
-		}
-	}
 	var rowClaims map[string]string
 	if batchClaims != nil {
 		rowClaims = make(map[string]string)
@@ -134,6 +131,12 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Princip
 				return invalidAttachmentReference()
 			}
 		} else {
+			if claimWriter == nil {
+				claimWriter, err = attachmentClaimWriterFrom(ctx)
+				if err != nil {
+					return err
+				}
+			}
 			if err := claimWriter.ClaimRecordAttachments(ctx, tx, workitemkit.AttachmentClaimInput{
 				TenantID:       actor.TenantID,
 				ProjectID:      projectID,
