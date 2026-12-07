@@ -68,7 +68,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	for _, actor := range []store.Principal{zhou, lin, chen} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 	credential := installLinkTestApplication(t, repo, admin, project, "关联权限客户应用", "editor", []string{

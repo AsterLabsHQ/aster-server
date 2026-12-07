@@ -48,9 +48,9 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 		if project.ID == first.ID {
 			role = "editor"
 		}
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, role)
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, role)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 		must(t, err)
 	}
 
@@ -185,7 +185,7 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, second.ID))
 	_, err = queryRecordsAcrossProjects(repo, ctx, app, appRequest)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	must(t, repo.RemoveProjectMember(ctx, admin, second.ID, member.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), second.ID, member.MemberID))
 	_, err = queryRecordsAcrossProjects(repo, ctx, member, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 

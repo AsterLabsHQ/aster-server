@@ -30,7 +30,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "活动联动排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	calendar, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{
 		WorkingWeekdays: []int{1, 2, 3, 4, 5},

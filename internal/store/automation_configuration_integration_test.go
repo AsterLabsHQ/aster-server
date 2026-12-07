@@ -34,7 +34,7 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "自动化生效边界", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "automation-acl"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 	must(t, err)
 	_, err = store.AutomationServiceForTest(repo).ListAutomationRules(ctx, store.AutomationActorForTest(member), project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")

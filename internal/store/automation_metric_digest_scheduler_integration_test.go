@@ -25,7 +25,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: "工作项"}, "")
 	must(t, err)
 	for _, member := range []string{"zhou", "lin"} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, member, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member, "viewer")
 		must(t, err)
 	}
 	installed := installLinkTestApplication(t, repo, admin, project, "度量摘要调度执行者", "editor",
@@ -181,7 +181,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	if initialGeneration != generation {
 		t.Fatalf("non-calendar rules changed the generation: %d -> %d", initialGeneration, generation)
 	}
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, "lin"))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, "lin"))
 	secondSlot := date.AddDate(0, 0, 1).Add(13 * time.Hour)
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_metric_digest_notifications ADD CONSTRAINT temporary_reject_digest_enqueues
 		CHECK (recipient_member_id <> 'zhou') NOT VALID`)
@@ -198,7 +198,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	if second.RuleRevision != updated.Revision || countRecipients(second.ID) != 1 {
 		t.Fatalf("digest ignored its new rule revision or retained a revoked recipient: %+v", second)
 	}
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, "zhou"))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, "zhou"))
 	thirdSlot := secondSlot.AddDate(0, 0, 1)
 	if !tick(thirdSlot) || tick(thirdSlot) {
 		t.Fatal("unavailable recipient roster did not consume exactly one slot")

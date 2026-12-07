@@ -43,7 +43,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 		Name: "视图回收项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{reader, other} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 	}
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "固定清单条目"}, "")

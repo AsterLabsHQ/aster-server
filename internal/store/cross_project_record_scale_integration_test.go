@@ -65,7 +65,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 		if projectIndex%2 == 0 {
 			role = "editor"
 		}
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, role)
 		must(t, err)
 		projectQuery := workitemqueryfixture.CrossRecordProjectQuery{ProjectID: project.ID}
 		for typeIndex, kind := range configuration.Types {

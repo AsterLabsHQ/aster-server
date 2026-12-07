@@ -18,9 +18,9 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 	follower := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "Review issue inbox"})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, assignee.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, assignee.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, follower.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, follower.MemberID, "viewer")
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, portableReviewIssueConfiguration())
 	must(t, err)

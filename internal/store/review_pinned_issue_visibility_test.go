@@ -16,7 +16,7 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "Pinned review issue visibility"})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 
 	definition := reviewElementConfiguration()

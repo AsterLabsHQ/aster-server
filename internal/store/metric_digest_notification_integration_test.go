@@ -23,7 +23,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "定时摘要通知验收"})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "viewer")
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, store.ProjectDefinition{
 		Types: []store.ProjectWorkItemType{{ID: "work", Key: "work", Name: "事项",
@@ -149,7 +149,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	if !advanced {
 		t.Fatal("worker did not deliver the due metric digest")
 	}
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID))
 	_, err = channels.MemberMetricDigest(ctx, openPlatformSubject(reader), readerNotice.ID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 	_, err = channels.MarkMemberNotificationRead(ctx, openPlatformSubject(reader), readerNotice.ID)

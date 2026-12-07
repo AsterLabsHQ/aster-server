@@ -19,8 +19,9 @@ import (
 )
 
 func newIdentityTestRepository(db *sql.DB, options ...store.StoreOption) (*store.Store, *domainidentity.Service) {
-	identity := domainidentity.NewService(platformdb.NewTxManager(db),
-		domainidentity.WithProjectMemberDeactivation(store.ApplyProjectMemberDeactivation))
+	tx := platformdb.NewTxManager(db)
+	identity := domainidentity.NewService(tx,
+		domainidentity.WithProjectMemberDeactivation(api.NewDefinitionService(tx, nil).ApplyProjectMemberDeactivation))
 	repo := store.New(db, append(options,
 		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
 		store.WithReviewWriter(review.Writer()),
@@ -40,8 +41,8 @@ func identityTestSubject(t *testing.T, actor store.Principal) authz.Subject {
 	return subject
 }
 
-func newDefinitionTestService(db *sql.DB, identities *domainidentity.Service) *definition.Service {
-	return api.NewDefinitionService(platformdb.NewTxManager(db), identities)
+func newDefinitionTestService(db *sql.DB, identities *domainidentity.Service, opts ...definition.Option) *definition.Service {
+	return api.NewDefinitionService(platformdb.NewTxManager(db), identities, opts...)
 }
 
 func definitionActorForAPITest(t *testing.T, principal store.Principal) definition.Actor {
@@ -50,7 +51,8 @@ func definitionActorForAPITest(t *testing.T, principal store.Principal) definiti
 	if err != nil {
 		t.Fatal(err)
 	}
-	return definition.Actor{Subject: subject, RequestID: principal.RequestID}
+	bearer, _ := principal.InstallationBearer()
+	return definition.Actor{Subject: subject, Bearer: bearer, RequestID: principal.RequestID}
 }
 
 func newViewsTestService(db *sql.DB, holidays ...store.RegionalHolidayReader) *domainviews.Service {

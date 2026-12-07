@@ -29,7 +29,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 	}
 	local := createProject("本地计划")
 	hidden := createProject("内部上游")
-	_, err := repo.SetProjectMember(ctx, admin, local.ID, limited.MemberID, "admin")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), local.ID, limited.MemberID, "admin")
 	must(t, err)
 
 	const day = "2026-12-07"

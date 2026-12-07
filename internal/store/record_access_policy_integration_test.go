@@ -67,7 +67,7 @@ func exerciseRecordAccessPolicyAdoption(t *testing.T, repo *store.Store, admin s
 			Name: "历史字段项目", SpaceID: space.ID}, first.Revision)
 		must(t, err)
 		editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 		const historicalEvidence = `"retained protected evidence"`
 		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{

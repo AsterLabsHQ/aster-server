@@ -42,7 +42,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		Name: "负责人各自填写排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{first, second, other} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "多人计划", TypeID: "delivery",

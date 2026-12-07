@@ -18,7 +18,7 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	const term = "目录摘要授权时间"
 	definition := sampleProjectDefinition()
 	project := newSearchAcceptanceProject(t, repo, admin, term+"项目", definition)
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "viewer")
 	must(t, err)
 	board, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{ProjectID: project.ID},
 		store.MetricBoardInput{Name: term + "看板"})

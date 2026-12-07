@@ -20,7 +20,7 @@ func TestProjectRecyclePreservesNodeStartQueueOnPostgres(t *testing.T) {
 	var jobID int64
 	must(t, db.QueryRowContext(ctx, `INSERT INTO cross_project_node_start_jobs (tenant_id, project_id, record_id)
 		VALUES ($1, $2, $3) RETURNING id`, actor.TenantID, project.ID, record.ID).Scan(&jobID))
-	parked, err := repo.DeleteProject(ctx, actor, project.ID, 1)
+	parked, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(actor), project.ID, 1)
 	must(t, err)
 	worked, err := repo.RunNextCrossProjectNodeStart(ctx)
 	must(t, err)
@@ -32,7 +32,7 @@ func TestProjectRecyclePreservesNodeStartQueueOnPostgres(t *testing.T) {
 	if attempts != 0 {
 		t.Fatalf("parking changed the wakeup attempt count: %d", attempts)
 	}
-	_, err = repo.RestoreProjectFromRecycleBin(ctx, actor, project.ID, parked.Revision)
+	_, err = definitionServiceForTest(repo).RestoreProjectFromRecycleBin(ctx, definitionActorForTest(actor), project.ID, parked.Revision)
 	must(t, err)
 	setWorkerSpaceRecycled(t, ctx, db, actor, project.SpaceID, true)
 	worked, err = repo.RunNextCrossProjectNodeStart(ctx)

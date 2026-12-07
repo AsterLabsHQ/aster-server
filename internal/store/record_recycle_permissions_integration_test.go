@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
@@ -44,7 +45,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		actor store.Principal
 		role  string
 	}{{editor, "editor"}, {otherEditor, "editor"}, {viewer, "viewer"}} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.actor.MemberID, member.role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.actor.MemberID, member.role)
 		must(t, err)
 	}
 	create := func(actor store.Principal, input store.CreateRecordInput) store.Record {
@@ -140,7 +141,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		allowed bool
 		reason  string
 	}{{editor, false, "record_lifecycle_topology_authority_required"}, {otherEditor, false, "record_action_forbidden"}} {
-		preview, err := repo.PreviewProjectPermissions(ctx, admin, project.ID, store.ProjectPermissionPreviewInput{
+		preview, err := definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectPermissionPreviewInput{
 			MemberID: expected.actor.MemberID, TypeID: groupType, RecordID: groupItem.ID,
 		})
 		must(t, err)
@@ -233,13 +234,13 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	if flow.WorkflowID != roleItem.WorkflowID {
 		t.Fatalf("recovery repinned a preserved workflow instance: %+v", flow)
 	}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "viewer")
 	must(t, err)
 	_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, mine.ID, recycleFixtureRevision(t, repo, editor, project.ID, mine.ID))
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	_, err = repo.RecordRecycleBin(ctx, editor, project.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	assertItems(list(editor, store.RecordPageQuery{}), mine)
 	recover(editor, mine)

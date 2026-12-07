@@ -47,7 +47,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 	for _, membership := range []string{"none", "viewer", "editor"} {
 		t.Run(membership, func(t *testing.T) {
 			if membership != "none" {
-				_, err := repo.SetProjectMember(ctx, projectAdmin, project.ID, spaceAdmin.MemberID, membership)
+				_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(projectAdmin), project.ID, spaceAdmin.MemberID, membership)
 				must(t, err)
 			}
 			_, err := repo.Record(ctx, spaceAdmin, project.ID, private.ID)

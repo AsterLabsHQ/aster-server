@@ -77,7 +77,7 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 	}{{editor, "editor"}, {viewer, "viewer"}, {subject, "editor"}} {
 		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, entry.actor.MemberID, "member")
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, entry.actor.MemberID, entry.role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, entry.actor.MemberID, entry.role)
 		must(t, err)
 	}
 

@@ -164,7 +164,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		{"build", "2026-11-27", "2026-11-28"},
 	})
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	_, err = preview(viewer, "2026-11-27", "forward")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")

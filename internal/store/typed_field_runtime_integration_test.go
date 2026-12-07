@@ -44,7 +44,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "类型字段运行时", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, id := range []string{removedMember, reader.MemberID} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, id, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, id, "editor")
 		must(t, err)
 	}
 	create := func(input store.CreateRecordInput, key string) store.Record {
@@ -121,7 +121,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	queryIDs(admin, nil, privateView, item.ID)
 	queryIDs(reader, nil, privateView)
 
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, removedMember))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, removedMember))
 	replayed := create(input, "typed-field-cache")
 	if replayed.ID != item.ID {
 		t.Fatal("replay revalidated a historical member reference or changed record identity")
@@ -197,11 +197,11 @@ func exerciseLegacyTypedFieldReferences(t *testing.T, repo *store.Store, admin s
 	}}
 	_, err = repo.CreateRecord(ctx, admin, project.ID, input, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, "zhou", "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, "zhou", "editor")
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, "zhou"))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, "zhou"))
 	update := store.UpdateRecordInput{Revision: item.Revision, Values: map[string]json.RawMessage{"labels": json.RawMessage(`["unknown"]`)}}
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, update)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_field_option")
@@ -236,7 +236,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 	first := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "固定表单兼容", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, "zhou", "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, "zhou", "editor")
 	must(t, err)
 	create := func(workflow string) store.Record {
 		t.Helper()

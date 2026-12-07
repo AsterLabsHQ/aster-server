@@ -48,7 +48,7 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "关联权限链路", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "editor")
 	must(t, err)
 	var path []store.Record
 	for index := range 6 {

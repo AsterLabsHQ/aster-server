@@ -120,10 +120,10 @@ func TestCatalogSearchDocumentsTrackTitlesAndLifecycleOnPostgres(t *testing.T) {
 	empty, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "生命周期搜索项目"})
 	must(t, err)
 	assertTitle(empty.ID, "project", empty.ID, empty.Name)
-	deleted, err := repo.DeleteProject(ctx, admin, empty.ID, empty.LifecycleRevision)
+	deleted, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(admin), empty.ID, empty.LifecycleRevision)
 	must(t, err)
 	assertTitle(empty.ID, "project", empty.ID, "")
-	_, err = repo.RestoreProjectFromRecycleBin(ctx, admin, empty.ID, deleted.Revision)
+	_, err = definitionServiceForTest(repo).RestoreProjectFromRecycleBin(ctx, definitionActorForTest(admin), empty.ID, deleted.Revision)
 	must(t, err)
 	assertTitle(empty.ID, "project", empty.ID, empty.Name)
 }

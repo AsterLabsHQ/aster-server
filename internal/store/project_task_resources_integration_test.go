@@ -67,7 +67,7 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 			Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
 		})
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 		must(t, err)
 		return project
 	}

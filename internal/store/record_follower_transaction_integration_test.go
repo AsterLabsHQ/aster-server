@@ -29,9 +29,9 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 		Name: "事务验证", SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, follower.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, follower.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, assignee.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, assignee.MemberID, "editor")
 	must(t, err)
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付计划"}, "")
 	must(t, err)

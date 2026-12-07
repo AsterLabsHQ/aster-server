@@ -35,7 +35,7 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "Scoped revision test", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{editor, other} {
-		_, err := repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	row, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
@@ -136,7 +136,7 @@ func TestRecordNodeScopedOpinionABAOnPostgres(t *testing.T) {
 	_, err = publishProjectDefinition(ctx, repo, owner, project.ID, reviewConclusionConfiguration())
 	must(t, err)
 	for _, member := range []store.Principal{first, second} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{

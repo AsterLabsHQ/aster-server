@@ -54,9 +54,9 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	first := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "带历史定义的项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, inspector.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, inspector.MemberID, "admin")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	start, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
@@ -192,7 +192,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	if empty.Items == nil || len(empty.Items) != 0 || empty.NextCursor != "" {
 		t.Fatalf("empty project produced historical references: %+v", empty)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, inspector.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, inspector.MemberID, "editor")
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SpacePermissionGroupHistoricalUsage(ctx, definitionActorForTest(inspector), space.ID, group.ID, definitionfixture.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID, Cursor: firstPage.NextCursor})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")

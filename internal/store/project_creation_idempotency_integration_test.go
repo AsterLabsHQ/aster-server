@@ -95,9 +95,9 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 	_, err = createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "非法幂等键", IdempotencyKey: "not a token"})
 	requireSpaceError(t, err, http.StatusBadRequest, "invalid_idempotency_key")
 
-	_, err = repo.SetProjectMember(ctx, owner, first.project.ID, editor.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), first.project.ID, editor.MemberID, "admin")
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, editor, first.project.ID, owner.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(editor), first.project.ID, owner.MemberID))
 	_, err = createProjectInOwnSpace(repo, ctx, owner, explicitBlank)
 	requireSpaceError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "幂等键不能探测原项目", IdempotencyKey: key})

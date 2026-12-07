@@ -288,9 +288,9 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	canon.register(projUnauth.ID, "PROJ_UNAUTH")
 
 	for _, proj := range []store.Project{projLow, projHigh} {
-		_, err = repo.SetProjectMember(ctx, admin, proj.ID, editor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), proj.ID, editor.MemberID, "editor")
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, proj.ID, viewer.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), proj.ID, viewer.MemberID, "viewer")
 		must(t, err)
 	}
 
@@ -561,7 +561,7 @@ func TestGlobalSearchEquivalenceHighHitCapOnPostgres(t *testing.T) {
 	canon.register(projUnauth.ID, "PROJ_UNAUTH")
 
 	for _, proj := range []store.Project{projLow, projHigh} {
-		_, err := repo.SetProjectMember(ctx, admin, proj.ID, reader.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), proj.ID, reader.MemberID, "viewer")
 		must(t, err)
 	}
 

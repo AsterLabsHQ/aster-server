@@ -58,7 +58,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		must(t, json.Unmarshal(response.Body.Bytes(), output))
 	}
 	for _, member := range []store.Principal{nodeReviewer, nextLead, itemAssignee} {
-		_, err := repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	installation := installStatusAutomationApp(t, repo, owner, project)

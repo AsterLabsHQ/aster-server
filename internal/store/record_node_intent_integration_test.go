@@ -30,7 +30,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 		return project
 	}
 	target, source := newProject("目标"), newProject("隐藏上游")
-	_, err = repo.SetProjectMember(ctx, admin, target.ID, owner.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), target.ID, owner.MemberID, "editor")
 	must(t, err)
 	newRecord := func(title string) store.Record {
 		t.Helper()
@@ -165,9 +165,9 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	command := itemFor(revokedRow)
 	other, err := repo.EnqueueRecordNodeIntent(ctx, owner, target.ID, command.ID, command.NodeID, "project-grant-aba", command.RecordNodeActionInput)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, target.ID, owner.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), target.ID, owner.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, target.ID, owner.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), target.ID, owner.MemberID, "editor")
 	must(t, err)
 	must(t, work())
 	flow, err := repo.RecordNodeFlow(ctx, owner, target.ID, revokedRow.ID)

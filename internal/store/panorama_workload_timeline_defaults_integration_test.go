@@ -45,7 +45,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		if member == scheduledMember || member == unplannedMember {
 			role = "editor"
 		}
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member, role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member, role)
 		must(t, err)
 	}
 	teamInput := planningfixture.CreatePlanningTeamInput{Name: "规划团队", Visibility: "spaces",
@@ -191,7 +191,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	}
 	withoutSelectors := without
 	withoutSelectors.TeamIDs, withoutSelectors.MemberIDs = nil, nil
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, unusedMember))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, unusedMember))
 	assertUnavailable(viewer)
 	if page := query(viewer, withoutSelectors); len(page.Items) != 6 {
 		t.Fatalf("unavailable defaults changed an explicit timeline: %+v", page)
@@ -201,7 +201,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	invalid := store.PanoramaViewEditInput{Revision: current.Revision, WorkloadTimelineDefaults: &defaults}
 	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_workload_defaults")
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, unusedMember, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, unusedMember, "viewer")
 	must(t, err)
 	assertVisibleDefaults(viewer, defaults)
 	updateTeam := func(visibility string, active bool) {

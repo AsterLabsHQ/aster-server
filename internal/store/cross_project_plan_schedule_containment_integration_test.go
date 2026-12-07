@@ -30,7 +30,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 		t.Helper()
 		result, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, result.ID, editor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), result.ID, editor.MemberID, "editor")
 		must(t, err)
 		return result
 	}

@@ -33,7 +33,7 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "按条件创建的项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	form, err := repo.CreateRecordForm(ctx, editor, project.ID, "issue")
 	must(t, err)

@@ -60,7 +60,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "项目共享视图", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{collaborator, reader, outsider} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
 	create := func(title string, assignees ...string) store.Record {

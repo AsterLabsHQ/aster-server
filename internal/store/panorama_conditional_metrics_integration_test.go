@@ -130,9 +130,9 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 	if len(page.Items) != 1 || page.Items[0].Record.ID != small.RecordID || page.Items[0].Contribution != "1" {
 		t.Fatalf("saved conditional count does not match its drilldown: %+v", page)
 	}
-	must(t, repo.RemoveProjectMember(ctx, owner, small.ProjectID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), small.ProjectID, reader.MemberID))
 	defer func() {
-		_, err := repo.SetProjectMember(ctx, owner, small.ProjectID, reader.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), small.ProjectID, reader.MemberID, "viewer")
 		if err != nil {
 			t.Errorf("restore reader's project membership: %v", err)
 		}

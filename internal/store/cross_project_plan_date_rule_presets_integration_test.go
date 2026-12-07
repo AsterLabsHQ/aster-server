@@ -213,7 +213,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	must(t, err)
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	for _, project := range []store.Project{main, projectA, projectB} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 	}
 	_, err = repo.Record(ctx, editor, main.ID, nested.ID)

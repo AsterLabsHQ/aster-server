@@ -36,7 +36,7 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	project := newSearchAcceptanceProject(t, repo, admin, "最近访问权限项目", sampleProjectDefinition())
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, member.MemberID, "member")
 	must(t, err)
@@ -173,7 +173,7 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	assertRecentSearchIDs(t, recent(member), record.ID, board.ID, private.ID)
 	must(t, viewsServiceForTest(repo).DeleteMetricBoard(ctx, viewsActorForTest(admin), board.ID, board.Revision))
 	assertRecentSearchIDs(t, recent(member), record.ID, private.ID)
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, member.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID))
 	assertRecentSearchIDs(t, recent(member))
 	suggest, err = suggestSearch(repo, ctx, member, "")
 	must(t, err)
@@ -190,7 +190,7 @@ func TestRecentSearchItemsConcurrencyKeepsTheLatestHundredOnPostgres(t *testing.
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	project := newSearchAcceptanceProject(t, repo, admin, "最近访问容量项目", sampleProjectDefinition())
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 	must(t, err)
 	const started = 96
 	const concurrent = 12

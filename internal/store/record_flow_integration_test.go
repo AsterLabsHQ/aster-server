@@ -25,7 +25,7 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	qa := store.Principal{TenantID: actor.TenantID, MemberID: "zhou", RequestID: "qa-transition"}
 	editor := store.Principal{TenantID: actor.TenantID, MemberID: "chen"}
 	for _, member := range []store.Principal{qa, editor} {
-		_, err = repo.SetProjectMember(ctx, actor, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(actor), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	view, err := repo.Workspace(ctx, qa, project.ID)
@@ -146,8 +146,8 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	if archived.WorkflowID != "hotfix" || archived.FlowTransitions[0].Form.Fields[0].ID != "proof" {
 		t.Fatalf("archive changed pinned flow metadata: %+v", archived)
 	}
-	must(t, repo.RemoveProjectMember(ctx, actor, project.ID, qa.MemberID))
-	_, err = repo.SetProjectMember(ctx, actor, project.ID, qa.MemberID, "editor")
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(actor), project.ID, qa.MemberID))
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(actor), project.ID, qa.MemberID, "editor")
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, qa, project.ID, revokeItem.ID, store.UpdateRecordInput{Revision: revokeItem.Revision + 1, Status: &approved})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")

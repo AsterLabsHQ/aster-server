@@ -42,7 +42,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "私有会签", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{first, second} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需要会签",
@@ -131,9 +131,9 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 		t.Fatalf("review veto changed its accepted receipt: %+v", replay)
 	}
 
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, first.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, first.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, first.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, first.MemberID, "editor")
 	must(t, err)
 	revised := enqueue(second, "second-pass", command(second, "go", nil))
 	run()
@@ -215,7 +215,7 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 			release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 			project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: kind + "-intent-scope", SpaceID: space.ID}, release.Revision)
 			must(t, err)
-			_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 			must(t, err)
 			record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 				TypeID: "delivery", Title: kind, Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
@@ -282,7 +282,7 @@ func TestRecordNodeIntentRendezvousDoesNotSplitBatchesOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "批量会签", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{primary, peer} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 	definition, err := repo.Config(ctx, admin, project.ID)

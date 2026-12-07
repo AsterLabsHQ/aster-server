@@ -45,7 +45,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, actor := range []store.Principal{reader, other} {
-			_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "viewer")
+			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, actor.MemberID, "viewer")
 			must(t, err)
 		}
 		return project
@@ -258,7 +258,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 		t.Fatalf("incorrect saved drilldown page: %+v", page)
 	}
 	request.Cursor = page.NextCursor
-	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), second.ID, reader.MemberID))
 	_, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, request)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 	request.ViewRevision = readPanoramaChartRevision(t, repo, reader, view.ID, chart.ID)
@@ -266,7 +266,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	page, err = drilldownPanoramaMetricChart(repo, ctx, reader, view.ID, chart.ID, request)
 	must(t, err)
 	assertItems(page.Items, nil)
-	_, err = repo.SetProjectMember(ctx, owner, second.ID, reader.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), second.ID, reader.MemberID, "viewer")
 	must(t, err)
 	updated, err := viewsServiceForTest(repo).UpdatePanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, chart.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"},
 		Name: "多维发布检查已修改", Query: input, Revision: saved.ChartRevision,

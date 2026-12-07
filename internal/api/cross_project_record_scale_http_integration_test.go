@@ -100,7 +100,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 			continue
 		}
 		records = append(records, item.ID)
-		if _, err := repo.SetProjectMember(ctx, admin, project.ID, member.ID, "viewer"); err != nil {
+		if _, err := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo)).SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.ID, "viewer"); err != nil {
 			t.Fatalf("grant member project %d: %v", i+1, err)
 		}
 		if _, err := platform.SetApplicationProjectGrant(ctx, subject, "cross-project-scale-http-test", installation.Installation.ID, project.ID, "viewer"); err != nil {
@@ -110,7 +110,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeTimeout))
 	if err := api.Register(handler, repo, api.Config{
-		Identity: identity, Definition: newDefinitionTestService(db, identity),
+		Identity: identity, Definition: newDefinitionTestService(db, identity, api.WithDefinitionStore(repo)),
 		OpenPlatform:  platform,
 		WorkItemQuery: api.NewWorkItemQueryReader(db),
 	}); err != nil {
@@ -177,7 +177,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	appContinuation := read("OAuth application", appAuth)
 
 	lastProjectID := query.Projects[projectCount-1].ProjectID
-	if err := repo.RemoveProjectMember(ctx, admin, lastProjectID, member.ID); err != nil {
+	if err := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo)).RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), lastProjectID, member.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := platform.RemoveApplicationProjectGrant(ctx, subject, "cross-project-scale-http-test", installation.Installation.ID, lastProjectID); err != nil {

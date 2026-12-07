@@ -33,13 +33,15 @@ func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 				defer cancel()
 				project := newSearchAcceptanceProject(t, repo, admin, source+" "+order, sampleProjectDefinition())
-				_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+				_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 				must(t, err)
 				record := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
 					TypeID: "bug", Title: "最近访问撤权并发",
 				})
 				ref := searchfixture.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}
-				revoke := func() error { return repo.RemoveProjectMember(ctx, admin, project.ID, member.MemberID) }
+				revoke := func() error {
+					return definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID)
+				}
 				pinRevoke := "SELECT pg_backend_pid() FROM project_members WHERE (tenant_id,project_id,member_id)=($1,$2,$3) FOR UPDATE"
 				pinArgs := []any{admin.TenantID, project.ID, member.MemberID}
 				revokeWait := "DELETE FROM project_members"
@@ -145,7 +147,7 @@ func TestRecentSearchMarkSharesSessionIssuanceLockOrderOnPostgres(t *testing.T) 
 	const issuer, subject = "https://issuer.example.test", "recent-search-member"
 	must(t, identityServiceForTest(repo).BindMemberOIDC(ctx, member.TenantID, member.MemberID, issuer, subject))
 	project := newSearchAcceptanceProject(t, repo, admin, "最近访问与登录锁顺序", sampleProjectDefinition())
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 	must(t, err)
 	record := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "并发登录下的最近访问",

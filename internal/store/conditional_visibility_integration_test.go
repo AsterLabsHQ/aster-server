@@ -12,6 +12,7 @@ import (
 
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -96,7 +97,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	zhou, lin, chen := member("zhou"), member("lin"), member("chen")
 	for _, actor := range []store.Principal{zhou, lin, chen} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 	credential := installLinkTestApplication(t, repo, admin, project, "条件访问客户应用", "editor", []string{
@@ -167,7 +168,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	checkVisibility(lin, 1, private.ID, unclassified.ID)
 	checkVisibility(chen, 1, private.ID, unclassified.ID)
 	checkVisibility(app, 1, private.ID, unclassified.ID)
-	visibility, err := repo.PreviewProjectPermissions(ctx, admin, project.ID, store.ProjectPermissionPreviewInput{MemberID: lin.MemberID, TypeID: "asset", RecordID: private.ID})
+	visibility, err := definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectPermissionPreviewInput{MemberID: lin.MemberID, TypeID: "asset", RecordID: private.ID})
 	must(t, err)
 	if visibility.Record == nil || visibility.Record.Read.Reason != "record_visibility_rule_forbidden" {
 		t.Fatalf("permission preview did not diagnose the conditional denial: %+v", visibility.Record)

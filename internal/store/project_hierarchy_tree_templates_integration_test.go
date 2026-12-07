@@ -121,7 +121,7 @@ func TestProjectHierarchyTreesRequireAllRuntimeDependenciesVisibleOnPostgres(t *
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "不同受众的层级树", SpaceID: space.ID})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "viewer")
 	must(t, err)
 	definition := hierarchyTreeDefinition()
 	definition.Types = append(definition.Types,

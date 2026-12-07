@@ -66,7 +66,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付物完成条件项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{first, last} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	source, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "review", Title: "双人会签",

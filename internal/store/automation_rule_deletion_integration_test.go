@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
@@ -22,7 +23,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "delete-rule"}
 	project := notificationMergeProject(t, repo, admin, "自动化规则删除", batchWorkflowMigrationConfiguration())
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	installationID := credential.Installation.ID
@@ -111,12 +112,12 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2)
 		AND event_type='automation.rule_deleted' AND payload#>>'{resource,id}'=$3 AND NOT customer_visible AND customer_payload IS NULL`,
 		admin.TenantID, project.ID, rule.ID).Scan(&auditCount))
-	audit, err := repo.ProjectConfigurationAudit(ctx, admin, project.ID, store.ProjectConfigurationAuditQuery{EventType: "automation.rule_deleted"})
+	audit, err := definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectConfigurationAuditQuery{EventType: "automation.rule_deleted"})
 	must(t, err)
 	if auditCount != 1 || len(audit.Items) != 1 || audit.Items[0].Resource.ID != rule.ID || audit.Items[0].Actor.MemberID != admin.MemberID {
 		t.Fatalf("expected one private deletion event with the acting member and rule: %+v", audit)
 	}
-	detail, err := repo.ProjectConfigurationAuditEvent(ctx, admin, project.ID, audit.Items[0].ID)
+	detail, err := definitionServiceForTest(repo).ProjectConfigurationAuditEvent(ctx, definitionActorForTest(admin), project.ID, audit.Items[0].ID)
 	must(t, err)
 	if detail.Details["revision"] != rule.Revision || detail.Details["enabled"] != false {
 		t.Fatalf("unexpected deletion audit detail: %+v", detail)

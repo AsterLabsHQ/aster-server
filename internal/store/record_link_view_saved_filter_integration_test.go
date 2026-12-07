@@ -56,7 +56,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "跟踪项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "发布跟踪"}, "")
 	must(t, err)

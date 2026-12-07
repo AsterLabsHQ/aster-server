@@ -49,7 +49,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "可迁移审计项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, editor} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	start, err := repo.Config(ctx, owner, project.ID)

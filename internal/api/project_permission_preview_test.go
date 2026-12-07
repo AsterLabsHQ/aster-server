@@ -8,22 +8,23 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/domain/definition"
 	domain "ones.local/backend/internal/domain/openplatform"
-	"ones.local/backend/internal/store"
 )
 
 type projectPermissionPreviewStore struct {
 	Store
-	actor   store.Principal
+	definitionTestService
+	actor   definition.Actor
 	project string
-	input   store.ProjectPermissionPreviewInput
+	input   definition.ProjectPermissionPreviewInput
 }
 
-func (s *projectPermissionPreviewStore) PreviewProjectPermissions(_ context.Context, actor store.Principal, project string, input store.ProjectPermissionPreviewInput) (store.ProjectPermissionPreview, error) {
+func (s *projectPermissionPreviewStore) PreviewProjectPermissions(_ context.Context, actor definition.Actor, project string, input definition.ProjectPermissionPreviewInput) (definition.ProjectPermissionPreview, error) {
 	s.actor, s.project, s.input = actor, project, input
-	return store.ProjectPermissionPreview{ConfigRevision: 3, MemberID: input.MemberID, TypeID: input.TypeID,
-		Record: &store.ProjectRecordPermissionPreview{
-			TeamWorkload: store.ProjectPermissionDecision{Reason: "team_workload_forbidden"},
+	return definition.ProjectPermissionPreview{ConfigRevision: 3, MemberID: input.MemberID, TypeID: input.TypeID,
+		Record: &definition.ProjectRecordPermissionPreview{
+			TeamWorkload: definition.ProjectPermissionDecision{Reason: "team_workload_forbidden"},
 		},
 	}, nil
 }
@@ -67,7 +68,7 @@ func TestProjectPermissionPreviewRoute(t *testing.T) {
 				}
 				return
 			}
-			if data.actor.MemberID != "member" || data.actor.TenantID != "tenant" || data.project != "project-1" ||
+			if data.actor.MemberID() != "member" || data.actor.TenantID() != "tenant" || data.project != "project-1" ||
 				data.input.MemberID != "member-2" || data.input.TypeID != "issue" || data.input.RecordID != "record-1" ||
 				!strings.Contains(response.Body.String(), `"configRevision":3`) ||
 				!strings.Contains(response.Body.String(), `"teamWorkload":{"allowed":false,"reason":"team_workload_forbidden"}`) {

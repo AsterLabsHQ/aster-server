@@ -26,11 +26,11 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 		Name: "基线对比项目", SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, "zhou", "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, "zhou", "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, "chen", "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, "chen", "editor")
 	must(t, err)
 
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{

@@ -29,7 +29,7 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	credential := installLinkTestApplication(t, repo, admin, project, "层级读取应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
@@ -120,7 +120,7 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, other.ID, definition)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, other.ID, viewer.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), other.ID, viewer.MemberID, "admin")
 	must(t, err)
 	otherRoot, err := repo.CreateRecord(ctx, admin, other.ID, store.CreateRecordInput{TypeID: "bug", Title: "另一公开父项"}, "")
 	must(t, err)

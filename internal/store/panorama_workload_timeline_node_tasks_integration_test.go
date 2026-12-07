@@ -52,7 +52,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 		if actor.MemberID == viewer.MemberID {
 			role = "viewer"
 		}
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, role)
 		must(t, err)
 	}
 	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{

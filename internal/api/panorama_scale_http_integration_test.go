@@ -103,7 +103,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 			seedRecord(project.ID, "0", "done-panorama")
 			continue
 		}
-		if _, err := repo.SetProjectMember(ctx, owner, project.ID, member.ID, "viewer"); err != nil {
+		if _, err := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo)).SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, member.ID, "viewer"); err != nil {
 			t.Fatalf("grant source project %d: %v", i+1, err)
 		}
 		for offset := range 2 {
@@ -116,7 +116,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		}
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeLimit))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), ViewsWrite: newViewsTestService(db), Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity, api.WithDefinitionStore(repo)), ViewsWrite: newViewsTestService(db), Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)

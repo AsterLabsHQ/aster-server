@@ -57,7 +57,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	initial := publish(initialChildren)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "实际报价运行项目", SpaceID: space.ID}, initial.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, outsider.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, outsider.MemberID, "editor")
 	must(t, err)
 	getConfig := func() store.ProjectConfig {
 		t.Helper()

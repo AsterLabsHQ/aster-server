@@ -133,7 +133,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "部门继承实际权限", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, subject := range []store.Principal{inherited, explicit} {
-		_, err := repo.SetProjectMember(ctx, owner, project.ID, subject.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, subject.MemberID, "editor")
 		must(t, err)
 	}
 	create := func(kind string, values map[string]json.RawMessage) store.Record {

@@ -64,9 +64,9 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	})
 	const query = "目录校验"
 	project := newSearchAcceptanceProject(t, repo, admin, query+"项目", definition)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, outsider.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, outsider.MemberID, "viewer")
 	must(t, err)
 	groupAccess := store.ViewAccessSettings{Mode: "restricted", GroupGrants: []store.ViewAccessGroupGrant{
 		{GroupID: group.ID, Role: "viewer"},
@@ -169,7 +169,7 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	_, err = viewsServiceForTest(repo).RestoreViewFromRecycleBin(ctx, viewsActorForTest(admin), project.ID, shared.ID, projectViewTombstoneRevisionFixture(t, repo, admin, project.ID, shared.ID))
 	must(t, err)
 	assertSearchItemIDs(t, views(reader, shared.Name), 1, shared.ID)
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID))
 	assertSearchItemIDs(t, views(reader, private.Name), 0)
 	assertSearchItemIDs(t, searchCatalogTitle(t, repo, reader, searchfixture.SearchProjects, project.Name), 0)
 }
@@ -182,7 +182,7 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	project := newSearchAcceptanceProject(t, repo, admin, "指标目录所属项目", sampleProjectDefinition())
 	source := newSearchAcceptanceProject(t, repo, admin, "指标目录其他来源", sampleProjectDefinition())
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "viewer")
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, reader.MemberID, "member")
 	must(t, err)

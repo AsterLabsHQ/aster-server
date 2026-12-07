@@ -26,7 +26,7 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点开始依赖项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	projectConfig, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)

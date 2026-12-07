@@ -30,7 +30,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付物项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "编辑中的交付工作项",
 		RoleAssignments: map[string][]string{"developer": {editor.MemberID}}, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"旧版本"`)}}, "")
@@ -172,7 +172,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付关联权限项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, publisher.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, publisher.MemberID, "editor")
 	must(t, err)
 	assignments := map[string][]string{"lead": {publisher.MemberID}}
 	first, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "原交付来源", RoleAssignments: assignments}, "")

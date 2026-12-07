@@ -11,7 +11,7 @@ import (
 
 func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
-	authzWorldResult(world.repo.SetProjectMember(world.ctx, world.admin, world.project.ID, world.editor.MemberID, "admin")).require(t)
+	authzWorldResult(newDefinitionTestService(world.db, world.identity).SetProjectMember(world.ctx, definitionActorForAPITest(t, world.admin), world.project.ID, world.editor.MemberID, "admin")).require(t)
 
 	definition := workItemDeliveryDefinition("donor", "外部交付工作项", "填写说明")
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{

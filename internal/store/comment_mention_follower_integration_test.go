@@ -31,7 +31,7 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 	}, "")
 	must(t, err)
 	for _, follower := range []store.Principal{mentioned, observer} {
-		_, err := repo.SetProjectMember(ctx, author, project.ID, follower.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(author), project.ID, follower.MemberID, "viewer")
 		must(t, err)
 		must(t, repo.SetRecordFollower(ctx, follower, project.ID, record.ID, "", true))
 	}

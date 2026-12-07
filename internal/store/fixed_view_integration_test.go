@@ -28,7 +28,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	projectInput := store.CreateProjectInput{Name: "固定范围", SpaceID: space.ID}
 	project, err := createProjectFromDefinition(ctx, repo, admin, projectInput, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "editor")
 	must(t, err)
 	create := func(projectID, kind, title string, assignees ...string) store.Record {
 		t.Helper()

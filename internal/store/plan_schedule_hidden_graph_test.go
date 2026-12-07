@@ -26,7 +26,7 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	)
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, config)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
 	const day = "2026-12-07"
@@ -124,13 +124,13 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	}
 
 	projectOnly := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, projectOnly.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, projectOnly.MemberID, "admin")
 	must(t, err)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, projectOnly, project.ID, root.ID, request)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	tenantOnly := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, tenantOnly.MemberID))
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, tenantOnly.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, tenantOnly.MemberID, "editor")
 	must(t, err)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, tenantOnly, project.ID, root.ID, request)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")

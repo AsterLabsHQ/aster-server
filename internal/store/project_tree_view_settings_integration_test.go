@@ -103,7 +103,7 @@ func TestScopedProjectTreeViewEditsPreserveProtectedLayerSettingsOnPostgres(t *t
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "Tree settings permissions"})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	definition := hierarchyTreeDefinition()
 	definition.Roles = []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "Reviewer"}}

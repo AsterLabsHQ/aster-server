@@ -52,7 +52,7 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	targetProject, err := createProjectFromDefinition(ctx, repo, receiver, store.CreateProjectInput{Name: "同步接收项目", SpaceID: target.ID}, targetRelease.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, receiver, targetProject.ID, sender.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(receiver), targetProject.ID, sender.MemberID, "viewer")
 	must(t, err)
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(sender), source.ID, store.CreateCrossSpaceRelationInput{
 		Name: "双向同步关系", ReverseName: "反向同步关系",

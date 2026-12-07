@@ -136,7 +136,7 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 
 	// A new organization starts empty and is closed to members of every other organization.
 	demo := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	projects, err := repo.Projects(ctx, admin)
+	projects, err := definitionServiceForTest(repo).Projects(ctx, definitionActorForTest(admin))
 	must(t, err)
 	if len(projects) != 0 {
 		t.Fatalf("a new organization already has projects: %+v", projects)

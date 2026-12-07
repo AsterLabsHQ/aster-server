@@ -41,7 +41,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	lin := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	chen := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	for _, member := range []store.Principal{zhou, lin, chen} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	credential := installLinkTestApplication(t, repo, admin, project, "分组权限客户应用", "editor", []string{

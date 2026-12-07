@@ -19,7 +19,7 @@ func TestProjectAttachmentSharedQuotaOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	project := makeLegacyAttachmentProject(t, repo, admin, "共享附件配额")
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	scopes := []string{store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, admin, project, "附件配额测试应用", "editor", scopes)

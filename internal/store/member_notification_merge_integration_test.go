@@ -15,7 +15,7 @@ func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	follower := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	project := notificationMergeProject(t, repo, admin, "关注通知合并", batchWorkflowMigrationConfiguration())
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, follower.MemberID, "viewer")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, follower.MemberID, "viewer")
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "并行评论"}, "")
 	must(t, err)
@@ -129,9 +129,9 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 		node.AssigneeMode, node.RoleIDs = store.NodeAssigneeModeDirect, nil
 	}
 	project := notificationMergeProject(t, repo, admin, "按节点合并", definition)
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, follower.MemberID, "viewer")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, follower.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, owner.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, owner.MemberID, "editor")
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点负责人"}, "")
 	must(t, err)
@@ -191,7 +191,7 @@ func TestMemberNotificationMergeKeepsAutomationRuleIdentityOnPostgres(t *testing
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	recipient := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	project := notificationMergeProject(t, repo, admin, "按规则合并", batchWorkflowMigrationConfiguration())
-	_, err := repo.SetProjectMember(ctx, admin, project.ID, recipient.MemberID, "viewer")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, recipient.MemberID, "viewer")
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "规则合并范围"}, "")
 	must(t, err)

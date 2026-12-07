@@ -30,7 +30,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	builder := store.Principal{TenantID: admin.TenantID, MemberID: "lin", RequestID: "s11-builder"}
 	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "s11-reviewer"}
 	for _, member := range []store.Principal{builder, reviewer} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	config, err := repo.Config(ctx, admin, project.ID)

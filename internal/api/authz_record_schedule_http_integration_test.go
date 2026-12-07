@@ -184,7 +184,8 @@ func TestAuthorizationGanttHiddenDatesDependenciesAndPeersHTTPOnPostgres(t *test
 
 func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath string, window queryschedule.Query, root, local store.Record, localReader testworld.Query) {
 	t.Helper()
-	authzWorldResult(world.repo.SetProjectMember(world.ctx, world.admin, world.project.ID, world.editor.MemberID, "admin")).require(t)
+	definitions := newDefinitionTestService(world.db, world.identity)
+	authzWorldResult(definitions.SetProjectMember(world.ctx, definitionActorForAPITest(t, world.admin), world.project.ID, world.editor.MemberID, "admin")).require(t)
 	definition := workItemDeliveryDefinition("donor", "External delivery", "")
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "public-plan-task", Key: "public-plan-task", Name: "External task", IsTask: true})
 	configureGanttWorkflow(&definition.Workflows[0], "External intake")
@@ -228,7 +229,7 @@ func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath s
 		}
 	}
 	checkPeer(read(world.owner), false)
-	authzWorldResult(world.repo.SetProjectMember(world.ctx, world.admin, donor.ID, world.editor.MemberID, "viewer")).require(t)
+	authzWorldResult(definitions.SetProjectMember(world.ctx, definitionActorForAPITest(t, world.admin), donor.ID, world.editor.MemberID, "viewer")).require(t)
 	checkPeer(read(world.reader), true)
 	assertFilteredGanttPeerNode(t, world, window, root, local, donor, donorRoot, read)
 }

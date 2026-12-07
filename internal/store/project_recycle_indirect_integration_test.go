@@ -20,7 +20,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	source := createLinkTestProject(t, repo, admin, "Active anchor project")
 	target := createLinkTestProject(t, repo, admin, "Recyclable peer project")
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	_, err := repo.SetProjectMember(ctx, admin, target.ID, editor.MemberID, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), target.ID, editor.MemberID, "editor")
 	must(t, err)
 	installation := installStatusAutomationApp(t, repo, admin, target)
 	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), target.ID, "notify-peer", store.AutomationRuleInput{

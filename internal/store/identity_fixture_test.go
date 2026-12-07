@@ -10,7 +10,8 @@ import (
 )
 
 func identityServiceForTest(repo *store.Store) *identityfixture.Service {
-	return identityfixture.NewWithProjectMemberDeactivation(store.IdentityDBForTest(repo), store.ApplyProjectMemberDeactivation)
+	definitions := definitionServiceForTest(repo)
+	return identityfixture.NewWithProjectMemberDeactivation(store.IdentityDBForTest(repo), definitions.ApplyProjectMemberDeactivation)
 }
 
 func identitySubjectForTest(actor store.Principal) authz.Subject {

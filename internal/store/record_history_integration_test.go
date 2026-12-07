@@ -20,9 +20,9 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	must(t, err)
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "history-viewer"}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "history-editor"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	const originalTitle = "private history title before"
 	const changedTitle = "private history title after"
@@ -63,7 +63,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 		},
 	})
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, editor.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID))
 	_, err = repo.RecordHistory(ctx, editor, project.ID, item.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.RecordHistory(ctx, store.Principal{TenantID: "other-tenant", MemberID: viewer.MemberID}, project.ID, item.ID, store.RecordPageQuery{})
@@ -210,7 +210,7 @@ func TestRecordHistoryDoesNotExposeFollowerIdentityOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	for _, member := range []store.Principal{viewer, follower} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 	}
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "关注动态"}, "")
@@ -223,7 +223,7 @@ func TestRecordHistoryDoesNotExposeFollowerIdentityOnPostgres(t *testing.T) {
 	must(t, repo.SetRecordFollower(ctx, admin, project.ID, item.ID, follower.MemberID, true))
 	must(t, repo.SetRecordFollower(ctx, admin, project.ID, item.ID, follower.MemberID, false))
 	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, follower.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, follower.MemberID))
 	roster, err := repo.RecordFollowers(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(roster.Items) != 0 {

@@ -13,31 +13,100 @@ import (
 	identityapi "ones.local/backend/internal/api/identity"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/domain/definition"
+	domainsearch "ones.local/backend/internal/domain/search"
 	"ones.local/backend/internal/identitycontract"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
 )
 
-// NewDefinitionService connects transactional Identity commands and project access.
-func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations) *definition.Service {
-	return definition.NewService(tx,
+// NewDefinitionService connects transactional Identity commands, domain/search
+// catalog indexing, project access, and narrow work-item/event collaborators.
+func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations, opts ...definition.Option) *definition.Service {
+	all := make([]definition.Option, 0, len(opts)+5)
+	all = append(all,
 		definition.WithSpacePermissionGroupMutations(identities),
-		definition.WithProjectBusinessLineAccess(authorizeDefinitionProjectBusinessLines))
+		definition.WithProjectBusinessLineAccess(authorizeDefinitionProjectBusinessLines),
+		definition.WithSearchWriter(domainsearch.Writer()),
+		definition.WithProjectEventAppender(definitionProjectEventAppender(nil)),
+		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{}),
+	)
+	all = append(all, opts...)
+	return definition.NewService(tx, all...)
 }
 
-func authorizeDefinitionProjectBusinessLines(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID string) error {
+// WithDefinitionStore binds Definition's narrow project-event and work-item
+// member cleanup collaborators to repo's notification and cross-space event hooks.
+func WithDefinitionStore(repo *store.Store) definition.Option {
+	return func(svc *definition.Service) {
+		definition.WithProjectEventAppender(definitionProjectEventAppender(repo))(svc)
+		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{repo: repo})(svc)
+	}
+}
+
+func definitionPrincipal(actor definition.Actor) (store.Principal, error) {
 	principal := store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: actor.RequestID}
 	if actor.Kind() == authz.Installation {
 		var err error
 		principal, err = store.PrincipalFromInstallationBearer(actor.Bearer)
 		if err != nil {
-			return invalidDefinitionApplicationToken()
+			return store.Principal{}, invalidDefinitionApplicationToken()
 		}
 		principal.RequestID = actor.RequestID
 	}
+	return principal, nil
+}
+
+func authorizeDefinitionProjectBusinessLines(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID string) error {
+	principal, err := definitionPrincipal(actor)
+	if err != nil {
+		return err
+	}
 	return store.AuthorizeProjectBusinessLinesTx(ctx, tx, principal, projectID)
+}
+
+func definitionProjectEventAppender(repo *store.Store) definition.ProjectEventAppender {
+	return func(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, eventType string, resource definitionkit.SpaceEventResource, data any) error {
+		principal, err := definitionPrincipal(actor)
+		if err != nil {
+			return err
+		}
+		return store.AppendDefinitionProjectEventTx(ctx, tx, repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
+	}
+}
+
+type definitionProjectMemberCleanup struct {
+	repo *store.Store
+}
+
+func (c definitionProjectMemberCleanup) ClearInactiveMemberAssignments(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
+	principal, err := definitionPrincipal(actor)
+	if err != nil {
+		return err
+	}
+	return store.ClearInactiveMemberAssignmentsTx(ctx, tx, c.repo, principal, projectID, memberID)
+}
+
+func (c definitionProjectMemberCleanup) ClearMemberRecordRoles(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
+	principal, err := definitionPrincipal(actor)
+	if err != nil {
+		return err
+	}
+	return store.ClearMemberRecordRolesTx(ctx, tx, c.repo, principal, projectID, memberID)
+}
+
+func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
+	principal, err := definitionPrincipal(actor)
+	if err != nil {
+		return err
+	}
+	return store.InvalidateMemberNodeVotesTx(ctx, tx, c.repo, principal, projectID, memberID)
+}
+
+func (c definitionProjectMemberCleanup) ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error {
+	return store.ClearProjectRoleDefaultMemberTx(ctx, tx, tenantID, projectID, memberID)
 }
 
 func (svc service) definitionHandler() *definitionapi.Handler {
@@ -59,6 +128,7 @@ func (svc service) definitionHandler() *definitionapi.Handler {
 			page, ok := readRecycleBinPage(ctx)
 			return definition.RecordPageQuery(page), ok
 		},
+		ReadLifecycleDeleteRevision:   readLifecycleDeleteRevision,
 		ReadRecycleBinRestoreRevision: readRecycleBinRestoreRevision,
 		ReadPermissionGroupCreate: func(ctx kratoshttp.Context) (identitycontract.CreateTenantPermissionGroupInput, bool) {
 			return identityapi.ReadPermissionGroupCreate(ctx, readPermissionGroupJSON, writeError)
@@ -67,11 +137,8 @@ func (svc service) definitionHandler() *definitionapi.Handler {
 			return identityapi.ReadPermissionGroupUpdate(ctx, readPermissionGroupJSON, writeError)
 		},
 		ValidPermissionGroupDepartmentIDs: identityapi.ValidPermissionGroupDepartmentIDs,
-		ReadSpaceAuditQuery: func(ctx kratoshttp.Context) (definition.SpaceAuditQuery, bool) {
-			return readConfigurationAuditQuery(ctx, "space_audit")
-		},
-		WriteError:  writeError,
-		HandleError: svc.storeError,
+		WriteError:                        writeError,
+		HandleError:                       svc.storeError,
 	})
 }
 

@@ -49,7 +49,7 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	spaceAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), source.SpaceID, spaceAdmin.MemberID, "admin")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, source.ID, spaceAdmin.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), source.ID, spaceAdmin.MemberID, "editor")
 	must(t, err)
 	_, err = crossSpace.ListCrossSpaceSync(ctx, store.CrossSpaceActorForTest(spaceAdmin), source.SpaceID, relation.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")

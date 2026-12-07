@@ -67,7 +67,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	}{{editor.MemberID, "editor"}, {viewer.MemberID, "viewer"}} {
 		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), fixtureSpaceID, member.id, "member")
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, owner, fixtureID, member.id, member.role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), fixtureID, member.id, member.role)
 		must(t, err)
 	}
 	config, err := repo.Config(ctx, owner, fixtureID)
@@ -194,7 +194,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	if orphanCount != 0 {
 		t.Fatalf("project rollback left %d projects", orphanCount)
 	}
-	projects, err := repo.Projects(ctx, owner)
+	projects, err := definitionServiceForTest(repo).Projects(ctx, definitionActorForTest(owner))
 	must(t, err)
 	if !slices.Contains(projects, project) {
 		t.Fatalf("project list lost creation scopes: %+v", projects)

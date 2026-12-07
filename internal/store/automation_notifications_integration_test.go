@@ -29,7 +29,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "通知规则", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{lin, zhou, chen} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	installation := installStatusAutomationApp(t, repo, admin, project)
@@ -229,7 +229,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, blockedRecord.ID,
 		store.UpdateRecordInput{Revision: blockedRecord.Revision, AssigneeIDs: []string{}})
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, zhou.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, zhou.MemberID))
 	assertEmpty(zhou)
 	_, err = notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(zhou), notificationID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
@@ -252,7 +252,7 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "临期自动提醒", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, recipient.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, recipient.MemberID, "editor")
 	must(t, err)
 	installation := installStatusAutomationApp(t, repo, admin, project)
 	const ruleID = "deadline-notice"

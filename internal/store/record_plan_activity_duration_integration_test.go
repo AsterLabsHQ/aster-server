@@ -28,7 +28,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "工期计划", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "主计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")

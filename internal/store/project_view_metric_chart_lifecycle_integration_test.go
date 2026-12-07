@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/metricsfixture"
 )
 
@@ -114,7 +115,7 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	}
 	project, other := makeProject("图表归属项目"), makeProject("独立图表项目")
 	for _, actor := range []store.Principal{collaborator, reader} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
 	viewInput := store.ViewInput{Name: "项目共享视图", TypeID: "work", Mode: "list", Visibility: "shared", Access: &store.ViewAccessSettings{
@@ -247,9 +248,9 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 		{"deleted", updated.Revision + 1}, {"restored", restored.Revision},
 	} {
 		eventType := "project.metric_chart_" + change.action
-		audit, err := repo.ProjectConfigurationAudit(ctx, admin, project.ID, store.ProjectConfigurationAuditQuery{EventType: eventType})
+		audit, err := definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectConfigurationAuditQuery{EventType: eventType})
 		must(t, err)
-		var entry store.ProjectConfigurationAuditEntry
+		var entry definitionfixture.ProjectConfigurationAuditEntry
 		for _, event := range audit.Items {
 			if event.Resource.ID == privateChart.ID {
 				t.Fatalf("personal chart appeared in project configuration history: %+v", event)
@@ -268,13 +269,13 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 				WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, entry.ID)
 			must(t, err)
 		}
-		detail, err := repo.ProjectConfigurationAuditEvent(ctx, admin, project.ID, entry.ID)
+		detail, err := definitionServiceForTest(repo).ProjectConfigurationAuditEvent(ctx, definitionActorForTest(admin), project.ID, entry.ID)
 		must(t, err)
 		if detail.Resource != entry.Resource || len(detail.Details) != 4 || detail.Details["chartId"] != chart.ID ||
 			detail.Details["ownerKind"] != "project_view" || detail.Details["ownerId"] != shared.ID || detail.Details["revision"] != change.revision {
 			t.Fatalf("configuration audit detail did not project only safe chart metadata: %+v", detail)
 		}
 	}
-	_, err = repo.ProjectConfigurationAudit(ctx, collaborator, project.ID, store.ProjectConfigurationAuditQuery{EventType: "project.metric_chart_created"})
+	_, err = definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(collaborator), project.ID, definitionfixture.ProjectConfigurationAuditQuery{EventType: "project.metric_chart_created"})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 }

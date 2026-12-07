@@ -52,7 +52,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	first := newSource("第一条全景来源")
 	second := newSource("第二条全景来源")
 	for _, actor := range []store.Principal{collaborator, reader, outsider, missingHomeMembership} {
-		_, err = repo.SetProjectMember(ctx, admin, first.ID, actor.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), first.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), second.SpaceID, outsider.MemberID, "member")

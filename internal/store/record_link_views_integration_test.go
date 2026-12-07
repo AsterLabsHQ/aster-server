@@ -59,7 +59,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "关系布局验证", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{reviewer, viewer} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
 	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "需求事项"}, "")

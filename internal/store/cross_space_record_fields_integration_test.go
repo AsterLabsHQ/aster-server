@@ -35,9 +35,9 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "跨空间字段来源", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	target := createLinkTestProject(t, repo, admin, "跨空间字段对端")
-	_, err = repo.SetProjectMember(ctx, admin, source.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), source.ID, editor.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, target.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), target.ID, editor.MemberID, "viewer")
 	must(t, err)
 
 	form, err := repo.CreateRecordForm(ctx, editor, source.ID, "bug")
@@ -88,7 +88,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	_, err = repo.CreateRecord(ctx, editor, source.ID, input, "cross-space-creation")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 
-	_, err = repo.SetProjectMember(ctx, admin, target.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), target.ID, editor.MemberID, "editor")
 	must(t, err)
 	form, err = repo.CreateRecordForm(ctx, editor, source.ID, "bug")
 	must(t, err)

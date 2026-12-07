@@ -48,7 +48,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	alternative := create(target.ID, "另一可关联目标", "regular")
 	outOfFlow := create(target.ID, "不可用流程", "hotfix")
 	outOfFamily := create(copyProject.ID, "不同定义族", "regular")
-	_, err = repo.SetProjectMember(ctx, admin, source.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), source.ID, editor.MemberID, "editor")
 	must(t, err)
 	one := 1
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{

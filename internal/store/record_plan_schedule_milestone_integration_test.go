@@ -31,7 +31,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审前后联合排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "版本交付", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}, "developer": {admin.MemberID}}}, "")
@@ -210,7 +210,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, editor.MemberID))
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "admin")
 	must(t, err)
 	assignPrepare(editor.MemberID)
 	editorProposal, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
@@ -222,7 +222,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	if editorResult.ApplicationID == "" {
 		t.Fatal("the authorized member's joint schedule did not produce an undo receipt")
 	}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	beforeRevokedUndo := read()
 	_, err = repo.UndoRecordPlanSchedule(ctx, editor, project.ID, root.ID, editorResult.ApplicationID)

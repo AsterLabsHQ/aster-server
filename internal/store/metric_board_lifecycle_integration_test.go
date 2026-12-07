@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
@@ -31,7 +32,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "度量看板项目", SpaceID: space.ID})
 	must(t, err)
 	for _, member := range []store.Principal{collaborator, reader} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 	}
 	group, err := definitionServiceForTest(repo).CreateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, store.CreateTenantPermissionGroupInput{
@@ -157,7 +158,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	if !errors.As(err, &violation) || violation.Code != "23503" || violation.ConstraintName != "metric_board_member_grants_board_scope_fk" {
 		t.Fatalf("project grant bypassed its board owner scope check: %v", err)
 	}
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID))
 	_, err = viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(reader), projectBoard.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_board_not_found")
 	spaceAccessAfterRemoval, err := viewsServiceForTest(repo).MetricBoardAccess(ctx, viewsActorForTest(admin), board.ID)
@@ -165,7 +166,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	if len(spaceAccessAfterRemoval.Grants) != 1 || spaceAccessAfterRemoval.Grants[0].MemberID != reader.MemberID {
 		t.Fatalf("project membership removal cleared a separate space board grant: %+v", spaceAccessAfterRemoval)
 	}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reader.MemberID, "viewer")
 	must(t, err)
 	nowViewer, err := viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(reader), projectBoard.ID)
 	must(t, err)
@@ -219,7 +220,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	if len(spaceDetails.Details) != 2 || spaceDetails.Details["boardId"] != board.ID || spaceDetails.Details["revision"] != restored.Revision {
 		t.Fatalf("invalid safe space audit details: %+v", spaceDetails)
 	}
-	projectAudit, err := repo.ProjectConfigurationAudit(ctx, admin, project.ID, store.ProjectConfigurationAuditQuery{EventType: "project.metric_board_created"})
+	projectAudit, err := definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectConfigurationAuditQuery{EventType: "project.metric_board_created"})
 	must(t, err)
 	if len(projectAudit.Items) != 1 || projectAudit.Items[0].Resource.ID != projectBoard.ID {
 		t.Fatalf("project board missing from configuration audit: %+v", projectAudit)

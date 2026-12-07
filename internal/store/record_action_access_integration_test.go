@@ -38,10 +38,10 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "工作项权限验证", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{lead, qa, outsider} {
-		_, err := repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, secondAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, secondAdmin.MemberID, "admin")
 	must(t, err)
 	projectConfig, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
@@ -197,7 +197,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		}
 	})
 
-	_, err = repo.SetProjectMember(ctx, secondAdmin, project.ID, owner.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(secondAdmin), project.ID, owner.MemberID, "editor")
 	must(t, err)
 	replayed, err := repo.CreateRecord(ctx, owner, project.ID, create, key)
 	must(t, err)

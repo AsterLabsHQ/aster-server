@@ -62,7 +62,7 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 		Name: "正式排期项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{reader, scheduleReader} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
 	read := func(actor store.Principal) panoramafixture.WorkloadSourceOptions {

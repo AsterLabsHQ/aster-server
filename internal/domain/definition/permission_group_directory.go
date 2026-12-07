@@ -25,6 +25,19 @@ func (s *Service) SpacePermissionGroups(ctx context.Context, actor Actor, spaceI
 	})
 }
 
+func (s *Service) ProjectPermissionGroups(ctx context.Context, actor Actor, projectID string) ([]identitycontract.TenantPermissionGroupSummary, error) {
+	return readSpaceValue(ctx, s, func(tx *sql.Tx) ([]identitycontract.TenantPermissionGroupSummary, error) {
+		if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
+			return nil, err
+		}
+		var spaceID string
+		if err := tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`, actor.TenantID(), projectID).Scan(&spaceID); err != nil {
+			return nil, err
+		}
+		return listPermissionGroups(ctx, tx, actor.TenantID(), spaceID, true)
+	})
+}
+
 func (s *Service) SearchSpacePermissionGroupDepartments(ctx context.Context, actor Actor, spaceID, name string) ([]OrganizationDepartmentOption, error) {
 	name = strings.TrimSpace(name)
 	if !utf8.ValidString(name) || !configText(name, 120) {

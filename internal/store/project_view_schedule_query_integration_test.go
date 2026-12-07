@@ -44,7 +44,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		Name: "甘特排期视图", SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 
 	const first, last = "2026-12-07", "2026-12-11"
@@ -231,7 +231,7 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 		Name: "可读任务排期", SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	owner, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "隐去的计划", TypeID: "private-owner"}, "")
 	must(t, err)

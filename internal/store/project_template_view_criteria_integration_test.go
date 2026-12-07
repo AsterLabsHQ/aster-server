@@ -37,7 +37,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "配置共享视图的来源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, source.ID, member.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), source.ID, member.MemberID, "editor")
 	must(t, err)
 	createView := func(name string, filter *store.RecordQueryFilter, sort *store.RecordFormulaSort) store.SavedView {
 		t.Helper()
@@ -182,7 +182,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		}) {
 			t.Fatalf("publication lost the module's default view: %+v", published.Modules)
 		}
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 		page, err := queryRecords(repo, ctx, member, project.ID, store.RecordQueryInput{ViewID: copied.ID})
 		must(t, err)

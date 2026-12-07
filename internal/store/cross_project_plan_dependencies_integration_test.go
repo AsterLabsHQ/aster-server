@@ -79,18 +79,18 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	input := store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: taskID(targetTask), Revision: "1111111111111111111111111111111111111111111111111111111111111111", Predecessor: peer(taskID(upstream)), Kind: fs,
 	}
-	_, err = repo.SetProjectMember(ctx, admin, targetProject.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), targetProject.ID, editor.MemberID, "editor")
 	must(t, err)
 	_, err = patch(editor, input)
 	requireStatus(t, err, http.StatusNotFound)
 	foreign := store.Principal{TenantID: "other-plan-tenant", MemberID: admin.MemberID}
 	_, err = patch(foreign, input)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.SetProjectMember(ctx, admin, predecessorProject.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), predecessorProject.ID, editor.MemberID, "viewer")
 	must(t, err)
 	_, err = patch(editor, input)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.SetProjectMember(ctx, admin, predecessorProject.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), predecessorProject.ID, editor.MemberID, "editor")
 	must(t, err)
 
 	input.Revision = planActivityRevisionFixture(t, repo, editor, targetProject.ID, targetRoot.ID, taskID(targetTask))
@@ -117,7 +117,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	added, err := patch(admin, adminInput)
 	must(t, err)
 	for _, project := range []store.Project{targetProject, predecessorProject} {
-		_, err = repo.DeleteProject(ctx, admin, project.ID, 1)
+		_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(admin), project.ID, 1)
 		requireDomainError(t, err, http.StatusConflict, "project_has_cross_project_plan_dependencies")
 	}
 	if added.RecordID != targetTask.ID || added.Revision != targetTask.Revision+1 {
@@ -154,14 +154,14 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, admin, predecessorProject.ID, upstream.ID, lifecycleFixtureRevision(t, repo, admin, predecessorProject.ID, upstream.ID), true)
 	requireDomainError(t, err, http.StatusConflict, "record_has_plan_activity_dependencies")
 
-	must(t, repo.RemoveProjectMember(ctx, admin, predecessorProject.ID, editor.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), predecessorProject.ID, editor.MemberID))
 	afterRevoke := list(editor, targetProject, targetRoot, store.CrossProjectPlanDependencyQuery{Limit: 1})
 	if len(afterRevoke.Items) != 0 || afterRevoke.NextCursor != "" {
 		t.Fatalf("dependency leaked after revoking peer access: %+v", afterRevoke)
 	}
 	_, err = move(editor, targetProject, targetTask, &started)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_start")
-	_, err = repo.SetProjectMember(ctx, admin, predecessorProject.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), predecessorProject.ID, editor.MemberID, "editor")
 	must(t, err)
 
 	credential := installLinkTestApplication(t, repo, admin, targetProject, "跨项目计划应用", "editor",

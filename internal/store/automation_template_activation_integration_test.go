@@ -60,7 +60,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 		t.Fatalf("incorrect eligible app list: %+v", executors)
 	}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "automation-template-activation"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 	must(t, err)
 	_, err = store.AutomationServiceForTest(repo).ListProjectAutomationTemplates(ctx, store.AutomationActorForTest(member), project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")

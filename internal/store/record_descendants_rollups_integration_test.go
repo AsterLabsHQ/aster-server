@@ -62,7 +62,7 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 	definition := descendantsRollupDefinition()
 	config, err := publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, installLinkTestApplication(t, repo, admin, project, "后代汇总应用", "viewer", []string{store.ApplicationScopeWorkItemsRead}), nil)
 
@@ -192,7 +192,7 @@ func TestDescendantsRollupsCapOnlyCountsVisibleUniqueRecordsOnPostgres(t *testin
 	definition.Rollups = definition.Rollups[:1]
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "portfolio", Title: "宽后代汇总"}, "")
 	must(t, err)

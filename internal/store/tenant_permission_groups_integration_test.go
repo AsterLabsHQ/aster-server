@@ -190,10 +190,10 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "按租户组授权编辑", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, outsider} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, observer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, observer.MemberID, "viewer")
 	must(t, err)
 	create := store.CreateRecordInput{TypeID: "issue", Title: "需要权限组的审批项"}
 	item, err := repo.CreateRecord(ctx, editor, project.ID, create, "group-member-create")
@@ -389,7 +389,7 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *sto
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "数据授权撤权并发", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	record, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{
 		TypeID: "field-restricted", Title: "可编辑金额", Values: map[string]json.RawMessage{"amount": json.RawMessage("10")},

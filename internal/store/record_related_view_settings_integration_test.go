@@ -56,15 +56,15 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "实际工作项", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, creator.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, creator.MemberID, "admin")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, collaborator.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, collaborator.MemberID, "viewer")
 	must(t, err)
 	anchor, err := repo.CreateRecord(ctx, creator, project.ID, store.CreateRecordInput{
 		TypeID: "anchor", Title: "发布总览", RoleAssignments: map[string][]string{"reviewer": {collaborator.MemberID}},
 	}, "")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, creator.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, creator.MemberID, "viewer")
 	must(t, err)
 	first, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "A ready"}, "")
 	must(t, err)

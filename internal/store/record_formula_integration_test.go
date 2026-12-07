@@ -64,7 +64,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "公式报价验收", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{lead, other} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "quote", Title: "测试内部报价",
@@ -249,7 +249,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	first := publish()
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "公式回执验收", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 	must(t, err)
 	configuration, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)

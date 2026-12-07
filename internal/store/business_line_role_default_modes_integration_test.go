@@ -61,7 +61,7 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, input, release.Revision)
 	must(t, err)
 	for _, memberID := range []string{editor.MemberID, "zhou"} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, memberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, memberID, "editor")
 		must(t, err)
 	}
 	projectConfig, err := repo.Config(ctx, admin, project.ID)

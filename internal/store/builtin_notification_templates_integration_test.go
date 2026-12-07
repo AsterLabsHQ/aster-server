@@ -43,7 +43,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 				t.Fatalf("built-in default workflow changed: %s", defaultItem.WorkflowID)
 			}
 			for _, member := range []store.Principal{nodeOwner, retained, newAssignee} {
-				_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+				_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 				must(t, err)
 			}
 			executor := installStatusAutomationApp(t, repo, admin, project)

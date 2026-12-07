@@ -109,7 +109,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	for _, p := range []store.Principal{worker, lead, head} {
-		_, err := repo.SetProjectMember(ctx, owner, project.ID, p.MemberID, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, p.MemberID, "editor")
 		must(t, err)
 	}
 	create := func(kind string, assigned []string, roles map[string][]string, values map[string]json.RawMessage) store.Record {
@@ -258,7 +258,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	assertRead(head, reviewed, true)
 	_, err = repo.Record(ctx, replacement, project.ID, assigned.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, replacement.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, replacement.MemberID, "viewer")
 	must(t, err)
 	if item := assertRead(replacement, assigned, true); len(item.Values["memo"]) != 0 {
 		t.Fatal("dynamic row visibility bypassed field permissions")

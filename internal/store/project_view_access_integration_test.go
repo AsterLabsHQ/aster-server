@@ -33,10 +33,10 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, definitions)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "共享视图访问", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, collaborator.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, collaborator.MemberID, "viewer")
 	must(t, err)
 	for _, actor := range []store.Principal{reader, outside} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 	create := func(title string, assignees ...string) store.Record {
@@ -201,8 +201,8 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	if noOp.Revision != restricted.Revision {
 		t.Fatalf("same grant policy advanced revision: %+v", noOp)
 	}
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, outside.MemberID))
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, outside.MemberID, "editor")
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, outside.MemberID))
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, outside.MemberID, "editor")
 	must(t, err)
 	assertHidden(outside)
 	state, err := viewsServiceForTest(repo).ProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID)

@@ -114,7 +114,7 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	assertCatalog(catalog, global.ID, local.ID)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "权限组目录范围", SpaceID: second.ID})
 	must(t, err)
-	catalog, err = repo.ProjectPermissionGroups(ctx, admin, project.ID)
+	catalog, err = definitionServiceForTest(repo).ProjectPermissionGroups(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	assertCatalog(catalog, global.ID, neighbour.ID)
 

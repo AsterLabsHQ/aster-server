@@ -49,11 +49,11 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "工时权限项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, who := range []store.Principal{author, peer} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, who.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, who.MemberID, "editor")
 		must(t, err)
 	}
 	for _, who := range []store.Principal{analyst, outsider} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, who.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, who.MemberID, "viewer")
 		must(t, err)
 	}
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "实现阶段",
@@ -153,9 +153,9 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	if value := summary(admin, adminOnly, window); value.TotalMinutes != 22 {
 		t.Fatalf("explicit empty rule did not opt in administrator reporting: %+v", value)
 	}
-	previewAccess := func(who store.Principal) store.ProjectPermissionDecision {
+	previewAccess := func(who store.Principal) definitionfixture.ProjectPermissionDecision {
 		t.Helper()
-		preview, err := repo.PreviewProjectPermissions(ctx, admin, project.ID, store.ProjectPermissionPreviewInput{
+		preview, err := definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectPermissionPreviewInput{
 			MemberID: who.MemberID, TypeID: item.TypeID, RecordID: item.ID,
 		})
 		must(t, err)

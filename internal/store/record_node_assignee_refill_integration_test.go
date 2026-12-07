@@ -67,7 +67,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "补齐项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, memberID := range []string{matched, fallback, viewer} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, memberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, memberID, "editor")
 		must(t, err)
 	}
 	_, err = repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
@@ -77,7 +77,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	// The former editor remains in the mapping but cannot receive a node assignment.
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer, "viewer")
 	must(t, err)
 
 	create := func(title, evidence, line string, extended bool) store.Record {
@@ -380,7 +380,7 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 		return project
 	}
 	retained, unused := createProject("已有节点默认规则的实例"), createProject("无历史实例")
-	_, err = repo.SetProjectMember(ctx, owner, retained.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), retained.ID, editor.MemberID, "editor")
 	must(t, err)
 	_, err = repo.ReplaceProjectRoleDefaultBindings(ctx, owner, retained.ID, store.ReplaceProjectRoleDefaultBindingsInput{
 		Bindings: []store.ProjectRoleDefaultBinding{{Key: "review", MemberIDs: []string{editor.MemberID}}},

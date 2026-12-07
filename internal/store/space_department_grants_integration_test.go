@@ -120,7 +120,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Workspace(ctx, member, project.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 	must(t, err)
 	ordinary, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "public-ticket", Title: "项目普通记录"}, "")
 	must(t, err)

@@ -18,7 +18,7 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "父子关系", SpaceID: space.ID})
 	must(t, err)
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	one := 1
 	config, err := publishProjectDefinition(ctx, repo, owner, project.ID, store.ProjectDefinition{

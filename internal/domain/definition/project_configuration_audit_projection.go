@@ -1,10 +1,17 @@
-package store
+package definition
 
 import (
 	"encoding/json"
 	"fmt"
 
 	"ones.local/backend/internal/definitionkit"
+	platformid "ones.local/backend/internal/platform/id"
+)
+
+const (
+	projectDefinitionDraftRestoredEvent = "project.definition_draft_restored"
+	metricChartProjectViewOwner         = "project_view"
+	metricChartBoardOwner               = "metric_board"
 )
 
 // A project configuration event may be caused by a resource outside the
@@ -57,13 +64,13 @@ func projectProjectConfigurationAuditDetails(eventType string, raw []byte) (map[
 		addProjectAuditRevisions(details, recorded, "revision")
 		definitionkit.AddSpaceAuditValue(details, "bindingCount", recorded["bindingCount"], nonnegativeProjectAuditNumber)
 	case "project.metric_chart_created", "project.metric_chart_updated", "project.metric_chart_deleted", "project.metric_chart_restored":
-		definitionkit.AddSpaceAuditValue(details, "chartId", recorded["chartId"], ValidMetricChartID)
+		definitionkit.AddSpaceAuditValue(details, "chartId", recorded["chartId"], platformid.IsValidUUIDv7)
 		definitionkit.AddSpaceAuditEnum(details, "ownerKind", recorded["ownerKind"], metricChartProjectViewOwner, metricChartBoardOwner)
 		definitionkit.AddSpaceAuditValue(details, "ownerId", recorded["ownerId"], configIdentifier.MatchString)
 		addProjectAuditRevisions(details, recorded, "revision")
 	case "project.metric_board_created", "project.metric_board_updated", "project.metric_board_access_updated",
 		"project.metric_board_deleted", "project.metric_board_restored":
-		definitionkit.AddSpaceAuditValue(details, "boardId", recorded["boardId"], ValidMetricBoardID)
+		definitionkit.AddSpaceAuditValue(details, "boardId", recorded["boardId"], platformid.IsValidUUIDv7)
 		addProjectAuditRevisions(details, recorded, "revision")
 	case "automation.template_activated":
 		addProjectAuditRevisions(details, recorded, "projectConfigRevision")

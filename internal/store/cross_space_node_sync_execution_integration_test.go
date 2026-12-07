@@ -26,7 +26,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, memberID := range []string{alice, bob} {
-			_, err := repo.SetProjectMember(ctx, owner, project.ID, memberID, "editor")
+			_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, memberID, "editor")
 			must(t, err)
 		}
 		return project, release.Revision
@@ -40,7 +40,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	targetNodes[1].AssigneeMode, targetNodes[1].RoleIDs = store.NodeAssigneeModeDirect, nil
 	source, sourceRelease := newProject("节点职能发送", sourceConfig)
 	target, targetRelease := newProject("节点职能接收", targetConfig)
-	_, err := repo.SetProjectMember(ctx, owner, source.ID, sourceOnly, "editor")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), source.ID, sourceOnly, "editor")
 	must(t, err)
 
 	node := func(id string) store.CrossSpaceNodeSyncNodeRef {
@@ -277,7 +277,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	})
 
 	t.Run("combined schedule changes recheck eligibility of the same stored owner", func(t *testing.T) {
-		_, err := repo.SetProjectMember(ctx, owner, target.ID, alice, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), target.ID, alice, "viewer")
 		must(t, err)
 		assertOwners(target.ID, to.ID, "build")
 		savePlan(source.ID, from.ID, []store.RecordPlanNodeSchedule{schedule("build", "2026-12-03", "2026-12-04"), tiny}, nil)
@@ -285,7 +285,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 			t.Fatalf("expected a roster eligibility guard before schedule write: %+v", run)
 		}
 		assertPlan(target.ID, to.ID, initialSchedule)
-		_, err = repo.SetProjectMember(ctx, owner, target.ID, alice, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), target.ID, alice, "editor")
 		must(t, err)
 		assertOwners(target.ID, to.ID, "build", alice)
 		savePlan(source.ID, from.ID, []store.RecordPlanNodeSchedule{initialSchedule, tiny}, nil)

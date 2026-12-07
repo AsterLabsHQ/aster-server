@@ -19,15 +19,28 @@ type Service interface {
 	DecideSpaceAccessRequest(ctx context.Context, actor domain.Actor, spaceID, requestID string,
 		input domain.DecideSpaceAccessRequestInput,
 	) (domain.SpaceAccessRequest, error)
+	DeleteProject(ctx context.Context, actor domain.Actor, projectID string, revision int64) (domain.ProjectRecycleBinEntry, error)
 	DeleteSpace(ctx context.Context, actor domain.Actor, spaceID string, input domain.DeleteSpaceInput) (domain.SpaceRecycleBinEntry, error)
+	MemberCandidates(ctx context.Context, actor domain.Actor, projectID string) ([]domain.Member, error)
+	PreviewProjectPermissions(ctx context.Context, actor domain.Actor, projectID string, input domain.ProjectPermissionPreviewInput) (domain.ProjectPermissionPreview, error)
 	ProjectBusinessLines(ctx context.Context, actor domain.Actor, projectID string) (domain.BusinessLineDirectory, error)
+	ProjectConfigurationAudit(ctx context.Context, actor domain.Actor, projectID string, query domain.ProjectConfigurationAuditQuery) (domain.ProjectConfigurationAuditPage, error)
+	ProjectConfigurationAuditEvent(ctx context.Context, actor domain.Actor, projectID, eventID string) (domain.ProjectConfigurationAuditDetail, error)
+	ProjectLifecycle(ctx context.Context, actor domain.Actor, projectID string) (domain.ProjectRecycleBinEntry, error)
+	ProjectMembers(ctx context.Context, actor domain.Actor, projectID string) ([]domain.ProjectMember, error)
+	ProjectPermissionGroups(ctx context.Context, actor domain.Actor, projectID string) ([]identitycontract.TenantPermissionGroupSummary, error)
+	ProjectRecycleBin(ctx context.Context, actor domain.Actor, input domain.RecordPageQuery) (domain.ProjectRecycleBinPage, error)
+	Projects(ctx context.Context, actor domain.Actor) ([]domain.Project, error)
+	RemoveProjectMember(ctx context.Context, actor domain.Actor, projectID, memberID string) error
 	RemoveSpaceMember(ctx context.Context, actor domain.Actor, spaceID, memberID string) error
 	ReplaceSpaceAccessPolicy(ctx context.Context, actor domain.Actor, spaceID string, input domain.ReplaceSpaceAccessPolicyInput) (domain.SpaceAccessPolicy, error)
 	ReplaceSpaceBusinessLineNodeGrants(ctx context.Context, actor domain.Actor, spaceID, lineID string, input domain.ReplaceBusinessLineNodeGrantsInput) (domain.BusinessLineNodeGrants, error)
 	ReplaceSpaceBusinessLines(ctx context.Context, actor domain.Actor, spaceID string, input domain.ReplaceBusinessLineDirectoryInput) (domain.BusinessLineDirectory, error)
 	ReplaceSpaceDepartmentGrants(ctx context.Context, actor domain.Actor, spaceID string, input domain.SpaceDepartmentGrantsInput) (domain.SpaceDepartmentGrants, error)
+	RestoreProjectFromRecycleBin(ctx context.Context, actor domain.Actor, projectID string, revision int64) (domain.ProjectRecycleBinEntry, error)
 	RestoreSpaceFromRecycleBin(ctx context.Context, actor domain.Actor, spaceID string, revision int64) (domain.SpaceRecycleBinEntry, error)
 	SearchSpacePermissionGroupDepartments(ctx context.Context, actor domain.Actor, spaceID, name string) ([]domain.OrganizationDepartmentOption, error)
+	SetProjectMember(ctx context.Context, actor domain.Actor, projectID, memberID, role string) (domain.ProjectMember, error)
 	SetSpaceMember(ctx context.Context, actor domain.Actor, spaceID, memberID, role string) (domain.SpaceMember, error)
 	SpaceAccessPolicy(ctx context.Context, actor domain.Actor, spaceID string) (domain.SpaceAccessPolicy, error)
 	SpaceAccessRequestDetail(ctx context.Context, actor domain.Actor, spaceID, requestID string) (domain.SpaceAccessRequest, error)
@@ -74,11 +87,11 @@ type Hooks struct {
 	ReadIdempotencyKey                func(kratoshttp.Context) (string, bool)
 	ReadRecordPageValues              func(kratoshttp.Context, url.Values, int) (domain.RecordPageQuery, bool)
 	ReadRecycleBinPage                func(kratoshttp.Context) (domain.RecordPageQuery, bool)
+	ReadLifecycleDeleteRevision       func(kratoshttp.Context, string) (int64, bool)
 	ReadRecycleBinRestoreRevision     func(kratoshttp.Context, string) (int64, bool)
 	ReadPermissionGroupCreate         func(kratoshttp.Context) (identitycontract.CreateTenantPermissionGroupInput, bool)
 	ReadPermissionGroupUpdate         func(kratoshttp.Context) (identitycontract.UpdateTenantPermissionGroupInput, bool)
 	ValidPermissionGroupDepartmentIDs func([]string) bool
-	ReadSpaceAuditQuery               func(kratoshttp.Context) (domain.SpaceAuditQuery, bool)
 	WriteError                        func(kratoshttp.Context, int, string, string) error
 	HandleError                       func(kratoshttp.Context, string, error) error
 }

@@ -32,7 +32,7 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 		release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 		result, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		_, err = repo.SetProjectMember(ctx, admin, result.ID, member.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), result.ID, member.MemberID, "viewer")
 		must(t, err)
 		return result
 	}

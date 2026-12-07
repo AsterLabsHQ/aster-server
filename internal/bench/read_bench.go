@@ -241,7 +241,9 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	}
 
 	tx := platformdb.NewTxManager(db)
-	identityService := identity.NewService(tx, identity.WithProjectMemberDeactivation(store.ApplyProjectMemberDeactivation))
+	identityService := identity.NewService(tx, identity.WithProjectMemberDeactivation(
+		api.NewDefinitionService(tx, nil).ApplyProjectMemberDeactivation,
+	))
 	repo := newBenchStore(db)
 	viewsSvc := queryviews.NewService(tx)
 	scheduleSvc := queryschedule.NewService(tx)
@@ -286,7 +288,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			HolidayCalendars: planningSvc,
 			Planning:         planningSvc,
 			Identity:         identityService,
-			Definition:       api.NewDefinitionService(tx, identityService),
+			Definition:       api.NewDefinitionService(tx, identityService, api.WithDefinitionStore(repo)),
 			OpenPlatform:     platform,
 			Views:            viewsSvc,
 			Schedule:         scheduleSvc,

@@ -48,11 +48,11 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 			Name: name, SpaceID: space.ID}, revision)
 		must(t, err)
 		if readable {
-			_, err = repo.SetProjectMember(ctx, admin, p.ID, viewer.MemberID, "viewer")
+			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), p.ID, viewer.MemberID, "viewer")
 			must(t, err)
 		}
 		for _, member := range members {
-			_, err = repo.SetProjectMember(ctx, admin, p.ID, member, "editor")
+			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), p.ID, member, "editor")
 			must(t, err)
 		}
 		return p
@@ -165,7 +165,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, saved.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	must(t, repo.RemoveProjectMember(ctx, admin, linkedProject.ID, viewer.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), linkedProject.ID, viewer.MemberID))
 	_, err = querySpaceWorkloadTimeline(repo, ctx, viewer, home.ID, paged)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	assertRecords(query(base), parent.ID, localItem.ID, unlinkedItem.ID)

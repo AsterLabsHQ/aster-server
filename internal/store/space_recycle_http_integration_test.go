@@ -27,7 +27,7 @@ func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
 	must(t, err)
 	parked, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Separately recycled child", SpaceID: space.ID})
 	must(t, err)
-	_, err = repo.DeleteProject(ctx, owner, parked.ID, parked.LifecycleRevision)
+	_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), parked.ID, parked.LifecycleRevision)
 	must(t, err)
 
 	server := memberAPI(t, repo, owner)

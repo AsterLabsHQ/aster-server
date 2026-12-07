@@ -25,9 +25,9 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 		Name: "关注通知项目", SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, admin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, admin.MemberID, "admin")
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "改名前"}, "")
 	must(t, err)
@@ -181,7 +181,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点关注项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for member, role := range map[string]string{viewer.MemberID: "viewer", reviewer.MemberID: "editor", admin.MemberID: "admin"} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, member, role)
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member, role)
 		must(t, err)
 	}
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点关注事项",
@@ -259,7 +259,7 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "角色范围关注项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{removed, follower} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "仅参与者可见",

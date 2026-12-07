@@ -116,6 +116,7 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/crossspacefixture", "internal/crossspacekit"}:         "integration fixtures share cross-space transaction contracts",
 	{"internal/testworld/definitionfixture", "internal/domain/definition"}:     "integration fixtures exercise Definition services",
 	{"internal/testworld/definitionfixture", "internal/domain/identity"}:       "integration fixtures attach Identity permission group commands",
+	{"internal/testworld/definitionfixture", "internal/domain/search"}:         "integration fixtures attach search catalog title writers",
 	{"internal/testworld/definitionfixture", "internal/platform/db"}:           "integration fixtures use the domain transaction manager",
 	{"internal/testworld/automationfixture", "internal/domain/automation"}:     "integration fixtures exercise automation services",
 	{"internal/testworld/automationfixture", "internal/automationkit"}:         "integration fixtures share automation contracts",

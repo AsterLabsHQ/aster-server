@@ -60,14 +60,14 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: peerSpace.ID}, revision)
 		must(t, err)
 		for _, actor := range []store.Principal{viewer, reviewer} {
-			_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
+			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "viewer")
 			must(t, err)
 		}
 		return project
 	}
 	firstPeer := newPeer("北区项目", peerRelease.Revision)
 	for _, actor := range []store.Principal{viewer, reviewer} {
-		_, err = repo.SetProjectMember(ctx, admin, source.ID, actor.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), source.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
 	create := func(project store.Project, title, workflow string, roles map[string][]string) store.Record {
@@ -173,7 +173,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	}
 	_, err = repo.ListRecordLinks(ctx, viewer, source.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource})
 	requireDomainError(t, err, http.StatusNotFound, "record_link_view_not_found")
-	must(t, repo.RemoveProjectMember(ctx, admin, next.Items[0].Record.ProjectID, viewer.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), next.Items[0].Record.ProjectID, viewer.MemberID))
 	if revoked := query(viewer, source, anchor, viewID, start.NextCursor); len(revoked.Items) != 0 || revoked.NextCursor != "" {
 		t.Fatalf("continuation exposed an endpoint after revocation: %+v", revoked)
 	}

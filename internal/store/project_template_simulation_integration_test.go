@@ -113,7 +113,7 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Sto
 	must(t, err)
 	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "流程模拟对照", SpaceID: space.ID, TemplateID: release.ID})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	actual, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: "hotfix", Title: "流程模拟对照项",
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}, "developer": {editor.MemberID}}}, "template-sim-actual")

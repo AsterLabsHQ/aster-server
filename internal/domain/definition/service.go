@@ -13,6 +13,7 @@ import (
 	"ones.local/backend/internal/platform/clock"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/searchkit"
 )
 
 // Actor carries the verified identity and request correlation ID at the service boundary.
@@ -31,8 +32,23 @@ type Option func(*Service)
 type Service struct {
 	tx                            *platformdb.TxManager
 	clock                         clock.Clock
+	searchWriter                  searchkit.Writer
 	projectBusinessLineAccess     ProjectBusinessLineAccess
+	projectEventAppender          ProjectEventAppender
+	projectMemberWorkItemCleanup  ProjectMemberWorkItemCleanup
 	spacePermissionGroupMutations SpacePermissionGroupMutations
+}
+
+func WithSearchWriter(writer searchkit.Writer) Option {
+	return func(service *Service) { service.searchWriter = writer }
+}
+
+func WithProjectEventAppender(appender ProjectEventAppender) Option {
+	return func(service *Service) { service.projectEventAppender = appender }
+}
+
+func WithProjectMemberWorkItemCleanup(cleanup ProjectMemberWorkItemCleanup) Option {
+	return func(service *Service) { service.projectMemberWorkItemCleanup = cleanup }
 }
 
 func NewService(tx *platformdb.TxManager, options ...Option) *Service {
@@ -68,10 +84,12 @@ func tenantMembershipRequired() error {
 	return forbidden("tenant_membership_required", "需要组织成员权限")
 }
 
+const tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
+	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active'))`
+
 func tenantMemberActive(ctx context.Context, tx *sql.Tx, tenantID, memberID string) (bool, error) {
 	var active bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
-		WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active'))`,
+	err := tx.QueryRowContext(ctx, `SELECT `+tenantMemberActiveSQL,
 		tenantID, memberID).Scan(&active)
 	return active, err
 }

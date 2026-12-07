@@ -58,7 +58,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	chen := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "review-chen"}
 	lin := store.Principal{TenantID: admin.TenantID, MemberID: "lin", RequestID: "review-lin"}
 	for _, member := range []store.Principal{zhou, chen, lin} {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需求评审",
@@ -240,7 +240,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected history for %s: review opinions=%d, form change=%t", reader.actor.MemberID, visible, formPreserved)
 		}
 	}
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, zhou.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, zhou.MemberID))
 	if _, err := repo.RecordHistory(ctx, zhou, project.ID, item.ID, store.RecordPageQuery{}); err == nil {
 		t.Fatal("former project member retained private opinion history access")
 	}
@@ -295,7 +295,7 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "评审资源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{lin, chen, delegate} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	start := func(title string) store.RecordNodeFlow {

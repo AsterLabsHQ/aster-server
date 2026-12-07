@@ -25,7 +25,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	project, human := createApplicationNodeProject(t, repo, owner, "第一租户的流程项目")
 	otherProject, otherHuman := createApplicationNodeProject(t, repo, otherOwner, "第二租户的流程项目")
 	deniedProject, _ := createApplicationNodeProject(t, repo, owner, "同租户未授权项目")
-	_, err := repo.SetProjectMember(ctx, owner, project.ID, projectMember.MemberID, "admin")
+	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, projectMember.MemberID, "admin")
 	must(t, err)
 	const (
 		projectsRead = "projects:read"
@@ -131,7 +131,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 		actor     store.Principal
 		projectID string
 	}{{firstActor, project.ID}, {narrowActor, project.ID}, {secondActor, otherProject.ID}} {
-		projects, err := repo.Projects(ctx, test.actor)
+		projects, err := definitionServiceForTest(repo).Projects(ctx, definitionActorForTest(test.actor))
 		must(t, err)
 		if len(projects) != 1 || projects[0].ID != test.projectID {
 			t.Fatalf("project catalog leaked projects: %+v", projects)
@@ -268,7 +268,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	must(t, err)
 	_, err = resolveOpenPlatformTestPrincipal(ctx, repo, narrowToken.AccessToken)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
-	_, err = repo.Projects(ctx, narrowActor)
+	_, err = definitionServiceForTest(repo).Projects(ctx, definitionActorForTest(narrowActor))
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, project.ID, "viewer")

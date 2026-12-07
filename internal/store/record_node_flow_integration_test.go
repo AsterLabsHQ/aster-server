@@ -122,11 +122,11 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	qaTwo := store.Principal{TenantID: actor.TenantID, MemberID: "chen", RequestID: "node-second-vote"}
 	developer := store.Principal{TenantID: actor.TenantID, MemberID: "lin", RequestID: "node-development"}
 	for _, member := range []store.Principal{qaOne, qaTwo, developer} {
-		_, err = repo.SetProjectMember(ctx, actor, project.ID, member.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(actor), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
 	viewer := store.Principal{TenantID: actor.TenantID, MemberID: "fang"}
-	_, err = repo.SetProjectMember(ctx, actor, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(actor), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	input := store.CreateRecordInput{TypeID: "delivery", Title: "贯通复杂节点",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {developer.MemberID}, "qa": {qaOne.MemberID, qaTwo.MemberID}}}
@@ -359,7 +359,7 @@ func exerciseNodeVoteRevocation(t *testing.T, db *sql.DB, repo *store.Store, own
 	flow, err = repo.ActOnRecordNode(ctx, first, projectID, recordID, "verify", vote)
 	must(t, err)
 	confirmedRevision := flow.Revision
-	_, err = repo.SetProjectMember(ctx, owner, projectID, first.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), projectID, first.MemberID, "viewer")
 	must(t, err)
 	flow, err = repo.RecordNodeFlow(ctx, owner, projectID, recordID)
 	must(t, err)
@@ -378,12 +378,12 @@ func exerciseNodeVoteRevocation(t *testing.T, db *sql.DB, repo *store.Store, own
 	if revocationEvents != 1 {
 		t.Fatalf("expected one precise revocation event, got %d", revocationEvents)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, projectID, first.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), projectID, first.MemberID, "editor")
 	must(t, err)
 	vote.Revision = nodeActionFixtureRevision(t, repo, first, projectID, recordID, "verify")
 	flow, err = repo.ActOnRecordNode(ctx, first, projectID, recordID, "verify", vote)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, projectID, second.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), projectID, second.MemberID, "viewer")
 	must(t, err)
 	vote.Revision = nodeActionFixtureRevision(t, repo, first, projectID, recordID, "verify")
 	vote.Values = map[string]json.RawMessage{"evidence": json.RawMessage(`"剩余验证人完成会签"`)}

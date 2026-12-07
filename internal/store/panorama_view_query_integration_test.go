@@ -40,7 +40,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	second, secondDraft := newSource("全景视图来源乙")
 	hidden, _ := newSource("隐藏的来源")
 	for _, project := range []store.Project{first, second} {
-		_, err := repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.MemberID, "viewer")
 		must(t, err)
 	}
 	for _, memberID := range []string{viewer.MemberID, other.MemberID} {
@@ -186,7 +186,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	}
 	_, err = queryPanoramaView(repo, ctx, other, view.ID, panoramafixture.ViewQueryInput{Cursor: cursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, viewer.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), second.ID, viewer.MemberID))
 	_, err = queryPanoramaView(repo, ctx, viewer, view.ID, panoramafixture.ViewQueryInput{Cursor: cursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	if items := query(viewer, panoramafixture.ViewQueryInput{}).Items; len(items) != 3 {

@@ -65,7 +65,8 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 		return store.Principal{TenantID: admin.TenantID, MemberID: member.ID}
 	}
 	editor, viewer := addMember("world-editor"), addMember("world-viewer")
-	space := authzWorldResult(newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, admin), "授权观察空间")).require(t)
+	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
+	space := authzWorldResult(definitions.CreateSpace(ctx, definitionActorForAPITest(t, admin), "授权观察空间")).require(t)
 	definition := workItemDeliveryDefinition("world", "交付条目", "公开填写说明")
 	definition.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
 		Export: &store.WorkItemActionRule{ProjectEditors: true}, Recover: &store.WorkItemActionRule{ProjectEditors: true},
@@ -79,8 +80,8 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 		actor store.Principal
 		role  string
 	}{{editor, "editor"}, {viewer, "viewer"}} {
-		authzWorldResult(newDefinitionTestService(db, identity).SetSpaceMember(ctx, definitionActorForAPITest(t, admin), space.ID, grant.actor.MemberID, "member")).require(t)
-		authzWorldResult(repo.SetProjectMember(ctx, admin, project.ID, grant.actor.MemberID, grant.role)).require(t)
+		authzWorldResult(definitions.SetSpaceMember(ctx, definitionActorForAPITest(t, admin), space.ID, grant.actor.MemberID, "member")).require(t)
+		authzWorldResult(definitions.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, grant.actor.MemberID, grant.role)).require(t)
 	}
 	auth := func(actor store.Principal) string {
 		t.Helper()
@@ -92,7 +93,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	serverOptions := append([]kratoshttp.ServerOption{kratoshttp.Timeout(10 * time.Second)}, options...)
 	handler := kratoshttp.NewServer(serverOptions...)
 	if err := api.Register(handler, repo, api.Config{
-		Identity: identity, Definition: newDefinitionTestService(db, identity),
+		Identity: identity, Definition: definitions,
 		OpenPlatform: platform, Planning: api.NewPlanningService(platformdb.NewTxManager(db)),
 		Views: api.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), SearchWriter: api.NewSearchWriter(db),

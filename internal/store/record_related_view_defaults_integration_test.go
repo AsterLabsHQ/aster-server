@@ -59,7 +59,7 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "关联视图默认查询", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 	must(t, err)
 	create := func(typeID, title, data string) store.Record {
 		t.Helper()

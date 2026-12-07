@@ -25,7 +25,7 @@ func TestAutomationNotificationRecipientSelectorsOnPostgres(t *testing.T) {
 		Name: "通知收件人规则", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, id := range []string{operator.MemberID, follower.MemberID, disabledMember} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, id, "editor")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, id, "editor")
 		must(t, err)
 	}
 	credential := installStatusAutomationApp(t, repo, admin, project)

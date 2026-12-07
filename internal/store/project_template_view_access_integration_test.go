@@ -58,7 +58,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 		Name: "来源模板已实例化", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 	must(t, err)
 	viewByName := func(projectID, name string) store.SavedView {
 		t.Helper()

@@ -25,7 +25,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	first := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "计划活动依赖运行项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	create := func(kind, title, ownerID string, qaMembers ...string) store.Record {
 		t.Helper()

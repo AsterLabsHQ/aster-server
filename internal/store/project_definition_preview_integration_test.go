@@ -33,9 +33,9 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 		return project
 	}
 	target, sibling := createProject("准备变更的交付项目"), createProject("保持原定义的项目")
-	_, err = repo.SetProjectMember(ctx, owner, target.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), target.ID, editor.MemberID, "editor")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, target.ID, otherAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), target.ID, otherAdmin.MemberID, "admin")
 	must(t, err)
 	createRecord := func(project store.Project, kind, title string) store.Record {
 		t.Helper()

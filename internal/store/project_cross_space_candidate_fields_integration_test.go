@@ -57,7 +57,7 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	peerRelease := publishDefinitionFixture(t, repo, owner, peer.ID, peerDraft)
 	peerProject, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "交付对端", SpaceID: peer.ID}, peerRelease.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, peerProject.ID, admin.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), peerProject.ID, admin.MemberID, "viewer")
 	must(t, err)
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), space.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "反向交付",

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func exerciseProjectMembership(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
@@ -23,13 +24,13 @@ func exerciseProjectMembership(t *testing.T, db *sql.DB, repo *store.Store, admi
 	}
 	_, err = identityServiceForTest(repo).Me(ctx, identitySubjectForTest(store.Principal{TenantID: "outside", MemberID: admin.MemberID}))
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.ProjectMembers(ctx, editor, project.ID)
+	_, err = definitionServiceForTest(repo).ProjectMembers(ctx, definitionActorForTest(editor), project.ID)
 	requireStatus(t, err, http.StatusNotFound)
 
-	candidates, err := repo.MemberCandidates(ctx, admin, project.ID)
+	candidates, err := definitionServiceForTest(repo).MemberCandidates(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	if !slices.ContainsFunc(candidates, func(member store.Member) bool { return member.ID == editor.MemberID }) ||
-		slices.ContainsFunc(candidates, func(member store.Member) bool { return member.ID == admin.MemberID }) {
+	if !slices.ContainsFunc(candidates, func(member definitionfixture.Member) bool { return member.ID == editor.MemberID }) ||
+		slices.ContainsFunc(candidates, func(member definitionfixture.Member) bool { return member.ID == admin.MemberID }) {
 		t.Fatalf("incorrect candidate list: %+v", candidates)
 	}
 	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('other-team', '其他组织')`)
@@ -37,35 +38,35 @@ func exerciseProjectMembership(t *testing.T, db *sql.DB, repo *store.Store, admi
 	_, err = db.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id, id, user_id)
 		SELECT 'other-team', 'outside-editor', user_id FROM tenant_members WHERE tenant_id = 'demo' AND id = 'zhou'`)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, "outside-editor", "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, "outside-editor", "editor")
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, admin.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, admin.MemberID, "viewer")
 	requireStatus(t, err, http.StatusConflict)
-	requireStatus(t, repo.RemoveProjectMember(ctx, admin, project.ID, admin.MemberID), http.StatusConflict)
+	requireStatus(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, admin.MemberID), http.StatusConflict)
 
-	member, err := repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	member, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	if member.Role != "editor" || member.Name == "" {
 		t.Fatalf("incorrect added member: %+v", member)
 	}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	roster, err := repo.ProjectMembers(ctx, editor, project.ID)
+	roster, err := definitionServiceForTest(repo).ProjectMembers(ctx, definitionActorForTest(editor), project.ID)
 	must(t, err)
 	if len(roster) != 2 {
 		t.Fatalf("incorrect roster: %+v", roster)
 	}
-	_, err = repo.MemberCandidates(ctx, editor, project.ID)
+	_, err = definitionServiceForTest(repo).MemberCandidates(ctx, definitionActorForTest(editor), project.ID)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.SetProjectMember(ctx, editor, project.ID, "chen", "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(editor), project.ID, "chen", "viewer")
 	requireStatus(t, err, http.StatusForbidden)
 
 	item, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "后台权限修订", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	requireStatus(t, repo.RemoveProjectMember(ctx, admin, project.ID, editor.MemberID), http.StatusConflict)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "viewer")
+	requireStatus(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID), http.StatusConflict)
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "viewer")
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "只读不能新增"}, "")
 	requireStatus(t, err, http.StatusForbidden)
@@ -73,9 +74,9 @@ func exerciseProjectMembership(t *testing.T, db *sql.DB, repo *store.Store, admi
 		Revision: item.Revision, AssigneeIDs: []string{},
 	})
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, editor.MemberID))
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, editor.MemberID))
-	_, err = repo.ProjectMembers(ctx, editor, project.ID)
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID))
+	_, err = definitionServiceForTest(repo).ProjectMembers(ctx, definitionActorForTest(editor), project.ID)
 	requireStatus(t, err, http.StatusNotFound)
 
 	var eventCount, auditCount int
@@ -91,11 +92,13 @@ func exerciseProjectMembership(t *testing.T, db *sql.DB, repo *store.Store, admi
 		t.Fatalf("expected each membership change once, got %d events and %d audits", eventCount, auditCount)
 	}
 
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "admin")
 	must(t, err)
 	results := make(chan error, 2)
 	for _, actor := range []store.Principal{admin, editor} {
-		go func() { results <- repo.RemoveProjectMember(ctx, actor, project.ID, actor.MemberID) }()
+		go func() {
+			results <- definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(actor), project.ID, actor.MemberID)
+		}()
 	}
 	succeeded := 0
 	for range 2 {

@@ -71,7 +71,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	saved, err := save(admin, b, first)
 	must(t, err)
 	for _, project := range []store.Project{source, second} {
-		_, err = repo.DeleteProject(ctx, admin, project.ID, 1)
+		_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(admin), project.ID, 1)
 		requireDomainError(t, err, http.StatusConflict, "project_has_cross_project_date_rules")
 	}
 	if saved.Revision != middle.Revision+1 {

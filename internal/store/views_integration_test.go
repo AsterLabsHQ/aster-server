@@ -15,7 +15,7 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "已存视图验证", TemplateID: "software"})
 	must(t, err)
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "views-viewer"}
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
 
 	columns := []string{"__status", "requirement_priority", "__assignees"}
@@ -188,7 +188,7 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 		Name: "回收类型前后的视图权限", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range members {
-		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
 	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
@@ -223,7 +223,7 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 	assertVisibility(outside, false)
 	// Adoption permits already-stale views to remain so unrelated changes can
 	// proceed. Removing an assignee is a normal way for a view to become stale.
-	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, formerAssignee.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, formerAssignee.MemberID))
 	stale, err := viewsReader.View(ctx, reader, project.ID, view.ID)
 	must(t, err)
 	if !stale.Stale {

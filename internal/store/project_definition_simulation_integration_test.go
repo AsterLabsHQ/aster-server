@@ -20,7 +20,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "项目草稿流程模拟"})
 	must(t, err)
 	for _, actor := range []store.Principal{developer, reviewer} {
-		_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "editor")
+		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
 	save := func(configuration store.ProjectDefinition) store.ProjectDefinitionDraft {
@@ -83,7 +83,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 	sibling, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "无目标项目权限的同空间项目", SpaceID: project.SpaceID})
 	must(t, err)
 	siblingAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	_, err = repo.SetProjectMember(ctx, owner, sibling.ID, siblingAdmin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), sibling.ID, siblingAdmin.MemberID, "admin")
 	must(t, err)
 	before := snapshotProjectDefinitionSimulationEffects(t, repo, owner, project.ID)
 	beforeRows := snapshotTemplateSimulationEffects(t, db, owner.TenantID)

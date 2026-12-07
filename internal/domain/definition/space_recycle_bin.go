@@ -68,44 +68,44 @@ func (s *Service) SpaceLifecycle(ctx context.Context, actor Actor, spaceID strin
 	})
 }
 
-type spaceRecycleBinPosition struct {
+type recycleBinPosition struct {
 	Scope     string     `json:"scope"`
 	DeletedAt *time.Time `json:"at"`
 	ID        string     `json:"id"`
 }
 
-func spaceRecycleBinPagination(input RecordPageQuery, actor Actor) (int, spaceRecycleBinPosition, error) {
+func recycleBinPagination(input RecordPageQuery, actor Actor, kind string) (int, recycleBinPosition, error) {
 	limit := input.Limit
 	switch {
 	case limit == 0:
 		limit = 50
 	case limit < 1 || limit > 100:
-		return 0, spaceRecycleBinPosition{}, invalid("invalid_limit", "每页工作项数量须为 1 至 100")
+		return 0, recycleBinPosition{}, invalid("invalid_limit", "每页工作项数量须为 1 至 100")
 	}
-	scopeBytes, err := json.Marshal([]string{actor.TenantID(), actor.MemberID(), "space", ""})
+	scopeBytes, err := json.Marshal([]string{actor.TenantID(), actor.MemberID(), kind, ""})
 	if err != nil {
-		return 0, spaceRecycleBinPosition{}, err
+		return 0, recycleBinPosition{}, err
 	}
 	checksum := sha256.Sum256(scopeBytes)
 	scope := base64.RawURLEncoding.EncodeToString(checksum[:])
 	if input.Cursor == "" {
-		return limit, spaceRecycleBinPosition{Scope: scope}, nil
+		return limit, recycleBinPosition{Scope: scope}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "回收站分页标识无效")
 	if len(input.Cursor) > 512 {
-		return 0, spaceRecycleBinPosition{}, invalidCursor
+		return 0, recycleBinPosition{}, invalidCursor
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(input.Cursor)
-	var position spaceRecycleBinPosition
+	var position recycleBinPosition
 	if err != nil || json.Unmarshal(raw, &position) != nil || position.Scope != scope || position.DeletedAt == nil ||
 		position.DeletedAt.IsZero() || !configIdentifier.MatchString(position.ID) {
-		return 0, spaceRecycleBinPosition{}, invalidCursor
+		return 0, recycleBinPosition{}, invalidCursor
 	}
 	return limit, position, nil
 }
 
-func spaceRecycleBinCursor(scope, id string, deletedAt time.Time) (string, error) {
-	encoded, err := json.Marshal(spaceRecycleBinPosition{Scope: scope, DeletedAt: &deletedAt, ID: id})
+func recycleBinCursor(scope, id string, deletedAt time.Time) (string, error) {
+	encoded, err := json.Marshal(recycleBinPosition{Scope: scope, DeletedAt: &deletedAt, ID: id})
 	if err != nil {
 		return "", err
 	}
@@ -116,7 +116,7 @@ func (s *Service) SpaceRecycleBin(ctx context.Context, actor Actor, input Record
 	if actor.IsApplication() {
 		return SpaceRecycleBinPage{}, applicationOperationForbidden()
 	}
-	limit, position, err := spaceRecycleBinPagination(input, actor)
+	limit, position, err := recycleBinPagination(input, actor, "space")
 	if err != nil {
 		return SpaceRecycleBinPage{}, err
 	}
@@ -135,7 +135,7 @@ func (s *Service) SpaceRecycleBin(ctx context.Context, actor Actor, input Record
 		if len(items) > limit {
 			page.Items = items[:limit]
 			last := page.Items[limit-1]
-			page.NextCursor, err = spaceRecycleBinCursor(position.Scope, last.ID, *last.DeletedAt)
+			page.NextCursor, err = recycleBinCursor(position.Scope, last.ID, *last.DeletedAt)
 			if err != nil {
 				return SpaceRecycleBinPage{}, err
 			}

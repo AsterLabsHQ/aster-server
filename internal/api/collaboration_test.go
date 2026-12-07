@@ -7,12 +7,15 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type collaborationTestStore struct {
 	Store
+	definitionTestService
 	actor     store.Principal
+	defActor  definition.Actor
 	workQuery store.MyWorkQuery
 	project   string
 	member    string
@@ -24,13 +27,13 @@ func (s *collaborationTestStore) MyWork(_ context.Context, actor store.Principal
 	return store.MyWorkPage{}, nil
 }
 
-func (s *collaborationTestStore) SetProjectMember(_ context.Context, actor store.Principal, project, member, role string) (store.ProjectMember, error) {
-	s.actor, s.project, s.member, s.role = actor, project, member, role
-	return store.ProjectMember{ID: member, Role: role}, nil
+func (s *collaborationTestStore) SetProjectMember(_ context.Context, actor definition.Actor, project, member, role string) (definition.ProjectMember, error) {
+	s.defActor, s.project, s.member, s.role = actor, project, member, role
+	return definition.ProjectMember{ID: member, Role: role}, nil
 }
 
-func (s *collaborationTestStore) RemoveProjectMember(_ context.Context, actor store.Principal, project, member string) error {
-	s.actor, s.project, s.member = actor, project, member
+func (s *collaborationTestStore) RemoveProjectMember(_ context.Context, actor definition.Actor, project, member string) error {
+	s.defActor, s.project, s.member = actor, project, member
 	return nil
 }
 
@@ -71,7 +74,7 @@ func TestProjectMemberRoleCommands(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	res := httptest.NewRecorder()
 	server.ServeHTTP(res, req)
-	if res.Code != http.StatusOK || data.project != "proj" || data.member != "zhou" || data.role != "editor" || data.actor.MemberID != "member" {
+	if res.Code != http.StatusOK || data.project != "proj" || data.member != "zhou" || data.role != "editor" || data.defActor.MemberID() != "member" {
 		t.Fatalf("unexpected role response or store call: %d %s, %+v", res.Code, res.Body, data)
 	}
 	res = httptest.NewRecorder()

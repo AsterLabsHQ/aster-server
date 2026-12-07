@@ -55,7 +55,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, actor := range []store.Principal{editor, reader, outsider} {
-			_, err := repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "viewer")
+			_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, actor.MemberID, "viewer")
 			must(t, err)
 		}
 		return project
@@ -254,7 +254,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	}}
 	chart2, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, secondOnly)
 	must(t, err)
-	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), second.ID, reader.MemberID))
 	unavailable, err := viewsServiceForTest(repo).PanoramaMetricChart(ctx, viewsActorForTest(reader), view.ID, chart2.ID)
 	must(t, err)
 	if unavailable.Available || unavailable.Query != nil || unavailable.Display != nil {

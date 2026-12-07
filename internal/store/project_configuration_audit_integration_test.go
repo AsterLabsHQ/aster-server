@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 )
 
@@ -23,9 +24,9 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 	must(t, err)
 	other, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "同一空间的其他项目", SpaceID: project.SpaceID})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, admin.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, admin.MemberID, "admin")
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	draft, err := repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
 		BaseProjectRevision: 1, Configuration: nodeFlowConfiguration(),
@@ -47,15 +48,15 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{ProjectID: project.ID, Name: "从项目另存"})
 	must(t, err)
 
-	read := func(actor store.Principal, projectID string, query store.ProjectConfigurationAuditQuery) store.ProjectConfigurationAuditPage {
+	read := func(actor store.Principal, projectID string, query definitionfixture.ProjectConfigurationAuditQuery) definitionfixture.ProjectConfigurationAuditPage {
 		t.Helper()
-		page, err := repo.ProjectConfigurationAudit(ctx, actor, projectID, query)
+		page, err := definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(actor), projectID, query)
 		must(t, err)
 		return page
 	}
-	event := func(actor store.Principal, eventType string) store.ProjectConfigurationAuditEntry {
+	event := func(actor store.Principal, eventType string) definitionfixture.ProjectConfigurationAuditEntry {
 		t.Helper()
-		page := read(actor, project.ID, store.ProjectConfigurationAuditQuery{EventType: eventType})
+		page := read(actor, project.ID, definitionfixture.ProjectConfigurationAuditQuery{EventType: eventType})
 		if len(page.Items) != 1 {
 			t.Fatalf("expected one %s event: %+v", eventType, page)
 		}
@@ -72,7 +73,7 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 		configuration.Resource.Type != "project_config" || configuration.Resource.Revision != config.Revision {
 		t.Fatalf("publication lost actor or configuration revision: %+v", configuration)
 	}
-	summary := jsonText(read(owner, project.ID, store.ProjectConfigurationAuditQuery{}))
+	summary := jsonText(read(owner, project.ID, definitionfixture.ProjectConfigurationAuditQuery{}))
 	for _, hidden := range []string{record.ID, private.ID, template.ID, owner.RequestID, `"details"`} {
 		if strings.Contains(summary, hidden) {
 			t.Fatalf("project configuration summary exposed %q", hidden)
@@ -82,33 +83,33 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 		t.Fatalf("expected the shared view only: %+v", actual)
 	}
 	capture := event(admin, "project.template_created")
-	captureDetail, err := repo.ProjectConfigurationAuditEvent(ctx, admin, project.ID, capture.ID)
+	captureDetail, err := definitionServiceForTest(repo).ProjectConfigurationAuditEvent(ctx, definitionActorForTest(admin), project.ID, capture.ID)
 	must(t, err)
 	if capture.Resource.Type != "project" || capture.Resource.ID != project.ID || strings.Contains(jsonText(captureDetail), template.ID) {
 		t.Fatalf("capture disclosed the template identity: %+v", captureDetail)
 	}
-	_, err = repo.ProjectConfigurationAuditEvent(ctx, owner, other.ID, configuration.ID)
+	_, err = definitionServiceForTest(repo).ProjectConfigurationAuditEvent(ctx, definitionActorForTest(owner), other.ID, configuration.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_configuration_audit_event_not_found")
 	var workItemEvent string
 	err = db.QueryRowContext(ctx, `SELECT id FROM audit_events WHERE project_id=$1 AND resource_id=$2 AND event_type='work_item.created'`,
 		project.ID, record.ID).Scan(&workItemEvent)
 	must(t, err)
-	_, err = repo.ProjectConfigurationAuditEvent(ctx, owner, project.ID, workItemEvent)
+	_, err = definitionServiceForTest(repo).ProjectConfigurationAuditEvent(ctx, definitionActorForTest(owner), project.ID, workItemEvent)
 	requireDomainError(t, err, http.StatusNotFound, "project_configuration_audit_event_not_found")
 	for _, subject := range []struct {
 		actor  store.Principal
 		status int
 	}{{editor, http.StatusForbidden}, {foreign, http.StatusNotFound}, {store.Principal{TenantID: owner.TenantID, AppID: "application"}, http.StatusForbidden}} {
-		_, err := repo.ProjectConfigurationAudit(ctx, subject.actor, project.ID, store.ProjectConfigurationAuditQuery{})
+		_, err := definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(subject.actor), project.ID, definitionfixture.ProjectConfigurationAuditQuery{})
 		requireStatus(t, err, subject.status)
 	}
-	first := read(admin, project.ID, store.ProjectConfigurationAuditQuery{Limit: 1})
+	first := read(admin, project.ID, definitionfixture.ProjectConfigurationAuditQuery{Limit: 1})
 	if len(first.Items) != 1 || first.NextCursor == "" {
 		t.Fatalf("expected a paginated audit list: %+v", first)
 	}
-	_, err = repo.ProjectConfigurationAudit(ctx, owner, project.ID, store.ProjectConfigurationAuditQuery{Cursor: first.NextCursor})
+	_, err = definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(owner), project.ID, definitionfixture.ProjectConfigurationAuditQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.ProjectConfigurationAudit(ctx, admin, project.ID, store.ProjectConfigurationAuditQuery{Cursor: first.NextCursor, ActorMemberID: owner.MemberID})
+	_, err = definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectConfigurationAuditQuery{Cursor: first.NextCursor, ActorMemberID: owner.MemberID})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	when := time.Date(2024, 2, 3, 4, 5, 6, 0, time.UTC)
 	_, err = db.ExecContext(ctx, `INSERT INTO audit_events
@@ -119,18 +120,18 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 		owner.TenantID, project.ID, owner.MemberID, when)
 	must(t, err)
 	end := when.Add(time.Second)
-	query := store.ProjectConfigurationAuditQuery{Limit: 1, From: &when, To: &end, ActorMemberID: owner.MemberID}
+	query := definitionfixture.ProjectConfigurationAuditQuery{Limit: 1, From: &when, To: &end, ActorMemberID: owner.MemberID}
 	page := read(owner, project.ID, query)
 	query.Cursor = page.NextCursor
 	next := read(owner, project.ID, query)
 	if len(page.Items) != 1 || page.Items[0].ID != "project-tie-b" || len(next.Items) != 1 || next.Items[0].ID != "project-tie-a" || next.NextCursor != "" {
 		t.Fatalf("configuration pagination skipped or duplicated matching events: %+v %+v", page, next)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, admin.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, admin.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.ProjectConfigurationAudit(ctx, admin, project.ID, store.ProjectConfigurationAuditQuery{Cursor: first.NextCursor})
+	_, err = definitionServiceForTest(repo).ProjectConfigurationAudit(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectConfigurationAuditQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.ProjectConfigurationAuditEvent(ctx, admin, project.ID, capture.ID)
+	_, err = definitionServiceForTest(repo).ProjectConfigurationAuditEvent(ctx, definitionActorForTest(admin), project.ID, capture.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
@@ -176,7 +177,7 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 		}
 		_, err = db.ExecContext(ctx, `DELETE FROM event_outbox WHERE event_id=$1`, item.ID)
 		must(t, err)
-		detail, err := repo.ProjectConfigurationAuditEvent(ctx, owner, project.ID, item.ID)
+		detail, err := definitionServiceForTest(repo).ProjectConfigurationAuditEvent(ctx, definitionActorForTest(owner), project.ID, item.ID)
 		must(t, err)
 		projected := jsonText(detail)
 		if detail.Details["enabled"] != (eventType != "automation.rule_paused") || strings.Contains(projected, credential.Installation.ID) ||

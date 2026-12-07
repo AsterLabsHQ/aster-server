@@ -104,10 +104,6 @@ func (action recordActionAccess) allows(ctx context.Context, access recordAccess
 	return action.allowsAction(ctx, access, record, rule, lockGroups, false)
 }
 
-func (action recordActionAccess) allowsExport(ctx context.Context, access recordAccess, record Record) (bool, error) {
-	return action.allowsAction(ctx, access, record, action.policy.Export, false, true)
-}
-
 // This grant is evaluated only after the current work-item visibility check.
 func (access recordAccess) allowsTeamWorkload(ctx context.Context, record Record) (bool, error) {
 	if access.actor.IsApplication() {

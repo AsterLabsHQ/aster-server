@@ -87,7 +87,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "工序节点依赖项目", SpaceID: space.ID,
 		TemplateID: template.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	create := func(title, workflow string, selection *store.CreateRecordTaskTemplateInput, key string) store.Record {
 		t.Helper()
@@ -322,14 +322,14 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 		TaskTemplate:    &store.CreateRecordTaskTemplateInput{ID: "restricted-node-owned"},
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}},
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "admin")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "admin")
 	must(t, err)
 	createdRestricted, err := repo.CreateRecord(ctx, editor, project.ID, createRestricted, key)
 	must(t, err)
 	if createdRestricted.TaskTemplateApplication == nil || len(createdRestricted.TaskTemplateApplication.TaskIDs) != 1 {
 		t.Fatalf("original create receipt did not return the authorized preset: %+v", createdRestricted)
 	}
-	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	stillAuthorized, err := repo.CreateRecord(ctx, editor, project.ID, createRestricted, key)
 	must(t, err)

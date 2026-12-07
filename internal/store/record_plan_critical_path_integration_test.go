@@ -31,7 +31,7 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 		Name: "外依赖项目", SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, projectA.ID, editor.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), projectA.ID, editor.MemberID, "editor")
 	must(t, err)
 	// Intentionally do NOT add editor to projectB yet, to test inaccessible cross-project peer!
 
@@ -156,7 +156,7 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 
 	// Grant editor read access to projectB -> peer participates as fixed constraint (ends 06-04, FS -> t4 pushed to 06-05..06-08 -> negative float -1 -> critical!), peer itself NOT in rows!
 	// Because partial follows the permission-filtered convention (not hidden-row existence), non-admin editor still sees partial=true while admin sees partial=false.
-	_, err = repo.SetProjectMember(ctx, admin, projectB.ID, editor.MemberID, "viewer")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), projectB.ID, editor.MemberID, "viewer")
 	must(t, err)
 	editorWithPeer, err := repo.RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
 	must(t, err)

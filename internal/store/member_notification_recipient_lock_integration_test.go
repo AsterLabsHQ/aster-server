@@ -144,7 +144,7 @@ func newNotificationLockFixture(t *testing.T, db *sql.DB, repo *store.Store, not
 	project := notificationMergeProject(t, repo, f.admin, "通知锁序测试", batchWorkflowMigrationConfiguration())
 	f.projectID = project.ID
 	for _, member := range recipients {
-		_, err := repo.SetProjectMember(ctx, f.admin, f.projectID, member, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(f.admin), f.projectID, member, "viewer")
 		must(t, err)
 	}
 	item, err := repo.CreateRecord(ctx, f.admin, f.projectID, store.CreateRecordInput{TypeID: "issue", Title: "并发通知锁范围"}, "")

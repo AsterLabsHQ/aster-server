@@ -29,7 +29,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	_, err = repo.Workspace(ctx, grouped, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	for _, actor := range []store.Principal{grouped, ungrouped} {
-		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
+		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
 	config, err := repo.Config(ctx, admin, project.ID)
@@ -153,7 +153,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	if len(config.Modules) != 0 {
 		t.Fatalf("creating types implicitly created navigation: %+v", config.Modules)
 	}
-	_, err = repo.SetProjectMember(ctx, actor, project.ID, "zhou", "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(actor), project.ID, "zhou", "editor")
 	must(t, err)
 	board, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{
 		Name: "优先级看板", TypeID: "ticket", Mode: "board", GroupFieldID: "priority", Visibility: "shared",
@@ -267,7 +267,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	// A definition change that breaks current project content is a conflict with that content.
 	_, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, invalid)
 	requireDomainError(t, err, http.StatusConflict, "invalid_module_default_view")
-	must(t, repo.RemoveProjectMember(ctx, actor, project.ID, "zhou"))
+	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(actor), project.ID, "zhou"))
 	invalid = config
 	invalid.Modules = append(slices.Clone(config.Modules), store.Module{ID: "stale", TypeID: "ticket", Name: "无效的新绑定", DefaultViewID: assigned.ID})
 	_, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, invalid)

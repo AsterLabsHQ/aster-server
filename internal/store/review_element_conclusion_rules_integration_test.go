@@ -16,7 +16,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	owner := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "共享要素结论汇总"})
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, owner.MemberID, "editor")
+	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, owner.MemberID, "editor")
 	must(t, err)
 
 	definition := reviewElementConfiguration()
