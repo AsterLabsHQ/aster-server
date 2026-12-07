@@ -9,13 +9,15 @@ import (
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/reviewfixture"
 	"ones.local/backend/internal/testworld/searchfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func NewTestAutomationStore(db *sql.DB, opts ...StoreOption) *Store {
-	all := make([]StoreOption, 0, len(opts)+4)
+	all := make([]StoreOption, 0, len(opts)+5)
 	all = append(all, WithNotificationWriter(notificationfixture.Writer()),
 		WithProjectRecordFlowWriter(definitionfixture.RecordFlowWriter()),
-		WithReviewWriter(reviewfixture.DomainWriter()), WithSearchWriter(searchfixture.Writer()))
+		WithReviewWriter(reviewfixture.DomainWriter()), WithSearchWriter(searchfixture.Writer()),
+		WithWorkItemWriter(workitemfixture.DomainWriter()))
 	return New(db, append(all, opts...)...)
 }
 
@@ -24,7 +26,10 @@ func AutomationServiceForTest(repo *Store) *automationfixture.Service {
 	if repo.reviewWriter.MoveReviewIssueGates == nil {
 		repo.reviewWriter = reviewfixture.DomainWriter()
 	}
-	return automationfixture.New(repo.db, AutomationCollaborators(CrossSpaceServiceForTest(repo).Hooks(), repo.reviewWriter, repo.searchWriter, repo.recordFlowWriter), repo.notificationWriter)
+	if repo.workItemWriter.AttachmentClaims == nil {
+		repo.workItemWriter = workitemfixture.DomainWriter()
+	}
+	return automationfixture.New(repo.db, AutomationCollaborators(CrossSpaceServiceForTest(repo).Hooks(), repo.reviewWriter, repo.searchWriter, repo.recordFlowWriter, repo.workItemWriter), repo.notificationWriter)
 }
 
 // AutomationActorForTest carries the fixture's authenticated actor into the automation service.

@@ -34,6 +34,7 @@ import (
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type authorizationHTTPBinding struct {
@@ -93,6 +94,13 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	viewsMemberOrInstallation := func(method, path string, handler func(kratoshttp.Context, viewskit.Actor) error, applicationScopes ...[]string) authorizationHTTPBinding {
 		return svc.bindViews(method, path, authz.MemberOrInstallationCredentials, handler, applicationScopes...)
+	}
+	workItemHandler := svc.workItemHandler()
+	workItemMember := func(method, path string, handler func(kratoshttp.Context, workitemkit.Actor) error) authorizationHTTPBinding {
+		return svc.bindWorkItem(method, path, authz.MemberCredentials, handler)
+	}
+	workItemMemberOrInstallation := func(method, path string, handler func(kratoshttp.Context, workitemkit.Actor) error, applicationScopes ...[]string) authorizationHTTPBinding {
+		return svc.bindWorkItem(method, path, authz.MemberOrInstallationCredentials, handler, applicationScopes...)
 	}
 	planningHandler := planningapi.NewHandler(
 		svc.holidayCalendars,
@@ -404,7 +412,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		mountSearch(searchHandler.RecordRecentSearchItemRoute()),
 	)
 	mountNotification(notificationHandler.InboxOverviewRoutes()...)
-	bindings = append(bindings, member(http.MethodGet, "/open/v1/me/followed-work-items", svc.followedRecords))
+	bindings = append(bindings, workItemMember(http.MethodGet, "/open/v1/me/followed-work-items", workItemHandler.FollowedRecords))
 	mountNotification(notificationHandler.InboxDetailRoutes()...)
 	for _, route := range platformHandler.Routes() {
 		bindings = append(bindings, authorizationHTTPBinding{
@@ -524,8 +532,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		definitionMember(http.MethodPost, "/open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:approve", definitionHandler.ApproveWorkItemTypeReuse),
 		definitionMember(http.MethodPost, "/open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:detach", definitionHandler.DetachWorkItemTypeReuse),
 		definitionMember(http.MethodGet, "/open/v1/spaces/{spaceId}/incoming-work-item-type-reuses", definitionHandler.IncomingWorkItemTypeReuses),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/role-default-bindings", svc.projectRoleDefaultBindings),
-		member(http.MethodPut, "/open/v1/projects/{projectId}/role-default-bindings", svc.replaceProjectRoleDefaultBindings),
+		workItemMember(http.MethodGet, "/open/v1/projects/{projectId}/role-default-bindings", workItemHandler.ProjectRoleDefaultBindings),
+		workItemMember(http.MethodPut, "/open/v1/projects/{projectId}/role-default-bindings", workItemHandler.ReplaceProjectRoleDefaultBindings),
 	)
 	mountCrossSpace(crossSpaceHandler.FieldBindingRoutes())
 	for _, route := range planningHandler.DateRuleBindingsRoutes() {
@@ -690,8 +698,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	)
 	mountCrossSpace(crossSpaceHandler.RecordRoutes())
 	bindings = append(bindings,
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/attachments", svc.uploadWorkItemAttachment, workItemsWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}", svc.downloadWorkItemAttachment, workItemsRead),
+		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/attachments", workItemHandler.UploadWorkItemAttachment, workItemsWrite),
+		workItemMemberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}", workItemHandler.DownloadWorkItemAttachment, workItemsRead),
 		memberOrInstallation(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}", svc.updateRecord, workItemsReadWrite),
 		member(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}", svc.deleteRecord),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/record-recycle-bin", svc.recordRecycleBin),
@@ -727,14 +735,14 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:archive", svc.setRecordArchived(true)),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:restore", svc.setRecordArchived(false)),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/history", svc.recordHistory),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/comments", svc.recordComments),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/followers", svc.recordFollowers),
-		member(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}", svc.setRecordFollower(true)),
-		member(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}", svc.setRecordFollower(false)),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/comments", svc.createRecordComment),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", svc.recordComment),
-		member(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", svc.updateRecordComment),
-		member(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", svc.deleteRecordComment),
+		workItemMember(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/comments", workItemHandler.RecordComments),
+		workItemMember(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/followers", workItemHandler.RecordFollowers),
+		workItemMember(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}", workItemHandler.FollowRecord),
+		workItemMember(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}", workItemHandler.UnfollowRecord),
+		workItemMember(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/comments", workItemHandler.CreateRecordComment),
+		workItemMember(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", workItemHandler.RecordComment),
+		workItemMember(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", workItemHandler.UpdateRecordComment),
+		workItemMember(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", workItemHandler.DeleteRecordComment),
 	)
 	for _, route := range planningHandler.WorkTimeEntryRoutes() {
 		bindings = append(bindings, mountPlanning(route))

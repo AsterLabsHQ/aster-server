@@ -88,10 +88,3 @@ func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, repo *Store, a
 	}
 	return invalidateMemberNodeVotes(ctx, tx, actor, projectID, memberID)
 }
-
-// ClearProjectRoleDefaultMemberTx removes a member from project role default
-// bindings and increments the revision inside the caller's transaction until
-// workitem extracts.
-func ClearProjectRoleDefaultMemberTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error {
-	return clearProjectRoleDefaultMember(ctx, tx, tenantID, projectID, memberID)
-}

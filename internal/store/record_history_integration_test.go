@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
@@ -215,16 +216,16 @@ func TestRecordHistoryDoesNotExposeFollowerIdentityOnPostgres(t *testing.T) {
 	}
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "关注动态"}, "")
 	must(t, err)
-	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, item.ID, "", true))
 	title := "更新关注动态"
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
 	must(t, err)
-	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", false))
-	must(t, repo.SetRecordFollower(ctx, admin, project.ID, item.ID, follower.MemberID, true))
-	must(t, repo.SetRecordFollower(ctx, admin, project.ID, item.ID, follower.MemberID, false))
-	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, item.ID, "", false))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(admin), project.ID, item.ID, follower.MemberID, true))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(admin), project.ID, item.ID, follower.MemberID, false))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, item.ID, "", true))
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, follower.MemberID))
-	roster, err := repo.RecordFollowers(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	roster, err := workItemServiceForTest(repo).RecordFollowers(ctx, workItemActorForTest(viewer), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	must(t, err)
 	if len(roster.Items) != 0 {
 		t.Fatalf("a follower who lost project access remained in the roster: %+v", roster)

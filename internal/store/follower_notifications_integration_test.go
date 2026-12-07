@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) {
@@ -32,7 +33,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "改名前"}, "")
 	must(t, err)
 	for _, member := range []store.Principal{owner, admin, viewer} {
-		must(t, repo.SetRecordFollower(ctx, member, project.ID, item.ID, "", true))
+		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(member), project.ID, item.ID, "", true))
 	}
 	inbox := func(member store.Principal) notificationfixture.MemberNotificationPage {
 		t.Helper()
@@ -71,20 +72,20 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_follower_notifications ADD CONSTRAINT reject_follower_comment_for_test
 		CHECK (event_type<>'work_item.comment_created') NOT VALID`)
 	must(t, err)
-	commentInput := store.CreateRecordCommentInput{Body: "关注者的新评论"}
-	if _, err := repo.CreateRecordComment(ctx, owner, project.ID, item.ID, commentInput, "followed-comment"); err == nil {
+	commentInput := workitemfixture.CreateRecordCommentInput{Body: "关注者的新评论"}
+	if _, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(owner), project.ID, item.ID, commentInput, "followed-comment"); err == nil {
 		t.Fatal("comment committed when follower notification insert failed")
 	}
-	comments, err := repo.RecordComments(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	comments, err := workItemServiceForTest(repo).RecordComments(ctx, workItemActorForTest(viewer), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	must(t, err)
 	if len(comments.Items) != 0 {
 		t.Fatalf("failed follower notification left a comment: %+v", comments)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_follower_notifications DROP CONSTRAINT reject_follower_comment_for_test`)
 	must(t, err)
-	comment, err := repo.CreateRecordComment(ctx, owner, project.ID, item.ID, commentInput, "followed-comment")
+	comment, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(owner), project.ID, item.ID, commentInput, "followed-comment")
 	must(t, err)
-	replay, err := repo.CreateRecordComment(ctx, owner, project.ID, item.ID, commentInput, "followed-comment")
+	replay, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(owner), project.ID, item.ID, commentInput, "followed-comment")
 	must(t, err)
 	page := inbox(viewer)
 	commentNotice := findNotice(page, "work_item.comment_created")
@@ -92,7 +93,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 		replay.ID != comment.ID || commentNotice.Content.Link == nil || commentNotice.Content.Link.CommentID != comment.ID {
 		t.Fatalf("comment link or idempotency incorrect: %+v", page)
 	}
-	must(t, repo.DeleteRecordComment(ctx, owner, project.ID, item.ID, comment.ID, comment.Revision))
+	must(t, workItemServiceForTest(repo).DeleteRecordComment(ctx, workItemActorForTest(owner), project.ID, item.ID, comment.ID, comment.Revision))
 	commentNotice = findNotice(inbox(viewer), "work_item.comment_created")
 	if commentNotice.Content.Link == nil || commentNotice.Content.Link.CommentID != "" {
 		t.Fatalf("deleted comment retained an active link: %+v", commentNotice)
@@ -189,7 +190,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 	}, "")
 	must(t, err)
 	for _, member := range []store.Principal{viewer, reviewer, admin} {
-		must(t, repo.SetRecordFollower(ctx, member, project.ID, item.ID, "", true))
+		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(member), project.ID, item.ID, "", true))
 	}
 	item, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {reviewer.MemberID}, "observer": {admin.MemberID}},
@@ -278,7 +279,7 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 		t.Fatalf("test needs a live node owner before role removal: %+v", flow.Nodes)
 	}
 	for _, member := range []store.Principal{removed, follower} {
-		must(t, repo.SetRecordFollower(ctx, member, project.ID, item.ID, "", true))
+		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(member), project.ID, item.ID, "", true))
 	}
 	_, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: flow.Revision,
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {follower.MemberID}},

@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const recordCommentCreatedEvent = "work_item.comment_created"
@@ -24,7 +25,7 @@ type followerNotificationSource struct {
 func followerEventSource(event eventEnvelope) (followerNotificationSource, bool) {
 	if event.Type == recordCommentCreatedEvent {
 		details, _ := event.Data.(map[string]string)
-		if event.Resource.Type == "record_comment" && validRecordCommentID(event.Resource.ID) && ValidWorkItemID(details["recordId"]) {
+		if event.Resource.Type == "record_comment" && workitemkit.ValidRecordCommentID(event.Resource.ID) && ValidWorkItemID(details["recordId"]) {
 			return followerNotificationSource{recordID: details["recordId"], commentID: event.Resource.ID}, true
 		}
 		return followerNotificationSource{}, false

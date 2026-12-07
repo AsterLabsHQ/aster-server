@@ -2,8 +2,45 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"slices"
+
+	"ones.local/backend/internal/workitemkit"
 )
+
+const (
+	maxProjectRoleDefaultBindings = 200
+	maxProjectRoleDefaultMembers  = 50
+)
+
+type ProjectRoleDefaultBinding = workitemkit.ProjectRoleDefaultBinding
+
+func loadProjectRoleDefaultBindings(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (workitemkit.ProjectRoleDefaultBindings, error) {
+	result := workitemkit.ProjectRoleDefaultBindings{Keys: []string{}, Bindings: []workitemkit.ProjectRoleDefaultBinding{}}
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM project_role_default_binding_revisions
+		WHERE tenant_id = $1 AND project_id = $2), 0)`, tenantID, projectID).Scan(&result.Revision); err != nil {
+		return workitemkit.ProjectRoleDefaultBindings{}, err
+	}
+	items, err := queryRows(ctx, tx, func(row scanner) (workitemkit.ProjectRoleDefaultBinding, error) {
+		var binding workitemkit.ProjectRoleDefaultBinding
+		var members []byte
+		if err := row.Scan(&binding.Key, &members); err != nil {
+			return workitemkit.ProjectRoleDefaultBinding{}, err
+		}
+		err := json.Unmarshal(members, &binding.MemberIDs)
+		return binding, err
+	}, `SELECT b.binding_key, jsonb_agg(b.member_id ORDER BY b.member_id COLLATE "C")
+		FROM project_role_default_binding_members b
+		JOIN tenant_members m ON (m.tenant_id, m.id) = (b.tenant_id, b.member_id)
+		WHERE b.tenant_id = $1 AND b.project_id = $2 AND m.disabled_at IS NULL
+		GROUP BY b.binding_key ORDER BY b.binding_key COLLATE "C"`, tenantID, projectID)
+	if err != nil {
+		return workitemkit.ProjectRoleDefaultBindings{}, err
+	}
+	result.Bindings = items
+	return result, nil
+}
 
 type recordRoleDefaultsSnapshot struct {
 	revision int64

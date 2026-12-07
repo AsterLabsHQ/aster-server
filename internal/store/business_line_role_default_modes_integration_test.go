@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
@@ -72,8 +73,8 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	}}
 	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(projectConfig))
 	must(t, err)
-	bindings, err := repo.ReplaceProjectRoleDefaultBindings(ctx, admin, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
-		Bindings: []store.ProjectRoleDefaultBinding{
+	bindings, err := workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(admin), project.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{
+		Bindings: []workitemfixture.ProjectRoleDefaultBinding{
 			{Key: "global-owner", MemberIDs: []string{admin.MemberID}},
 			{Key: "parent-owner", MemberIDs: []string{editor.MemberID}},
 			{Key: "child-owner", MemberIDs: []string{"zhou"}},

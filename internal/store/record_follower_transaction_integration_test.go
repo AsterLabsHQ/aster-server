@@ -36,7 +36,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付计划"}, "")
 	must(t, err)
 	for range 2 {
-		must(t, repo.SetRecordFollower(ctx, follower, project.ID, record.ID, "", true))
+		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, record.ID, "", true))
 	}
 	var followAudit, followPublic int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE audit.details->>'memberId'=$4 AND audit.actor_member_id=$4),
@@ -77,7 +77,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 		t.Fatalf("retry did not commit one follower notification: %+v", page)
 	}
 	for range 2 {
-		must(t, repo.SetRecordFollower(ctx, follower, project.ID, record.ID, "", false))
+		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, record.ID, "", false))
 	}
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events
 		WHERE (tenant_id,project_id,resource_id)=($1,$2,$3) AND event_type='work_item.unfollowed'`,
@@ -90,7 +90,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 		TypeID: "private", Title: "参与者事项", RoleAssignments: map[string][]string{"reviewer": {assignee.MemberID}},
 	}, "")
 	must(t, err)
-	must(t, repo.SetRecordFollower(ctx, assignee, project.ID, private.ID, "", true))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(assignee), project.ID, private.ID, "", true))
 	revoked, err := repo.UpdateRecord(ctx, admin, project.ID, private.ID, store.UpdateRecordInput{
 		Revision: private.Revision, AssigneeIDs: []string{admin.MemberID}, RoleAssignments: map[string][]string{},
 	})

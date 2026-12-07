@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
@@ -52,8 +53,8 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 		Revision: firstDraft.Revision, BaseProjectRevision: firstDraft.BaseProjectRevision,
 	})
 	must(t, err)
-	bindings, err := repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
-		Bindings: []store.ProjectRoleDefaultBinding{
+	bindings, err := workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), project.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{
+		Bindings: []workitemfixture.ProjectRoleDefaultBinding{
 			{Key: "coordination", MemberIDs: []string{owner.MemberID}},
 			{Key: "development", MemberIDs: []string{developer.MemberID}},
 			{Key: "review", MemberIDs: []string{reviewer.MemberID}},
@@ -288,7 +289,7 @@ type projectDefinitionSimulationEffects struct {
 	config   store.ProjectConfig
 	draft    store.ProjectDefinitionDraft
 	releases store.ProjectDefinitionReleasePage
-	bindings store.ProjectRoleDefaultBindings
+	bindings workitemfixture.ProjectRoleDefaultBindings
 }
 
 func snapshotProjectDefinitionSimulationEffects(t *testing.T, repo *store.Store, actor store.Principal, projectID string) projectDefinitionSimulationEffects {
@@ -300,7 +301,7 @@ func snapshotProjectDefinitionSimulationEffects(t *testing.T, repo *store.Store,
 	must(t, err)
 	releases, err := definitionServiceForTest(repo).ProjectDefinitionReleases(ctx, definitionActorForTest(actor), projectID, 0, 10)
 	must(t, err)
-	bindings, err := repo.ProjectRoleDefaultBindings(ctx, actor, projectID)
+	bindings, err := workItemServiceForTest(repo).ProjectRoleDefaultBindings(ctx, workItemActorForTest(actor), projectID)
 	must(t, err)
 	return projectDefinitionSimulationEffects{config: config, draft: draft, releases: releases, bindings: bindings}
 }

@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/authz"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -24,13 +26,14 @@ const (
 
 type recordCommentHTTPStore struct {
 	testStore
-	actor                        store.Principal
+	workitemapi.Service
+	actor                        domainworkitem.Actor
 	projectID, recordID, itemID  string
 	method, body, idempotencyKey string
 	mentionMemberIDs             []string
 	revision                     int64
-	query                        store.RecordPageQuery
-	comment                      store.RecordComment
+	query                        domainworkitem.RecordPageQuery
+	comment                      domainworkitem.RecordComment
 	err                          error
 	calls                        int
 }
@@ -39,46 +42,46 @@ func (s *recordCommentHTTPStore) ResolveApplicationToken(ctx context.Context, to
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *recordCommentHTTPStore) capture(actor store.Principal, method, projectID, recordID, itemID string) {
+func (s *recordCommentHTTPStore) capture(actor domainworkitem.Actor, method, projectID, recordID, itemID string) {
 	s.actor, s.method, s.projectID, s.recordID, s.itemID = actor, method, projectID, recordID, itemID
 	s.calls++
 }
 
-func (s *recordCommentHTTPStore) RecordComments(_ context.Context, actor store.Principal, projectID, recordID string,
-	query store.RecordPageQuery,
-) (store.RecordCommentPage, error) {
+func (s *recordCommentHTTPStore) RecordComments(_ context.Context, actor domainworkitem.Actor, projectID, recordID string,
+	query domainworkitem.RecordPageQuery,
+) (domainworkitem.RecordCommentPage, error) {
 	s.capture(actor, "list", projectID, recordID, "")
 	s.query = query
 	if s.comment.ID == "" {
-		return store.RecordCommentPage{}, s.err
+		return domainworkitem.RecordCommentPage{}, s.err
 	}
-	return store.RecordCommentPage{Items: []store.RecordComment{s.comment}, NextCursor: "next-page"}, s.err
+	return domainworkitem.RecordCommentPage{Items: []domainworkitem.RecordComment{s.comment}, NextCursor: "next-page"}, s.err
 }
 
-func (s *recordCommentHTTPStore) RecordComment(_ context.Context, actor store.Principal, projectID, recordID, itemID string) (store.RecordComment, error) {
+func (s *recordCommentHTTPStore) RecordComment(_ context.Context, actor domainworkitem.Actor, projectID, recordID, itemID string) (domainworkitem.RecordComment, error) {
 	s.capture(actor, http.MethodGet, projectID, recordID, itemID)
 	return s.comment, s.err
 }
 
-func (s *recordCommentHTTPStore) CreateRecordComment(_ context.Context, actor store.Principal, projectID, recordID string,
-	input store.CreateRecordCommentInput, key string,
-) (store.RecordComment, error) {
+func (s *recordCommentHTTPStore) CreateRecordComment(_ context.Context, actor domainworkitem.Actor, projectID, recordID string,
+	input domainworkitem.CreateRecordCommentInput, key string,
+) (domainworkitem.RecordComment, error) {
 	s.capture(actor, http.MethodPost, projectID, recordID, "")
 	s.body, s.idempotencyKey = input.Body, key
 	s.mentionMemberIDs = input.MentionMemberIDs
 	return s.comment, s.err
 }
 
-func (s *recordCommentHTTPStore) UpdateRecordComment(_ context.Context, actor store.Principal, projectID, recordID, itemID string,
-	input store.UpdateRecordCommentInput,
-) (store.RecordComment, error) {
+func (s *recordCommentHTTPStore) UpdateRecordComment(_ context.Context, actor domainworkitem.Actor, projectID, recordID, itemID string,
+	input domainworkitem.UpdateRecordCommentInput,
+) (domainworkitem.RecordComment, error) {
 	s.capture(actor, http.MethodPatch, projectID, recordID, itemID)
 	s.body, s.revision = input.Body, input.Revision
 	s.mentionMemberIDs = input.MentionMemberIDs
 	return s.comment, s.err
 }
 
-func (s *recordCommentHTTPStore) DeleteRecordComment(_ context.Context, actor store.Principal, projectID, recordID, itemID string, revision int64) error {
+func (s *recordCommentHTTPStore) DeleteRecordComment(_ context.Context, actor domainworkitem.Actor, projectID, recordID, itemID string, revision int64) error {
 	s.capture(actor, http.MethodDelete, projectID, recordID, itemID)
 	s.revision = revision
 	return s.err
@@ -108,7 +111,7 @@ func TestRecordCommentRoutes(t *testing.T) {
 		t.Fatalf("missing default empty page: %s", list.Body)
 	}
 	now := time.Date(2026, time.November, 28, 8, 0, 0, 0, time.UTC)
-	data.comment = store.RecordComment{ID: recordCommentTestID, RecordID: httpTestRecordID, AuthorMemberID: "member",
+	data.comment = domainworkitem.RecordComment{ID: recordCommentTestID, RecordID: httpTestRecordID, AuthorMemberID: "member",
 		Body: "**first**\nsecond\tline", Revision: 3, CreatedAt: now, UpdatedAt: now, MentionMemberIDs: []string{}}
 	request := httptest.NewRequest(http.MethodPost, recordCommentListPath, strings.NewReader(create))
 	request.Header.Set("Content-Type", "application/json")
@@ -116,12 +119,12 @@ func TestRecordCommentRoutes(t *testing.T) {
 	request.Header.Set("Idempotency-Key", "comment-once")
 	created := httptest.NewRecorder()
 	server.ServeHTTP(created, request)
-	var comment store.RecordComment
+	var comment domainworkitem.RecordComment
 	if err := json.Unmarshal(created.Body.Bytes(), &comment); err != nil || created.Code != http.StatusCreated ||
 		created.Header().Get("Cache-Control") != "no-store" || !reflect.DeepEqual(comment, data.comment) || data.body != data.comment.Body || data.idempotencyKey != "comment-once" {
 		t.Fatalf("invalid creation response or Store scope: HTTP %d, %s, %v", created.Code, created.Body, err)
 	}
-	if data.actor.MemberID != "member" || data.actor.TenantID != "tenant" || data.projectID != "delivery" || data.recordID != httpTestRecordID {
+	if data.actor.MemberID() != "member" || data.actor.TenantID() != "tenant" || data.projectID != "delivery" || data.recordID != httpTestRecordID {
 		t.Fatalf("creation lost the current actor or route scope: %+v, %s, %s", data.actor, data.projectID, data.recordID)
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, recordCommentListPath, create, testToken, http.StatusCreated)
@@ -129,7 +132,7 @@ func TestRecordCommentRoutes(t *testing.T) {
 		t.Fatalf("creation without a key retained an old key: %q", data.idempotencyKey)
 	}
 	list = sendPanoramaMetricRequest(t, server, http.MethodGet, recordCommentListPath+"?limit=2&cursor=previous", "", testToken, http.StatusOK)
-	var page store.RecordCommentPage
+	var page domainworkitem.RecordCommentPage
 	if err := json.Unmarshal(list.Body.Bytes(), &page); err != nil || len(page.Items) != 1 || !reflect.DeepEqual(page.Items[0], data.comment) ||
 		page.NextCursor != "next-page" || data.query.Limit != 2 || data.query.Cursor != "previous" {
 		t.Fatalf("pagination lost its scope or item: %v %s", err, list.Body)
@@ -152,13 +155,13 @@ func TestRecordCommentRoutes(t *testing.T) {
 }
 
 func TestRecordCommentMentionTransport(t *testing.T) {
-	data := &recordCommentHTTPStore{comment: store.RecordComment{
+	data := &recordCommentHTTPStore{comment: domainworkitem.RecordComment{
 		ID: recordCommentTestID, RecordID: httpTestRecordID, MentionMemberIDs: []string{"amy", "zoe"},
 	}}
 	server := testServer(t, data)
 	create := sendPanoramaMetricRequest(t, server, http.MethodPost, recordCommentListPath,
 		`{"body":"请查阅","mentionMemberIds":["zoe","amy"]}`, testToken, http.StatusCreated)
-	var comment store.RecordComment
+	var comment domainworkitem.RecordComment
 	if err := json.Unmarshal(create.Body.Bytes(), &comment); err != nil ||
 		!slices.Equal(data.mentionMemberIDs, []string{"zoe", "amy"}) || !slices.Equal(comment.MentionMemberIDs, data.comment.MentionMemberIDs) {
 		t.Fatalf("creation lost mention input or response: %v %s", err, create.Body)
@@ -179,7 +182,7 @@ func TestRecordCommentMentionTransport(t *testing.T) {
 func TestRecordCommentMentionInputValidation(t *testing.T) {
 	data := &recordCommentHTTPStore{}
 	server := testServer(t, data)
-	overLimitIDs := make([]string, store.MaxRecordCommentMentions+1)
+	overLimitIDs := make([]string, domainworkitem.MaxRecordCommentMentions+1)
 	for i := range overLimitIDs {
 		overLimitIDs[i] = "peer-" + strconv.Itoa(i)
 	}
@@ -244,9 +247,9 @@ func TestRecordCommentValidationAndErrors(t *testing.T) {
 	if data.calls != 0 {
 		t.Fatalf("invalid requests reached the Store: %d", data.calls)
 	}
-	escapedMaximum := `{"body":"` + strings.Repeat(`\u0061`, store.MaxRecordCommentBodyBytes) + `"}`
+	escapedMaximum := `{"body":"` + strings.Repeat(`\u0061`, domainworkitem.MaxRecordCommentBodyBytes) + `"}`
 	sendPanoramaMetricRequest(t, server, http.MethodPost, recordCommentListPath, escapedMaximum, testToken, http.StatusCreated)
-	if len(data.body) != store.MaxRecordCommentBodyBytes {
+	if len(data.body) != domainworkitem.MaxRecordCommentBodyBytes {
 		t.Fatalf("maximum valid escaped input reached the Store as %d bytes", len(data.body))
 	}
 	for _, failure := range []struct {

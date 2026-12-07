@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestProjectAttachmentSharedQuotaOnPostgres(t *testing.T) {
@@ -27,8 +28,8 @@ func TestProjectAttachmentSharedQuotaOnPostgres(t *testing.T) {
 
 	const quota = 250 << 20
 	seedProjectAttachmentUsage(t, db, admin, project.ID, quota-5)
-	upload := func(ctx context.Context, actor store.Principal, payload string) (store.WorkItemAttachment, error) {
-		return repo.UploadWorkItemAttachment(ctx, actor, project.ID, "容量测试.txt", []byte(payload))
+	upload := func(ctx context.Context, actor store.Principal, payload string) (workitemfixture.WorkItemAttachment, error) {
+		return workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(actor), project.ID, "容量测试.txt", []byte(payload))
 	}
 	owned, err := upload(ctx, editor, "abc")
 	must(t, err)
@@ -73,7 +74,7 @@ func TestProjectAttachmentSharedQuotaOnPostgres(t *testing.T) {
 		WHERE (tenant_id,id)=($1,$2) FOR UPDATE`, admin.TenantID, project.ID).Scan(&blocker))
 
 	type receipt struct {
-		file store.WorkItemAttachment
+		file workitemfixture.WorkItemAttachment
 		err  error
 	}
 	results := make(chan receipt, 2)
@@ -154,7 +155,7 @@ func seedProjectAttachmentUsage(t *testing.T, db *sql.DB, actor store.Principal,
 		SELECT $1,$2,'quota-fixture-'||part,'fixture.bin',LEAST($4::bigint-part*$5::bigint,$5::bigint),
 			decode(repeat('00',32),'hex'),decode('78','hex'),$3,statement_timestamp()+interval '24 hours'
 		FROM generate_series(0,($4::bigint-1)/$5::bigint) AS part`,
-		actor.TenantID, projectID, actor.MemberID, used, store.MaxWorkItemAttachmentBytes)
+		actor.TenantID, projectID, actor.MemberID, used, workitemfixture.MaxWorkItemAttachmentBytes)
 	must(t, err)
 	_, err = tx.ExecContext(ctx, `ALTER TABLE project_attachments ADD CONSTRAINT project_attachments_check
 		CHECK (octet_length(content)=size_bytes) NOT VALID`)

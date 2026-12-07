@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 var errMissingCrossSpaceWriter = errors.New("cross-space transaction writer is required")
@@ -23,16 +24,19 @@ func (s *Store) withCrossSpaceHooks(ctx context.Context) context.Context {
 }
 
 // CrossSpaceCollaborators adapts legacy transaction participants to the cross-space service.
-func CrossSpaceCollaborators(writer notificationkit.Writer, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer, recordFlowWriters ...definitionkit.ProjectRecordFlowWriter) crossspacekit.Collaborators {
-	var recordFlowWriter definitionkit.ProjectRecordFlowWriter
-	for _, candidate := range recordFlowWriters {
-		if candidate != nil {
-			recordFlowWriter = candidate
+func CrossSpaceCollaborators(writer notificationkit.Writer, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer, recordFlowWriter definitionkit.ProjectRecordFlowWriter, workItemWriters ...workitemkit.Writer) crossspacekit.Collaborators {
+	var workItemWriter workitemkit.Writer
+	for _, candidate := range workItemWriters {
+		if candidate.AttachmentClaims != nil {
+			workItemWriter.AttachmentClaims = candidate.AttachmentClaims
+		}
+		if candidate.RoleDefaultBindings != nil {
+			workItemWriter.RoleDefaultBindings = candidate.RoleDefaultBindings
 		}
 	}
 	return crossspacekit.Collaborators{
 		WithNotificationWriter: func(ctx context.Context) context.Context {
-			return definitionkit.WithProjectRecordFlowWriter(reviewkit.WithWriter(searchkit.WithWriter(context.WithValue(ctx, notificationWriterKey{}, writer), searchWriter), reviewWriter), recordFlowWriter)
+			return workitemkit.WithWriter(definitionkit.WithProjectRecordFlowWriter(reviewkit.WithWriter(searchkit.WithWriter(context.WithValue(ctx, notificationWriterKey{}, writer), searchWriter), reviewWriter), recordFlowWriter), workItemWriter)
 		},
 		LoadClosedReviewGate: loadCrossSpaceClosedReviewGateWithWriter(reviewWriter),
 		Worker:               crossSpaceWorkerCollaborators(),

@@ -7,18 +7,20 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	workitemapi "ones.local/backend/internal/api/workitem"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 )
 
 type projectRoleDefaultsHTTPStore struct {
 	Store
+	workitemapi.Service
 	project string
-	input   store.ReplaceProjectRoleDefaultBindingsInput
+	input   domainworkitem.ReplaceProjectRoleDefaultBindingsInput
 }
 
-func (s *projectRoleDefaultsHTTPStore) ReplaceProjectRoleDefaultBindings(_ context.Context, _ store.Principal, project string, input store.ReplaceProjectRoleDefaultBindingsInput) (store.ProjectRoleDefaultBindings, error) {
+func (s *projectRoleDefaultsHTTPStore) ReplaceProjectRoleDefaultBindings(_ context.Context, _ domainworkitem.Actor, project string, input domainworkitem.ReplaceProjectRoleDefaultBindingsInput) (domainworkitem.ProjectRoleDefaultBindings, error) {
 	s.project, s.input = project, input
-	return store.ProjectRoleDefaultBindings{Revision: 1, ConfigRevision: 2, Keys: []string{"review"}, Bindings: input.Bindings, Candidates: []store.Member{}}, nil
+	return domainworkitem.ProjectRoleDefaultBindings{Revision: 1, ConfigRevision: 2, Keys: []string{"review"}, Bindings: input.Bindings, Candidates: []domainworkitem.Member{}}, nil
 }
 
 func TestReplaceProjectRoleDefaultBindingsRequest(t *testing.T) {

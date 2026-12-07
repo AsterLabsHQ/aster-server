@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestNodeAssigneeDefaultsValidation(t *testing.T) {
@@ -115,7 +117,7 @@ func TestNodeAssigneeDefaultsImportAndProjectBindings(t *testing.T) {
 	}
 	release := ProjectDefinition{Workflows: []ProjectWorkflow{workflow}, Roles: []ProjectRoleDefinition{{ID: "reviewer"}},
 		Types: []ProjectWorkItemType{{RoleDefaultRules: []RoleDefaultRule{{RoleID: "reviewer", BindingKey: "shared"}}}}}
-	if got := projectRoleDefaultKeyLimits(&release); !reflect.DeepEqual(got, map[string]int{"team": 50, "shared": 1}) {
+	if got := workitemfixture.ProjectRoleDefaultKeyLimits(&release); !reflect.DeepEqual(got, map[string]int{"team": 50, "shared": 1}) {
 		t.Fatalf("project binding limits = %v", got)
 	}
 }

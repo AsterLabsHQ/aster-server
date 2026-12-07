@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 const attachmentTypeID = "attachment-entry"
@@ -71,9 +72,9 @@ func attachmentFieldValue(t *testing.T, ids ...string) json.RawMessage {
 	return value
 }
 
-func uploadAttachmentTestFile(t *testing.T, repo *store.Store, actor store.Principal, projectID, fileName string, content []byte) store.WorkItemAttachment {
+func uploadAttachmentTestFile(t *testing.T, repo *store.Store, actor store.Principal, projectID, fileName string, content []byte) workitemfixture.WorkItemAttachment {
 	t.Helper()
-	file, err := repo.UploadWorkItemAttachment(t.Context(), actor, projectID, fileName, content)
+	file, err := workItemServiceForTest(repo).UploadWorkItemAttachment(t.Context(), workItemActorForTest(actor), projectID, fileName, content)
 	must(t, err)
 	digest := sha256.Sum256(content)
 	if file.ID == "" || file.FileName != fileName || file.SizeBytes != int64(len(content)) || file.SHA256 != hex.EncodeToString(digest[:]) ||
@@ -83,9 +84,9 @@ func uploadAttachmentTestFile(t *testing.T, repo *store.Store, actor store.Princ
 	return file
 }
 
-func assertAttachmentTestDownload(t *testing.T, repo *store.Store, actor store.Principal, projectID, recordID string, file store.WorkItemAttachment, content []byte) {
+func assertAttachmentTestDownload(t *testing.T, repo *store.Store, actor store.Principal, projectID, recordID string, file workitemfixture.WorkItemAttachment, content []byte) {
 	t.Helper()
-	metadata, body, err := repo.DownloadWorkItemAttachment(t.Context(), actor, projectID, recordID, file.ID)
+	metadata, body, err := workItemServiceForTest(repo).DownloadWorkItemAttachment(t.Context(), workItemActorForTest(actor), projectID, recordID, file.ID)
 	must(t, err)
 	if metadata.ID != file.ID || metadata.FileName != file.FileName || metadata.SizeBytes != file.SizeBytes || metadata.SHA256 != file.SHA256 ||
 		!metadata.ExpiresAt.Equal(file.ExpiresAt) || !bytes.Equal(body, content) {
@@ -95,7 +96,7 @@ func assertAttachmentTestDownload(t *testing.T, repo *store.Store, actor store.P
 
 func assertAttachmentTestMissing(t *testing.T, repo *store.Store, actor store.Principal, projectID, recordID, attachmentID string) {
 	t.Helper()
-	metadata, body, err := repo.DownloadWorkItemAttachment(t.Context(), actor, projectID, recordID, attachmentID)
+	metadata, body, err := workItemServiceForTest(repo).DownloadWorkItemAttachment(t.Context(), workItemActorForTest(actor), projectID, recordID, attachmentID)
 	requireDomainError(t, err, http.StatusNotFound, "attachment_not_found")
 	if metadata.ID != "" || len(body) != 0 {
 		t.Fatalf("unauthorized attachment download returned metadata or %d bytes", len(body))
@@ -131,13 +132,13 @@ func exerciseAttachmentClaimAtomicity(t *testing.T, db *sql.DB, repo *store.Stor
 	editorFile := uploadAttachmentTestFile(t, repo, editor, project.ID, "成员拥有的文件.txt", []byte("成员文件"))
 	wrongProject := uploadAttachmentTestFile(t, repo, admin, other.ID, "属于另一项目.txt", []byte("同租户"))
 	wrongTenant := uploadAttachmentTestFile(t, repo, foreign, foreignProject.ID, "属于另一租户.txt", []byte("异租户"))
-	_, err = repo.UploadWorkItemAttachment(ctx, viewer, project.ID, "只读成员.txt", []byte("viewer"))
+	_, err = workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(viewer), project.ID, "只读成员.txt", []byte("viewer"))
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.UploadWorkItemAttachment(ctx, admin, project.ID, "../path.txt", []byte("invalid path"))
+	_, err = workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(admin), project.ID, "../path.txt", []byte("invalid path"))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_filename")
-	_, err = repo.UploadWorkItemAttachment(ctx, admin, project.ID, "empty.txt", nil)
+	_, err = workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(admin), project.ID, "empty.txt", nil)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_size")
-	_, err = repo.UploadWorkItemAttachment(ctx, admin, project.ID, "oversized.bin", make([]byte, (10<<20)+1))
+	_, err = workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(admin), project.ID, "oversized.bin", make([]byte, (10<<20)+1))
 	requireDomainError(t, err, http.StatusRequestEntityTooLarge, "attachment_too_large")
 
 	form, err := repo.CreateRecordForm(ctx, editor, project.ID, attachmentTypeID)
@@ -231,7 +232,7 @@ func exerciseAttachmentClaimAtomicity(t *testing.T, db *sql.DB, repo *store.Stor
 	if expired || !kept {
 		t.Fatalf("staging cleanup did not retain only the bound file: expired=%v bound=%v", expired, kept)
 	}
-	_, retainedBytes, err := repo.DownloadWorkItemAttachment(ctx, viewer, project.ID, item.ID, first.ID)
+	_, retainedBytes, err := workItemServiceForTest(repo).DownloadWorkItemAttachment(ctx, workItemActorForTest(viewer), project.ID, item.ID, first.ID)
 	must(t, err)
 	if !bytes.Equal(retainedBytes, firstBody) {
 		t.Fatal("staging deadline affected the contents of a bound attachment")
@@ -303,13 +304,13 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	appWrite := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
 	assertAttachmentTestDownload(t, repo, appRead, project.ID, item.ID, public, publicBody)
 	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, internal.ID)
-	_, _, err = repo.DownloadWorkItemAttachment(ctx, appWrite, project.ID, item.ID, public.ID)
+	_, _, err = workItemServiceForTest(repo).DownloadWorkItemAttachment(ctx, workItemActorForTest(appWrite), project.ID, item.ID, public.ID)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	_, err = repo.UploadWorkItemAttachment(ctx, appWrite, project.ID, "无项目编辑授权.txt", []byte("不应写入"))
+	_, err = workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(appWrite), project.ID, "无项目编辑授权.txt", []byte("不应写入"))
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
-	_, err = repo.UploadWorkItemAttachment(ctx, appRead, project.ID, "没有写入令牌范围.txt", []byte("只读令牌"))
+	_, err = workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(appRead), project.ID, "没有写入令牌范围.txt", []byte("只读令牌"))
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	appBody := []byte("应用只绑定自己的暂存文件")
 	appFile := uploadAttachmentTestFile(t, repo, appWrite, project.ID, "应用上传.bin", appBody)
@@ -348,7 +349,7 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	assertAttachmentTestMissing(t, repo, editor, project.ID, item.ID, public.ID)
 	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, appFile.ID)
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, _, err = repo.DownloadWorkItemAttachment(ctx, appRead, project.ID, item.ID, appFile.ID)
+	_, _, err = workItemServiceForTest(repo).DownloadWorkItemAttachment(ctx, workItemActorForTest(appRead), project.ID, item.ID, appFile.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 }
 
@@ -423,7 +424,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				must(t, err)
 			}
 			var prefilled store.Record
-			var retainedAttachment store.WorkItemAttachment
+			var retainedAttachment workitemfixture.WorkItemAttachment
 			if tc.archived {
 				retainedAttachment = uploadAttachmentTestFile(t, repo, admin, project.ID, "历史表单已上传.txt", []byte("归档前的材料"))
 				prefilled, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: "归档前已填写审核附件",

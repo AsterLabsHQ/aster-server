@@ -20,6 +20,7 @@ import (
 	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainviews "ones.local/backend/internal/domain/views"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/identitycontract"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -40,7 +41,7 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))),
 		definition.WithRecordNumberSeriesWriter(store.PersistRecordNumberSeriesTx),
 		definition.WithTemplateSampleSeeder(store.DefinitionTemplateSampleSeeder(nil)),
-		definition.WithProjectRoleDefaultCollaborator(store.DefinitionRoleDefaultCollaborator()),
+		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),
 		definition.WithWorkflowUpgradeBatchExecutor(store.DefinitionWorkflowUpgradeExecutor(nil)),
 		definition.WithConfigRuntime(store.DefinitionConfigRuntime()),
 		definition.WithProjectEventAppender(definitionProjectEventAppender(nil)),
@@ -124,7 +125,7 @@ func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Co
 }
 
 func (c definitionProjectMemberCleanup) ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error {
-	return store.ClearProjectRoleDefaultMemberTx(ctx, tx, tenantID, projectID, memberID)
+	return domainworkitem.ClearProjectRoleDefaultMemberTx(ctx, tx, tenantID, projectID, memberID)
 }
 
 func (svc service) definitionHandler() *definitionapi.Handler {

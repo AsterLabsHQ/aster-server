@@ -66,6 +66,7 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 		Planning:      api.NewPlanningService(platformdb.NewTxManager(db)),
 		ViewsWrite:    newViewsTestService(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db),
+		WorkItem:      newWorkItemTestService(db, repo),
 	}); err != nil {
 		t.Fatal(err)
 	}

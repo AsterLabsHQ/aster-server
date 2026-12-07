@@ -15,8 +15,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
@@ -514,6 +516,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 
 	// Notification & webhook delivery worker goroutine
 	txManager := platformdb.NewTxManager(db)
+	workItems := api.NewWorkItemService(txManager, repo)
 	channels := api.NewNotificationService(txManager, notification.ChannelConfig{}, benchRegionalHolidayReader)
 	channelSender := notification.NewNotificationChannelSender()
 	platform := openplatform.NewService(txManager)
@@ -715,8 +718,10 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					if !ok {
 						continue
 					}
+					commentSubject, _ := authz.NewMemberSubject(actor.TenantID, actor.MemberID)
+					commentActor := domainworkitem.Actor{Subject: commentSubject, RequestID: actor.RequestID}
 					t0 := time.Now()
-					_, err := repo.CreateRecordComment(ctx, actor, pid, rec.id, store.CreateRecordCommentInput{
+					_, err := workItems.CreateRecordComment(ctx, commentActor, pid, rec.id, domainworkitem.CreateRecordCommentInput{
 						Body:             fmt.Sprintf("Load test comment W%d-%d @%s", workerID, seq, mentionTarget),
 						MentionMemberIDs: []string{mentionTarget},
 					}, "")

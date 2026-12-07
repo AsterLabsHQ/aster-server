@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
@@ -108,8 +109,8 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	}
 	_, err = create(editor, store.CreateRecordInput{BusinessLineID: "target-line"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_role")
-	_, err = repo.ReplaceProjectRoleDefaultBindings(ctx, admin, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
-		Bindings: []store.ProjectRoleDefaultBinding{
+	_, err = workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(admin), project.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{
+		Bindings: []workitemfixture.ProjectRoleDefaultBinding{
 			{Key: "qa-team", MemberIDs: []string{"zhou"}}, {Key: "dev-team", MemberIDs: []string{editor.MemberID}},
 		},
 	})

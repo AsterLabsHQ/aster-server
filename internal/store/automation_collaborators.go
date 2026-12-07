@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func principalFromAutomationActor(actor automationkit.Actor) Principal {
@@ -19,11 +20,14 @@ func principalFromAutomationActor(actor automationkit.Actor) Principal {
 }
 
 // AutomationCollaborators shares live policy checks and work-item reads with automation.
-func AutomationCollaborators(crossSpace crossspacekit.Hooks, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer, recordFlowWriters ...definitionkit.ProjectRecordFlowWriter) automationkit.Collaborators {
-	var recordFlowWriter definitionkit.ProjectRecordFlowWriter
-	for _, candidate := range recordFlowWriters {
-		if candidate != nil {
-			recordFlowWriter = candidate
+func AutomationCollaborators(crossSpace crossspacekit.Hooks, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer, recordFlowWriter definitionkit.ProjectRecordFlowWriter, workItemWriters ...workitemkit.Writer) automationkit.Collaborators {
+	var workItemWriter workitemkit.Writer
+	for _, candidate := range workItemWriters {
+		if candidate.AttachmentClaims != nil {
+			workItemWriter.AttachmentClaims = candidate.AttachmentClaims
+		}
+		if candidate.RoleDefaultBindings != nil {
+			workItemWriter.RoleDefaultBindings = candidate.RoleDefaultBindings
 		}
 	}
 	return automationkit.Collaborators{
@@ -37,7 +41,7 @@ func AutomationCollaborators(crossSpace crossspacekit.Hooks, reviewWriter review
 		LockProjectNotificationChannel: lockAutomationProjectNotificationChannelTx,
 		AppendRuleEvent:                appendAutomationRuleEventTx,
 		Preview:                        automationPreviewCollaborators(),
-		Worker:                         automationWorkerCollaborators(crossSpace, reviewWriter, searchWriter, recordFlowWriter),
+		Worker:                         automationWorkerCollaborators(crossSpace, reviewWriter, searchWriter, recordFlowWriter, workItemWriter),
 	}
 }
 

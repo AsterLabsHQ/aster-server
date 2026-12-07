@@ -103,7 +103,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_task_template")
 
 	const fileText = "需要复核的现场凭证"
-	file, err := repo.UploadWorkItemAttachment(ctx, admin, project.ID, "凭证.txt", []byte(fileText))
+	file, err := workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(admin), project.ID, "凭证.txt", []byte(fileText))
 	must(t, err)
 	fileValue, err := json.Marshal([]string{file.ID})
 	must(t, err)
@@ -145,7 +145,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 		!slices.Equal(review.PredecessorIDs, []string{built.ID}) || !bytes.Equal(review.Values["evidence"], fileValue) {
 		t.Fatalf("override did not preserve the selected children, dependency and attachment: build=%+v review=%+v", built, review)
 	}
-	attachment, data, err := repo.DownloadWorkItemAttachment(ctx, admin, project.ID, review.ID, file.ID)
+	attachment, data, err := workItemServiceForTest(repo).DownloadWorkItemAttachment(ctx, workItemActorForTest(admin), project.ID, review.ID, file.ID)
 	must(t, err)
 	if attachment.ID != file.ID || string(data) != fileText {
 		t.Fatalf("attachment claim did not address the generated reviewer: metadata=%+v bytes=%q", attachment, data)
@@ -161,7 +161,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 		t.Fatalf("retry did not return the original attachment-bearing children: %+v", replayed)
 	}
 
-	manualFile, err := repo.UploadWorkItemAttachment(ctx, admin, project.ID, "手工凭证.txt", []byte("另一个凭证"))
+	manualFile, err := workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(admin), project.ID, "手工凭证.txt", []byte("另一个凭证"))
 	must(t, err)
 	manualValue, err := json.Marshal([]string{manualFile.ID})
 	must(t, err)
@@ -213,7 +213,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	_, err = publishRuntimeTypeFixture(ctx, repo, admin, clone.ID, clonedConfig)
 	must(t, err)
-	cloneFile, err := repo.UploadWorkItemAttachment(ctx, admin, clone.ID, "默认凭证.txt", []byte("克隆项目凭证"))
+	cloneFile, err := workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(admin), clone.ID, "默认凭证.txt", []byte("克隆项目凭证"))
 	must(t, err)
 	cloneValue, err := json.Marshal([]string{cloneFile.ID})
 	must(t, err)
@@ -222,7 +222,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	}, "clone-default-inputs")
 	must(t, err)
 	cloneChildIDs := requireCreatedTaskPack(t, cloneWithInputs, "with-evidence", 2)
-	_, cloneBytes, err := repo.DownloadWorkItemAttachment(ctx, admin, clone.ID, cloneChildIDs[1], cloneFile.ID)
+	_, cloneBytes, err := workItemServiceForTest(repo).DownloadWorkItemAttachment(ctx, workItemActorForTest(admin), clone.ID, cloneChildIDs[1], cloneFile.ID)
 	must(t, err)
 	if string(cloneBytes) != "克隆项目凭证" {
 		t.Fatalf("default pack did not claim its own project's runtime attachment: %q", cloneBytes)

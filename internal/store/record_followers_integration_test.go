@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T) {
@@ -49,31 +50,32 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	archived, err = repo.SetRecordArchived(ctx, admin, otherProject.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, otherProject.ID, archived.ID), true)
 	must(t, err)
 
-	initial, err := repo.RecordFollowers(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	workitems := workItemServiceForTest(repo)
+	initial, err := workitems.RecordFollowers(ctx, workItemActorForTest(viewer), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	must(t, err)
 	if len(initial.Items) != 0 {
 		t.Fatalf("creator or assignee was implicitly followed: %+v", initial)
 	}
-	requireDomainError(t, repo.SetRecordFollower(ctx, viewer, project.ID, item.ID, editor.MemberID, true),
+	requireDomainError(t, workitems.SetRecordFollower(ctx, workItemActorForTest(viewer), project.ID, item.ID, editor.MemberID, true),
 		http.StatusForbidden, "project_admin_required")
-	requireDomainError(t, repo.SetRecordFollower(ctx, editor, project.ID, item.ID, viewer.MemberID, false),
+	requireDomainError(t, workitems.SetRecordFollower(ctx, workItemActorForTest(editor), project.ID, item.ID, viewer.MemberID, false),
 		http.StatusForbidden, "project_admin_required")
-	requireDomainError(t, repo.SetRecordFollower(ctx, viewer, project.ID, private.ID, "", true),
+	requireDomainError(t, workitems.SetRecordFollower(ctx, workItemActorForTest(viewer), project.ID, private.ID, "", true),
 		http.StatusNotFound, "record_not_found")
-	requireDomainError(t, repo.SetRecordFollower(ctx, admin, project.ID, private.ID, viewer.MemberID, true),
+	requireDomainError(t, workitems.SetRecordFollower(ctx, workItemActorForTest(admin), project.ID, private.ID, viewer.MemberID, true),
 		http.StatusNotFound, "record_follower_member_not_found")
-	requireDomainError(t, repo.SetRecordFollower(ctx, admin, project.ID, item.ID, "zhou", true),
+	requireDomainError(t, workitems.SetRecordFollower(ctx, workItemActorForTest(admin), project.ID, item.ID, "zhou", true),
 		http.StatusNotFound, "record_follower_member_not_found")
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_test_follower_event
 		CHECK (event_type<>'work_item.followed') NOT VALID`)
 	must(t, err)
-	if err := repo.SetRecordFollower(ctx, viewer, project.ID, item.ID, "", true); err == nil {
+	if err := workitems.SetRecordFollower(ctx, workItemActorForTest(viewer), project.ID, item.ID, "", true); err == nil {
 		t.Fatal("a failed audit unexpectedly accepted the follow")
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT reject_test_follower_event`)
 	must(t, err)
-	afterFailure, err := repo.RecordFollowers(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	afterFailure, err := workitems.RecordFollowers(ctx, workItemActorForTest(viewer), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	must(t, err)
 	if len(afterFailure.Items) != 0 {
 		t.Fatalf("follow relationship escaped the audit rollback: %+v", afterFailure)
@@ -81,13 +83,15 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 
 	results := make(chan error, 2)
 	for range cap(results) {
-		go func() { results <- repo.SetRecordFollower(ctx, viewer, project.ID, item.ID, "", true) }()
+		go func() {
+			results <- workitems.SetRecordFollower(ctx, workItemActorForTest(viewer), project.ID, item.ID, "", true)
+		}()
 	}
 	for range cap(results) {
 		must(t, <-results)
 	}
-	must(t, repo.SetRecordFollower(ctx, admin, project.ID, item.ID, editor.MemberID, true))
-	must(t, repo.SetRecordFollower(ctx, viewer, otherProject.ID, archived.ID, "", true))
+	must(t, workitems.SetRecordFollower(ctx, workItemActorForTest(admin), project.ID, item.ID, editor.MemberID, true))
+	must(t, workitems.SetRecordFollower(ctx, workItemActorForTest(viewer), otherProject.ID, archived.ID, "", true))
 	var auditCount int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events
 		WHERE (tenant_id,project_id,resource_id,event_type,actor_member_id,details->>'memberId')=($1,$2,$3,'work_item.followed',$4,$4)`,
@@ -96,33 +100,33 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 		t.Fatalf("concurrent following produced %d events for one relation", auditCount)
 	}
 
-	list, err := repo.RecordFollowers(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1})
+	list, err := workitems.RecordFollowers(ctx, workItemActorForTest(viewer), project.ID, item.ID, workitemfixture.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(list.Items) != 1 || list.Items[0].MemberID != editor.MemberID || list.Items[0].Name == "" ||
 		list.Items[0].FollowedAt.IsZero() || list.NextCursor == "" {
 		t.Fatalf("incorrect first follower page: %+v", list)
 	}
-	list, err = repo.RecordFollowers(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1, Cursor: list.NextCursor})
+	list, err = workitems.RecordFollowers(ctx, workItemActorForTest(viewer), project.ID, item.ID, workitemfixture.RecordPageQuery{Limit: 1, Cursor: list.NextCursor})
 	must(t, err)
 	if len(list.Items) != 1 || list.Items[0].MemberID != viewer.MemberID || list.NextCursor != "" {
 		t.Fatalf("incorrect next follower page: %+v", list)
 	}
-	_, err = repo.RecordFollowers(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Cursor: "**bad**"})
+	_, err = workitems.RecordFollowers(ctx, workItemActorForTest(viewer), project.ID, item.ID, workitemfixture.RecordPageQuery{Cursor: "**bad**"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
-	global, err := repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}})
+	global, err := workitems.FollowedRecords(ctx, workItemActorForTest(viewer), workitemfixture.FollowedRecordQuery{RecordPageQuery: workitemfixture.RecordPageQuery{Limit: 1}})
 	must(t, err)
 	if len(global.Items) != 1 || global.NextCursor == "" {
 		t.Fatalf("personal pagination did not include both projects: %+v", global)
 	}
-	next, err := repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{RecordPageQuery: store.RecordPageQuery{
+	next, err := workitems.FollowedRecords(ctx, workItemActorForTest(viewer), workitemfixture.FollowedRecordQuery{RecordPageQuery: workitemfixture.RecordPageQuery{
 		Limit: 1, Cursor: global.NextCursor,
 	}})
 	must(t, err)
 	if len(next.Items) != 1 || next.Items[0].RecordID == global.Items[0].RecordID || next.NextCursor != "" {
 		t.Fatalf("personal cursor did not continue across projects: %+v", next)
 	}
-	archivedPage, err := repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{ProjectID: otherProject.ID})
+	archivedPage, err := workitems.FollowedRecords(ctx, workItemActorForTest(viewer), workitemfixture.FollowedRecordQuery{ProjectID: otherProject.ID})
 	must(t, err)
 	if len(archivedPage.Items) != 1 || archivedPage.Items[0].RecordID != archived.ID ||
 		archivedPage.Items[0].ArchivedAt == nil || archivedPage.Items[0].ProjectName != otherProject.Name ||
@@ -131,22 +135,22 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	}
 
 	foreign := otherTenantAdmin(t, db)
-	foreignFollows, err := repo.FollowedRecords(ctx, foreign, store.FollowedRecordQuery{ProjectID: otherProject.ID})
+	foreignFollows, err := workitems.FollowedRecords(ctx, workItemActorForTest(foreign), workitemfixture.FollowedRecordQuery{ProjectID: otherProject.ID})
 	must(t, err)
 	if len(foreignFollows.Items) != 0 || foreignFollows.NextCursor != "" {
 		t.Fatalf("personal follows crossed the caller's tenant: %+v", foreignFollows)
 	}
 	mixed := viewer
 	mixed.AppID = "unexpected-application"
-	_, err = repo.FollowedRecords(ctx, mixed, store.FollowedRecordQuery{})
+	_, err = workitems.FollowedRecords(ctx, workItemActorForTest(mixed), workitemfixture.FollowedRecordQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, viewer.MemberID, false)
 	must(t, err)
-	_, err = repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{})
+	_, err = workitems.FollowedRecords(ctx, workItemActorForTest(viewer), workitemfixture.FollowedRecordQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
 	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, viewer.MemberID, true)
 	must(t, err)
-	resumed, err := repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{ProjectID: otherProject.ID})
+	resumed, err := workitems.FollowedRecords(ctx, workItemActorForTest(viewer), workitemfixture.FollowedRecordQuery{ProjectID: otherProject.ID})
 	must(t, err)
 	if len(resumed.Items) != 1 || resumed.Items[0].RecordID != archived.ID {
 		t.Fatalf("resuming the member did not recover their visible follows: %+v", resumed)
@@ -155,19 +159,19 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	definition.Types[0].Visibility = "participants"
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
-	_, err = repo.RecordFollowers(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	_, err = workitems.RecordFollowers(ctx, workItemActorForTest(viewer), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	list, err = repo.RecordFollowers(ctx, admin, project.ID, item.ID, store.RecordPageQuery{})
+	list, err = workitems.RecordFollowers(ctx, workItemActorForTest(admin), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	must(t, err)
 	if len(list.Items) != 1 || list.Items[0].MemberID != editor.MemberID {
 		t.Fatalf("dormant follower appeared in the live roster: %+v", list)
 	}
-	hidden, err := repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{ProjectID: project.ID})
+	hidden, err := workitems.FollowedRecords(ctx, workItemActorForTest(viewer), workitemfixture.FollowedRecordQuery{ProjectID: project.ID})
 	must(t, err)
 	if len(hidden.Items) != 0 {
 		t.Fatalf("hidden work item appeared in personal follows: %+v", hidden)
 	}
-	must(t, repo.SetRecordFollower(ctx, admin, project.ID, item.ID, viewer.MemberID, false))
+	must(t, workitems.SetRecordFollower(ctx, workItemActorForTest(admin), project.ID, item.ID, viewer.MemberID, false))
 	var dormantCount, adminUnfollowAudit int
 	must(t, db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM record_followers
 		WHERE (tenant_id,project_id,record_id,member_id)=($1,$2,$3::uuid,$4)), (SELECT count(*) FROM audit_events
@@ -177,9 +181,9 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 		t.Fatalf("admin removal did not clear or attribute the dormant follow: remaining=%d audit=%d", dormantCount, adminUnfollowAudit)
 	}
 	must(t, repo.DeleteRecord(ctx, admin, otherProject.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, otherProject.ID, archived.ID)))
-	requireDomainError(t, repo.SetRecordFollower(ctx, viewer, otherProject.ID, archived.ID, "", true),
+	requireDomainError(t, workitems.SetRecordFollower(ctx, workItemActorForTest(viewer), otherProject.ID, archived.ID, "", true),
 		http.StatusNotFound, "record_not_found")
-	remaining, err := repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{})
+	remaining, err := workitems.FollowedRecords(ctx, workItemActorForTest(viewer), workitemfixture.FollowedRecordQuery{})
 	must(t, err)
 	if len(remaining.Items) != 0 {
 		t.Fatalf("deleted work item appeared in personal follows: %+v", remaining)

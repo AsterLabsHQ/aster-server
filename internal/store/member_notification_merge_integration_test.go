@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.T) {
@@ -19,14 +20,14 @@ func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "并行评论"}, "")
 	must(t, err)
-	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, item.ID, "", true))
 
 	start := make(chan struct{})
 	done := make(chan error, 2)
 	for _, body := range []string{"第一个并行评论", "第二个并行评论"} {
 		go func() {
 			<-start
-			_, err := repo.CreateRecordComment(ctx, admin, project.ID, item.ID, store.CreateRecordCommentInput{Body: body}, "")
+			_, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), project.ID, item.ID, workitemfixture.CreateRecordCommentInput{Body: body}, "")
 			done <- err
 		}()
 	}
@@ -76,7 +77,7 @@ func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.
 	}
 	comment := func(body string) {
 		t.Helper()
-		_, err := repo.CreateRecordComment(ctx, admin, project.ID, item.ID, store.CreateRecordCommentInput{Body: body}, "")
+		_, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), project.ID, item.ID, workitemfixture.CreateRecordCommentInput{Body: body}, "")
 		must(t, err)
 	}
 	comment("已读后重新生成")
@@ -135,7 +136,7 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点负责人"}, "")
 	must(t, err)
-	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, item.ID, "", true))
 
 	assignNode := func(node string, members ...string) store.RecordNodeFlow {
 		t.Helper()
@@ -169,7 +170,7 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 	})
 	must(t, err)
 	assignNode("review", owner.MemberID)
-	_, err = repo.CreateRecordComment(ctx, admin, project.ID, item.ID, store.CreateRecordCommentInput{Body: "普通工作项通知"}, "")
+	_, err = workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), project.ID, item.ID, workitemfixture.CreateRecordCommentInput{Body: "普通工作项通知"}, "")
 	must(t, err)
 
 	var seeded, distinctNodes, separateRecord int

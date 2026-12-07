@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T) {
@@ -73,16 +74,16 @@ func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T
 		t.Fatalf("wrong rich text fragment: %q/%q/%q", rich, pinyin, initials)
 	}
 
-	comment, err := repo.CreateRecordComment(ctx, actor, project.ID, record.ID, store.CreateRecordCommentInput{Body: "**首次说明**"}, "")
+	comment, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(actor), project.ID, record.ID, workitemfixture.CreateRecordCommentInput{Body: "**首次说明**"}, "")
 	must(t, err)
 	assertContent("comment", comment.ID, "首次说明")
-	comment, err = repo.UpdateRecordComment(ctx, actor, project.ID, record.ID, comment.ID,
-		store.UpdateRecordCommentInput{Revision: comment.Revision, Body: "[已改说明](https://example.com/hidden-destination)"})
+	comment, err = workItemServiceForTest(repo).UpdateRecordComment(ctx, workItemActorForTest(actor), project.ID, record.ID, comment.ID,
+		workitemfixture.UpdateRecordCommentInput{Revision: comment.Revision, Body: "[已改说明](https://example.com/hidden-destination)"})
 	must(t, err)
 	assertContent("comment", comment.ID, "已改说明")
-	deleted, err := repo.CreateRecordComment(ctx, actor, project.ID, record.ID, store.CreateRecordCommentInput{Body: "撤回评论"}, "")
+	deleted, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(actor), project.ID, record.ID, workitemfixture.CreateRecordCommentInput{Body: "撤回评论"}, "")
 	must(t, err)
-	must(t, repo.DeleteRecordComment(ctx, actor, project.ID, record.ID, deleted.ID, deleted.Revision))
+	must(t, workItemServiceForTest(repo).DeleteRecordComment(ctx, workItemActorForTest(actor), project.ID, record.ID, deleted.ID, deleted.Revision))
 	assertAbsent("comment", deleted.ID)
 
 	updatedTitle := "接口交付"

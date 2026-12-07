@@ -89,7 +89,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		store.RecordNodeActionInput{Revision: requireNodeState(t, intake, "intake", "active").ActionRevision, Attempt: 1, Action: "confirm"})
 	must(t, err)
 	for _, member := range []store.Principal{owner, other} {
-		must(t, repo.SetRecordFollower(ctx, member, project.ID, item.ID, "", true))
+		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(member), project.ID, item.ID, "", true))
 	}
 	_, err = repo.SetRecordNodeAssignees(ctx, admin, project.ID, item.ID, "review",
 		store.SetRecordNodeAssigneesInput{Revision: requireNodeState(t, flow, "review", "active").AssigneeRevision, MemberIDs: []string{owner.MemberID}})

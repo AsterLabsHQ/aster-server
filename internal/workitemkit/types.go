@@ -1,0 +1,174 @@
+package workitemkit
+
+import (
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"ones.local/backend/internal/platform/errs"
+	platformid "ones.local/backend/internal/platform/id"
+)
+
+const (
+	MaxRecordCommentBodyBytes  = 16000
+	MaxRecordCommentMentions   = 20
+	MaxWorkItemAttachmentBytes = 10 << 20
+)
+
+var configIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+
+// RecordPageQuery holds cursor pagination parameters for work-item lists.
+type RecordPageQuery struct {
+	Limit  int
+	Cursor string
+}
+
+// Member identifies a tenant or project member in collaboration responses.
+type Member struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// RecordComment represents a work-item comment and its active @-mentions.
+type RecordComment struct {
+	ID               string    `json:"id"`
+	RecordID         string    `json:"recordId"`
+	Body             string    `json:"body"`
+	AuthorMemberID   string    `json:"authorMemberId,omitempty"`
+	MentionMemberIDs []string  `json:"mentionMemberIds"`
+	Revision         int64     `json:"revision"`
+	CreatedAt        time.Time `json:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt"`
+}
+
+// RecordCommentPage is one cursor-paginated page of work-item comments.
+type RecordCommentPage struct {
+	Items      []RecordComment `json:"items"`
+	NextCursor string          `json:"nextCursor,omitempty"`
+}
+
+// CreateRecordCommentInput carries the payload to create a work-item comment.
+type CreateRecordCommentInput struct {
+	Body             string   `json:"body"`
+	MentionMemberIDs []string `json:"mentionMemberIds,omitempty"`
+}
+
+// UpdateRecordCommentInput carries the payload to update a work-item comment.
+type UpdateRecordCommentInput struct {
+	Body             string   `json:"body"`
+	Revision         int64    `json:"revision"`
+	MentionMemberIDs []string `json:"mentionMemberIds,omitzero"`
+}
+
+// RecordCommentMentionEventData is the payload attached to work_item.comment_mentioned events.
+type RecordCommentMentionEventData struct {
+	CommentID        string   `json:"commentId"`
+	CommentRevision  int64    `json:"commentRevision"`
+	MentionMemberIDs []string `json:"mentionMemberIds"`
+}
+
+// RecordFollower represents one active follower on a work item.
+type RecordFollower struct {
+	MemberID   string    `json:"memberId"`
+	Name       string    `json:"name"`
+	FollowedAt time.Time `json:"followedAt"`
+}
+
+// RecordFollowerPage is one cursor-paginated page of work-item followers.
+type RecordFollowerPage struct {
+	Items      []RecordFollower `json:"items"`
+	NextCursor string           `json:"nextCursor,omitempty"`
+}
+
+// FollowedRecordQuery filters the caller's followed work items list.
+type FollowedRecordQuery struct {
+	RecordPageQuery
+	ProjectID string `json:"projectId,omitempty"`
+}
+
+// FollowedRecord summarizes one work item followed by the caller.
+type FollowedRecord struct {
+	ProjectID   string     `json:"projectId"`
+	ProjectName string     `json:"projectName"`
+	RecordID    string     `json:"recordId"`
+	Title       string     `json:"title"`
+	TypeID      string     `json:"typeId"`
+	TypeName    string     `json:"typeName"`
+	Status      string     `json:"status"`
+	DisplayCode string     `json:"displayCode,omitempty"`
+	FollowedAt  time.Time  `json:"followedAt"`
+	ArchivedAt  *time.Time `json:"archivedAt,omitempty"`
+}
+
+// FollowedRecordPage is one cursor-paginated page of followed work items.
+type FollowedRecordPage struct {
+	Items      []FollowedRecord `json:"items"`
+	NextCursor string           `json:"nextCursor,omitempty"`
+}
+
+// WorkItemAttachment describes an uploaded or attached binary file in a project.
+type WorkItemAttachment struct {
+	ID        string    `json:"id"`
+	FileName  string    `json:"fileName"`
+	SizeBytes int64     `json:"sizeBytes"`
+	SHA256    string    `json:"sha256"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// ProjectRoleDefaultBinding binds one configuration binding key to member IDs.
+type ProjectRoleDefaultBinding struct {
+	Key       string   `json:"key"`
+	MemberIDs []string `json:"memberIds"`
+}
+
+// ProjectRoleDefaultBindings represents a project's role default bindings state.
+type ProjectRoleDefaultBindings struct {
+	Revision       int64                       `json:"revision"`
+	ConfigRevision int64                       `json:"configRevision"`
+	Keys           []string                    `json:"keys"`
+	Bindings       []ProjectRoleDefaultBinding `json:"bindings"`
+	Candidates     []Member                    `json:"candidates"`
+}
+
+// ReplaceProjectRoleDefaultBindingsInput replaces a project's role default bindings.
+type ReplaceProjectRoleDefaultBindingsInput struct {
+	ExpectedRevision       int64                       `json:"expectedRevision"`
+	ExpectedConfigRevision *int64                      `json:"expectedConfigRevision,omitempty"`
+	Bindings               []ProjectRoleDefaultBinding `json:"bindings"`
+}
+
+// ValidRecordCommentID reports whether value is a canonical lowercase non-nil UUID.
+func ValidRecordCommentID(value string) bool {
+	id, err := uuid.Parse(value)
+	return err == nil && id != uuid.Nil && id.String() == value
+}
+
+// ValidWorkItemID reports whether value is a canonical lowercase UUIDv7.
+func ValidWorkItemID(value string) bool {
+	return platformid.IsValidUUIDv7(value)
+}
+
+// ValidateRecordCommentMentionIDs validates the shape of a set of mentions.
+// The actual members and their read access are checked in the comment transaction.
+func ValidateRecordCommentMentionIDs(memberID string, ids []string) error {
+	if !validUniqueIdentifiers(ids, MaxRecordCommentMentions) || slices.Contains(ids, memberID) {
+		return errs.Invalid("invalid_record_comment_mentions", "最多可提及 20 位不同成员，且不能提及自己")
+	}
+	return nil
+}
+
+func validUniqueIdentifiers(ids []string, limit int) bool {
+	if len(ids) > limit {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !configIdentifier.MatchString(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}

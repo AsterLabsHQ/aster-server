@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordCommentsOnPostgres(t *testing.T) {
@@ -46,25 +47,26 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 	item := createRecord("review", "公开讨论")
 	other := createRecord("review", "独立讨论")
 	hidden := createRecord("private", "仅内部参与者的讨论")
-	newComment := func(actor store.Principal, recordID, body, key string) store.RecordComment {
+	workitems := workItemServiceForTest(repo)
+	newComment := func(actor store.Principal, recordID, body, key string) workitemfixture.RecordComment {
 		t.Helper()
-		comment, err := repo.CreateRecordComment(ctx, actor, project.ID, recordID, store.CreateRecordCommentInput{Body: body}, key)
+		comment, err := workitems.CreateRecordComment(ctx, workItemActorForTest(actor), project.ID, recordID, workitemfixture.CreateRecordCommentInput{Body: body}, key)
 		must(t, err)
 		return comment
 	}
-	getComment := func(actor store.Principal, recordID, commentID string) store.RecordComment {
+	getComment := func(actor store.Principal, recordID, commentID string) workitemfixture.RecordComment {
 		t.Helper()
-		comment, err := repo.RecordComment(ctx, actor, project.ID, recordID, commentID)
+		comment, err := workitems.RecordComment(ctx, workItemActorForTest(actor), project.ID, recordID, commentID)
 		must(t, err)
 		return comment
 	}
-	list := func(actor store.Principal, recordID string, query store.RecordPageQuery) store.RecordCommentPage {
+	list := func(actor store.Principal, recordID string, query workitemfixture.RecordPageQuery) workitemfixture.RecordCommentPage {
 		t.Helper()
-		page, err := repo.RecordComments(ctx, actor, project.ID, recordID, query)
+		page, err := workitems.RecordComments(ctx, workItemActorForTest(actor), project.ID, recordID, query)
 		must(t, err)
 		return page
 	}
-	assertItems := func(page store.RecordCommentPage, comments ...store.RecordComment) {
+	assertItems := func(page workitemfixture.RecordCommentPage, comments ...workitemfixture.RecordComment) {
 		t.Helper()
 		if page.Items == nil || len(page.Items) != len(comments) {
 			t.Fatalf("unexpected comment list: %+v", page)
@@ -83,41 +85,41 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 			t.Fatalf("comment operation changed work item revision %d to %d", record.Revision, current.Revision)
 		}
 	}
-	assertItems(list(viewer, item.ID, store.RecordPageQuery{}))
+	assertItems(list(viewer, item.ID, workitemfixture.RecordPageQuery{}))
 	const initialBody, changedBody = "comment-initial-private-body\n逐行说明", "edited-comment-private-body"
 	const key = "discussion-retry"
-	input := store.CreateRecordCommentInput{Body: "  " + initialBody + "  "}
-	for _, invalidBody := range []string{" \n ", "control\x00character", strings.Repeat("中", store.MaxRecordCommentBodyBytes/3+1)} {
-		_, err = repo.CreateRecordComment(ctx, author, project.ID, item.ID, store.CreateRecordCommentInput{Body: invalidBody}, "")
+	input := workitemfixture.CreateRecordCommentInput{Body: "  " + initialBody + "  "}
+	for _, invalidBody := range []string{" \n ", "control\x00character", strings.Repeat("中", workitemfixture.MaxRecordCommentBodyBytes/3+1)} {
+		_, err = workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, workitemfixture.CreateRecordCommentInput{Body: invalidBody}, "")
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_record_comment_body")
 	}
-	_, err = repo.CreateRecordComment(ctx, viewer, project.ID, item.ID, input, key)
+	_, err = workitems.CreateRecordComment(ctx, workItemActorForTest(viewer), project.ID, item.ID, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.CreateRecordComment(ctx, app, project.ID, item.ID, input, key)
+	_, err = workitems.CreateRecordComment(ctx, workItemActorForTest(app), project.ID, item.ID, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.RecordComments(ctx, app, project.ID, item.ID, store.RecordPageQuery{})
+	_, err = workitems.RecordComments(ctx, workItemActorForTest(app), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	privateComment := newComment(admin, hidden.ID, "内部评论", "")
 	for _, denied := range []store.Principal{author, viewer} {
-		_, err = repo.RecordComments(ctx, denied, project.ID, hidden.ID, store.RecordPageQuery{})
+		_, err = workitems.RecordComments(ctx, workItemActorForTest(denied), project.ID, hidden.ID, workitemfixture.RecordPageQuery{})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		_, err = repo.RecordComment(ctx, denied, project.ID, hidden.ID, privateComment.ID)
+		_, err = workitems.RecordComment(ctx, workItemActorForTest(denied), project.ID, hidden.ID, privateComment.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
-	_, err = repo.CreateRecordComment(ctx, author, project.ID, hidden.ID, input, key)
+	_, err = workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, hidden.ID, input, key)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.UpdateRecordComment(ctx, author, project.ID, hidden.ID, privateComment.ID, store.UpdateRecordCommentInput{Body: changedBody, Revision: 1})
+	_, err = workitems.UpdateRecordComment(ctx, workItemActorForTest(author), project.ID, hidden.ID, privateComment.ID, workitemfixture.UpdateRecordCommentInput{Body: changedBody, Revision: 1})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	requireDomainError(t, repo.DeleteRecordComment(ctx, author, project.ID, hidden.ID, privateComment.ID, 1), http.StatusNotFound, "record_not_found")
+	requireDomainError(t, workitems.DeleteRecordComment(ctx, workItemActorForTest(author), project.ID, hidden.ID, privateComment.ID, 1), http.StatusNotFound, "record_not_found")
 
 	type submitted struct {
-		comment store.RecordComment
+		comment workitemfixture.RecordComment
 		err     error
 	}
 	results := make(chan submitted, 2)
 	for range 2 {
 		go func() {
-			comment, err := repo.CreateRecordComment(ctx, author, project.ID, item.ID, input, key)
+			comment, err := workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, input, key)
 			results <- submitted{comment: comment, err: err}
 		}()
 	}
@@ -131,10 +133,10 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 		comment.CreatedAt.IsZero() || !comment.UpdatedAt.Equal(comment.CreatedAt) {
 		t.Fatalf("wrong original comment or concurrent retry: %+v / %+v", comment, retry.comment)
 	}
-	assertItems(list(viewer, item.ID, store.RecordPageQuery{}), comment)
-	_, err = repo.CreateRecordComment(ctx, author, project.ID, item.ID, store.CreateRecordCommentInput{Body: changedBody}, key)
+	assertItems(list(viewer, item.ID, workitemfixture.RecordPageQuery{}), comment)
+	_, err = workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, workitemfixture.CreateRecordCommentInput{Body: changedBody}, key)
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
-	otherComment, err := repo.CreateRecordComment(ctx, author, project.ID, other.ID, input, key)
+	otherComment, err := workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, other.ID, input, key)
 	must(t, err)
 	if otherComment.ID == comment.ID || otherComment.RecordID != other.ID {
 		t.Fatalf("the same key in a different work item did not create a distinct comment: %+v", otherComment)
@@ -143,42 +145,42 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 	if second.ID == comment.ID || second.AuthorMemberID != peer.MemberID {
 		t.Fatalf("the original member's key was reused by another member: %+v", second)
 	}
-	firstPage := list(viewer, item.ID, store.RecordPageQuery{Limit: 1})
+	firstPage := list(viewer, item.ID, workitemfixture.RecordPageQuery{Limit: 1})
 	assertItems(firstPage, second)
 	if firstPage.NextCursor == "" {
 		t.Fatalf("expected a comment cursor: %+v", firstPage)
 	}
-	lastPage := list(viewer, item.ID, store.RecordPageQuery{Limit: 1, Cursor: firstPage.NextCursor})
+	lastPage := list(viewer, item.ID, workitemfixture.RecordPageQuery{Limit: 1, Cursor: firstPage.NextCursor})
 	assertItems(lastPage, comment)
 	if lastPage.NextCursor != "" {
 		t.Fatalf("finished list returned a continuation: %+v", lastPage)
 	}
-	_, err = repo.RecordComments(ctx, author, project.ID, item.ID, store.RecordPageQuery{Cursor: firstPage.NextCursor})
+	_, err = workitems.RecordComments(ctx, workItemActorForTest(author), project.ID, item.ID, workitemfixture.RecordPageQuery{Cursor: firstPage.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.RecordComments(ctx, viewer, project.ID, other.ID, store.RecordPageQuery{Cursor: firstPage.NextCursor})
+	_, err = workitems.RecordComments(ctx, workItemActorForTest(viewer), project.ID, other.ID, workitemfixture.RecordPageQuery{Cursor: firstPage.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.RecordComment(ctx, viewer, project.ID, other.ID, comment.ID)
+	_, err = workitems.RecordComment(ctx, workItemActorForTest(viewer), project.ID, other.ID, comment.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_comment_not_found")
 
-	change := store.UpdateRecordCommentInput{Body: changedBody, Revision: comment.Revision}
+	change := workitemfixture.UpdateRecordCommentInput{Body: changedBody, Revision: comment.Revision}
 	for _, denied := range []store.Principal{peer, admin} {
-		_, err = repo.UpdateRecordComment(ctx, denied, project.ID, item.ID, comment.ID, change)
+		_, err = workitems.UpdateRecordComment(ctx, workItemActorForTest(denied), project.ID, item.ID, comment.ID, change)
 		requireDomainError(t, err, http.StatusForbidden, "record_comment_forbidden")
 	}
-	requireDomainError(t, repo.DeleteRecordComment(ctx, peer, project.ID, item.ID, comment.ID, comment.Revision), http.StatusForbidden, "record_comment_forbidden")
-	_, err = repo.UpdateRecordComment(ctx, viewer, project.ID, item.ID, comment.ID, change)
+	requireDomainError(t, workitems.DeleteRecordComment(ctx, workItemActorForTest(peer), project.ID, item.ID, comment.ID, comment.Revision), http.StatusForbidden, "record_comment_forbidden")
+	_, err = workitems.UpdateRecordComment(ctx, workItemActorForTest(viewer), project.ID, item.ID, comment.ID, change)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	changed, err := repo.UpdateRecordComment(ctx, author, project.ID, item.ID, comment.ID, change)
+	changed, err := workitems.UpdateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, comment.ID, change)
 	must(t, err)
 	if changed.ID != comment.ID || changed.Revision != comment.Revision+1 || changed.Body != changedBody ||
 		changed.AuthorMemberID != author.MemberID || !changed.CreatedAt.Equal(comment.CreatedAt) || changed.UpdatedAt.Before(comment.UpdatedAt) {
 		t.Fatalf("comment edit changed identity or omitted revision: %+v", changed)
 	}
-	_, err = repo.UpdateRecordComment(ctx, author, project.ID, item.ID, comment.ID, change)
+	_, err = workitems.UpdateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, comment.ID, change)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	requireDomainError(t, repo.DeleteRecordComment(ctx, author, project.ID, item.ID, comment.ID, comment.Revision), http.StatusConflict, "stale_revision")
+	requireDomainError(t, workitems.DeleteRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, comment.ID, comment.Revision), http.StatusConflict, "stale_revision")
 	beforeNoOp := actionPolicyCounts(t, db, admin.TenantID, project.ID)
-	noOp, err := repo.UpdateRecordComment(ctx, author, project.ID, item.ID, comment.ID, store.UpdateRecordCommentInput{
+	noOp, err := workitems.UpdateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, comment.ID, workitemfixture.UpdateRecordCommentInput{
 		Body: "  " + changedBody + "  ", Revision: changed.Revision,
 	})
 	must(t, err)
@@ -203,65 +205,65 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 		if failure == nil || !strings.Contains(failure.Error(), guard) || actionPolicyCounts(t, db, admin.TenantID, project.ID) != before {
 			t.Fatalf("forced outbox failure did not roll back %s: %v", event, failure)
 		}
-		assertItems(list(viewer, item.ID, store.RecordPageQuery{}), second, changed)
+		assertItems(list(viewer, item.ID, workitemfixture.RecordPageQuery{}), second, changed)
 		assertRecordRevision(item)
 	}
-	faultInput := store.CreateRecordCommentInput{Body: "一次失败后仍可重新创建"}
+	faultInput := workitemfixture.CreateRecordCommentInput{Body: "一次失败后仍可重新创建"}
 	assertRollback("work_item.comment_created", func() error {
-		_, err := repo.CreateRecordComment(ctx, author, project.ID, item.ID, faultInput, "comment-fault-retry")
+		_, err := workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, faultInput, "comment-fault-retry")
 		return err
 	})
 	assertRollback("work_item.comment_updated", func() error {
-		_, err := repo.UpdateRecordComment(ctx, author, project.ID, item.ID, changed.ID, store.UpdateRecordCommentInput{Body: initialBody, Revision: changed.Revision})
+		_, err := workitems.UpdateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, changed.ID, workitemfixture.UpdateRecordCommentInput{Body: initialBody, Revision: changed.Revision})
 		return err
 	})
 	assertRollback("work_item.comment_deleted", func() error {
-		return repo.DeleteRecordComment(ctx, author, project.ID, item.ID, changed.ID, changed.Revision)
+		return workitems.DeleteRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, changed.ID, changed.Revision)
 	})
 	retried := newComment(author, item.ID, faultInput.Body, "comment-fault-retry")
-	must(t, repo.DeleteRecordComment(ctx, author, project.ID, item.ID, retried.ID, retried.Revision))
-	must(t, repo.DeleteRecordComment(ctx, admin, project.ID, item.ID, second.ID, second.Revision))
-	assertItems(list(viewer, item.ID, store.RecordPageQuery{}), changed)
+	must(t, workitems.DeleteRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, retried.ID, retried.Revision))
+	must(t, workitems.DeleteRecordComment(ctx, workItemActorForTest(admin), project.ID, item.ID, second.ID, second.Revision))
+	assertItems(list(viewer, item.ID, workitemfixture.RecordPageQuery{}), changed)
 	assertRecordRevision(item)
 
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 	must(t, err)
-	assertItems(list(viewer, item.ID, store.RecordPageQuery{}), changed)
+	assertItems(list(viewer, item.ID, workitemfixture.RecordPageQuery{}), changed)
 	if read := getComment(viewer, item.ID, changed.ID); read.Body != changed.Body {
 		t.Fatalf("archive obscured an authorized comment: %+v", read)
 	}
-	_, err = repo.CreateRecordComment(ctx, author, project.ID, item.ID, input, key)
+	_, err = workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, input, key)
 	requireDomainError(t, err, http.StatusConflict, "record_archived")
-	_, err = repo.UpdateRecordComment(ctx, author, project.ID, item.ID, changed.ID, store.UpdateRecordCommentInput{Body: initialBody, Revision: changed.Revision})
+	_, err = workitems.UpdateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, changed.ID, workitemfixture.UpdateRecordCommentInput{Body: initialBody, Revision: changed.Revision})
 	requireDomainError(t, err, http.StatusConflict, "record_archived")
-	requireDomainError(t, repo.DeleteRecordComment(ctx, admin, project.ID, item.ID, changed.ID, changed.Revision), http.StatusConflict, "record_archived")
+	requireDomainError(t, workitems.DeleteRecordComment(ctx, workItemActorForTest(admin), project.ID, item.ID, changed.ID, changed.Revision), http.StatusConflict, "record_archived")
 	must(t, repo.DeleteRecord(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
-	_, err = repo.RecordComments(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	_, err = workitems.RecordComments(ctx, workItemActorForTest(viewer), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.RecordComment(ctx, admin, project.ID, item.ID, changed.ID)
+	_, err = workitems.RecordComment(ctx, workItemActorForTest(admin), project.ID, item.ID, changed.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.CreateRecordComment(ctx, author, project.ID, item.ID, input, key)
+	_, err = workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, input, key)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, item.ID, recycleFixtureRevision(t, repo, admin, project.ID, item.ID))
 	must(t, err)
-	assertItems(list(viewer, item.ID, store.RecordPageQuery{}), changed)
+	assertItems(list(viewer, item.ID, workitemfixture.RecordPageQuery{}), changed)
 	active, err := repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
 	must(t, err)
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, author.MemberID))
-	_, err = repo.RecordComment(ctx, author, project.ID, item.ID, changed.ID)
+	_, err = workitems.RecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, changed.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.CreateRecordComment(ctx, author, project.ID, item.ID, input, key)
+	_, err = workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, input, key)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	assertItems(list(viewer, item.ID, store.RecordPageQuery{}), changed)
+	assertItems(list(viewer, item.ID, workitemfixture.RecordPageQuery{}), changed)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, author.MemberID, "editor")
 	must(t, err)
-	must(t, repo.DeleteRecordComment(ctx, author, project.ID, item.ID, changed.ID, changed.Revision))
-	assertItems(list(viewer, item.ID, store.RecordPageQuery{}))
-	_, err = repo.RecordComment(ctx, viewer, project.ID, item.ID, changed.ID)
+	must(t, workitems.DeleteRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, changed.ID, changed.Revision))
+	assertItems(list(viewer, item.ID, workitemfixture.RecordPageQuery{}))
+	_, err = workitems.RecordComment(ctx, workItemActorForTest(viewer), project.ID, item.ID, changed.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_comment_not_found")
-	_, err = repo.CreateRecordComment(ctx, author, project.ID, item.ID, input, key)
+	_, err = workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, input, key)
 	requireDomainError(t, err, http.StatusNotFound, "record_comment_not_found")
-	_, err = repo.CreateRecordComment(ctx, author, project.ID, item.ID, store.CreateRecordCommentInput{Body: changedBody}, key)
+	_, err = workitems.CreateRecordComment(ctx, workItemActorForTest(author), project.ID, item.ID, workitemfixture.CreateRecordCommentInput{Body: changedBody}, key)
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 	assertRecordRevision(active)
 

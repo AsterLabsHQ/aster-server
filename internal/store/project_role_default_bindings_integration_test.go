@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
@@ -32,20 +33,20 @@ func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 	other, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "独立角色映射项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 
-	read := func(projectID string) store.ProjectRoleDefaultBindings {
+	read := func(projectID string) workitemfixture.ProjectRoleDefaultBindings {
 		t.Helper()
-		result, err := repo.ProjectRoleDefaultBindings(ctx, owner, projectID)
+		result, err := workItemServiceForTest(repo).ProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), projectID)
 		must(t, err)
 		return result
 	}
-	replace := func(revision int64, mappings ...store.ProjectRoleDefaultBinding) (store.ProjectRoleDefaultBindings, error) {
+	replace := func(revision int64, mappings ...workitemfixture.ProjectRoleDefaultBinding) (workitemfixture.ProjectRoleDefaultBindings, error) {
 		t.Helper()
-		return repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
-			ExpectedRevision: revision, Bindings: append([]store.ProjectRoleDefaultBinding{}, mappings...),
+		return workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), project.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{
+			ExpectedRevision: revision, Bindings: append([]workitemfixture.ProjectRoleDefaultBinding{}, mappings...),
 		})
 	}
-	qa := store.ProjectRoleDefaultBinding{Key: "qa", MemberIDs: []string{editor.MemberID}}
-	team := store.ProjectRoleDefaultBinding{Key: "developers", MemberIDs: []string{owner.MemberID, editor.MemberID}}
+	qa := workitemfixture.ProjectRoleDefaultBinding{Key: "qa", MemberIDs: []string{editor.MemberID}}
+	team := workitemfixture.ProjectRoleDefaultBinding{Key: "developers", MemberIDs: []string{owner.MemberID, editor.MemberID}}
 	initial := read(project.ID)
 	if initial.Revision != 0 || !slices.Equal(initial.Keys, []string{"developers", "qa"}) ||
 		len(initial.Bindings) != 0 || len(initial.Candidates) != 1 || initial.Candidates[0].ID != owner.MemberID {
@@ -55,13 +56,13 @@ func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_default_bindings")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	_, err = repo.ProjectRoleDefaultBindings(ctx, editor, project.ID)
+	_, err = workItemServiceForTest(repo).ProjectRoleDefaultBindings(ctx, workItemActorForTest(editor), project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.ReplaceProjectRoleDefaultBindings(ctx, editor, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{Bindings: []store.ProjectRoleDefaultBinding{qa}})
+	_, err = workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(editor), project.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{Bindings: []workitemfixture.ProjectRoleDefaultBinding{qa}})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = replace(0, store.ProjectRoleDefaultBinding{Key: "qa", MemberIDs: team.MemberIDs})
+	_, err = replace(0, workitemfixture.ProjectRoleDefaultBinding{Key: "qa", MemberIDs: team.MemberIDs})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_default_bindings")
-	_, err = replace(0, store.ProjectRoleDefaultBinding{Key: "outside-release", MemberIDs: qa.MemberIDs})
+	_, err = replace(0, workitemfixture.ProjectRoleDefaultBinding{Key: "outside-release", MemberIDs: qa.MemberIDs})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_default_bindings")
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_role_default_binding_event
@@ -134,7 +135,7 @@ func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 	if pruned.Revision != 4 || !slices.Equal(pruned.Keys, []string{"developers"}) || len(pruned.Bindings) != 1 {
 		t.Fatalf("adoption did not prune deleted keys: %+v", pruned)
 	}
-	active := store.ProjectRoleDefaultBinding{Key: "developers", MemberIDs: []string{editor.MemberID}}
+	active := workitemfixture.ProjectRoleDefaultBinding{Key: "developers", MemberIDs: []string{editor.MemberID}}
 	_, err = replace(pruned.Revision, active)
 	must(t, err)
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID))

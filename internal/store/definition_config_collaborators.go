@@ -68,30 +68,6 @@ func DefinitionTemplateSampleSeeder(repo *Store) configmodel.TemplateSampleSeede
 	}
 }
 
-type definitionRoleDefaultCollaborator struct{}
-
-// DefinitionRoleDefaultCollaborator validates and prunes work-item project role
-// default bindings inside definition publication transactions.
-func DefinitionRoleDefaultCollaborator() configmodel.ProjectRoleDefaultCollaborator {
-	return definitionRoleDefaultCollaborator{}
-}
-
-func (definitionRoleDefaultCollaborator) KeyLimits(definition *ProjectDefinition) map[string]int {
-	return projectRoleDefaultKeyLimits(definition)
-}
-
-func (definitionRoleDefaultCollaborator) CheckAdoption(ctx context.Context, tx *sql.Tx, tenantID, projectID string, limits map[string]int) error {
-	bindings, err := loadProjectRoleDefaultBindings(ctx, tx, tenantID, projectID)
-	if err != nil {
-		return err
-	}
-	return checkProjectRoleDefaultAdoption(bindings, limits)
-}
-
-func (definitionRoleDefaultCollaborator) PruneBindings(ctx context.Context, tx *sql.Tx, tenantID, projectID string, limits map[string]int) error {
-	return pruneProjectRoleDefaultBindings(ctx, tx, tenantID, projectID, limits)
-}
-
 type definitionWorkflowUpgradeExecutor struct {
 	repo *Store
 }

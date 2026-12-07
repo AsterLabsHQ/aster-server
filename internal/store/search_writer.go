@@ -35,30 +35,6 @@ func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID s
 	}, titleChanged, fieldIDs)
 }
 
-func syncRecordCommentSearchDocument(ctx context.Context, tx *sql.Tx, tenantID, projectID string, comment RecordComment) error {
-	writer := searchkit.WriterFrom(ctx)
-	if writer == nil {
-		return nil
-	}
-	return writer.SyncRecordComment(ctx, tx, tenantID, projectID, searchkit.RecordCommentInput{
-		RecordID:  comment.RecordID,
-		CommentID: comment.ID,
-		Body:      comment.Body,
-	})
-}
-
-func removeRecordCommentSearchDocument(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, commentID string) error {
-	writer := searchkit.WriterFrom(ctx)
-	if writer == nil {
-		return nil
-	}
-	return writer.SyncRecordComment(ctx, tx, tenantID, projectID, searchkit.RecordCommentInput{
-		RecordID:  recordID,
-		CommentID: commentID,
-		Body:      "",
-	})
-}
-
 func removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
 	writer := searchkit.WriterFrom(ctx)
 	if writer == nil {

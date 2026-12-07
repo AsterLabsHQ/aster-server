@@ -13,6 +13,7 @@ import (
 	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/openplatformfixture"
 	"ones.local/backend/internal/testworld/searchfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 const searchWorkItems = "work_items"
@@ -106,7 +107,7 @@ func TestGlobalSearchRanksMatchesAndPaginatesOnPostgres(t *testing.T) {
 	contains := add("标题共用词", 6, "")
 	description := add("说明载体", 9, "前言 **共用词** 结尾")
 	commented := add("评论载体", 8, "")
-	_, err := repo.CreateRecordComment(ctx, admin, project.ID, commented.ID, store.CreateRecordCommentInput{
+	_, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), project.ID, commented.ID, workitemfixture.CreateRecordCommentInput{
 		Body: "处理记录 **共用词** 用于校验",
 	}, "")
 	must(t, err)
@@ -187,7 +188,7 @@ func TestGlobalSearchRanksMatchesAndPaginatesOnPostgres(t *testing.T) {
 	}
 
 	multiple := add("多片段词", 4, "正文提及多片段词")
-	_, err = repo.CreateRecordComment(ctx, admin, project.ID, multiple.ID, store.CreateRecordCommentInput{
+	_, err = workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), project.ID, multiple.ID, workitemfixture.CreateRecordCommentInput{
 		Body: "评论提及多片段词",
 	}, "")
 	must(t, err)
@@ -257,7 +258,7 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	for _, record := range []store.Record{public, audience} {
-		_, err := repo.CreateRecordComment(ctx, admin, project.ID, record.ID, store.CreateRecordCommentInput{
+		_, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), project.ID, record.ID, workitemfixture.CreateRecordCommentInput{
 			Body: "**评论检索标记**",
 		}, "")
 		must(t, err)

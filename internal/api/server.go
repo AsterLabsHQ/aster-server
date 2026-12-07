@@ -25,6 +25,7 @@ import (
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
+	workitemapi "ones.local/backend/internal/api/workitem"
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
@@ -44,8 +45,6 @@ import (
 type Store interface {
 	Ping(context.Context) error
 	MyWork(context.Context, store.Principal, store.MyWorkQuery) (store.MyWorkPage, error)
-	ProjectRoleDefaultBindings(context.Context, store.Principal, string) (store.ProjectRoleDefaultBindings, error)
-	ReplaceProjectRoleDefaultBindings(context.Context, store.Principal, string, store.ReplaceProjectRoleDefaultBindingsInput) (store.ProjectRoleDefaultBindings, error)
 	Workspace(context.Context, store.Principal, string) (store.Workspace, error)
 	TaskTemplateCatalog(context.Context, store.Principal, string) (store.TaskTemplateCatalog, error)
 	PreviewTaskTemplateSchedule(context.Context, store.Principal, string, string, string, store.TaskTemplateScheduleInput) (store.TaskTemplateSchedulePreview, error)
@@ -54,8 +53,6 @@ type Store interface {
 	ProjectRecordSchema(context.Context, store.Principal, string) (store.ProjectRecordSchema, error)
 	CreateRecordForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
 	Record(context.Context, store.Principal, string, string) (store.Record, error)
-	UploadWorkItemAttachment(context.Context, store.Principal, string, string, []byte) (store.WorkItemAttachment, error)
-	DownloadWorkItemAttachment(context.Context, store.Principal, string, string, string) (store.WorkItemAttachment, []byte, error)
 	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
 	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error)
 	PreviewRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error)
@@ -115,14 +112,6 @@ type Store interface {
 	RestoreRecordFromRecycleBin(context.Context, store.Principal, string, string, store.WorkItemRevision) (store.RecordRecycleBinEntry, error)
 	SetRecordArchived(context.Context, store.Principal, string, string, store.WorkItemRevision, bool) (store.Record, error)
 	RecordHistory(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.RecordHistoryPage, error)
-	RecordComments(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.RecordCommentPage, error)
-	RecordFollowers(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.RecordFollowerPage, error)
-	SetRecordFollower(context.Context, store.Principal, string, string, string, bool) error
-	FollowedRecords(context.Context, store.Principal, store.FollowedRecordQuery) (store.FollowedRecordPage, error)
-	RecordComment(context.Context, store.Principal, string, string, string) (store.RecordComment, error)
-	CreateRecordComment(context.Context, store.Principal, string, string, store.CreateRecordCommentInput, string) (store.RecordComment, error)
-	UpdateRecordComment(context.Context, store.Principal, string, string, string, store.UpdateRecordCommentInput) (store.RecordComment, error)
-	DeleteRecordComment(context.Context, store.Principal, string, string, string, int64) error
 	ListRecordLinks(context.Context, store.Principal, string, string, store.RecordLinkQueryInput) (store.RecordLinkPage, error)
 	ReadRecordRelatedView(context.Context, store.Principal, string, string, string, store.RecordPageQuery) (store.RecordRelatedViewPage, error)
 	QueryRecordRelatedView(context.Context, store.Principal, string, string, string, store.RecordRelatedViewQuery) (store.RecordRelatedViewPage, error)
@@ -188,6 +177,10 @@ type Config struct {
 	// WorkItemQuery serves the read-only work-item list, query, cross-project
 	// query, and export routes owned by internal/query/workitem.
 	WorkItemQuery workitemqueryapi.Reader
+	// WorkItem serves the work-item collaboration (comments, followers),
+	// project attachments, and project role default bindings routes owned by
+	// internal/domain/workitem.
+	WorkItem workitemapi.Service
 }
 
 // NewViewsReader constructs the read-only views query service backed by db.
@@ -242,6 +235,7 @@ type service struct {
 	panorama         panoramaapi.Reader
 	metrics          metricsapi.Reader
 	workItemQuery    workitemqueryapi.Reader
+	workItem         workitemapi.Service
 	secureCookies    bool
 	memberOIDC       MemberOIDC
 	identity         identityapi.Service
@@ -277,6 +271,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		panorama:         cfg.Panorama,
 		metrics:          cfg.Metrics,
 		workItemQuery:    cfg.WorkItemQuery,
+		workItem:         cfg.WorkItem,
 		secureCookies:    !cfg.PlainHTTP,
 		memberOIDC:       cfg.MemberOIDC,
 		identity:         cfg.Identity,

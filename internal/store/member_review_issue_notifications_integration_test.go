@@ -30,7 +30,7 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 			RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 		must(t, err)
 		for _, recipient := range []store.Principal{assignee, follower} {
-			must(t, repo.SetRecordFollower(ctx, recipient, project.ID, source.ID, recipient.MemberID, true))
+			must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(recipient), project.ID, source.ID, recipient.MemberID, true))
 		}
 		return source
 	}

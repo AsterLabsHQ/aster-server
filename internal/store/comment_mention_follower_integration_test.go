@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
@@ -33,7 +34,7 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 	for _, follower := range []store.Principal{mentioned, observer} {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(author), project.ID, follower.MemberID, "viewer")
 		must(t, err)
-		must(t, repo.SetRecordFollower(ctx, follower, project.ID, record.ID, "", true))
+		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, record.ID, "", true))
 	}
 	inbox := func(actor store.Principal) notificationfixture.MemberNotificationPage {
 		t.Helper()
@@ -42,24 +43,24 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 		return page
 	}
 
-	input := store.CreateRecordCommentInput{Body: "请查看修订", MentionMemberIDs: []string{mentioned.MemberID}}
+	input := workitemfixture.CreateRecordCommentInput{Body: "请查看修订", MentionMemberIDs: []string{mentioned.MemberID}}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications ADD CONSTRAINT reject_mention_notice
 		CHECK (kind <> 'comment_mention') NOT VALID`)
 	must(t, err)
-	if _, err := repo.CreateRecordComment(ctx, author, project.ID, record.ID, input, "comment-mention-test"); err == nil {
+	if _, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(author), project.ID, record.ID, input, "comment-mention-test"); err == nil {
 		t.Fatal("a mention notification write error did not roll back the comment")
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications DROP CONSTRAINT reject_mention_notice`)
 	must(t, err)
-	comments, err := repo.RecordComments(ctx, author, project.ID, record.ID, store.RecordPageQuery{})
+	comments, err := workItemServiceForTest(repo).RecordComments(ctx, workItemActorForTest(author), project.ID, record.ID, workitemfixture.RecordPageQuery{})
 	must(t, err)
 	if len(comments.Items) != 0 || len(inbox(mentioned).Items) != 0 || len(inbox(observer).Items) != 0 {
 		t.Fatal("failed comment committed its body or a recipient notification")
 	}
 
-	comment, err := repo.CreateRecordComment(ctx, author, project.ID, record.ID, input, "comment-mention-test")
+	comment, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(author), project.ID, record.ID, input, "comment-mention-test")
 	must(t, err)
-	retry, err := repo.CreateRecordComment(ctx, author, project.ID, record.ID, input, "comment-mention-test")
+	retry, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(author), project.ID, record.ID, input, "comment-mention-test")
 	must(t, err)
 	if retry.ID != comment.ID {
 		t.Fatalf("idempotent retry created a second comment: %s, %s", comment.ID, retry.ID)
@@ -92,7 +93,7 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 	}) {
 		t.Fatalf("record history did not redact the mention event: %+v", history)
 	}
-	must(t, repo.DeleteRecordComment(ctx, author, project.ID, record.ID, comment.ID, comment.Revision))
+	must(t, workItemServiceForTest(repo).DeleteRecordComment(ctx, workItemActorForTest(author), project.ID, record.ID, comment.ID, comment.Revision))
 	if page := inbox(mentioned); len(page.Items) != 0 || page.UnreadCount != 0 {
 		t.Fatalf("mention notification remained visible after the comment was deleted: %+v", page)
 	}

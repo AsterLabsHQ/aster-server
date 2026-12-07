@@ -17,6 +17,7 @@ import (
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
@@ -34,6 +35,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	notifications := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, nil)
 	repo, identity := newIdentityTestRepository(db, store.WithNotificationWriter(notificationfixture.Writer()))
 	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
+	workItems := newWorkItemTestService(db, repo)
 	admin, project := newAuthzEventProject(t, repo, definitions, "Inbox noninterference", "project")
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	_, err = definitions.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
@@ -46,9 +48,9 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	notifyFollower := func(typeID, title string) store.Record {
 		t.Helper()
 		record := createAuthzEventRecord(t, repo, admin, project.ID, typeID, title)
-		requireAuthzEventSuccess(t, repo.SetRecordFollower(ctx, viewer, project.ID, record.ID, "", true))
-		_, err := repo.CreateRecordComment(ctx, admin, project.ID, record.ID,
-			store.CreateRecordCommentInput{Body: "Follower notification fixture"}, "")
+		requireAuthzEventSuccess(t, workItems.SetRecordFollower(ctx, workItemActorForAPITest(t, viewer), project.ID, record.ID, "", true))
+		_, err := workItems.CreateRecordComment(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID,
+			domainworkitem.CreateRecordCommentInput{Body: "Follower notification fixture"}, "")
 		requireAuthzEventSuccess(t, err)
 		return record
 	}

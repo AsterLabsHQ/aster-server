@@ -10,11 +10,12 @@ import (
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
-func automationWorkerCollaborators(crossSpace crossspacekit.Hooks, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer, recordFlowWriter definitionkit.ProjectRecordFlowWriter) automationkit.WorkerCollaborators {
+func automationWorkerCollaborators(crossSpace crossspacekit.Hooks, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer, recordFlowWriter definitionkit.ProjectRecordFlowWriter, workItemWriter workitemkit.Writer) automationkit.WorkerCollaborators {
 	withWriters := func(ctx context.Context) context.Context {
-		return definitionkit.WithProjectRecordFlowWriter(reviewkit.WithWriter(searchkit.WithWriter(crossspacekit.WithHooks(ctx, crossSpace), searchWriter), reviewWriter), recordFlowWriter)
+		return workitemkit.WithWriter(definitionkit.WithProjectRecordFlowWriter(reviewkit.WithWriter(searchkit.WithWriter(crossspacekit.WithHooks(ctx, crossSpace), searchWriter), reviewWriter), recordFlowWriter), workItemWriter)
 	}
 	return automationkit.WorkerCollaborators{
 		LockedProjectScopeActive: lockedProjectScopeActive,
