@@ -1,13 +1,18 @@
 package api
 
 import (
+	"net/http"
+
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
 )
 
 // NewPlanningService connects the planning domain to transaction-bound
-// work-item authorization, idempotency receipts, and outbox emission.
+// work-item authorization, idempotency receipts, outbox emission, peer
+// date-rule endpoint verification, and node personal-plan collaborators.
 func NewPlanningService(tx *platformdb.TxManager) *planning.Service {
 	return planning.NewService(tx, planning.WorkTimeCollaborators{
 		AuthorizeRecordRead:       store.AuthorizeWorkTimeRecordReadTx,
@@ -16,5 +21,17 @@ func NewPlanningService(tx *platformdb.TxManager) *planning.Service {
 		LookupIdempotency:         store.LookupWorkTimeIdempotencyTx,
 		SaveIdempotency:           store.SaveWorkTimeIdempotencyTx,
 		AppendWorkTimeEntryOutbox: store.AppendWorkTimeEntryOutboxTx,
-	})
+	},
+		planning.WithProjectEvents(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx)),
+		planning.WithDateRuleBindingsCollaborators(planningkit.DateRuleBindingsCollaborators{
+			VerifyEndpoint: store.VerifyCrossProjectDateRuleBindingEndpointTx,
+		}),
+		planning.WithPersonalPlanCollaborators(planningkit.PersonalPlanCollaborators{
+			LoadContext: store.LoadRecordNodePersonalPlanContextTx,
+		}),
+	)
+}
+
+func invalidPlanningApplicationToken() error {
+	return &errs.Error{Status: http.StatusUnauthorized, Code: "invalid_token", Message: "应用访问令牌无效或已过期"}
 }

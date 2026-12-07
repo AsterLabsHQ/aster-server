@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/panoramafixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
@@ -88,11 +89,12 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	untracked := newFlowItem("未配置待排期", base.ID)
 	const monday, tuesday, wednesday = "2026-12-07", "2026-12-08", "2026-12-09"
 	estimate := 25
-	plan, err := repo.GetRecordNodePersonalPlan(ctx, first, project.ID, mixed.ID, "intake")
+	planning := store.PlanningForTest(repo)
+	plan, err := planning.GetRecordNodePersonalPlan(ctx, first, project.ID, mixed.ID, "intake")
 	must(t, err)
-	_, err = repo.UpdateRecordNodePersonalPlan(ctx, first, project.ID, mixed.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
+	_, err = planning.UpdateRecordNodePersonalPlan(ctx, first, project.ID, mixed.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
 		RecordRevision: plan.RecordRevision, Revision: plan.Revision, ScheduleSet: true,
-		Schedule: &store.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: &estimate},
+		Schedule: &planningfixture.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: &estimate},
 	})
 	must(t, err)
 	newTask := func(title, kind, ownerID, memberID string, schedule *store.Schedule) store.Record {

@@ -6,6 +6,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/metricsfixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
@@ -50,10 +51,11 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 		return store.Schedule{StartDate: start, DueDate: end, EstimateMinutes: minutes(estimate)}
 	}
 	const monday, tuesday, thursday, friday = "2026-12-07", "2026-12-08", "2026-12-10", "2026-12-11"
-	manual := newSchedule(monday, friday, 180)
-	plan, err := repo.GetRecordNodePersonalPlan(ctx, first, project.ID, parent.ID, "intake")
+	planning := store.PlanningForTest(repo)
+	manual := planningfixture.Schedule{StartDate: monday, DueDate: friday, EstimateMinutes: minutes(180)}
+	plan, err := planning.GetRecordNodePersonalPlan(ctx, first, project.ID, parent.ID, "intake")
 	must(t, err)
-	_, err = repo.UpdateRecordNodePersonalPlan(ctx, first, project.ID, parent.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
+	_, err = planning.UpdateRecordNodePersonalPlan(ctx, first, project.ID, parent.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
 		RecordRevision: plan.RecordRevision, Revision: plan.Revision, ScheduleSet: true, Schedule: &manual,
 	})
 	must(t, err)
@@ -165,10 +167,10 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	if len(page.Items) != 3 || page.Items[0].Object == nil || page.Items[0].Object.ID != "build" || page.Items[0].Object.AllocatedMinutes != nil {
 		t.Fatalf("missing task dates must keep the row and leave its allocated minutes empty: %+v", page)
 	}
-	plan, err = repo.GetRecordNodePersonalPlan(ctx, first, project.ID, parent.ID, "intake")
+	plan, err = planning.GetRecordNodePersonalPlan(ctx, first, project.ID, parent.ID, "intake")
 	must(t, err)
-	lowerEstimate := newSchedule(monday, friday, 100)
-	_, err = repo.UpdateRecordNodePersonalPlan(ctx, first, project.ID, parent.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
+	lowerEstimate := planningfixture.Schedule{StartDate: monday, DueDate: friday, EstimateMinutes: minutes(100)}
+	_, err = planning.UpdateRecordNodePersonalPlan(ctx, first, project.ID, parent.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
 		RecordRevision: plan.RecordRevision, Revision: plan.Revision, ScheduleSet: true, Schedule: &lowerEstimate,
 	})
 	must(t, err)

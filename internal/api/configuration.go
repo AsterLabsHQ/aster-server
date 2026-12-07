@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	planningapi "ones.local/backend/internal/api/planning"
 	"ones.local/backend/internal/store"
 )
 
@@ -81,7 +82,7 @@ func validateProjectCreationJSON(raw []byte, allowPreviewHash bool) error {
 		case "groupMappings":
 			return validateObjectMembers(value, false, nil)
 		case "crossProjectDateRuleBindings":
-			return validateProjectCrossProjectDateRuleBindingArray(value)
+			return planningapi.ValidateCrossProjectDateRuleBindingArray(value)
 		}
 		return nil
 	})

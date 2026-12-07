@@ -27,6 +27,7 @@ import (
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
 	domainreview "ones.local/backend/internal/domain/review"
+	"ones.local/backend/internal/planningkit"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
@@ -98,6 +99,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		planningapi.WithWorkCalendars(svc.workCalendars),
 		planningapi.WithPlanningTeams(svc.planningTeams),
 		planningapi.WithWorkTime(svc.workTime),
+		planningapi.WithDateRuleBindings(svc.dateRuleBindings),
+		planningapi.WithPersonalPlan(svc.personalPlan),
 		planningapi.WithService(svc.planning),
 		planningapi.WithErrorCodeObserver(captureAccessLogErrorCode),
 		planningapi.WithFailureLogger(logRequestFailure),
@@ -111,6 +114,23 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 					return svc.storeError(ctx, actor.RequestID, err)
 				}
 				return route.Handler(ctx, subject, actor.RequestID)
+			}),
+		}
+	}
+	mountPlanningActor := func(route planningapi.ActorRoute) authorizationHTTPBinding {
+		return authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
+				requestID := authenticated.actor.RequestID
+				actor := planningkit.Actor{Subject: subject, RequestID: requestID}
+				if authenticated.credential == authz.CredentialInstallationToken {
+					var err error
+					actor.Bearer, err = authz.NewInstallationBearer(subject, authenticated.installationTokenDigest)
+					if err != nil {
+						return svc.storeError(ctx, requestID, invalidPlanningApplicationToken())
+					}
+				}
+				return route.Handler(ctx, actor)
 			}),
 		}
 	}
@@ -508,10 +528,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPut, "/open/v1/projects/{projectId}/role-default-bindings", svc.replaceProjectRoleDefaultBindings),
 	)
 	mountCrossSpace(crossSpaceHandler.FieldBindingRoutes())
-	bindings = append(bindings,
-		member(http.MethodGet, "/open/v1/projects/{projectId}/cross-project-date-rule-bindings", svc.projectCrossProjectDateRuleBindings),
-		member(http.MethodPut, "/open/v1/projects/{projectId}/cross-project-date-rule-bindings", svc.replaceProjectCrossProjectDateRuleBindings),
-	)
+	for _, route := range planningHandler.DateRuleBindingsRoutes() {
+		bindings = append(bindings, mountPlanningActor(route))
+	}
 	mountCrossSpace(crossSpaceHandler.FieldCandidateRoutes())
 	bindings = append(bindings,
 		member(http.MethodGet, "/open/v1/projects/{projectId}/template-capture-preview", svc.previewProjectTemplateCapture),
@@ -589,8 +608,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:preview-schedule", svc.previewTaskTemplateSchedule, workItemsWrite),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan", svc.recordPlan, workItemsRead),
 		member(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/plan", svc.updateRecordPlan),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan", svc.getRecordNodePersonalPlan, workItemsRead),
-		member(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan", svc.updateRecordNodePersonalPlan),
+	)
+	for _, route := range planningHandler.PersonalPlanRoutes() {
+		bindings = append(bindings, mountPlanningActor(route))
+	}
+	bindings = append(bindings,
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/tasks", svc.listRecordNodeTasks, workItemsRead),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node", svc.getRecordTaskNodeBinding, workItemsRead),
 		memberOrInstallation(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node", svc.setRecordTaskNode, workItemsReadWrite),

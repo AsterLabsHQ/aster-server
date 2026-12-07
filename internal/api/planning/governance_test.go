@@ -12,13 +12,16 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 )
 
 type stubPlanningService struct {
 	stubHolidayCalendarStore
-	calendar domainplanning.TenantWorkCalendar
-	team     domainplanning.PlanningTeam
-	entry    domainplanning.WorkTimeEntry
+	calendar         domainplanning.TenantWorkCalendar
+	team             domainplanning.PlanningTeam
+	entry            domainplanning.WorkTimeEntry
+	dateRuleBindings planningkit.ProjectCrossProjectDateRuleBindings
+	personalPlan     planningkit.RecordNodePersonalPlan
 }
 
 func (s *stubPlanningService) TenantWorkCalendar(context.Context, authz.Subject) (domainplanning.TenantWorkCalendar, error) {
@@ -71,6 +74,32 @@ func (s *stubPlanningService) UpdateWorkTimeEntry(context.Context, authz.Subject
 
 func (s *stubPlanningService) VoidWorkTimeEntry(context.Context, authz.Subject, string, string, string, string, int64) (domainplanning.WorkTimeEntry, error) {
 	return s.entry, s.err
+}
+
+func (s *stubPlanningService) ProjectCrossProjectDateRuleBindings(context.Context, planningkit.Actor, string) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+	return s.dateRuleBindings, s.err
+}
+
+func (s *stubPlanningService) ReplaceProjectCrossProjectDateRuleBindings(_ context.Context, _ planningkit.Actor, _ string, input planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput) (planningkit.ProjectCrossProjectDateRuleBindings, error) {
+	result := s.dateRuleBindings
+	result.Revision = input.ExpectedRevision + 1
+	result.Bindings = input.Bindings
+	return result, s.err
+}
+
+func (s *stubPlanningService) GetRecordNodePersonalPlan(context.Context, planningkit.Actor, string, string, string) (planningkit.RecordNodePersonalPlan, error) {
+	return s.personalPlan, s.err
+}
+
+func (s *stubPlanningService) UpdateRecordNodePersonalPlan(_ context.Context, _ planningkit.Actor, _, _, _ string, input planningkit.UpdateRecordNodePersonalPlanInput) (planningkit.RecordNodePersonalPlan, error) {
+	result := s.personalPlan
+	if input.Mode != "" {
+		result.Mode = input.Mode
+	}
+	if input.ScheduleSet {
+		result.OwnSchedule = input.Schedule
+	}
+	return result, s.err
 }
 
 func TestPlanningGovernanceAndWorkTimeAdapterRoutes(t *testing.T) {

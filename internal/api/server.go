@@ -72,8 +72,6 @@ type Store interface {
 	DetachWorkItemTypeReuse(context.Context, store.Principal, string, string) (store.WorkItemTypeReuse, error)
 	ProjectRoleDefaultBindings(context.Context, store.Principal, string) (store.ProjectRoleDefaultBindings, error)
 	ReplaceProjectRoleDefaultBindings(context.Context, store.Principal, string, store.ReplaceProjectRoleDefaultBindingsInput) (store.ProjectRoleDefaultBindings, error)
-	ProjectCrossProjectDateRuleBindings(context.Context, store.Principal, string) (store.ProjectCrossProjectDateRuleBindings, error)
-	ReplaceProjectCrossProjectDateRuleBindings(context.Context, store.Principal, string, store.ReplaceProjectCrossProjectDateRuleBindingsInput) (store.ProjectCrossProjectDateRuleBindings, error)
 	Templates(context.Context, store.Principal) ([]store.Template, error)
 	PreviewProjectTemplateCapture(context.Context, store.Principal, string) (store.ProjectTemplateCapturePreview, error)
 	CreateTemplate(context.Context, store.Principal, store.CreateTemplateInput) (store.Template, error)
@@ -137,8 +135,6 @@ type Store interface {
 	ResetRecordPlanDraft(context.Context, store.Principal, string, string, store.ResetRecordPlanDraftInput) (store.RecordPlanDraft, error)
 	PreviewRecordPlanDraft(context.Context, store.Principal, string, string, store.PreviewRecordPlanDraftInput) (store.RecordPlanDraftPreview, error)
 	PublishRecordPlanDraft(context.Context, store.Principal, string, string, store.PublishRecordPlanDraftInput) (store.RecordPlanDraftPublishResult, error)
-	GetRecordNodePersonalPlan(context.Context, store.Principal, string, string, string) (store.RecordNodePersonalPlan, error)
-	UpdateRecordNodePersonalPlan(context.Context, store.Principal, string, string, string, store.UpdateRecordNodePersonalPlanInput) (store.RecordNodePersonalPlan, error)
 	ListRecordNodeTasks(context.Context, store.Principal, string, string, string) (store.RecordNodeTasks, error)
 	GetRecordTaskNodeBinding(context.Context, store.Principal, string, string, string) (store.RecordTaskNodeBinding, error)
 	SetRecordTaskNode(context.Context, store.Principal, string, string, string, store.SetRecordTaskNodeInput) (store.RecordTaskNodeBinding, error)
@@ -206,16 +202,18 @@ type Config struct {
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
-	// WorkCalendars, PlanningTeams, WorkTime, and Planning serve the tenant
-	// work calendar, planning team, and work-time routes owned by planning.
-	WorkCalendars planningapi.WorkCalendarStore
-	PlanningTeams planningapi.PlanningTeamStore
-	WorkTime      planningapi.WorkTimeStore
-	Planning      planningapi.Service
-	OpenPlatform  openplatformapi.Service
-	Automation    automationapi.Service
-	CrossSpace    crossspaceapi.Service
-	Notifications notificationapi.Service
+	// WorkCalendars, PlanningTeams, WorkTime, DateRuleBindings, PersonalPlan,
+	// and Planning serve the routes owned by the planning domain.
+	WorkCalendars    planningapi.WorkCalendarStore
+	PlanningTeams    planningapi.PlanningTeamStore
+	WorkTime         planningapi.WorkTimeStore
+	DateRuleBindings planningapi.DateRuleBindingsStore
+	PersonalPlan     planningapi.PersonalPlanStore
+	Planning         planningapi.Service
+	OpenPlatform     openplatformapi.Service
+	Automation       automationapi.Service
+	CrossSpace       crossspaceapi.Service
+	Notifications    notificationapi.Service
 	// Views serves the read-only project views listing, detail, and tree query
 	// routes owned by internal/query/views.
 	Views viewsapi.Reader
@@ -284,6 +282,8 @@ type service struct {
 	workCalendars    planningapi.WorkCalendarStore
 	planningTeams    planningapi.PlanningTeamStore
 	workTime         planningapi.WorkTimeStore
+	dateRuleBindings planningapi.DateRuleBindingsStore
+	personalPlan     planningapi.PersonalPlanStore
 	planning         planningapi.Service
 	views            viewsapi.Reader
 	viewsWrite       viewsapi.WriteService
@@ -317,6 +317,8 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		workCalendars:    cfg.WorkCalendars,
 		planningTeams:    cfg.PlanningTeams,
 		workTime:         cfg.WorkTime,
+		dateRuleBindings: cfg.DateRuleBindings,
+		personalPlan:     cfg.PersonalPlan,
 		planning:         cfg.Planning,
 		views:            cfg.Views,
 		viewsWrite:       cfg.ViewsWrite,

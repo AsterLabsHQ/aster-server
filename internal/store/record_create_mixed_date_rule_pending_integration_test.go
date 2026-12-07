@@ -66,7 +66,7 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 	checkDates(targetBefore.Schedule, "2026-12-04")
 	upstreamEndpoint := store.CrossProjectPlanEndpoint{ProjectID: upstreamProject.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID}
 	downstreamEndpoint := store.CrossProjectPlanEndpoint{ProjectID: downstreamProject.ID, RootRecordID: downstream.ID, ActivityID: "record:" + downstream.ID}
-	_, err = repo.ReplaceProjectCrossProjectDateRuleBindings(ctx, admin, localProject.ID, store.ReplaceProjectCrossProjectDateRuleBindingsInput{
+	_, err = store.PlanningForTest(repo).ReplaceProjectCrossProjectDateRuleBindings(ctx, admin, localProject.ID, store.ReplaceProjectCrossProjectDateRuleBindingsInput{
 		ExpectedRevision: 0,
 		Bindings: []store.ProjectCrossProjectDateRuleBinding{
 			{WorkflowID: workflow.ID, Key: "upstream", CrossProjectPlanEndpoint: upstreamEndpoint},

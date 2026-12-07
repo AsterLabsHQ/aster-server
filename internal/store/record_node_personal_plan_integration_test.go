@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/planningfixture"
 )
 
 func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
@@ -47,21 +48,22 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "多人计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {first.MemberID}}}, "")
 	must(t, err)
-	read := func(actor store.Principal) store.RecordNodePersonalPlan {
+	planning := store.PlanningForTest(repo)
+	read := func(actor store.Principal) planningfixture.RecordNodePersonalPlan {
 		t.Helper()
-		plan, err := repo.GetRecordNodePersonalPlan(ctx, actor, project.ID, item.ID, "intake")
+		plan, err := planning.GetRecordNodePersonalPlan(ctx, actor, project.ID, item.ID, "intake")
 		must(t, err)
 		return plan
 	}
-	write := func(actor store.Principal, previous store.RecordNodePersonalPlan, next *store.Schedule) (store.RecordNodePersonalPlan, error) {
+	write := func(actor store.Principal, previous planningfixture.RecordNodePersonalPlan, next *planningfixture.Schedule) (planningfixture.RecordNodePersonalPlan, error) {
 		t.Helper()
-		return repo.UpdateRecordNodePersonalPlan(ctx, actor, project.ID, item.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
+		return planning.UpdateRecordNodePersonalPlan(ctx, actor, project.ID, item.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
 			RecordRevision: previous.RecordRevision, Revision: previous.Revision, ScheduleSet: true, Schedule: next,
 		})
 	}
-	setMode := func(actor store.Principal, before store.RecordNodePersonalPlan, mode string) store.RecordNodePersonalPlan {
+	setMode := func(actor store.Principal, before planningfixture.RecordNodePersonalPlan, mode string) planningfixture.RecordNodePersonalPlan {
 		t.Helper()
-		updated, err := repo.UpdateRecordNodePersonalPlan(ctx, actor, project.ID, item.ID, "intake", store.UpdateRecordNodePersonalPlanInput{
+		updated, err := planning.UpdateRecordNodePersonalPlan(ctx, actor, project.ID, item.ID, "intake", planningfixture.UpdateRecordNodePersonalPlanInput{
 			RecordRevision: before.RecordRevision, Revision: before.Revision, Mode: mode,
 		})
 		must(t, err)
@@ -78,9 +80,9 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	if outsider := read(other); outsider.CanEditOwn || outsider.CanChangeMode {
 		t.Fatalf("nonowner received schedule controls: %+v", outsider)
 	}
-	_, err = repo.GetRecordNodePersonalPlan(ctx, other, project.ID, item.ID, "build")
+	_, err = planning.GetRecordNodePersonalPlan(ctx, other, project.ID, item.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "node_personal_plan_not_found")
-	_, err = repo.GetRecordNodePersonalPlan(ctx, first, project.ID, item.ID, "build")
+	_, err = planning.GetRecordNodePersonalPlan(ctx, first, project.ID, item.ID, "build")
 	must(t, err)
 	ownerFlow, err := repo.RecordNodeFlow(ctx, first, project.ID, item.ID)
 	must(t, err)
@@ -102,11 +104,11 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		t.Fatal("editing a hidden field changed the personal plan or either of its public revisions")
 	}
 	minutesA, minutesB := 60, 125
-	scheduleA := &store.Schedule{StartDate: "2026-11-23", DueDate: "2026-11-25", EstimateMinutes: &minutesA}
-	scheduleB := &store.Schedule{DueDate: "2026-11-24", EstimateMinutes: &minutesB}
+	scheduleA := &planningfixture.Schedule{StartDate: "2026-11-23", DueDate: "2026-11-25", EstimateMinutes: &minutesA}
+	scheduleB := &planningfixture.Schedule{DueDate: "2026-11-24", EstimateMinutes: &minutesB}
 	_, err = write(other, initial, scheduleA)
 	requireDomainError(t, err, http.StatusForbidden, "node_personal_plan_edit_forbidden")
-	_, err = write(first, initial, &store.Schedule{})
+	_, err = write(first, initial, &planningfixture.Schedule{})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_node_personal_plan")
 	one, err := write(first, initial, scheduleA)
 	must(t, err)
@@ -126,7 +128,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		t.Fatalf("combined projection is incorrect: %+v", two)
 	}
 	beforePrivateSchedule := read(first)
-	shifted, err := write(second, two, &store.Schedule{StartDate: "2026-11-24", DueDate: "2026-11-25", EstimateMinutes: &minutesB})
+	shifted, err := write(second, two, &planningfixture.Schedule{StartDate: "2026-11-24", DueDate: "2026-11-25", EstimateMinutes: &minutesB})
 	must(t, err)
 	if shifted.Revision == two.Revision || !reflect.DeepEqual(shifted.Summary, two.Summary) ||
 		!reflect.DeepEqual(read(first), beforePrivateSchedule) {
@@ -150,7 +152,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	}
 	_, err = write(application, app, scheduleB)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.GetRecordNodePersonalPlan(ctx, application, project.ID, item.ID, "build")
+	_, err = planning.GetRecordNodePersonalPlan(ctx, application, project.ID, item.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "node_personal_plan_not_found")
 	legacy, err := repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake",
@@ -251,7 +253,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "node_personal_plan_edit_forbidden")
 	newItem, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "新版排期", TypeID: "delivery"}, "")
 	must(t, err)
-	newPlan, err := repo.GetRecordNodePersonalPlan(ctx, admin, project.ID, newItem.ID, "intake")
+	newPlan, err := planning.GetRecordNodePersonalPlan(ctx, admin, project.ID, newItem.ID, "intake")
 	must(t, err)
 	if newPlan.ConfiguredMode != store.NodeScheduleModeNodeTotal {
 		t.Fatalf("new work item did not receive the new workflow default: %+v", newPlan)

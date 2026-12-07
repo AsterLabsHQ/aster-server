@@ -120,7 +120,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	must(t, err)
 	readSettings := func(actor store.Principal) store.ProjectCrossProjectDateRuleBindings {
 		t.Helper()
-		settings, err := repo.ProjectCrossProjectDateRuleBindings(ctx, actor, main.ID)
+		settings, err := store.PlanningForTest(repo).ProjectCrossProjectDateRuleBindings(ctx, actor, main.ID)
 		must(t, err)
 		return settings
 	}
@@ -130,7 +130,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	}
 	wrongProject := upBinding
 	wrongProject.ProjectID = target.ID
-	_, err = repo.ReplaceProjectCrossProjectDateRuleBindings(ctx, operator, main.ID,
+	_, err = store.PlanningForTest(repo).ReplaceProjectCrossProjectDateRuleBindings(ctx, operator, main.ID,
 		store.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: settings.Revision,
 			ExpectedConfigRevision: &settings.ConfigRevision, Bindings: []store.ProjectCrossProjectDateRuleBinding{downBinding, wrongProject}})
 	requireDomainError(t, err, http.StatusConflict, "project_cross_project_date_rule_binding_unavailable")
@@ -140,14 +140,14 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	replace := store.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: settings.Revision,
 		ExpectedConfigRevision: &settings.ConfigRevision, Bindings: []store.ProjectCrossProjectDateRuleBinding{upBinding, downBinding},
 	}
-	unchanged, err := repo.ReplaceProjectCrossProjectDateRuleBindings(ctx, operator, main.ID, replace)
+	unchanged, err := store.PlanningForTest(repo).ReplaceProjectCrossProjectDateRuleBindings(ctx, operator, main.ID, replace)
 	must(t, err)
 	if unchanged.Revision != settings.Revision {
 		t.Fatal("reapplying defaults with the same values bumped the revision")
 	}
 	stale := replace
 	stale.ExpectedRevision = 0
-	_, err = repo.ReplaceProjectCrossProjectDateRuleBindings(ctx, operator, main.ID, stale)
+	_, err = store.PlanningForTest(repo).ReplaceProjectCrossProjectDateRuleBindings(ctx, operator, main.ID, stale)
 	requireStatus(t, err, http.StatusConflict)
 
 	create := store.CreateRecordInput{TypeID: "delivery", Title: "依赖日期预设的交付",
@@ -237,7 +237,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Fatal("a work item without a business line was routed to the coordinated flow")
 	}
 	replace.Bindings = []store.ProjectCrossProjectDateRuleBinding{}
-	cleared, err := repo.ReplaceProjectCrossProjectDateRuleBindings(ctx, operator, main.ID, replace)
+	cleared, err := store.PlanningForTest(repo).ReplaceProjectCrossProjectDateRuleBindings(ctx, operator, main.ID, replace)
 	must(t, err)
 	if cleared.Revision != settings.Revision+1 || len(cleared.Bindings) != 0 || len(cleared.Unavailable) != 0 {
 		t.Fatalf("clearing defaults did not save a fresh revision: %+v", cleared)
@@ -255,7 +255,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	create.Title = "编辑者创建普通交付事项"
 	beforeBinding, err := repo.CreateRecord(ctx, limited, main.ID, create, "editor-before-binding")
 	must(t, err)
-	_, err = repo.ReplaceProjectCrossProjectDateRuleBindings(ctx, admin, main.ID,
+	_, err = store.PlanningForTest(repo).ReplaceProjectCrossProjectDateRuleBindings(ctx, admin, main.ID,
 		store.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: cleared.Revision,
 			ExpectedConfigRevision: &cleared.ConfigRevision, Bindings: []store.ProjectCrossProjectDateRuleBinding{upBinding, downBinding}})
 	must(t, err)

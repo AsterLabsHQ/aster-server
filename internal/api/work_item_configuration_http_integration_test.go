@@ -24,6 +24,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	platformdb "ones.local/backend/internal/platform/db"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
@@ -57,6 +58,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	if err := api.Register(handler, repo, api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  newOpenPlatformTestService(db),
+		Planning:      api.NewPlanningService(platformdb.NewTxManager(db)),
 		CrossSpace:    api.CrossSpaceHTTPService(crossSpace),
 		ViewsWrite:    newViewsTestService(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db),

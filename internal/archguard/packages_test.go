@@ -71,6 +71,22 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/domain/planning (external test imports) -> internal/store: direct legacy Store import is forbidden",
 		},
 		{
+			name: "planningkit contract direct Store import",
+			files: map[string]string{
+				"internal/planningkit/writer.go": "package planningkit\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":        "package store\n",
+			},
+			reject: "internal/planningkit (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "planningkit contract inverted layer import",
+			files: map[string]string{
+				"internal/planningkit/writer.go":      "package planningkit\nimport _ \"" + fixtureModule + "/internal/domain/planning\"\n",
+				"internal/domain/planning/service.go": "package planning\n",
+			},
+			reject: "internal/planningkit (imports) -> internal/domain/planning: L2 may not depend on L3",
+		},
+		{
 			name: "views query direct Store import",
 			files: map[string]string{
 				"internal/query/views/service.go": "package views\nimport _ \"" + fixtureModule + "/internal/store\"\n",

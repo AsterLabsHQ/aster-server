@@ -248,6 +248,8 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	workCalendars, _ := data.(planningapi.WorkCalendarStore)
 	planningTeams, _ := data.(planningapi.PlanningTeamStore)
 	workTime, _ := data.(planningapi.WorkTimeStore)
+	dateRuleBindings, _ := data.(planningapi.DateRuleBindingsStore)
+	personalPlan, _ := data.(planningapi.PersonalPlanStore)
 	planningSvc, _ := data.(planningapi.Service)
 	workItemQueryReader, _ := data.(workitemqueryapi.Reader)
 	automations, _ := data.(automationapi.Service)
@@ -258,7 +260,8 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	definition, _ := data.(definitionapi.Service)
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data),
-		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime, Planning: planningSvc,
+		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime,
+		DateRuleBindings: dateRuleBindings, PersonalPlan: personalPlan, Planning: planningSvc,
 		Views: viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader,
 		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Review: reviews, Definition: definition,
 	}); err != nil {

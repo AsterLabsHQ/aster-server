@@ -93,7 +93,8 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	handler := kratoshttp.NewServer(serverOptions...)
 	if err := api.Register(handler, repo, api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
-		OpenPlatform: platform, Views: api.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
+		OpenPlatform: platform, Planning: api.NewPlanningService(platformdb.NewTxManager(db)),
+		Views: api.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), SearchWriter: api.NewSearchWriter(db),
 		Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db), ImportExport: importer,

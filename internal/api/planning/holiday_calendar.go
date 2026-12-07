@@ -20,6 +20,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -27,7 +28,9 @@ const (
 	maxPlanningJSONBody        = 1 << 16
 	maxHolidayCalendarJSONBody = 1 << 16
 	maxPlanningTeamJSONBody    = 1 << 19
+	maxConfigPlanningJSONBody  = 1 << 20
 	maxPlanningTeamRosterIDs   = 1000
+	scopeWorkItemsRead         = "work_items:read"
 )
 
 var planningIdentifierPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
@@ -66,18 +69,41 @@ type WorkTimeStore interface {
 	VoidWorkTimeEntry(ctx context.Context, subject authz.Subject, requestID, projectID, recordID, entryID string, revision int64) (domainplanning.WorkTimeEntry, error)
 }
 
+// DateRuleBindingsStore is the narrow domain interface for project cross-project
+// date-rule default binding routes.
+type DateRuleBindingsStore interface {
+	ProjectCrossProjectDateRuleBindings(ctx context.Context, actor planningkit.Actor, projectID string) (planningkit.ProjectCrossProjectDateRuleBindings, error)
+	ReplaceProjectCrossProjectDateRuleBindings(ctx context.Context, actor planningkit.Actor, projectID string, input planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput) (planningkit.ProjectCrossProjectDateRuleBindings, error)
+}
+
+// PersonalPlanStore is the narrow domain interface for work-item node personal
+// plan routes.
+type PersonalPlanStore interface {
+	GetRecordNodePersonalPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string) (planningkit.RecordNodePersonalPlan, error)
+	UpdateRecordNodePersonalPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string, input planningkit.UpdateRecordNodePersonalPlanInput) (planningkit.RecordNodePersonalPlan, error)
+}
+
 // Service combines all planning bounded-context HTTP handler dependencies.
 type Service interface {
 	HolidayCalendarStore
 	WorkCalendarStore
 	PlanningTeamStore
 	WorkTimeStore
+	DateRuleBindingsStore
+	PersonalPlanStore
 }
 
 // Route pairs one authorization boundary entry with its authenticated handler.
 type Route struct {
 	Entry   authz.HTTPEntry
 	Handler func(ctx kratoshttp.Context, subject authz.Subject, requestID string) error
+}
+
+// ActorRoute pairs one authorization boundary entry with an actor-scoped
+// handler that may receive member or installation bearer proofs.
+type ActorRoute struct {
+	Entry   authz.HTTPEntry
+	Handler func(ctx kratoshttp.Context, actor planningkit.Actor) error
 }
 
 // Option configures dependencies and optional observability hooks on Handler.
@@ -110,6 +136,24 @@ func WithWorkTime(store WorkTimeStore) Option {
 	}
 }
 
+// WithDateRuleBindings configures the cross-project date-rule bindings store on Handler.
+func WithDateRuleBindings(store DateRuleBindingsStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.dateRuleBindings = store
+		}
+	}
+}
+
+// WithPersonalPlan configures the work-item node personal plan store on Handler.
+func WithPersonalPlan(store PersonalPlanStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.personalPlan = store
+		}
+	}
+}
+
 // WithService configures all planning sub-stores backed by svc unless already set.
 func WithService(svc Service) Option {
 	return func(h *Handler) {
@@ -127,6 +171,12 @@ func WithService(svc Service) Option {
 		}
 		if h.workTime == nil {
 			h.workTime = svc
+		}
+		if h.dateRuleBindings == nil {
+			h.dateRuleBindings = svc
+		}
+		if h.personalPlan == nil {
+			h.personalPlan = svc
 		}
 	}
 }
@@ -147,6 +197,8 @@ type Handler struct {
 	workCalendars    WorkCalendarStore
 	planningTeams    PlanningTeamStore
 	workTime         WorkTimeStore
+	dateRuleBindings DateRuleBindingsStore
+	personalPlan     PersonalPlanStore
 	observeErrorCode func(context.Context, string)
 	logFailure       func(context.Context, string, string, error)
 }

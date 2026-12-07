@@ -4,18 +4,21 @@ import (
 	"database/sql"
 
 	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/testworld/automationfixture"
 	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 	"ones.local/backend/internal/testworld/reviewfixture"
 	"ones.local/backend/internal/testworld/searchfixture"
 	"ones.local/backend/internal/testworld/viewsfixture"
 )
 
 func NewTestAutomationStore(db *sql.DB, opts ...StoreOption) *Store {
-	all := make([]StoreOption, 0, len(opts)+5)
+	all := make([]StoreOption, 0, len(opts)+6)
 	all = append(all, WithNotificationWriter(notificationfixture.Writer()), WithSpaceAuditWriter(definitionfixture.AppendSpaceEventTx),
-		WithReviewWriter(reviewfixture.DomainWriter()), WithSearchWriter(searchfixture.Writer()), WithViewsWriter(viewsfixture.Writer()))
+		WithReviewWriter(reviewfixture.DomainWriter()), WithSearchWriter(searchfixture.Writer()), WithViewsWriter(viewsfixture.Writer()),
+		WithPlanningWriter(planningfixture.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx))))
 	return New(db, append(all, opts...)...)
 }
 

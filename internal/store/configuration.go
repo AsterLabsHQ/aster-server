@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/planningkit"
 )
 
 // requireConfigAdmin requires a direct project administrator for commands
@@ -293,8 +295,12 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 		if _, err := spaceAccess(ctx, tx, principal, input.SpaceID, false); err != nil {
 			return Project{}, err
 		}
-		if err := lockProjectCrossProjectDateRuleBindingProjects(ctx, tx, principal, "", input.CrossProjectDateRuleBindings); err != nil {
-			if isProjectCrossProjectDateRuleBindingUnavailable(err) {
+		writer, err := s.planningWriterOrErr()
+		if err != nil {
+			return Project{}, err
+		}
+		if err := writer.LockPeerProjects(ctx, tx, PlanningActor(principal), "", input.CrossProjectDateRuleBindings); err != nil {
+			if planningkit.IsProjectCrossProjectDateRuleBindingUnavailable(err) {
 				return Project{}, conflict("stale_project_creation_preview", "项目版本或依赖已变化，请重新预检")
 			}
 			return Project{}, err
@@ -391,7 +397,11 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 		return Project{}, err
 	}
 	if len(input.CrossProjectDateRuleBindings) > 0 {
-		if err := persistProjectCrossProjectDateRuleBindings(ctx, tx, principal, result.ID, 1, input.CrossProjectDateRuleBindings); err != nil {
+		writer, err := s.planningWriterOrErr()
+		if err != nil {
+			return Project{}, err
+		}
+		if err := writer.PersistBindings(ctx, tx, PlanningActor(principal), result.ID, 1, input.CrossProjectDateRuleBindings); err != nil {
 			return Project{}, err
 		}
 	}

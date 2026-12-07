@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/planningkit"
 )
 
 const personalPlanTestRecordRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -17,9 +17,9 @@ const personalPlanTestRevision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 type recordNodePersonalPlanTestStore struct {
 	testStore
-	actor  store.Principal
+	actor  planningkit.Actor
 	node   string
-	input  store.UpdateRecordNodePersonalPlanInput
+	input  planningkit.UpdateRecordNodePersonalPlanInput
 	reads  int
 	writes int
 }
@@ -28,17 +28,17 @@ func (s *recordNodePersonalPlanTestStore) ResolveApplicationToken(ctx context.Co
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *recordNodePersonalPlanTestStore) GetRecordNodePersonalPlan(_ context.Context, actor store.Principal, _, _, node string) (store.RecordNodePersonalPlan, error) {
+func (s *recordNodePersonalPlanTestStore) GetRecordNodePersonalPlan(_ context.Context, actor planningkit.Actor, _, _, node string) (planningkit.RecordNodePersonalPlan, error) {
 	s.actor, s.node = actor, node
 	s.reads++
-	return store.RecordNodePersonalPlan{Mode: store.NodeScheduleModePerPerson, RecordRevision: personalPlanTestRecordRevision,
+	return planningkit.RecordNodePersonalPlan{Mode: planningkit.NodeScheduleModePerPerson, RecordRevision: personalPlanTestRecordRevision,
 		Revision: personalPlanTestRevision}, nil
 }
 
-func (s *recordNodePersonalPlanTestStore) UpdateRecordNodePersonalPlan(_ context.Context, actor store.Principal, _, _, node string, input store.UpdateRecordNodePersonalPlanInput) (store.RecordNodePersonalPlan, error) {
+func (s *recordNodePersonalPlanTestStore) UpdateRecordNodePersonalPlan(_ context.Context, actor planningkit.Actor, _, _, node string, input planningkit.UpdateRecordNodePersonalPlanInput) (planningkit.RecordNodePersonalPlan, error) {
 	s.actor, s.node, s.input = actor, node, input
 	s.writes++
-	return store.RecordNodePersonalPlan{Mode: store.NodeScheduleModePerPerson, RecordRevision: input.RecordRevision, Revision: input.Revision}, nil
+	return planningkit.RecordNodePersonalPlan{Mode: planningkit.NodeScheduleModePerPerson, RecordRevision: input.RecordRevision, Revision: input.Revision}, nil
 }
 
 func TestRecordNodePersonalPlanHTTP(t *testing.T) {
@@ -58,10 +58,10 @@ func TestRecordNodePersonalPlanHTTP(t *testing.T) {
 		return response
 	}
 	response := request(http.MethodGet, oauthTestAccessToken, "", http.StatusOK)
-	if data.reads != 1 || !data.actor.IsApplication() || data.node != "review" || response.Header().Get("Cache-Control") != "no-store" {
+	if data.reads != 1 || !data.actor.IsApplication() || data.actor.Bearer.TokenDigest() == [32]byte{} || data.node != "review" || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("unexpected application read: %+v", data)
 	}
-	var plan store.RecordNodePersonalPlan
+	var plan planningkit.RecordNodePersonalPlan
 	if err := json.Unmarshal(response.Body.Bytes(), &plan); err != nil ||
 		plan.RecordRevision != personalPlanTestRecordRevision || plan.Revision != personalPlanTestRevision {
 		t.Fatalf("GET did not encode the opaque revisions: %s", response.Body)
@@ -90,7 +90,7 @@ func TestRecordNodePersonalPlanHTTP(t *testing.T) {
 	}
 	request(http.MethodPut, testToken, clear, http.StatusOK)
 	if !data.input.ScheduleSet || data.input.Schedule != nil || data.input.RecordRevision != personalPlanTestRecordRevision ||
-		data.input.Revision != personalPlanTestRevision || data.actor.MemberID != "member" {
+		data.input.Revision != personalPlanTestRevision || data.actor.MemberID() != "member" {
 		t.Fatalf("clear semantics changed: %+v", data.input)
 	}
 	request(http.MethodPut, testToken, revisions+`,"schedule":{"estimateMinutes":0}}`, http.StatusOK)
@@ -98,11 +98,11 @@ func TestRecordNodePersonalPlanHTTP(t *testing.T) {
 		t.Fatalf("zero estimate lost: %+v", data.input)
 	}
 	request(http.MethodPut, testToken, revisions+`,"mode":"node_total"}`, http.StatusOK)
-	if data.input.ScheduleSet || data.input.Mode != store.NodeScheduleModeNodeTotal {
+	if data.input.ScheduleSet || data.input.Mode != planningkit.NodeScheduleModeNodeTotal {
 		t.Fatalf("mode command changed: %+v", data.input)
 	}
 	request(http.MethodPut, testToken, revisions+`,"mode":"dynamic"}`, http.StatusOK)
-	if data.input.ScheduleSet || data.input.Mode != store.NodeScheduleModeDynamic {
+	if data.input.ScheduleSet || data.input.Mode != planningkit.NodeScheduleModeDynamic {
 		t.Fatalf("dynamic mode command changed: %+v", data.input)
 	}
 }
