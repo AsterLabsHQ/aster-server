@@ -3,16 +3,13 @@ package store
 import (
 	"context"
 	"slices"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 const maxBusinessLineFilterSelectors = 40
 
-type BusinessLineFilter struct {
-	LineIDs            []string `json:"lineIds,omitempty"`
-	RoutingKeys        []string `json:"routingKeys,omitempty"`
-	IncludeDescendants bool     `json:"includeDescendants,omitempty"`
-	IncludeUnassigned  bool     `json:"includeUnassigned,omitempty"`
-}
+type BusinessLineFilter = viewskit.BusinessLineFilter
 
 func normalizeBusinessLineFilter(input *BusinessLineFilter) (*BusinessLineFilter, error) {
 	if input == nil {
@@ -35,12 +32,12 @@ func normalizeBusinessLineFilter(input *BusinessLineFilter) (*BusinessLineFilter
 	}, nil
 }
 
-func (filter *BusinessLineFilter) usesDirectory() bool {
+func businessLineFilterUsesDirectory(filter *BusinessLineFilter) bool {
 	return filter != nil && (len(filter.RoutingKeys) != 0 || filter.IncludeDescendants)
 }
 
-func (filter *BusinessLineFilter) matchingLineIDs(directory BusinessLineDirectory) []string {
-	if !filter.usesDirectory() {
+func businessLineFilterMatchingLineIDs(filter *BusinessLineFilter, directory BusinessLineDirectory) []string {
+	if !businessLineFilterUsesDirectory(filter) {
 		return filter.LineIDs
 	}
 	selected := make(map[string]bool, len(directory.Items))
@@ -59,7 +56,7 @@ func (filter *BusinessLineFilter) matchingLineIDs(directory BusinessLineDirector
 
 func (query *recordQueryStatement) addBusinessLineCriteria(ctx context.Context, access recordAccess, adHoc, saved *BusinessLineFilter) error {
 	var directory BusinessLineDirectory
-	if adHoc.usesDirectory() || saved.usesDirectory() {
+	if businessLineFilterUsesDirectory(adHoc) || businessLineFilterUsesDirectory(saved) {
 		var spaceID string
 		if err := access.tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`,
 			access.actor.TenantID, access.projectID).Scan(&spaceID); err != nil {
@@ -76,7 +73,7 @@ func (query *recordQueryStatement) addBusinessLineCriteria(ctx context.Context, 
 		if filter == nil {
 			continue
 		}
-		ids := filter.matchingLineIDs(directory)
+		ids := businessLineFilterMatchingLineIDs(filter, directory)
 		switch {
 		case len(ids) == 0 && filter.IncludeUnassigned:
 			query.predicates = append(query.predicates, "r.business_line_id IS NULL")

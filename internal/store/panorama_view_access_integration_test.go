@@ -86,45 +86,45 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	}
 	invalid := settings
 	invalid.Access = &store.ViewAccessSettings{Mode: "restricted", GroupGrants: []store.ViewAccessGroupGrant{{GroupID: wrongSpace.ID, Role: "viewer"}}}
-	_, err = repo.CreatePanoramaView(ctx, admin, invalid)
+	_, err = viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), invalid)
 	requireStatus(t, err, http.StatusBadRequest)
 	invalid.Access = &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: missingHomeMembership.MemberID, Role: "viewer"}}}
-	_, err = repo.CreatePanoramaView(ctx, admin, invalid)
+	_, err = viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), invalid)
 	requireStatus(t, err, http.StatusBadRequest)
-	listed, err := repo.PanoramaViews(ctx, admin)
+	listed, err := viewsServiceForTest(repo).PanoramaViews(ctx, viewsActorForTest(admin))
 	must(t, err)
 	if len(listed) != 0 {
 		t.Fatalf("invalid grants left a panorama view: %+v", listed)
 	}
-	view, err := repo.CreatePanoramaView(ctx, admin, settings)
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), settings)
 	must(t, err)
 	if view.AccessMode != "restricted" || !view.CanEdit || !view.CanDelete || !view.CanManageAccess || view.Access != nil {
 		t.Fatalf("incorrect administrator view metadata: %+v", view)
 	}
 	assertHidden := func(actor store.Principal) {
 		t.Helper()
-		items, err := repo.PanoramaViews(ctx, actor)
+		items, err := viewsServiceForTest(repo).PanoramaViews(ctx, viewsActorForTest(actor))
 		must(t, err)
 		if slices.ContainsFunc(items, func(item store.PanoramaView) bool { return item.ID == view.ID }) {
 			t.Fatalf("restricted panorama listed for %s", actor.MemberID)
 		}
-		_, err = repo.PanoramaView(ctx, actor, view.ID)
+		_, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(actor), view.ID)
 		requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 		_, err = queryPanoramaView(repo, ctx, actor, view.ID, panoramafixture.ViewQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	}
 	assertHidden(outsider)
 	assertHidden(missingHomeMembership)
-	_, err = repo.PanoramaView(ctx, store.Principal{TenantID: "another-tenant", MemberID: reader.MemberID}, view.ID)
+	_, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(store.Principal{TenantID: "another-tenant", MemberID: reader.MemberID}), view.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = queryPanoramaView(repo, ctx, store.Principal{TenantID: admin.TenantID, AppID: "integration-app"}, view.ID, panoramafixture.ViewQueryInput{})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	visible, err := repo.PanoramaView(ctx, reader, view.ID)
+	visible, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(reader), view.ID)
 	must(t, err)
 	if visible.CanEdit || visible.CanDelete || visible.CanManageAccess || len(visible.Sources) != 0 || len(visible.Columns) != 1 || len(visible.Columns[0].Mappings) != 0 {
 		t.Fatalf("ordinary reader received panorama authoring details: %+v", visible)
 	}
-	editable, err := repo.PanoramaView(ctx, collaborator, view.ID)
+	editable, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), view.ID)
 	must(t, err)
 	if !editable.CanEdit || editable.CanDelete || editable.CanManageAccess || len(editable.Sources) != 1 ||
 		editable.Sources[0].ProjectID != first.ID || len(editable.Columns) != 1 || len(editable.Columns[0].Mappings) != 1 ||
@@ -136,17 +136,17 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if strings.Contains(string(encoded), readGroup.ID) || strings.Contains(string(encoded), homeGroup.ID) {
 		t.Fatalf("view metadata exposed its grant roster: %s", encoded)
 	}
-	beforeACL, err := repo.PanoramaViewAccess(ctx, admin, view.ID)
+	beforeACL, err := viewsServiceForTest(repo).PanoramaViewAccess(ctx, viewsActorForTest(admin), view.ID)
 	must(t, err)
-	_, err = repo.PanoramaViewAccess(ctx, collaborator, view.ID)
+	_, err = viewsServiceForTest(repo).PanoramaViewAccess(ctx, viewsActorForTest(collaborator), view.ID)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.UpdatePanoramaViewAccess(ctx, collaborator, view.ID, store.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: access})
+	_, err = viewsServiceForTest(repo).UpdatePanoramaViewAccess(ctx, viewsActorForTest(collaborator), view.ID, store.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: access})
 	requireStatus(t, err, http.StatusForbidden)
-	requireStatus(t, repo.DeletePanoramaView(ctx, collaborator, view.ID, view.Revision), http.StatusForbidden)
+	requireStatus(t, viewsServiceForTest(repo).DeletePanoramaView(ctx, viewsActorForTest(collaborator), view.ID, view.Revision), http.StatusForbidden)
 	readOnlyEdit := store.PanoramaViewEditInput{Revision: editable.Revision, Sources: &settings.Sources}
-	_, err = repo.UpdatePanoramaView(ctx, reader, view.ID, readOnlyEdit)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(reader), view.ID, readOnlyEdit)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.UpdatePanoramaView(ctx, collaborator, view.ID, readOnlyEdit)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(collaborator), view.ID, readOnlyEdit)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_source")
 	page, err := queryPanoramaView(repo, ctx, collaborator, view.ID, panoramafixture.ViewQueryInput{})
 	must(t, err)
@@ -159,7 +159,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 			t.Fatalf("query elevated source row permissions or lost the public field: %+v", item)
 		}
 	}
-	protected, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	protected, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "含角色字段的复盘视图", SpaceID: home.ID, Visibility: "shared", Access: &access, Sources: settings.Sources[:1],
 		Columns: []store.PanoramaViewColumn{{ID: "note", Name: "复盘备注", Mappings: []store.PanoramaViewColumnMapping{
 			{ProjectID: first.ID, TypeID: "bug", FieldID: "evidence"},
@@ -191,12 +191,12 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		t.Fatal("expected a resumable panorama view query")
 	}
 	editable.Name = "全景协作者编排"
-	updated, err := repo.UpdatePanoramaView(ctx, collaborator, editable.ID, store.PanoramaViewEditInput{Revision: editable.Revision, Name: &editable.Name})
+	updated, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(collaborator), editable.ID, store.PanoramaViewEditInput{Revision: editable.Revision, Name: &editable.Name})
 	must(t, err)
 	if !updated.CanEdit || updated.CanDelete || updated.CanManageAccess || updated.Name != editable.Name || updated.Revision == editable.Revision {
 		t.Fatalf("group role could not rename the view: %+v", updated)
 	}
-	ownerSettings, err := repo.PanoramaView(ctx, admin, view.ID)
+	ownerSettings, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(admin), view.ID)
 	must(t, err)
 	if len(ownerSettings.Sources) != len(settings.Sources) {
 		t.Fatalf("collaborator edit removed a concealed source: %+v", ownerSettings.Sources)
@@ -212,7 +212,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		t.Fatal("expected a resumable query before the access-only change")
 	}
 	changedPolicy := store.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{}}}
-	policy, err := repo.UpdatePanoramaViewAccess(ctx, admin, view.ID, changedPolicy)
+	policy, err := viewsServiceForTest(repo).UpdatePanoramaViewAccess(ctx, viewsActorForTest(admin), view.ID, changedPolicy)
 	must(t, err)
 	if len(policy.Grants) != 0 || len(policy.GroupGrants) != 2 || policy.Revision == beforeACL.Revision {
 		t.Fatalf("omitting groupGrants in an old client lost group policy: %+v", policy)
@@ -222,7 +222,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if continued.ViewRevision != firstPage.ViewRevision || len(continued.Items) != 1 {
 		t.Fatalf("an unrelated ACL edit changed the reader's query state: %+v", continued)
 	}
-	policyNoOp, err := repo.UpdatePanoramaViewAccess(ctx, admin, view.ID, store.PanoramaViewAccessInput{Revision: policy.Revision, ViewAccessSettings: policy.ViewAccessSettings})
+	policyNoOp, err := viewsServiceForTest(repo).UpdatePanoramaViewAccess(ctx, viewsActorForTest(admin), view.ID, store.PanoramaViewAccessInput{Revision: policy.Revision, ViewAccessSettings: policy.ViewAccessSettings})
 	must(t, err)
 	if policyNoOp.Revision != policy.Revision {
 		t.Fatalf("identical policy advanced the view revision: %+v", policyNoOp)
@@ -231,7 +231,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	assertHidden(reader)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.ID, reader.MemberID, "member")
 	must(t, err)
-	_, err = repo.PanoramaView(ctx, reader, view.ID)
+	_, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(reader), view.ID)
 	must(t, err)
 
 	t.Run("waiting editor loses permission when group removal commits", func(t *testing.T) {
@@ -245,12 +245,12 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		_, err = revocation.ExecContext(ctx, `DELETE FROM tenant_permission_group_members WHERE (tenant_id,group_id,member_id)=($1,$2,$3)`,
 			admin.TenantID, homeGroup.ID, collaborator.MemberID)
 		must(t, err)
-		current, err := repo.PanoramaView(ctx, collaborator, view.ID)
+		current, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), view.ID)
 		must(t, err)
 		current.Name = "并发撤权后拒绝更新"
 		done := make(chan error, 1)
 		go func() {
-			_, err := repo.UpdatePanoramaView(ctx, collaborator, view.ID, store.PanoramaViewEditInput{Revision: current.Revision, Name: &current.Name})
+			_, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(collaborator), view.ID, store.PanoramaViewEditInput{Revision: current.Revision, Name: &current.Name})
 			done <- err
 		}()
 		poll := time.NewTicker(20 * time.Millisecond)
@@ -277,7 +277,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("panorama update did not finish after revocation")
 		}
-		stored, err := repo.PanoramaView(ctx, admin, view.ID)
+		stored, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(admin), view.ID)
 		must(t, err)
 		if stored.Name != editable.Name || stored.Revision != ownerSettings.Revision {
 			t.Fatalf("revoked update changed the persisted view: %+v", stored)
@@ -295,44 +295,44 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_acl_rollback
 		CHECK (event_type <> 'space.panorama_view_updated') NOT VALID`)
 	must(t, err)
-	if _, err := repo.UpdatePanoramaViewAccess(ctx, admin, view.ID, clear); err == nil {
+	if _, err := viewsServiceForTest(repo).UpdatePanoramaViewAccess(ctx, viewsActorForTest(admin), view.ID, clear); err == nil {
 		t.Fatal("panorama access policy committed despite the failed outbox write")
 	}
 	assertHidden(outsider)
-	retained, err := repo.PanoramaViewAccess(ctx, admin, view.ID)
+	retained, err := viewsServiceForTest(repo).PanoramaViewAccess(ctx, viewsActorForTest(admin), view.ID)
 	must(t, err)
 	if retained.Mode != "restricted" || retained.Revision != policy.Revision || !slices.Equal(retained.GroupGrants, policy.GroupGrants) {
 		t.Fatalf("failed event partially applied access policy: %+v", retained)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT test_panorama_acl_rollback`)
 	must(t, err)
-	cleared, err := repo.UpdatePanoramaViewAccess(ctx, admin, view.ID, clear)
+	cleared, err := viewsServiceForTest(repo).UpdatePanoramaViewAccess(ctx, viewsActorForTest(admin), view.ID, clear)
 	must(t, err)
 	if cleared.Mode != "space" || len(cleared.GroupGrants) != 0 || cleared.Revision == policy.Revision {
 		t.Fatalf("explicit empty group policy did not clear existing grants: %+v", cleared)
 	}
-	visible, err = repo.PanoramaView(ctx, outsider, view.ID)
+	visible, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(outsider), view.ID)
 	must(t, err)
 	if visible.CanEdit || visible.CanManageAccess || visible.AccessMode != "space" {
 		t.Fatalf("space-wide mode did not restore ordinary reader access: %+v", visible)
 	}
 	assertMinimalPanoramaViewEvents(t, db, admin.TenantID, home.ID, view.ID, 4)
-	direct, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	direct, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "仅人员直接授权", SpaceID: home.ID, Visibility: "shared", Sources: settings.Sources[:1],
 		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)
-	direct, err = repo.PanoramaView(ctx, collaborator, direct.ID)
+	direct, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), direct.ID)
 	must(t, err)
 	direct.Name = "直接授权成员保存配置"
-	_, err = repo.UpdatePanoramaView(ctx, collaborator, direct.ID, store.PanoramaViewEditInput{Revision: direct.Revision, Name: &direct.Name})
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(collaborator), direct.ID, store.PanoramaViewEditInput{Revision: direct.Revision, Name: &direct.Name})
 	must(t, err)
 	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(admin), home.ID, collaborator.MemberID))
-	_, err = repo.PanoramaView(ctx, collaborator, direct.ID)
+	_, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), direct.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), home.ID, collaborator.MemberID, "member")
 	must(t, err)
-	reactivated, err := repo.PanoramaView(ctx, collaborator, direct.ID)
+	reactivated, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), direct.ID)
 	must(t, err)
 	if !reactivated.CanEdit || reactivated.CanDelete || reactivated.CanManageAccess {
 		t.Fatalf("retained direct grant did not resume with home space access: %+v", reactivated)

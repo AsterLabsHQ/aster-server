@@ -30,7 +30,7 @@ func (visibility panoramaSettingsVisibility) viewProjection(view PanoramaView) P
 		column := &view.Columns[i]
 		column.Mappings = slices.DeleteFunc(slices.Clone(column.Mappings), func(mapping PanoramaViewColumnMapping) bool {
 			field := visibility[panoramaSettingsMappingSourceID(mapping)][mapping.FieldID]
-			return field.ID == "" || (view.columnKinds[column.ID] != "" && view.columnKinds[column.ID] != panoramaFieldKind(field))
+			return field.ID == "" || (view.ColumnKinds[column.ID] != "" && view.ColumnKinds[column.ID] != panoramaFieldKind(field))
 		})
 	}
 	view.Columns = slices.DeleteFunc(view.Columns, func(column PanoramaViewColumn) bool {

@@ -30,14 +30,14 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	}
 	installed := installLinkTestApplication(t, repo, admin, project, "度量摘要调度执行者", "editor",
 		[]string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
-	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "摘要视图", Mode: "list", Visibility: "shared"})
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{Name: "摘要视图", Mode: "list", Visibility: "shared"})
 	must(t, err)
-	chart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, store.MetricChartInput{
+	chart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, store.MetricChartInput{
 		Name: "计数", Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
 		Display: store.MetricChartDisplay{Type: "table"},
 	})
 	must(t, err)
-	alternate, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, store.MetricChartInput{
+	alternate, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, store.MetricChartInput{
 		Name: "另一张计数图", Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
 		Display: store.MetricChartDisplay{Type: "indicator"},
 	})

@@ -3,13 +3,11 @@ package store
 import (
 	"cmp"
 	"slices"
+
+	"ones.local/backend/internal/viewskit"
 )
 
-type PanoramaWorkloadTimelineNodeFilter struct {
-	ProjectID string   `json:"projectId"`
-	TypeID    string   `json:"typeId"`
-	NodeIDs   []string `json:"nodeIds"`
-}
+type PanoramaWorkloadTimelineNodeFilter = viewskit.PanoramaWorkloadTimelineNodeFilter
 
 func normalizePanoramaWorkloadTimelineNodeFilters(filters []PanoramaWorkloadTimelineNodeFilter) ([]PanoramaWorkloadTimelineNodeFilter, error) {
 	if filters == nil {

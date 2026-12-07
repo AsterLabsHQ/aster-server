@@ -22,7 +22,7 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, sampleProjectDefinition())
 	must(t, err)
-	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "交付度量"})
+	board, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "交付度量"})
 	must(t, err)
 	input := store.MetricBoardChartInput{
 		MetricChartInput: store.MetricChartInput{Name: "数量", Display: store.MetricChartDisplay{Type: "indicator"},
@@ -30,7 +30,7 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 		Source: store.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
 		Layout: json.RawMessage(`{"y":1,"x":3,"size":{"width":4,"height":2}}`),
 	}
-	chart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, input)
+	chart, err := viewsServiceForTest(repo).CreateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, input)
 	must(t, err)
 	owner := store.MetricChartOwner{Kind: "metric_board", ID: board.ID}
 	if !chart.Available || chart.Owner != owner || chart.Source == nil || chart.Source.ProjectID != project.ID {
@@ -38,16 +38,16 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 	}
 	input.Revision = chart.Revision
 	input.Layout = json.RawMessage(`{"size":{"height":2,"width":4},"x":3,"y":1}`)
-	unchanged, err := repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, input)
+	unchanged, err := viewsServiceForTest(repo).UpdateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, chart.ID, input)
 	must(t, err)
 	if unchanged.Revision != chart.Revision {
 		t.Fatalf("equivalent layout advanced chart revision: %+v", unchanged)
 	}
 	input.Layout = json.RawMessage(`{"x":4}`)
-	changed, err := repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, input)
+	changed, err := viewsServiceForTest(repo).UpdateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, chart.ID, input)
 	must(t, err)
 	input.Revision, input.Layout = changed.Revision, json.RawMessage(`{"x":4e0}`)
-	unchanged, err = repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, input)
+	unchanged, err = viewsServiceForTest(repo).UpdateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, chart.ID, input)
 	must(t, err)
 	if unchanged.Revision != changed.Revision {
 		t.Fatalf("same JSONB value advanced the chart revision: %+v", unchanged)
@@ -60,7 +60,7 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 	input.Revision = changed.Revision
 	for _, invalid := range []string{`[3,4]`, `{"position":"\u0000"}`, `{"x":1e10000}`, `{"x":1e200000}`} {
 		input.Layout = json.RawMessage(invalid)
-		_, err = repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, input)
+		_, err = viewsServiceForTest(repo).UpdateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, chart.ID, input)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_metric_chart_layout")
 	}
 	unassignedBoard, err := uuid.NewV7()
@@ -70,25 +70,25 @@ func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "metric_charts_board_fk") {
 		t.Fatalf("expected typed board owner FK rejection: %v", err)
 	}
-	must(t, repo.DeleteMetricBoardChart(ctx, admin, board.ID, chart.ID, changed.Revision))
-	must(t, repo.DeleteMetricBoard(ctx, admin, board.ID, board.Revision))
-	_, err = repo.MetricBoardChartRecycleBin(ctx, admin, board.ID, store.RecordPageQuery{})
+	must(t, viewsServiceForTest(repo).DeleteMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, chart.ID, changed.Revision))
+	must(t, viewsServiceForTest(repo).DeleteMetricBoard(ctx, viewsActorForTest(admin), board.ID, board.Revision))
+	_, err = viewsServiceForTest(repo).MetricBoardChartRecycleBin(ctx, viewsActorForTest(admin), board.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "metric_board_not_found")
-	_, err = repo.RestoreMetricBoardFromRecycleBin(ctx, admin, board.ID, board.Revision+1)
+	_, err = viewsServiceForTest(repo).RestoreMetricBoardFromRecycleBin(ctx, viewsActorForTest(admin), board.ID, board.Revision+1)
 	must(t, err)
-	listed, err := repo.MetricBoardCharts(ctx, admin, board.ID)
+	listed, err := viewsServiceForTest(repo).MetricBoardCharts(ctx, viewsActorForTest(admin), board.ID)
 	must(t, err)
 	if len(listed) != 0 {
 		t.Fatalf("restoring the board revived a deleted chart: %+v", listed)
 	}
-	page, err := repo.MetricBoardChartRecycleBin(ctx, admin, board.ID, store.RecordPageQuery{})
+	page, err := viewsServiceForTest(repo).MetricBoardChartRecycleBin(ctx, viewsActorForTest(admin), board.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].Owner != owner || page.Items[0].ID != chart.ID {
 		t.Fatalf("board did not preserve child tombstone: %+v", page)
 	}
-	restored, err := repo.RestoreMetricBoardChartFromRecycleBin(ctx, admin, board.ID, chart.ID, page.Items[0].Revision)
+	restored, err := viewsServiceForTest(repo).RestoreMetricBoardChartFromRecycleBin(ctx, viewsActorForTest(admin), board.ID, chart.ID, page.Items[0].Revision)
 	must(t, err)
-	current, err := repo.MetricBoardChart(ctx, admin, board.ID, chart.ID)
+	current, err := viewsServiceForTest(repo).MetricBoardChart(ctx, viewsActorForTest(admin), board.ID, chart.ID)
 	must(t, err)
 	var layout map[string]int
 	must(t, json.Unmarshal(current.Layout, &layout))
@@ -126,34 +126,34 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	}
 	_, err = repo.CreateRecord(ctx, admin, projectA.ID, store.CreateRecordInput{TypeID: "sealed", Title: "受限项"}, "")
 	must(t, err)
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "全景公共汇总", SpaceID: projectA.SpaceID, Visibility: "shared",
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{Name: "全景公共汇总", SpaceID: projectA.SpaceID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: projectA.ID, TypeID: "bug"}, {ProjectID: projectA.ID, TypeID: "sealed"}, {ProjectID: projectB.ID, TypeID: "bug"}},
 	})
 	must(t, err)
 	input := store.MetricChartInput{Name: "可见数量", Display: store.MetricChartDisplay{Type: "indicator"},
 		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, input)
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, input)
 	must(t, err)
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
 	credential := installLinkTestApplication(t, repo, admin, projectA, "全景只读应用", "viewer", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
-	_, err = repo.PanoramaMetricCharts(ctx, app, view.ID)
+	_, err = viewsServiceForTest(repo).PanoramaMetricCharts(ctx, viewsActorForTest(app), view.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, projectB.ID, "viewer")
 	must(t, err)
-	listed, err := repo.PanoramaMetricCharts(ctx, app, view.ID)
+	listed, err := viewsServiceForTest(repo).PanoramaMetricCharts(ctx, viewsActorForTest(app), view.ID)
 	must(t, err)
 	if len(listed) != 1 || !listed[0].Available || listed[0].Query != nil || listed[0].Display == nil {
 		t.Fatalf("unexpected application panorama chart metadata: %+v", listed)
 	}
-	projectBoard, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: projectA.ID}, store.MetricBoardInput{Name: "项目看板"})
+	projectBoard, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{ProjectID: projectA.ID}, store.MetricBoardInput{Name: "项目看板"})
 	must(t, err)
-	spaceBoard, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{SpaceID: projectA.SpaceID}, store.MetricBoardInput{Name: "空间看板"})
+	spaceBoard, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{SpaceID: projectA.SpaceID}, store.MetricBoardInput{Name: "空间看板"})
 	must(t, err)
 	boardInput := store.MetricBoardChartInput{MetricChartInput: input, Source: store.MetricBoardChartSource{Kind: "panorama_view", ViewID: view.ID}}
-	boardChart, err := repo.CreateMetricBoardChart(ctx, admin, projectBoard.ID, boardInput)
+	boardChart, err := viewsServiceForTest(repo).CreateMetricBoardChart(ctx, viewsActorForTest(admin), projectBoard.ID, boardInput)
 	must(t, err)
-	_, err = repo.CreateMetricBoardChart(ctx, admin, spaceBoard.ID, boardInput)
+	_, err = viewsServiceForTest(repo).CreateMetricBoardChart(ctx, viewsActorForTest(admin), spaceBoard.ID, boardInput)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	boardResult, err := queryMetricBoardChart(repo, ctx, app, projectBoard.ID, boardChart.ID)
 	must(t, err)
@@ -202,10 +202,10 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 
 	snapshotInput := input
 	snapshotInput.Name, snapshotInput.UpdateMode = "发布来源的快照", "snapshot"
-	snapshotChart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, snapshotInput)
+	snapshotChart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, snapshotInput)
 	must(t, err)
 	snapshotRef := store.MetricChartRef{Kind: "panorama_view", ViewID: view.ID, ChartID: snapshotChart.ID}
-	captured, err := repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{
+	captured, err := viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(admin), store.MetricChartSnapshotRefreshInput{
 		Chart: snapshotRef, ChartRevision: snapshotChart.Revision,
 	})
 	must(t, err)
@@ -222,7 +222,7 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	_, err = repo.CreateRecord(ctx, admin, donor.ID, store.CreateRecordInput{TypeID: "bug", Title: "应用无权查看"}, "")
 	must(t, err)
 	nextSources := append(slices.Clone(view.Sources), store.PanoramaViewSource{ProjectID: donor.ID, TypeID: "bug"})
-	_, err = repo.UpdatePanoramaView(ctx, admin, view.ID, store.PanoramaViewEditInput{Revision: view.Revision, Sources: &nextSources})
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, store.PanoramaViewEditInput{Revision: view.Revision, Sources: &nextSources})
 	must(t, err)
 
 	liveMember, err := queryPanoramaMetricChart(repo, ctx, admin, view.ID, chart.ID)
@@ -269,14 +269,14 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	mixed.MemberID = admin.MemberID
 	_, err = queryPanoramaMetricChart(repo, ctx, mixed, view.ID, chart.ID)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
-	_, err = repo.PanoramaView(ctx, app, view.ID)
+	_, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(app), view.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, projectB.ID))
 	_, err = metricChartSnapshot(repo, ctx, app, captured.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = drilldownPanoramaMetricChart(repo, ctx, app, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	blocked, err := repo.MetricBoardChart(ctx, app, projectBoard.ID, boardChart.ID)
+	blocked, err := viewsServiceForTest(repo).MetricBoardChart(ctx, viewsActorForTest(app), projectBoard.ID, boardChart.ID)
 	must(t, err)
 	if blocked.Available || blocked.Query != nil || blocked.Source != nil || blocked.Display != nil {
 		t.Fatalf("revoked panorama source remained visible on its project board: %+v", blocked)

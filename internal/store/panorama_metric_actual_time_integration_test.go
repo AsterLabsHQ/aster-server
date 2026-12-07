@@ -114,7 +114,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	logAs(contributor, second, secondChild, "", workDate, 16, "task-on-restricted-source")
 	selection := []store.PanoramaViewRecordRef{{ProjectID: first.ID, RecordID: primary.ID}, {ProjectID: first.ID, RecordID: additional.ID},
 		{ProjectID: second.ID, RecordID: private.ID}}
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "跨项目实际工时", SpaceID: home.ID, Visibility: "shared", Scope: "fixed", Records: &selection,
 		Sources: []store.PanoramaViewSource{{ProjectID: first.ID, TypeID: "delivery"}, {ProjectID: second.ID, TypeID: "delivery"}},
 	})
@@ -134,7 +134,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 				Operator: "subtract", Left: store.PanoramaMetricFormulaOperand{MeasureID: "actual"}, Right: store.PanoramaMetricFormulaOperand{MeasureID: "planned"},
 			}}),
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "计划投入与实际工时", Query: nodeQuery})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "计划投入与实际工时", Query: nodeQuery})
 	must(t, err)
 	query := func(input store.PanoramaMetricQueryInput) metricsfixture.PanoramaMetricResult {
 		t.Helper()
@@ -329,7 +329,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 
 	boundarySelection := []store.PanoramaViewRecordRef{{ProjectID: first.ID, RecordID: excluded.ID}}
-	boundaryView, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	boundaryView, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "贡献人规模边界", SpaceID: home.ID, Visibility: "shared", Scope: "fixed", Records: &boundarySelection,
 		Sources: []store.PanoramaViewSource{{ProjectID: first.ID, TypeID: "delivery"}},
 	})

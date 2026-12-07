@@ -80,7 +80,7 @@ func panoramaQuerySourcesFromCatalog(view PanoramaView, catalog []panoramaSource
 		fields := indexBy(kind.Fields, func(field Field) string { return field.ID })
 		for _, mapping := range mappingsBySource[[2]string{source.ProjectID, source.TypeID}] {
 			field, exists := fields[mapping.fieldID]
-			if exists && panoramaFieldKind(field) == view.columnKinds[mapping.columnID] {
+			if exists && panoramaFieldKind(field) == view.ColumnKinds[mapping.columnID] {
 				entry.mappings = append(entry.mappings, panoramaQueryColumn{id: mapping.columnID, field: field})
 			}
 		}
@@ -102,7 +102,7 @@ func newPanoramaCandidateQuery(source panoramaQuerySource, argOffset int) *recor
 // Record metrics and object parents must start from the same authorized source.
 func (source panoramaQuerySource) addRecordCriteria(ctx context.Context, query *recordQueryStatement, input RecordQueryInput) error {
 	if source.boardFilters != nil {
-		source.boardFilters.addRecordCriteria(source.source, query)
+		addMetricBoardRecordCriteria(*source.boardFilters, source.source, query)
 	}
 	if source.detailMetricScope != nil {
 		source.detailMetricScope.addRecordCriteria(query)

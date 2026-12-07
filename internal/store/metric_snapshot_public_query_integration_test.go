@@ -75,21 +75,21 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 		if fieldID == "restricted-formula" {
 			input.CriteriaAudience = "project_administrators"
 		}
-		view, err := repo.CreateView(ctx, admin, project.ID, input)
+		view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 		must(t, err)
 		return view
 	}
 	view, privateFormulaView := makeView("public-formula"), makeView("restricted-formula")
 	createChart := func(view store.SavedView, name string, query store.PanoramaMetricQueryInput) (store.MetricChartRef, int64) {
 		t.Helper()
-		chart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, store.MetricChartInput{UpdateMode: "snapshot",
+		chart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, store.MetricChartInput{UpdateMode: "snapshot",
 			Name: name, Query: query, Display: store.MetricChartDisplay{Type: "table"}})
 		must(t, err)
 		return store.MetricChartRef{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}, chart.Revision
 	}
 	refresh := func(ref store.MetricChartRef, revision int64) store.MetricChartSnapshot {
 		t.Helper()
-		snapshot, err := repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: revision})
+		snapshot, err := viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(admin), store.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: revision})
 		must(t, err)
 		if !snapshot.Available || snapshot.Result == nil {
 			t.Fatalf("public snapshot %s returned no result: %+v", ref.ChartID, snapshot)
@@ -114,7 +114,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	formulaSnapshot := refresh(plain, plainRevision)
 	checkCount(formulaSnapshot, 1)
 	protected, protectedRevision := createChart(privateFormulaView, "按受限公式统计", viewCount)
-	_, err = repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: protected, ChartRevision: protectedRevision})
+	_, err = viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(admin), store.MetricChartSnapshotRefreshInput{Chart: protected, ChartRevision: protectedRevision})
 	requireDomainError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
 	nodeFilter := store.PanoramaMetricQueryInput{Object: "node", Dimensions: []store.PanoramaMetricDimension{{Kind: "column", ColumnID: "name"}},
 		Measures: []store.PanoramaMetricMeasure{measure}}
@@ -136,7 +136,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	contributors := viewCount
 	contributors.Object = "node_contributor"
 	actorRef, actorRevision := createChart(view, "拒绝贡献人范围", contributors)
-	_, err = repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: actorRef, ChartRevision: actorRevision})
+	_, err = viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(admin), store.MetricChartSnapshotRefreshInput{Chart: actorRef, ChartRevision: actorRevision})
 	requireDomainError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
 
 	detailCharts, err := recordDetailMetricCharts(repo, ctx, admin, project.ID, root.ID)
@@ -174,7 +174,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 			})
 			requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
 		} else {
-			_, err = repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: chart.Revision})
+			_, err = viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(admin), store.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: chart.Revision})
 			requireDomainError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
 		}
 	}

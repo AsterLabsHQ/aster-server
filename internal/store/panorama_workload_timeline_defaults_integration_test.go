@@ -85,7 +85,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		Sources:                  []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
 		Access:                   &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: viewer.MemberID, Role: "viewer"}}},
 		WorkloadTimelineDefaults: &defaults}
-	view, err := repo.CreatePanoramaView(ctx, admin, settings)
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), settings)
 	must(t, err)
 	if !view.HasWorkloadTimelineDefaults || view.WorkloadTimelineDefaults == nil {
 		t.Fatalf("creation did not return its active saved defaults: %+v", view)
@@ -93,7 +93,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	defaults.MemberIDs = slices.Sorted(slices.Values(defaults.MemberIDs))
 	assertVisibleDefaults := func(actor store.Principal, want store.PanoramaWorkloadTimelineDefaults) store.PanoramaView {
 		t.Helper()
-		detail, err := repo.PanoramaView(ctx, actor, view.ID)
+		detail, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(actor), view.ID)
 		must(t, err)
 		if !detail.HasWorkloadTimelineDefaults ||
 			(detail.CanEdit && !reflect.DeepEqual(detail.WorkloadTimelineDefaults, &want)) {
@@ -102,7 +102,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		return detail
 	}
 	assertVisibleDefaults(viewer, defaults)
-	catalog, err := repo.PanoramaViews(ctx, viewer)
+	catalog, err := viewsServiceForTest(repo).PanoramaViews(ctx, viewsActorForTest(viewer))
 	must(t, err)
 	if len(catalog) != 1 || catalog[0].ID != view.ID || !catalog[0].HasWorkloadTimelineDefaults ||
 		catalog[0].WorkloadTimelineDefaults != nil {
@@ -162,20 +162,20 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	defaults.OnlyScheduledMembers = false
 	edit := store.PanoramaViewEditInput{Revision: view.Revision, WorkloadTimelineDefaults: &defaults}
-	_, err = repo.UpdatePanoramaView(ctx, viewer, view.ID, edit)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(viewer), view.ID, edit)
 	requireStatus(t, err, http.StatusForbidden)
-	changed, err := repo.UpdatePanoramaView(ctx, admin, view.ID, edit)
+	changed, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, edit)
 	must(t, err)
 	if changed.Revision == view.Revision || len(query(viewer, saved).Items) != len(all.Items) {
 		t.Fatalf("saved selector update left the previous revision or scope: %+v", changed)
 	}
-	_, err = repo.UpdatePanoramaView(ctx, admin, view.ID, edit)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, edit)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, first)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	assertUnavailable := func(actor store.Principal) {
 		t.Helper()
-		detail, err := repo.PanoramaView(ctx, actor, view.ID)
+		detail, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(actor), view.ID)
 		must(t, err)
 		if detail.HasWorkloadTimelineDefaults || detail.WorkloadTimelineDefaults != nil {
 			t.Fatalf("stale defaults were lost or exposed to %s: %+v", actor.MemberID, detail)
@@ -196,10 +196,10 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	if page := query(viewer, withoutSelectors); len(page.Items) != 6 {
 		t.Fatalf("unavailable defaults changed an explicit timeline: %+v", page)
 	}
-	current, err := repo.PanoramaView(ctx, admin, view.ID)
+	current, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(admin), view.ID)
 	must(t, err)
 	invalid := store.PanoramaViewEditInput{Revision: current.Revision, WorkloadTimelineDefaults: &defaults}
-	_, err = repo.UpdatePanoramaView(ctx, admin, view.ID, invalid)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_workload_defaults")
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, unusedMember, "viewer")
 	must(t, err)
@@ -214,13 +214,13 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		team = updated
 	}
 	manualBefore := query(viewer, withoutSelectors)
-	pinned, err := repo.PinPanoramaWorkloadView(ctx, viewer, view.ID)
+	pinned, err := viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(viewer), view.ID)
 	must(t, err)
 	updateTeam("members", true)
 	assertUnavailable(viewer)
-	_, err = repo.PinPanoramaWorkloadView(ctx, viewer, view.ID)
+	_, err = viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(viewer), view.ID)
 	requireDomainError(t, err, http.StatusConflict, "panorama_workload_defaults_unavailable")
-	pins, err := repo.PanoramaWorkloadViewPins(ctx, viewer, space.ID)
+	pins, err := viewsServiceForTest(repo).PanoramaWorkloadViewPins(ctx, viewsActorForTest(viewer), space.ID)
 	must(t, err)
 	if len(pins) != 0 || !reflect.DeepEqual(manualBefore, query(viewer, withoutSelectors)) {
 		t.Fatalf("concealed defaults changed pins or explicit timeline: %+v", pins)
@@ -228,18 +228,18 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	assertVisibleDefaults(admin, defaults)
 	updateTeam("members", false)
 	assertUnavailable(admin)
-	current, err = repo.PanoramaView(ctx, admin, view.ID)
+	current, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(admin), view.ID)
 	must(t, err)
 	name := "仅修改视图名称"
 	omitted := store.PanoramaViewEditInput{Revision: current.Revision, Name: &name}
-	retained, err := repo.UpdatePanoramaView(ctx, admin, view.ID, omitted)
+	retained, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, omitted)
 	must(t, err)
 	if retained.Revision == current.Revision || retained.WorkloadTimelineDefaults != nil ||
 		retained.HasWorkloadTimelineDefaults {
 		t.Fatalf("an omitted stale setting was dropped or disclosed: %+v", retained)
 	}
 	omitted.Revision = retained.Revision
-	unchanged, err := repo.UpdatePanoramaView(ctx, admin, view.ID, omitted)
+	unchanged, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, omitted)
 	must(t, err)
 	if unchanged.Revision != retained.Revision || unchanged.WorkloadTimelineDefaults != nil ||
 		unchanged.HasWorkloadTimelineDefaults {
@@ -247,7 +247,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	}
 	updateTeam("spaces", true)
 	assertVisibleDefaults(viewer, defaults)
-	pins, err = repo.PanoramaWorkloadViewPins(ctx, viewer, space.ID)
+	pins, err = viewsServiceForTest(repo).PanoramaWorkloadViewPins(ctx, viewsActorForTest(viewer), space.ID)
 	must(t, err)
 	if len(pins) != 1 || !pins[0].PinnedAt.Equal(pinned.PinnedAt) {
 		t.Fatalf("making a preset readable did not restore its retained pin: %+v", pins)
@@ -266,7 +266,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		submitted := store.PanoramaViewEditInput{Revision: authorBeforeRetirement.Revision, Name: &pendingName, WorkloadTimelineDefaults: &defaults}
 		result := make(chan error, 1)
 		go func() {
-			_, err := repo.UpdatePanoramaView(ctx, admin, view.ID, submitted)
+			_, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, submitted)
 			result <- err
 		}()
 		poll := time.NewTicker(20 * time.Millisecond)
@@ -293,14 +293,14 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatalf("view save did not revalidate after team retirement: %v", ctx.Err())
 		}
-		current, err := repo.PanoramaView(ctx, admin, view.ID)
+		current, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(admin), view.ID)
 		must(t, err)
 		if current.Revision != retained.Revision || current.Name != retained.Name || current.HasWorkloadTimelineDefaults {
 			t.Fatalf("rejected concurrent view save changed the settings: %+v", current)
 		}
 	})
 	clear := store.PanoramaViewEditInput{Revision: retained.Revision, WorkloadTimelineDefaults: &store.PanoramaWorkloadTimelineDefaults{}}
-	cleared, err := repo.UpdatePanoramaView(ctx, admin, view.ID, clear)
+	cleared, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, clear)
 	must(t, err)
 	if cleared.Revision != retained.Revision || cleared.HasWorkloadTimelineDefaults || cleared.WorkloadTimelineDefaults != nil {
 		t.Fatalf("explicit empty defaults did not clear current settings: %+v", cleared)

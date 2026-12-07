@@ -48,24 +48,26 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 	}
 
 	t.Run("project view", func(t *testing.T) {
-		view, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+		view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{
 			Name: "Project view", Mode: "list", TypeID: "delivery", Visibility: "shared",
 		})
 		must(t, err)
 		checkLifecycle(t, `SELECT created_at,updated_at,revision FROM project_views WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
 			[]any{actor.TenantID, project.ID, view.ID},
 			func() error {
-				_, err := repo.UpdateView(ctx, actor, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.SettingsRevision})
+				_, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(actor), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.SettingsRevision})
 				return err
 			},
-			func() error { return repo.DeleteView(ctx, actor, project.ID, view.ID, view.LifecycleRevision) },
 			func() error {
-				_, err := repo.RestoreViewFromRecycleBin(ctx, actor, project.ID, view.ID, projectViewTombstoneRevisionFixture(t, repo, actor, project.ID, view.ID))
+				return viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(actor), project.ID, view.ID, view.LifecycleRevision)
+			},
+			func() error {
+				_, err := viewsServiceForTest(repo).RestoreViewFromRecycleBin(ctx, viewsActorForTest(actor), project.ID, view.ID, projectViewTombstoneRevisionFixture(t, repo, actor, project.ID, view.ID))
 				return err
 			})
 	})
 
-	panorama, err := repo.CreatePanoramaView(ctx, actor, store.PanoramaViewInput{
+	panorama, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(actor), store.PanoramaViewInput{
 		Name: "Panorama view", Visibility: "shared", SpaceID: space.ID,
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
 	})
@@ -74,19 +76,21 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 		input := store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "Chart", Query: store.PanoramaMetricQueryInput{
 			Measures: []store.PanoramaMetricMeasure{{ID: "total", Operation: "count"}},
 		}}
-		chart, err := repo.CreatePanoramaMetricChart(ctx, actor, panorama.ID, input)
+		chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(actor), panorama.ID, input)
 		must(t, err)
 		input.Revision = chart.Revision
 		checkLifecycle(t, `SELECT created_at,updated_at,revision FROM metric_charts
 			WHERE (tenant_id,panorama_view_id,id)=($1,$2,$3) AND owner_kind='panorama_view'`,
 			[]any{actor.TenantID, panorama.ID, chart.ID},
 			func() error {
-				_, err := repo.UpdatePanoramaMetricChart(ctx, actor, panorama.ID, chart.ID, input)
+				_, err := viewsServiceForTest(repo).UpdatePanoramaMetricChart(ctx, viewsActorForTest(actor), panorama.ID, chart.ID, input)
 				return err
 			},
-			func() error { return repo.DeletePanoramaMetricChart(ctx, actor, panorama.ID, chart.ID, chart.Revision) },
 			func() error {
-				_, err := repo.RestorePanoramaMetricChartFromRecycleBin(ctx, actor, panorama.ID, chart.ID, chart.Revision+1)
+				return viewsServiceForTest(repo).DeletePanoramaMetricChart(ctx, viewsActorForTest(actor), panorama.ID, chart.ID, chart.Revision)
+			},
+			func() error {
+				_, err := viewsServiceForTest(repo).RestorePanoramaMetricChartFromRecycleBin(ctx, viewsActorForTest(actor), panorama.ID, chart.ID, chart.Revision+1)
 				return err
 			})
 	})
@@ -94,12 +98,14 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 		checkLifecycle(t, `SELECT created_at,updated_at,revision FROM panorama_views WHERE (tenant_id,id)=($1,$2)`,
 			[]any{actor.TenantID, panorama.ID},
 			func() error {
-				_, err := repo.UpdatePanoramaView(ctx, actor, panorama.ID, store.PanoramaViewEditInput{Revision: panorama.Revision})
+				_, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(actor), panorama.ID, store.PanoramaViewEditInput{Revision: panorama.Revision})
 				return err
 			},
-			func() error { return repo.DeletePanoramaView(ctx, actor, panorama.ID, panorama.Revision) },
 			func() error {
-				recycle, err := repo.PanoramaViewRecycleBin(ctx, actor, space.ID, store.RecordPageQuery{})
+				return viewsServiceForTest(repo).DeletePanoramaView(ctx, viewsActorForTest(actor), panorama.ID, panorama.Revision)
+			},
+			func() error {
+				recycle, err := viewsServiceForTest(repo).PanoramaViewRecycleBin(ctx, viewsActorForTest(actor), space.ID, store.RecordPageQuery{})
 				if err != nil {
 					return err
 				}
@@ -107,7 +113,7 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 					!store.ValidPanoramaRecycleRevision(recycle.Items[0].Revision) {
 					t.Fatalf("deleted panorama is missing from recycle bin: %+v", recycle)
 				}
-				_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, actor, space.ID, panorama.ID, recycle.Items[0].Revision)
+				_, err = viewsServiceForTest(repo).RestorePanoramaViewFromRecycleBin(ctx, viewsActorForTest(actor), space.ID, panorama.ID, recycle.Items[0].Revision)
 				return err
 			})
 	})

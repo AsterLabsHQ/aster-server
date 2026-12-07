@@ -148,7 +148,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(rows, [][]string{wanted, {"9007199254740993.6", "3", "1", "", ""}}) {
 		t.Fatalf("CSV lost decimal precision or exposed withheld inputs: %+v", rows)
 	}
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "关联汇总全景", SpaceID: space.ID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "portfolio"}},
 		Columns: []store.PanoramaViewColumn{{ID: "total", Name: "总量", Mappings: []store.PanoramaViewColumnMapping{{

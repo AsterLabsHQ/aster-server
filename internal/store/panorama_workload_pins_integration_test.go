@@ -35,19 +35,19 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		Sources:                  []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
 		WorkloadTimelineDefaults: &store.PanoramaWorkloadTimelineDefaults{Scope: "personal"},
 	}
-	view, err := repo.CreatePanoramaView(ctx, owner, input)
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), input)
 	must(t, err)
 	secondInput := input
 	secondInput.Name, secondInput.Access = "部门排期", nil
-	second, err := repo.CreatePanoramaView(ctx, owner, secondInput)
+	second, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), secondInput)
 	must(t, err)
 	tableInput := secondInput
 	tableInput.Name, tableInput.WorkloadTimelineDefaults = "普通全景列表", nil
-	table, err := repo.CreatePanoramaView(ctx, owner, tableInput)
+	table, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), tableInput)
 	must(t, err)
 	list := func(actor store.Principal, spaceID string) []store.PanoramaWorkloadViewPin {
 		t.Helper()
-		pins, err := repo.PanoramaWorkloadViewPins(ctx, actor, spaceID)
+		pins, err := viewsServiceForTest(repo).PanoramaWorkloadViewPins(ctx, viewsActorForTest(actor), spaceID)
 		must(t, err)
 		return pins
 	}
@@ -62,18 +62,18 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		}
 	}
 	assertIDs(list(reader, home.ID))
-	_, err = repo.PinPanoramaWorkloadView(ctx, other, view.ID)
+	_, err = viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(other), view.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.PinPanoramaWorkloadView(ctx, reader, table.ID)
+	_, err = viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(reader), table.ID)
 	requireDomainError(t, err, http.StatusConflict, "panorama_workload_defaults_unavailable")
-	_, err = repo.PanoramaWorkloadViewPins(ctx, reader, separate.ID)
+	_, err = viewsServiceForTest(repo).PanoramaWorkloadViewPins(ctx, viewsActorForTest(reader), separate.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	application := store.Principal{TenantID: owner.TenantID, AppID: "pins-integration-app"}
-	_, err = repo.PanoramaWorkloadViewPins(ctx, application, home.ID)
+	_, err = viewsServiceForTest(repo).PanoramaWorkloadViewPins(ctx, viewsActorForTest(application), home.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.PinPanoramaWorkloadView(ctx, application, view.ID)
+	_, err = viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(application), view.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	requireDomainError(t, repo.UnpinPanoramaWorkloadView(ctx, application, view.ID), http.StatusForbidden, "application_operation_forbidden")
+	requireDomainError(t, viewsServiceForTest(repo).UnpinPanoramaWorkloadView(ctx, viewsActorForTest(application), view.ID), http.StatusForbidden, "application_operation_forbidden")
 
 	type pinResult struct {
 		pin store.PanoramaWorkloadViewPin
@@ -82,7 +82,7 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	results := make(chan pinResult, 2)
 	for range 2 {
 		go func() {
-			pin, err := repo.PinPanoramaWorkloadView(ctx, reader, view.ID)
+			pin, err := viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(reader), view.ID)
 			results <- pinResult{pin: pin, err: err}
 		}()
 	}
@@ -92,14 +92,14 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	if a.pin.ViewID != view.ID || a.pin.SpaceID != home.ID || a.pin.Name != view.Name || a.pin.PinnedAt.IsZero() || !a.pin.PinnedAt.Equal(b.pin.PinnedAt) {
 		t.Fatalf("concurrent retry did not preserve original personal pin: %+v %+v", a.pin, b.pin)
 	}
-	_, err = repo.PinPanoramaWorkloadView(ctx, reader, second.ID)
+	_, err = viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(reader), second.ID)
 	must(t, err)
 	assertIDs(list(reader, home.ID), second.ID, view.ID)
 	assertIDs(list(other, home.ID))
 	assertIDs(list(owner, separate.ID))
 	_, err = repo.Config(ctx, reader, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	updated, err := repo.PanoramaView(ctx, owner, view.ID)
+	updated, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(owner), view.ID)
 	must(t, err)
 	if updated.Revision != view.Revision {
 		t.Fatalf("personal pin changed shared view revision: %q", updated.Revision)
@@ -113,11 +113,11 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 
 	setAccess := func(settings store.ViewAccessSettings) store.PanoramaSettingsRevision {
 		t.Helper()
-		acl, err := repo.PanoramaViewAccess(ctx, owner, view.ID)
+		acl, err := viewsServiceForTest(repo).PanoramaViewAccess(ctx, viewsActorForTest(owner), view.ID)
 		must(t, err)
-		_, err = repo.UpdatePanoramaViewAccess(ctx, owner, view.ID, store.PanoramaViewAccessInput{Revision: acl.Revision, ViewAccessSettings: settings})
+		_, err = viewsServiceForTest(repo).UpdatePanoramaViewAccess(ctx, viewsActorForTest(owner), view.ID, store.PanoramaViewAccessInput{Revision: acl.Revision, ViewAccessSettings: settings})
 		must(t, err)
-		current, err := repo.PanoramaView(ctx, owner, view.ID)
+		current, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(owner), view.ID)
 		must(t, err)
 		return current.Revision
 	}
@@ -136,7 +136,7 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		must(t, err)
 		finished := make(chan error, 1)
 		go func() {
-			_, err := repo.PinPanoramaWorkloadView(ctx, reader, view.ID)
+			_, err := viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(reader), view.ID)
 			finished <- err
 		}()
 		poll := time.NewTicker(20 * time.Millisecond)
@@ -167,7 +167,7 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		return
 	}
 	assertIDs(list(reader, home.ID), second.ID)
-	_, err = repo.PinPanoramaWorkloadView(ctx, reader, view.ID)
+	_, err = viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(reader), view.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	revision := setAccess(access)
 	restored := list(reader, home.ID)
@@ -177,11 +177,11 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	}
 	name := "已改名的团队排期"
 	edit := store.PanoramaViewEditInput{Revision: revision, Name: &name, WorkloadTimelineDefaults: &store.PanoramaWorkloadTimelineDefaults{}}
-	cleared, err := repo.UpdatePanoramaView(ctx, owner, view.ID, edit)
+	cleared, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(owner), view.ID, edit)
 	must(t, err)
 	assertIDs(list(reader, home.ID), second.ID)
 	edit.Revision, edit.WorkloadTimelineDefaults = cleared.Revision, input.WorkloadTimelineDefaults
-	renamed, err := repo.UpdatePanoramaView(ctx, owner, view.ID, edit)
+	renamed, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(owner), view.ID, edit)
 	must(t, err)
 	restored = list(reader, home.ID)
 	assertIDs(restored, second.ID, view.ID)
@@ -189,26 +189,26 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		t.Fatalf("pin did not show live renamed view: %+v", restored[1])
 	}
 	setAccess(withdrawn)
-	must(t, repo.UnpinPanoramaWorkloadView(ctx, reader, view.ID))
-	must(t, repo.UnpinPanoramaWorkloadView(ctx, reader, view.ID))
-	must(t, repo.UnpinPanoramaWorkloadView(ctx, reader, "missing-workload-view"))
+	must(t, viewsServiceForTest(repo).UnpinPanoramaWorkloadView(ctx, viewsActorForTest(reader), view.ID))
+	must(t, viewsServiceForTest(repo).UnpinPanoramaWorkloadView(ctx, viewsActorForTest(reader), view.ID))
+	must(t, viewsServiceForTest(repo).UnpinPanoramaWorkloadView(ctx, viewsActorForTest(reader), "missing-workload-view"))
 	revision = setAccess(access)
 	assertIDs(list(reader, home.ID), second.ID)
-	newPin, err := repo.PinPanoramaWorkloadView(ctx, reader, view.ID)
+	newPin, err := viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(reader), view.ID)
 	must(t, err)
-	must(t, repo.DeletePanoramaView(ctx, owner, view.ID, revision))
+	must(t, viewsServiceForTest(repo).DeletePanoramaView(ctx, viewsActorForTest(owner), view.ID, revision))
 	assertIDs(list(reader, home.ID), second.ID)
 	var remaining int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM panorama_workload_view_pins WHERE tenant_id=$1 AND view_id=$2`, owner.TenantID, view.ID).Scan(&remaining))
 	if remaining != 1 {
 		t.Fatalf("soft deletion lost the original pin: %d", remaining)
 	}
-	bin, err := repo.PanoramaViewRecycleBin(ctx, owner, home.ID, store.RecordPageQuery{})
+	bin, err := viewsServiceForTest(repo).PanoramaViewRecycleBin(ctx, viewsActorForTest(owner), home.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(bin.Items) != 1 || bin.Items[0].ID != view.ID {
 		t.Fatalf("deleted view missing from recycle bin: %+v", bin)
 	}
-	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, owner, home.ID, view.ID, bin.Items[0].Revision)
+	_, err = viewsServiceForTest(repo).RestorePanoramaViewFromRecycleBin(ctx, viewsActorForTest(owner), home.ID, view.ID, bin.Items[0].Revision)
 	must(t, err)
 	visible := list(reader, home.ID)
 	assertIDs(visible, view.ID, second.ID)

@@ -72,14 +72,16 @@ func TestAuthorizationSavedViewScopedSettingsWriteOnPostgres(t *testing.T) {
 	}
 
 	world.http.request(http.MethodPut, path, world.reader, edit, http.StatusConflict)
-	if err := world.repo.DeleteView(world.ctx, world.admin, world.project.ID, created.ID, owner.LifecycleRevision); err != nil {
+	viewsSvc := newViewsTestService(world.db)
+	adminActor := viewsActorForAPITest(t, world.admin)
+	if err := viewsSvc.DeleteView(world.ctx, adminActor, world.project.ID, created.ID, owner.LifecycleRevision); err != nil {
 		t.Fatal(err)
 	}
-	recycle := authzWorldResult(world.repo.ViewRecycleBin(world.ctx, world.admin, world.project.ID, store.RecordPageQuery{})).require(t)
+	recycle := authzWorldResult(viewsSvc.ViewRecycleBin(world.ctx, adminActor, world.project.ID, store.RecordPageQuery{})).require(t)
 	if len(recycle.Items) != 1 || recycle.Items[0].ID != created.ID {
 		t.Fatalf("unexpected recycle page before restore: %+v", recycle)
 	}
-	authzWorldResult(world.repo.RestoreViewFromRecycleBin(world.ctx, world.admin, world.project.ID, created.ID, recycle.Items[0].Revision)).require(t)
+	authzWorldResult(viewsSvc.RestoreViewFromRecycleBin(world.ctx, adminActor, world.project.ID, created.ID, recycle.Items[0].Revision)).require(t)
 	restored := configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodGet, path, world.reader, nil, http.StatusOK)
 	if restored.Name != saved.Name || restored.Revision == saved.Revision {
 		t.Fatalf("restoration reused the active settings version: %+v", restored)

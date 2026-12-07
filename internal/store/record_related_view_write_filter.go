@@ -47,7 +47,7 @@ func requireRelatedViewWriteFilter(ctx context.Context, anchor crossSpaceLinkRea
 	if err != nil {
 		return err
 	}
-	effective := settings.effectiveOperations(view.definition)
+	effective := effectiveRecordRelatedViewOperations(settings, view.definition)
 	if effective == nil || effective.Filter == nil {
 		return nil
 	}
@@ -84,7 +84,7 @@ func requireRelatedViewWriteFilter(ctx context.Context, anchor crossSpaceLinkRea
 
 func (query *relatedViewSQL) matchedRelatedViewRows(candidates string, definitions []ProjectRelatedViewColumn, filter *RecordQueryFilter) (string, error) {
 	operations := RecordRelatedViewOperations{Filter: filter}
-	columns, err := operations.columns(configuredRelatedViewColumns(definitions))
+	columns, err := recordRelatedViewOperationsColumns(operations, configuredRelatedViewColumns(definitions))
 	if err != nil {
 		return "", err
 	}

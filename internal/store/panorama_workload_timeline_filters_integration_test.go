@@ -109,7 +109,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 		Sources:                  []store.PanoramaViewSource{{ProjectID: first.ID, TypeID: "delivery"}, {ProjectID: second.ID, TypeID: "delivery"}, {ProjectID: private.ID, TypeID: "delivery"}},
 		WorkloadTimelineDefaults: defaults,
 	}
-	view, err := repo.CreatePanoramaView(ctx, admin, settings)
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), settings)
 	must(t, err)
 	timelineFilter := panoramafixture.WorkloadTimelineNodeFilter{ProjectID: first.ID, TypeID: "delivery", NodeIDs: []string{"intake"}}
 	timeline := panoramafixture.WorkloadTimelineInput{Scope: "team", DateRange: panoramafixture.MetricDateRange{StartDate: day, EndDate: day},
@@ -170,7 +170,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 		asc.MemberSort = order.sort
 		assertOrder(query(view.ID, asc), order.want...)
 	}
-	detail, err := repo.PanoramaView(ctx, viewer, view.ID)
+	detail, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(viewer), view.ID)
 	must(t, err)
 	if !detail.HasWorkloadTimelineDefaults ||
 		(detail.CanEdit && !reflect.DeepEqual(detail.WorkloadTimelineDefaults, defaults)) {
@@ -220,9 +220,9 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	privateDefaults := *defaults
 	privateDefaults.NodeFilters = []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: private.ID, TypeID: "delivery", NodeIDs: []string{"intake"}}}
 	settings.WorkloadTimelineDefaults = &privateDefaults
-	otherView, err := repo.CreatePanoramaView(ctx, admin, settings)
+	otherView, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), settings)
 	must(t, err)
-	detail, err = repo.PanoramaView(ctx, viewer, otherView.ID)
+	detail, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(viewer), otherView.ID)
 	must(t, err)
 	if detail.HasWorkloadTimelineDefaults || detail.WorkloadTimelineDefaults != nil {
 		t.Fatalf("unreadable saved source escaped the generic availability projection: %+v", detail)
@@ -239,10 +239,10 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	}
 	modified := *defaults
 	modified.NodeFilters = []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: first.ID, TypeID: "delivery", NodeIDs: []string{"build"}}}
-	current, err := repo.PanoramaView(ctx, admin, view.ID)
+	current, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(admin), view.ID)
 	must(t, err)
 	input := store.PanoramaViewEditInput{Revision: current.Revision, WorkloadTimelineDefaults: &modified}
-	_, err = repo.UpdatePanoramaView(ctx, admin, view.ID, input)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, input)
 	must(t, err)
 	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, saved)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

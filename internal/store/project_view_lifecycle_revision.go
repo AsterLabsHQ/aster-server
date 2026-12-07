@@ -5,14 +5,16 @@ import (
 	"encoding/hex"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 // ProjectViewLifecycleRevision is an actor-bound precondition for an active or
 // deleted view. Only complete project administrators and private owners get it.
-type ProjectViewLifecycleRevision string
+type ProjectViewLifecycleRevision = viewskit.ProjectViewLifecycleRevision
 
 func ValidProjectViewLifecycleRevision(revision ProjectViewLifecycleRevision) bool {
-	return ValidProjectViewSettingsRevision(ProjectViewSettingsRevision(revision))
+	return viewskit.ValidProjectViewLifecycleRevision(revision)
 }
 
 func projectViewLifecycleRevision(actor Principal, projectID, viewID string, deleted bool, rowRevision int64) ProjectViewLifecycleRevision {

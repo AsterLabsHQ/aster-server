@@ -24,7 +24,7 @@ func TestRecordRelatedViewSettingsInput(t *testing.T) {
 		{"unknown operations", prefix + `"operations":{"skipViewDefaults":true}}`, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if err := validateRecordRelatedViewSettingsJSON([]byte(test.body)); (err == nil) != test.valid {
+			if err := viewsValidationOnlyHooks().ValidateRecordRelatedViewSettingsJSON([]byte(test.body)); (err == nil) != test.valid {
 				t.Fatalf("valid=%t: got %v", test.valid, err)
 			}
 		})

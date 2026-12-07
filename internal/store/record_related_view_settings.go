@@ -5,180 +5,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/viewskit"
 )
 
-type RecordRelatedViewSettings struct {
-	ViewID         string                       `json:"viewId"`
-	FormID         string                       `json:"formId"`
-	ConfigRevision int64                        `json:"configRevision"`
-	Revision       int64                        `json:"revision"`
-	CanEdit        bool                         `json:"canEdit"`
-	HasOverride    bool                         `json:"hasOverride"`
-	Operations     *RecordRelatedViewOperations `json:"operations,omitempty"`
-}
+type (
+	RecordRelatedViewSettings      = viewskit.RecordRelatedViewSettings
+	RecordRelatedViewSettingsInput = viewskit.RecordRelatedViewSettingsInput
+)
 
-type RecordRelatedViewSettingsInput struct {
-	ExpectedConfigRevision int64                        `json:"expectedConfigRevision"`
-	ExpectedFormID         string                       `json:"expectedFormId"`
-	ExpectedRevision       int64                        `json:"expectedRevision"`
-	Operations             *RecordRelatedViewOperations `json:"operations,omitempty"`
-	ResetToDefaults        bool                         `json:"resetToDefaults,omitempty"`
-}
-
-func (settings RecordRelatedViewSettings) effectiveOperations(view ProjectDetailRelatedView) *RecordRelatedViewOperations {
+func effectiveRecordRelatedViewOperations(settings RecordRelatedViewSettings, view ProjectDetailRelatedView) *RecordRelatedViewOperations {
 	if settings.HasOverride {
 		return settings.Operations
 	}
 	return view.DefaultOperations
-}
-
-func (s *Store) GetRecordRelatedViewSettings(ctx context.Context, actor Principal, projectID, recordID, viewID string) (RecordRelatedViewSettings, error) {
-	if actor.IsApplication() {
-		return RecordRelatedViewSettings{}, applicationOperationForbidden()
-	}
-	if err := validateRecordRelatedViewSettingsScope(projectID, recordID, viewID); err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	defer tx.Rollback()
-	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	view, err := findConfiguredDetailLinkView(ctx, anchor.access, anchor.ID, anchor.configRevision, viewID)
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	settings, err := readRecordRelatedViewSettings(ctx, anchor, view)
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	settings.CanEdit, err = recordRelatedViewSettingsEditAllowed(ctx, anchor, view)
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	if !settings.CanEdit {
-		settings.Operations = nil
-	} else if settings.HasOverride {
-		if err := validateRecordRelatedViewSettingsOperations(ctx, anchor, view, *settings.Operations); err != nil {
-			var domain *Error
-			if !errors.As(err, &domain) || domain.Code != "invalid_related_view_column" {
-				return RecordRelatedViewSettings{}, err
-			}
-			settings.Operations = nil
-		}
-	}
-	return settings, tx.Commit()
-}
-
-func (s *Store) PutRecordRelatedViewSettings(ctx context.Context, actor Principal, projectID, recordID, viewID string,
-	input RecordRelatedViewSettingsInput,
-) (RecordRelatedViewSettings, error) {
-	if actor.IsApplication() {
-		return RecordRelatedViewSettings{}, applicationOperationForbidden()
-	}
-	if err := validateRecordRelatedViewSettingsScope(projectID, recordID, viewID); err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	if input.ExpectedConfigRevision < 1 || input.ExpectedRevision < 0 || !configIdentifier.MatchString(input.ExpectedFormID) ||
-		(input.Operations != nil) == input.ResetToDefaults {
-		return RecordRelatedViewSettings{}, invalid("invalid_related_view_settings", "请提供当前关联视图版本，并选择保存操作或恢复默认")
-	}
-	var operations *RecordRelatedViewOperations
-	if input.Operations != nil {
-		normalized, err := normalizeRecordRelatedViewOperations(RecordRelatedViewQuery{
-			Filter: input.Operations.Filter, SortColumnID: input.Operations.SortColumnID,
-			SortDirection: input.Operations.SortDirection, GroupColumnID: input.Operations.GroupColumnID,
-		})
-		if err != nil {
-			return RecordRelatedViewSettings{}, err
-		}
-		operations = &normalized
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	defer tx.Rollback()
-	_, revision, role, err := projectRoleAccess(ctx, tx, actor, projectID, true)
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	// This action can be granted to a viewer. The writing flag locks any
-	// permission groups needed for the underlying work-item read.
-	access := recordAccess{tx: tx, actor: actor, projectID: projectID, admin: role == "admin", writing: true}
-	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	if input.ExpectedConfigRevision != revision {
-		return RecordRelatedViewSettings{}, conflict("stale_config_revision", "项目配置已更新，请重新打开关联视图")
-	}
-	record, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID, projectID, recordID)
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	anchor := crossSpaceLinkReadAnchor{crossSpaceLinkRecord: record, access: access, configRevision: revision}
-	view, err := findConfiguredDetailLinkView(ctx, access, recordID, revision, viewID)
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	if view.formID != input.ExpectedFormID {
-		return RecordRelatedViewSettings{}, staleRecordRelatedViewSettings()
-	}
-	allowed, err := recordRelatedViewSettingsEditAllowed(ctx, anchor, view)
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	if !allowed {
-		return RecordRelatedViewSettings{}, &Error{Code: "related_view_settings_forbidden", Message: "当前成员无权修改此关联视图的设置", Status: 403}
-	}
-	settings, err := readRecordRelatedViewSettings(ctx, anchor, view)
-	if err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	if settings.Revision != input.ExpectedRevision {
-		return RecordRelatedViewSettings{}, staleRecordRelatedViewSettings()
-	}
-	var encoded any
-	if operations != nil {
-		if err := validateRecordRelatedViewSettingsOperations(ctx, anchor, view, *operations); err != nil {
-			return RecordRelatedViewSettings{}, err
-		}
-		data, err := json.Marshal(operations)
-		if err != nil {
-			return RecordRelatedViewSettings{}, err
-		}
-		encoded = string(data)
-	}
-	if err := tx.QueryRowContext(ctx, `INSERT INTO record_related_view_settings (
-		tenant_id,project_id,record_id,config_revision,form_id,view_id,revision,operations,created_by_member_id,updated_by_member_id
-	) VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$8)
-	ON CONFLICT (tenant_id,project_id,record_id,config_revision,form_id,view_id) DO UPDATE SET
-		revision = record_related_view_settings.revision + 1,
-		operations = EXCLUDED.operations,
-		updated_at = GREATEST(record_related_view_settings.updated_at, clock_timestamp()),
-		updated_by_member_id = EXCLUDED.updated_by_member_id
-	RETURNING revision`, actor.TenantID, projectID, recordID, revision, view.formID, viewID, encoded, actor.MemberID).Scan(&settings.Revision); err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	settings.CanEdit, settings.HasOverride, settings.Operations = true, operations != nil, operations
-	if err := appendEvent(ctx, tx, actor, projectID, "work_item.related_view_settings_updated",
-		eventResource{Type: "record_related_view_settings", ID: recordID, Revision: settings.Revision}, map[string]any{
-			"viewId": viewID, "formId": view.formID, "configRevision": revision, "hasOverride": settings.HasOverride,
-		}); err != nil {
-		return RecordRelatedViewSettings{}, err
-	}
-	return settings, tx.Commit()
-}
-
-func validateRecordRelatedViewSettingsScope(projectID, recordID, viewID string) error {
-	if !configIdentifier.MatchString(projectID) || !ValidWorkItemID(recordID) || !configIdentifier.MatchString(viewID) {
-		return invalid("invalid_related_view_settings", "请选择有效的项目、工作项和关联视图")
-	}
-	return nil
 }
 
 func staleRecordRelatedViewSettings() error {
@@ -232,7 +72,7 @@ func recordRelatedViewSettingsEditAllowed(ctx context.Context, anchor crossSpace
 func validateRecordRelatedViewSettingsOperations(ctx context.Context, anchor crossSpaceLinkReadAnchor, view configuredDetailLinkView,
 	operations RecordRelatedViewOperations,
 ) error {
-	if !operations.active() {
+	if !operations.Active() {
 		return nil
 	}
 	sources, _, err := resolveDetailRelatedSources(ctx, anchor, view)
@@ -248,7 +88,7 @@ func validateRecordRelatedViewSettingsOperations(ctx context.Context, anchor cro
 	if err != nil {
 		return err
 	}
-	columns, err := operations.columns(available)
+	columns, err := recordRelatedViewOperationsColumns(operations, available)
 	if err != nil || operations.Filter == nil {
 		return err
 	}

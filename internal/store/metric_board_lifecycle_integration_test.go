@@ -44,61 +44,61 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	access := store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}},
 		GroupGrants: []store.ViewAccessGroupGrant{{GroupID: group.ID, Role: "collaborator"}}}
 	input := store.MetricBoardInput{Name: "空间限制看板", Access: &access, Filters: store.MetricBoardFilters{CreatedFrom: &start}}
-	_, err = repo.CreateMetricBoard(ctx, collaborator, spaceScope, input)
+	_, err = viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(collaborator), spaceScope, input)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	board, err := repo.CreateMetricBoard(ctx, admin, spaceScope, input)
+	board, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), spaceScope, input)
 	must(t, err)
 	if !store.ValidMetricBoardID(board.ID) || board.MetricBoardScope != spaceScope || board.Revision != 1 || !board.CanEdit || !board.CanDelete || !board.CanManageAccess {
 		t.Fatalf("invalid space board creation: %+v", board)
 	}
-	_, err = repo.MetricBoard(ctx, outsider, board.ID)
+	_, err = viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(outsider), board.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_board_not_found")
-	visible, err := repo.MetricBoard(ctx, reader, board.ID)
+	visible, err := viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(reader), board.ID)
 	must(t, err)
 	projection, err := json.Marshal(visible)
 	must(t, err)
 	if visible.CanEdit || visible.CanDelete || visible.CanManageAccess || strings.Contains(string(projection), `"filters"`) {
 		t.Fatalf("reader inherited board management or raw filters: %s", projection)
 	}
-	editable, err := repo.MetricBoard(ctx, collaborator, board.ID)
+	editable, err := viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(collaborator), board.ID)
 	must(t, err)
 	if !editable.CanEdit || editable.CanDelete || editable.CanManageAccess || editable.Filters.CreatedFrom == nil || !editable.Filters.CreatedFrom.Equal(start) {
 		t.Fatalf("live group collaborator missed filters or capability: %+v", editable)
 	}
-	_, err = repo.MetricBoardAccess(ctx, collaborator, board.ID)
+	_, err = viewsServiceForTest(repo).MetricBoardAccess(ctx, viewsActorForTest(collaborator), board.ID)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	settings, err := repo.MetricBoardAccess(ctx, admin, board.ID)
+	settings, err := viewsServiceForTest(repo).MetricBoardAccess(ctx, viewsActorForTest(admin), board.ID)
 	must(t, err)
 	if len(settings.Grants) != 1 || len(settings.GroupGrants) != 1 || settings.GroupGrants[0].GroupID != group.ID {
 		t.Fatalf("invalid board access settings: %+v", settings)
 	}
 	input.Name, input.Revision, input.Access = "协作者更新后的看板", board.Revision, nil
-	updated, err := repo.UpdateMetricBoard(ctx, collaborator, board.ID, input)
+	updated, err := viewsServiceForTest(repo).UpdateMetricBoard(ctx, viewsActorForTest(collaborator), board.ID, input)
 	must(t, err)
 	if updated.Revision != board.Revision+1 || updated.Name != input.Name {
 		t.Fatalf("group collaborator could not update the board: %+v", updated)
 	}
-	requireDomainError(t, repo.DeleteMetricBoard(ctx, collaborator, board.ID, updated.Revision), http.StatusForbidden, "space_admin_required")
+	requireDomainError(t, viewsServiceForTest(repo).DeleteMetricBoard(ctx, viewsActorForTest(collaborator), board.ID, updated.Revision), http.StatusForbidden, "space_admin_required")
 	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Active: false, Revision: group.Revision, MemberIDs: []string{collaborator.MemberID},
 	})
 	must(t, err)
 	input.Revision = updated.Revision
-	_, err = repo.UpdateMetricBoard(ctx, collaborator, board.ID, input)
+	_, err = viewsServiceForTest(repo).UpdateMetricBoard(ctx, viewsActorForTest(collaborator), board.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "metric_board_not_found")
-	changed, err := repo.UpdateMetricBoardAccess(ctx, admin, board.ID, store.ViewAccessInput{
+	changed, err := viewsServiceForTest(repo).UpdateMetricBoardAccess(ctx, viewsActorForTest(admin), board.ID, store.ViewAccessInput{
 		Revision: updated.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "space", Grants: access.Grants},
 	})
 	must(t, err)
 	if changed.Revision != updated.Revision+1 || len(changed.GroupGrants) != 1 {
 		t.Fatalf("board access revision or retained group changed unexpectedly: %+v", changed)
 	}
-	_, err = repo.UpdateMetricBoard(ctx, collaborator, board.ID, input)
+	_, err = viewsServiceForTest(repo).UpdateMetricBoard(ctx, viewsActorForTest(collaborator), board.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.MetricBoardRecycleBin(ctx, reader, spaceScope, store.RecordPageQuery{})
+	_, err = viewsServiceForTest(repo).MetricBoardRecycleBin(ctx, viewsActorForTest(reader), spaceScope, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 
-	projectBoard, err := repo.CreateMetricBoard(ctx, admin, projectScope, store.MetricBoardInput{Name: "项目范围看板"})
+	projectBoard, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), projectScope, store.MetricBoardInput{Name: "项目范围看板"})
 	must(t, err)
 	if projectBoard.ProjectID != project.ID || projectBoard.SpaceID != space.ID || projectBoard.AccessMode != "project" {
 		t.Fatalf("project board lost its home space or grant mode: %+v", projectBoard)
@@ -108,7 +108,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	if !errors.As(err, &violation) || violation.Code != "23503" {
 		t.Fatalf("expected project and space ownership FK rejection: %v", err)
 	}
-	spaceBoards, err := repo.MetricBoards(ctx, admin, spaceScope)
+	spaceBoards, err := viewsServiceForTest(repo).MetricBoards(ctx, viewsActorForTest(admin), spaceScope)
 	must(t, err)
 	if len(spaceBoards) != 1 || spaceBoards[0].ID != board.ID {
 		t.Fatalf("space scope included project board: %+v", spaceBoards)
@@ -116,7 +116,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
 	credential := installLinkTestApplication(t, repo, admin, project, "只读看板应用", "viewer", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
-	appBoards, err := repo.MetricBoards(ctx, app, projectScope)
+	appBoards, err := viewsServiceForTest(repo).MetricBoards(ctx, viewsActorForTest(app), projectScope)
 	must(t, err)
 	if len(appBoards) != 1 || appBoards[0].ID != projectBoard.ID || appBoards[0].CanEdit {
 		t.Fatalf("application board visibility did not stay in its project: %+v", appBoards)
@@ -125,29 +125,29 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	limitedCredential := installLinkTestApplication(t, repo, admin, project, "仅有项目读取权限的应用", "viewer", limitedScopes)
 	limitedApp := issueEventTestPrincipal(t, repo, limitedCredential, limitedScopes)
 	for _, id := range []string{projectBoard.ID, board.ID, "00000000-0000-7000-8000-0000000000ed"} {
-		_, err := repo.MetricBoard(ctx, limitedApp, id)
+		_, err := viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(limitedApp), id)
 		requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-		_, err = repo.MetricBoardCharts(ctx, limitedApp, id)
+		_, err = viewsServiceForTest(repo).MetricBoardCharts(ctx, viewsActorForTest(limitedApp), id)
 		requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	}
-	_, err = repo.MetricBoard(ctx, app, board.ID)
+	_, err = viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(app), board.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_board_not_found")
 
-	_, err = repo.MetricBoards(ctx, app, spaceScope)
+	_, err = viewsServiceForTest(repo).MetricBoards(ctx, viewsActorForTest(app), spaceScope)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	mixed := app
 	mixed.MemberID = admin.MemberID
-	_, err = repo.MetricBoard(ctx, mixed, projectBoard.ID)
+	_, err = viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(mixed), projectBoard.ID)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
-	_, err = repo.MetricBoards(ctx, mixed, projectScope)
+	_, err = viewsServiceForTest(repo).MetricBoards(ctx, viewsActorForTest(mixed), projectScope)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
-	projectAccess, err := repo.UpdateMetricBoardAccess(ctx, admin, projectBoard.ID, store.ViewAccessInput{
+	projectAccess, err := viewsServiceForTest(repo).UpdateMetricBoardAccess(ctx, viewsActorForTest(admin), projectBoard.ID, store.ViewAccessInput{
 		Revision: projectBoard.Revision, ViewAccessSettings: store.ViewAccessSettings{
 			Mode: "project", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "collaborator"}},
 		},
 	})
 	must(t, err)
-	granted, err := repo.MetricBoard(ctx, reader, projectBoard.ID)
+	granted, err := viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(reader), projectBoard.ID)
 	must(t, err)
 	if !granted.CanEdit {
 		t.Fatalf("explicit project board collaborator could not edit: %+v", granted)
@@ -158,53 +158,53 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 		t.Fatalf("project grant bypassed its board owner scope check: %v", err)
 	}
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))
-	_, err = repo.MetricBoard(ctx, reader, projectBoard.ID)
+	_, err = viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(reader), projectBoard.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_board_not_found")
-	spaceAccessAfterRemoval, err := repo.MetricBoardAccess(ctx, admin, board.ID)
+	spaceAccessAfterRemoval, err := viewsServiceForTest(repo).MetricBoardAccess(ctx, viewsActorForTest(admin), board.ID)
 	must(t, err)
 	if len(spaceAccessAfterRemoval.Grants) != 1 || spaceAccessAfterRemoval.Grants[0].MemberID != reader.MemberID {
 		t.Fatalf("project membership removal cleared a separate space board grant: %+v", spaceAccessAfterRemoval)
 	}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
 	must(t, err)
-	nowViewer, err := repo.MetricBoard(ctx, reader, projectBoard.ID)
+	nowViewer, err := viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(reader), projectBoard.ID)
 	must(t, err)
-	remaining, err := repo.MetricBoardAccess(ctx, admin, projectBoard.ID)
+	remaining, err := viewsServiceForTest(repo).MetricBoardAccess(ctx, viewsActorForTest(admin), projectBoard.ID)
 	must(t, err)
 	if nowViewer.CanEdit || len(remaining.Grants) != 0 {
 		t.Fatalf("rejoining the project restored an explicit chart board grant: %+v / %+v", nowViewer, remaining)
 	}
-	_, err = repo.UpdateMetricBoardAccess(ctx, admin, projectBoard.ID, store.ViewAccessInput{
+	_, err = viewsServiceForTest(repo).UpdateMetricBoardAccess(ctx, viewsActorForTest(admin), projectBoard.ID, store.ViewAccessInput{
 		Revision: projectAccess.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "restricted"},
 	})
 	must(t, err)
-	_, err = repo.MetricBoard(ctx, app, projectBoard.ID)
+	_, err = viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(app), projectBoard.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_board_not_found")
 
-	requireDomainError(t, repo.DeleteMetricBoard(ctx, admin, board.ID, updated.Revision), http.StatusConflict, "stale_metric_board_revision")
+	requireDomainError(t, viewsServiceForTest(repo).DeleteMetricBoard(ctx, viewsActorForTest(admin), board.ID, updated.Revision), http.StatusConflict, "stale_metric_board_revision")
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT reject_board_delete CHECK (event_type <> 'space.metric_board_deleted') NOT VALID`)
 	must(t, err)
-	if err := repo.DeleteMetricBoard(ctx, admin, board.ID, changed.Revision); err == nil || !strings.Contains(err.Error(), "reject_board_delete") {
+	if err := viewsServiceForTest(repo).DeleteMetricBoard(ctx, viewsActorForTest(admin), board.ID, changed.Revision); err == nil || !strings.Contains(err.Error(), "reject_board_delete") {
 		t.Fatalf("board delete did not share its outbox transaction: %v", err)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT reject_board_delete`)
 	must(t, err)
-	must(t, repo.DeleteMetricBoard(ctx, admin, board.ID, changed.Revision))
-	_, err = repo.MetricBoard(ctx, admin, board.ID)
+	must(t, viewsServiceForTest(repo).DeleteMetricBoard(ctx, viewsActorForTest(admin), board.ID, changed.Revision))
+	_, err = viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(admin), board.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_board_not_found")
-	bin, err := repo.MetricBoardRecycleBin(ctx, admin, spaceScope, store.RecordPageQuery{})
+	bin, err := viewsServiceForTest(repo).MetricBoardRecycleBin(ctx, viewsActorForTest(admin), spaceScope, store.RecordPageQuery{})
 	must(t, err)
 	if len(bin.Items) != 1 || bin.Items[0].ID != board.ID || bin.Items[0].DeletedAt == nil || bin.Items[0].DeletedByMemberID != admin.MemberID {
 		t.Fatalf("board deletion receipt missing from recycle bin: %+v", bin)
 	}
-	_, err = repo.RestoreMetricBoardFromRecycleBin(ctx, admin, board.ID, changed.Revision)
+	_, err = viewsServiceForTest(repo).RestoreMetricBoardFromRecycleBin(ctx, viewsActorForTest(admin), board.ID, changed.Revision)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_board_revision")
-	restored, err := repo.RestoreMetricBoardFromRecycleBin(ctx, admin, board.ID, bin.Items[0].Revision)
+	restored, err := viewsServiceForTest(repo).RestoreMetricBoardFromRecycleBin(ctx, viewsActorForTest(admin), board.ID, bin.Items[0].Revision)
 	must(t, err)
 	if restored.Revision != changed.Revision+2 || restored.DeletedAt == nil || !restored.DeletedAt.Equal(*bin.Items[0].DeletedAt) {
 		t.Fatalf("invalid board restoration receipt: %+v", restored)
 	}
-	restoredBoard, err := repo.MetricBoard(ctx, admin, board.ID)
+	restoredBoard, err := viewsServiceForTest(repo).MetricBoard(ctx, viewsActorForTest(admin), board.ID)
 	must(t, err)
 	if restoredBoard.AccessMode != "space" || restoredBoard.Filters.CreatedFrom == nil || !restoredBoard.Filters.CreatedFrom.Equal(start) {
 		t.Fatalf("board restoration lost access or filters: %+v", restoredBoard)

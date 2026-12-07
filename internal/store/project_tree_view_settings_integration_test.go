@@ -25,7 +25,7 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 	input := store.ViewInput{Name: "Bound tree", TypeID: "issue", Visibility: "shared", Mode: "tree",
 		Tree: &store.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2, RootSort: "created_asc",
 			Levels: []store.ProjectTreeViewLevel{{Level: 2, Sort: "title_desc"}}}}
-	view, err := repo.CreateView(ctx, admin, project.ID, input)
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -81,12 +81,12 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 		!bytes.Equal(originalSettings, readSettings()) || config.Modules[0].DefaultViewID != view.ID {
 		t.Fatalf("a same-depth relation change rewrote the view or failed to make its existing binding stale: %+v", stale)
 	}
-	unchanged, err := repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: input, Revision: stale.SettingsRevision})
+	unchanged, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, view.ID, store.ProjectViewEditInput{ViewInput: input, Revision: stale.SettingsRevision})
 	must(t, err)
 	if !unchanged.Stale || !bytes.Equal(originalSettings, readSettings()) {
 		t.Fatal("echoing the settings silently rebound a stale view")
 	}
-	fresh, err := repo.UpdateView(ctx, admin, project.ID, view.ID,
+	fresh, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, view.ID,
 		store.ProjectViewEditInput{ViewInput: input, Revision: stale.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	if fresh.Stale || !fresh.CanQuery || bytes.Equal(originalSettings, readSettings()) {
@@ -123,10 +123,10 @@ func TestScopedProjectTreeViewEditsPreserveProtectedLayerSettingsOnPostgres(t *t
 			Filter: &store.RecordQueryFilter{FieldID: "private-note", Operator: "eq", Value: json.RawMessage(`"restricted"`)}}}},
 		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: editor.MemberID, Role: "collaborator"}}},
 	}
-	_, err = repo.CreateView(ctx, admin, project.ID, input)
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "project_view_criteria_audience_conflict")
 	input.CriteriaAudience = "project_administrators"
-	view, err := repo.CreateView(ctx, admin, project.ID, input)
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	must(t, err)
 	visible, err := viewsReader.View(ctx, editor, project.ID, view.ID)
 	must(t, err)
@@ -137,13 +137,13 @@ func TestScopedProjectTreeViewEditsPreserveProtectedLayerSettingsOnPostgres(t *t
 	edit := visible.ViewInput
 	edit.Name = "Renamed by collaborator"
 	edit.Tree = nil
-	updated, err := repo.UpdateView(ctx, editor, project.ID, view.ID,
+	updated, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(editor), project.ID, view.ID,
 		store.ProjectViewEditInput{ViewInput: edit, Revision: visible.SettingsRevision})
 	must(t, err)
 	edit = updated.ViewInput
 	replacement := []string{"__status"}
 	edit.Tree.Levels[0].Columns = &replacement
-	_, err = repo.UpdateView(ctx, editor, project.ID, view.ID,
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(editor), project.ID, view.ID,
 		store.ProjectViewEditInput{ViewInput: edit, Revision: updated.SettingsRevision})
 	must(t, err)
 	full, err := viewsReader.View(ctx, admin, project.ID, view.ID)

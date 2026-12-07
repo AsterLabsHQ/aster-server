@@ -127,11 +127,11 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 
 	columns := []string{"priority"}
 	viewInput := store.ViewInput{Name: "共享缺陷", TypeID: "bug", Visibility: "shared", Mode: "list", Search: "delta", Columns: &columns}
-	shared, err := repo.CreateView(ctx, admin, project.ID, viewInput)
+	shared, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, viewInput)
 	must(t, err)
 	memberViewInput := viewInput
 	memberViewInput.Visibility = "private"
-	personal, err := repo.CreateView(ctx, editor, project.ID, memberViewInput)
+	personal, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(editor), project.ID, memberViewInput)
 	must(t, err)
 	_, err = queryRecords(repo, ctx, viewer, project.ID, store.RecordQueryInput{ViewID: personal.ID})
 	requireStatus(t, err, http.StatusNotFound)
@@ -142,12 +142,12 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 		t.Fatalf("shared view settings did not apply: %+v", viewPage)
 	}
 	viewInput.Name = "新版视图"
-	_, err = repo.UpdateView(ctx, admin, project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: shared.SettingsRevision})
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: shared.SettingsRevision})
 	must(t, err)
 	viewQuery.Cursor = viewPage.NextCursor
 	_, err = queryRecords(repo, ctx, editor, project.ID, viewQuery)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	fieldSearch, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	fieldSearch, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "字段内容视图", TypeID: "bug", Visibility: "shared", Mode: "list", Search: "sealed",
 	})
 	must(t, err)
@@ -192,7 +192,7 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	current := create("bug", "新版工作项", nil, false)
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, current.ID, store.UpdateRecordInput{Revision: current.Revision, Status: &closed})
 	must(t, err)
-	closedView, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	closedView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "已完成", Visibility: "shared", Mode: "list", StatusID: "done",
 	})
 	must(t, err)

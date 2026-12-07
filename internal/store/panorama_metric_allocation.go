@@ -5,14 +5,13 @@ import (
 	"math/big"
 	"strconv"
 	"time"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 const maxPanoramaMetricAllocationDays = 3660
 
-type PanoramaMetricDateRange struct {
-	StartDate string `json:"startDate"`
-	EndDate   string `json:"endDate"`
-}
+type PanoramaMetricDateRange = viewskit.PanoramaMetricDateRange
 
 type panoramaMetricScheduleDays struct {
 	rowIndex   int

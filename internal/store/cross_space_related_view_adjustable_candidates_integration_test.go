@@ -213,7 +213,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 		t.Fatalf("application candidate search did not honor the saved view filter: %+v", appWindow)
 	}
 	savedCursor := list(editor, windowQuery).NextCursor
-	settings, err := repo.GetRecordRelatedViewSettings(ctx, admin, source.ID, anchor.ID, viewID)
+	settings, err := viewsServiceForTest(repo).GetRecordRelatedViewSettings(ctx, viewsActorForTest(admin), source.ID, anchor.ID, viewID)
 	must(t, err)
 	input := store.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: settings.ConfigRevision, ExpectedFormID: settings.FormID, ExpectedRevision: settings.Revision,
@@ -221,7 +221,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 			FieldID: "title", Operator: "eq", Value: json.RawMessage(`"` + rejectedTitle + `"`),
 		}},
 	}
-	settings, err = repo.PutRecordRelatedViewSettings(ctx, admin, source.ID, anchor.ID, viewID, input)
+	settings, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(admin), source.ID, anchor.ID, viewID, input)
 	must(t, err)
 	windowQuery.Cursor = savedCursor
 	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, windowQuery)
@@ -232,7 +232,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 		t.Fatalf("candidate search did not adopt the instance override: %+v", changed)
 	}
 	input.ExpectedRevision, input.Operations, input.ResetToDefaults = settings.Revision, nil, true
-	_, err = repo.PutRecordRelatedViewSettings(ctx, admin, source.ID, anchor.ID, viewID, input)
+	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(admin), source.ID, anchor.ID, viewID, input)
 	must(t, err)
 
 	seedSibling := func(name, reviewEnabled string) store.Record {

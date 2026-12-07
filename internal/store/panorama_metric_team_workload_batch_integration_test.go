@@ -110,7 +110,7 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 	for _, entry := range typeRules {
 		sources = append(sources, store.PanoramaViewSource{ProjectID: project.ID, TypeID: entry.id})
 	}
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "批量动作授权", Visibility: "shared", SpaceID: space.ID, Sources: sources,
 	})
 	must(t, err)

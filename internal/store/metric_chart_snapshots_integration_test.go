@@ -40,33 +40,33 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	}
 	first := create("已纳入的公开项", "false")
 	create("只对参与人可见", "true")
-	projectView, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	projectView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "项目统计", TypeID: "work", Visibility: "shared", Mode: "metrics",
 	})
 	must(t, err)
-	panorama, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	panorama, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "全景统计", SpaceID: project.SpaceID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "work"}},
 	})
 	must(t, err)
-	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "看板统计"})
+	board, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "看板统计"})
 	must(t, err)
 	input := store.MetricChartInput{Name: "事项数", UpdateMode: "snapshot", Display: store.MetricChartDisplay{Type: "indicator"},
 		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
-	projectChart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, input)
+	projectChart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, projectView.ID, input)
 	must(t, err)
-	panoramaChart, err := repo.CreatePanoramaMetricChart(ctx, admin, panorama.ID, input)
+	panoramaChart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), panorama.ID, input)
 	must(t, err)
 	boardInput := store.MetricBoardChartInput{MetricChartInput: input,
 		Source: store.MetricBoardChartSource{Kind: "project_view", ProjectID: project.ID, ViewID: projectView.ID}}
-	boardChart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, boardInput)
+	boardChart, err := viewsServiceForTest(repo).CreateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, boardInput)
 	must(t, err)
 	projectRef := store.MetricChartRef{Kind: "project_view", ChartID: projectChart.ID, ProjectID: project.ID, ViewID: projectView.ID}
 	panoramaRef := store.MetricChartRef{Kind: "panorama_view", ChartID: panoramaChart.ID, ViewID: panorama.ID}
 	boardRef := store.MetricChartRef{Kind: "metric_board", ChartID: boardChart.ID, BoardID: board.ID}
 	refresh := func(ref store.MetricChartRef, revision int64) store.MetricChartSnapshot {
 		t.Helper()
-		item, err := repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: revision})
+		item, err := viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(admin), store.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: revision})
 		must(t, err)
 		if !item.Available || item.Result == nil || item.Chart != ref || item.CapturedAt.IsZero() || item.ChartRevision != revision {
 			t.Fatalf("invalid snapshot: %+v", item)
@@ -84,9 +84,9 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	credential := installLinkTestApplication(t, repo, admin, project, "快照只读应用", "viewer", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 	refreshInput := store.MetricChartSnapshotRefreshInput{Chart: projectRef, ChartRevision: projectChart.Revision}
-	_, err = repo.RefreshMetricChartSnapshot(ctx, app, refreshInput)
+	_, err = viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(app), refreshInput)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.RefreshMetricChartSnapshot(ctx, reader, refreshInput)
+	_, err = viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(reader), refreshInput)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	_, err = queryProjectViewMetricChart(repo, ctx, reader, project.ID, projectView.ID, projectChart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_missing")
@@ -128,12 +128,12 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 		metricsfixture.PanoramaMetricDrilldownInput{ViewRevision: panoramaResult.ViewRevision, ChartRevision: panoramaResult.ChartRevision, Keys: []*string{}, MeasureID: "count"})
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
 	fixedRecords := []store.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: first.ID}}
-	fixedView, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	fixedView, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "固定成员快照", SpaceID: project.SpaceID, Visibility: "shared", Scope: "fixed",
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "work"}}, Records: &fixedRecords,
 	})
 	must(t, err)
-	fixedChart, err := repo.CreatePanoramaMetricChart(ctx, admin, fixedView.ID, input)
+	fixedChart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), fixedView.ID, input)
 	must(t, err)
 	fixedRef := store.MetricChartRef{Kind: "panorama_view", ChartID: fixedChart.ID, ViewID: fixedView.ID}
 	fixedSnapshot := refresh(fixedRef, fixedChart.Revision)
@@ -142,7 +142,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	if !fixedCapture.Available || fixedCapture.Result == nil {
 		t.Fatalf("ordinary fixed member did not authorize snapshot proof: %+v", fixedCapture)
 	}
-	_, err = repo.UpdatePanoramaViewMembership(ctx, admin, fixedView.ID, store.PanoramaViewMembershipInput{
+	_, err = viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(admin), fixedView.ID, store.PanoramaViewMembershipInput{
 		Revision: fixedView.Revision, RemoveRecords: fixedRecords,
 	})
 	must(t, err)
@@ -167,7 +167,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 
 	boardInput.Source = store.MetricBoardChartSource{Kind: "project", ProjectID: project.ID}
 	boardInput.Revision = boardChart.Revision
-	_, err = repo.UpdateMetricBoardChart(ctx, admin, board.ID, boardChart.ID, boardInput)
+	_, err = viewsServiceForTest(repo).UpdateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, boardChart.ID, boardInput)
 	must(t, err)
 	boardHistory, err := metricChartSnapshotHistory(repo, ctx, app, boardRef)
 	must(t, err)
@@ -201,17 +201,17 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	secretInput := input
 	secretInput.Display = store.MetricChartDisplay{Type: "table"}
 	secretInput.Query.Measures = []store.PanoramaMetricMeasure{{ID: "total", Operation: "sum", ColumnID: "amount"}}
-	secretChart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, secretInput)
+	secretChart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, projectView.ID, secretInput)
 	must(t, err)
 	secretRef := projectRef
 	secretRef.ChartID = secretChart.ID
-	_, err = repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: secretRef, ChartRevision: secretChart.Revision})
+	_, err = viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(admin), store.MetricChartSnapshotRefreshInput{Chart: secretRef, ChartRevision: secretChart.Revision})
 	requireDomainError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
 	_, err = exportMetricChartCSV(repo, ctx, reader, secretRef)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 
 	input.UpdateMode, input.Revision = "live", projectChart.Revision
-	liveChart, err := repo.UpdateProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID, input)
+	liveChart, err := viewsServiceForTest(repo).UpdateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, projectView.ID, projectChart.ID, input)
 	must(t, err)
 	live, err := queryProjectViewMetricChart(repo, ctx, admin, project.ID, projectView.ID, projectChart.ID)
 	must(t, err)
@@ -244,7 +244,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	}
 	input.Revision, input.UpdateMode, input.Display = 0, "snapshot", store.MetricChartDisplay{Type: "bar"}
 	input.Query.Dimensions = []store.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "sealed"}}
-	grouped, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, input)
+	grouped, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, projectView.ID, input)
 	must(t, err)
 	groupedRef := projectRef
 	groupedRef.ChartID = grouped.ID

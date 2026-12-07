@@ -5,6 +5,8 @@ import (
 	"errors"
 )
 
+const maxPanoramaMetricDimensions = 4
+
 func validateMetricChartDisplayJSON(raw []byte) error {
 	if err := validateObjectProperties(raw, "type", "dimensions", "measureIds", "sort", "topN", "showValues", "pivot"); err != nil {
 		return err

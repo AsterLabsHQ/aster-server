@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -11,17 +12,21 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
+
+	"ones.local/backend/internal/testworld/viewsfixture"
+	"ones.local/backend/internal/viewskit"
 )
 
 func TestMetricSnapshotStorageOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openMetricSnapshotStorageTestDB(t)
 	repo := New(db)
+	viewsSvc := ViewsServiceForTest(repo)
 	actor := Principal{TenantID: DemoTenantID, MemberID: DemoMemberID}
 	viewInput := ViewInput{Name: "快照存储测试", Mode: "list", Visibility: "shared"}
-	view, err := repo.CreateView(ctx, actor, DemoProjectID, viewInput)
+	view, err := viewsSvc.CreateView(ctx, ViewsActor(actor), DemoProjectID, viewInput)
 	requireMetricSnapshotStorageOK(t, err)
-	chart, err := repo.CreateProjectViewMetricChart(ctx, actor, DemoProjectID, view.ID, MetricChartInput{
+	chart, err := viewsSvc.CreateProjectViewMetricChart(ctx, ViewsActor(actor), DemoProjectID, view.ID, MetricChartInput{
 		Name: "工作项数量", Display: MetricChartDisplay{Type: "table"},
 		Query: PanoramaMetricQueryInput{Measures: []PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
 	})
@@ -31,9 +36,16 @@ func TestMetricSnapshotStorageOnPostgres(t *testing.T) {
 		actor.TenantID, DemoProjectID).Scan(&spaceID))
 	scope := metricSnapshotScope{Ref: MetricChartRef{Kind: metricChartProjectViewOwner, ProjectID: DemoProjectID,
 		ChartID: chart.ID, ViewID: view.ID}, ProjectID: DemoProjectID, SpaceID: spaceID}
-	capture := metricSnapshotCapture{ChartRevision: chart.Revision, SourceScope: "scope", QueryScope: "query",
-		Result: MetricChartSnapshotResult{Display: MetricChartDisplay{Type: "table"}},
-		Proof:  metricSnapshotProof{ProjectIDs: []string{DemoProjectID}}}
+	proofJSON, err := json.Marshal(metricSnapshotProof{
+		ProjectIDs: []string{DemoProjectID},
+		Fields:     []metricSnapshotField{},
+		Records:    []metricSnapshotRecord{},
+		Nodes:      []metricSnapshotNode{},
+	})
+	requireMetricSnapshotStorageOK(t, err)
+	capture := viewskit.SnapshotCalculation{ChartRevision: chart.Revision, SourceScope: "scope", QueryScope: "query",
+		Result:    MetricChartSnapshotResult{Display: MetricChartDisplay{Type: "table"}},
+		ProofJSON: proofJSON}
 	streamID, err := newSystemID()
 	requireMetricSnapshotStorageOK(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO metric_chart_snapshot_streams (tenant_id,id,owner_kind,saved_chart_id,write_revision)
@@ -49,11 +61,11 @@ func TestMetricSnapshotStorageOnPostgres(t *testing.T) {
 		t.Cleanup(func() { _ = tx.Rollback() })
 		return tx
 	}
-	write := func(tx *sql.Tx, scope metricSnapshotScope) storedMetricSnapshot {
+	write := func(tx *sql.Tx, scope metricSnapshotScope) MetricChartSnapshot {
 		t.Helper()
-		item, err := persistMetricSnapshot(ctx, tx, actor.TenantID, scope, actor.MemberID, capture)
+		item, err := viewsfixture.PersistMetricSnapshotTx(ctx, tx, actor.TenantID, scope, actor.MemberID, capture)
 		requireMetricSnapshotStorageOK(t, err)
-		if !ValidMetricChartSnapshotID(item.ID) || item.CapturedAt.IsZero() || item.Scope != scope {
+		if !ValidMetricChartSnapshotID(item.ID) || item.CapturedAt.IsZero() || item.Chart != scope.Ref {
 			t.Fatalf("unexpected snapshot identity: %+v", item)
 		}
 		return item
@@ -70,7 +82,7 @@ func TestMetricSnapshotStorageOnPostgres(t *testing.T) {
 	first := begin()
 	write(first, scope)
 	requireMetricSnapshotStorageOK(t, first.Commit())
-	_, err = persistMetricSnapshot(ctx, stale, actor.TenantID, scope, actor.MemberID, capture)
+	_, err = viewsfixture.PersistMetricSnapshotTx(ctx, stale, actor.TenantID, scope, actor.MemberID, capture)
 	if !errors.As(err, &sqlError) || sqlError.Code != "40001" {
 		t.Fatalf("repeatable-read writer did not detect the stale stream revision: %v", err)
 	}
@@ -107,7 +119,7 @@ func TestMetricSnapshotStorageOnPostgres(t *testing.T) {
 	if _, err := latestMetricSnapshot(ctx, read, actor.TenantID, wrongOwner); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("saved snapshot matched a different view: %v", err)
 	}
-	if _, err := persistMetricSnapshot(ctx, read, actor.TenantID, wrongOwner, actor.MemberID, capture); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := viewsfixture.PersistMetricSnapshotTx(ctx, read, actor.TenantID, wrongOwner, actor.MemberID, capture); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("different saved owner could change snapshot retention: %v", err)
 	}
 	requireMetricSnapshotStorageOK(t, read.Commit())
@@ -159,14 +171,14 @@ func TestMetricSnapshotStorageOnPostgres(t *testing.T) {
 	requireMetricSnapshotStorageOK(t, read.Commit())
 	bad := begin()
 	detail.Ref.RecordID = differentTypeAnchor
-	_, err = persistMetricSnapshot(ctx, bad, actor.TenantID, detail, actor.MemberID, capture)
+	_, err = viewsfixture.PersistMetricSnapshotTx(ctx, bad, actor.TenantID, detail, actor.MemberID, capture)
 	if !errors.As(err, &sqlError) || sqlError.ConstraintName != "metric_chart_snapshot_streams_anchor_fk" {
 		t.Fatalf("detail snapshot accepted an anchor of a different type: %v", err)
 	}
 	requireMetricSnapshotStorageOK(t, bad.Rollback())
 	bad = begin()
 	detail.AnchorTypeID = "asset"
-	_, err = persistMetricSnapshot(ctx, bad, actor.TenantID, detail, actor.MemberID, capture)
+	_, err = viewsfixture.PersistMetricSnapshotTx(ctx, bad, actor.TenantID, detail, actor.MemberID, capture)
 	if !errors.As(err, &sqlError) || sqlError.ConstraintName != "metric_chart_snapshot_streams_detail_chart_fk" {
 		t.Fatalf("detail snapshot accepted another type's chart: %v", err)
 	}

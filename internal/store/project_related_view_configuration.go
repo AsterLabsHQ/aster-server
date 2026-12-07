@@ -58,7 +58,7 @@ func normalizeProjectRelatedView(view *ProjectDetailRelatedView, seen map[string
 		return err
 	}
 	view.DefaultOperations = nil
-	if operations.active() {
+	if operations.Active() {
 		view.DefaultOperations = &operations
 	}
 	return nil
@@ -310,7 +310,7 @@ func validateProjectRelatedViewDefaultOperations(view ProjectDetailRelatedView) 
 	if operations == nil {
 		return nil
 	}
-	columns, err := operations.columns(configuredRelatedViewColumns(view.Columns))
+	columns, err := recordRelatedViewOperationsColumns(*operations, configuredRelatedViewColumns(view.Columns))
 	if err != nil || operations.Filter == nil {
 		return err
 	}

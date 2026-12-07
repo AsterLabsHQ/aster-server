@@ -219,7 +219,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 		}
 	}
 
-	inProgress, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	inProgress, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "只看进行中", Visibility: "shared", Mode: "list", StatusID: "in_progress",
 	})
 	must(t, err)

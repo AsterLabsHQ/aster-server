@@ -105,7 +105,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	_, err = repo.GetRecordNodePersonalPlan(ctx, participant, manual.ID, manualItem.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "node_personal_plan_not_found")
 	refs := []store.PanoramaViewRecordRef{{ProjectID: manual.ID, RecordID: manualItem.ID}, {ProjectID: dynamic.ID, RecordID: dynamicItem.ID}}
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "固定范围的个人计划", Visibility: "shared", SpaceID: home.ID, Scope: "fixed", Records: &refs,
 		Sources: []store.PanoramaViewSource{{ProjectID: manual.ID, TypeID: "delivery"}, {ProjectID: dynamic.ID, TypeID: "delivery"}},
 	})
@@ -116,7 +116,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 			{ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 		DateRange: &store.PanoramaMetricDateRange{StartDate: "2026-12-07", EndDate: "2026-12-08"},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "本人节点投入", Query: query})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "本人节点投入", Query: query})
 	must(t, err)
 	assertChart := func(actor store.Principal, rows int64, raw, window string) {
 		t.Helper()

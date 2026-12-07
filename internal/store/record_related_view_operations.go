@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 type RecordRelatedViewQuery struct {
@@ -29,12 +31,7 @@ func (input RecordRelatedViewQuery) treeQuery() RecordTreeQuery {
 		ParentLevel: input.ParentLevel, ExpandDepth: input.ExpandDepth, Search: input.Search}
 }
 
-type RecordRelatedViewOperations struct {
-	Filter        *RecordQueryFilter `json:"filter,omitempty"`
-	SortColumnID  string             `json:"sortColumnId,omitempty"`
-	SortDirection string             `json:"sortDirection,omitempty"`
-	GroupColumnID string             `json:"groupColumnId,omitempty"`
-}
+type RecordRelatedViewOperations = viewskit.RecordRelatedViewOperations
 
 func normalizeRecordRelatedViewOperations(input RecordRelatedViewQuery) (RecordRelatedViewOperations, error) {
 	filter, err := normalizeRecordQueryFilter(input.Filter)
@@ -59,11 +56,7 @@ func invalidRelatedViewOperationColumn() error {
 	return invalid("invalid_related_view_column", "关联视图中没有可用于当前操作的列")
 }
 
-func (operations RecordRelatedViewOperations) active() bool {
-	return operations.Filter != nil || operations.SortColumnID != "" || operations.GroupColumnID != ""
-}
-
-func (operations RecordRelatedViewOperations) scope(base string) string {
+func recordRelatedViewOperationsScope(operations RecordRelatedViewOperations, base string) string {
 	raw, _ := json.Marshal(operations)
 	return recordQueryChecksum(append(append([]byte(base), 0), raw...))
 }
@@ -77,7 +70,7 @@ func (column relatedViewOperationColumn) raw() string      { return column.alias
 func (column relatedViewOperationColumn) value() string    { return column.alias + "_value" }
 func (column relatedViewOperationColumn) readable() string { return column.alias + "_readable" }
 
-func (operations RecordRelatedViewOperations) columns(available []RecordRelatedViewColumn) ([]relatedViewOperationColumn, error) {
+func recordRelatedViewOperationsColumns(operations RecordRelatedViewOperations, available []RecordRelatedViewColumn) ([]relatedViewOperationColumn, error) {
 	var ids []string
 	if operations.Filter != nil {
 		ids = collectRecordFilterFields(*operations.Filter, nil)
@@ -207,7 +200,7 @@ func relatedViewOperationDigest(row detailRelatedRow) string {
 
 func queryRecordRelatedViewOperations(ctx context.Context, query relatedViewSQL, candidates string, definitions []ProjectRelatedViewColumn,
 	available []RecordRelatedViewColumn, operations RecordRelatedViewOperations, position relatedViewOperationCursor, limit int) ([]detailRelatedRow, error) {
-	columns, err := operations.columns(available)
+	columns, err := recordRelatedViewOperationsColumns(operations, available)
 	if err != nil {
 		if position.RecordID != "" {
 			return nil, conflict("stale_query_cursor", "关联视图的可查询列已更改，请重新加载")

@@ -98,7 +98,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	newTask(otherProject, other, "visible-task", "", "跨项目普通任务", tuesday, tuesday, 35, first.MemberID)
 	selection := []store.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: parent.ID}, {ProjectID: project.ID, RecordID: filtered.ID},
 		{ProjectID: project.ID, RecordID: hidden.ID}, {ProjectID: project.ID, RecordID: direct.ID}, {ProjectID: otherProject.ID, RecordID: other.ID}}
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "固定根项与普通任务", Visibility: "shared", SpaceID: space.ID, Scope: "fixed", Records: &selection,
 		Sources: []store.PanoramaViewSource{
 			{ProjectID: project.ID, TypeID: "delivery", Filter: &store.RecordQueryFilter{FieldID: "extended", Operator: "eq", Value: json.RawMessage(`true`)}},
@@ -113,7 +113,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 		Measures: []store.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"},
 			{ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "展开普通任务", Query: input})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "展开普通任务", Query: input})
 	must(t, err)
 	assertBucket := func(result metricsfixture.PanoramaMetricResult, projectID, memberID string, count int64, raw, window string) {
 		t.Helper()

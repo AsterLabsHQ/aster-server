@@ -9,16 +9,10 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/viewskit"
 )
 
-type RecordQueryFilter struct {
-	All           []RecordQueryFilter `json:"all,omitempty"`
-	Any           []RecordQueryFilter `json:"any,omitempty"`
-	FieldID       string              `json:"fieldId,omitempty"`
-	Operator      string              `json:"operator,omitempty"`
-	Value         json.RawMessage     `json:"value,omitempty"`
-	AnchorFieldID string              `json:"anchorFieldId,omitempty"`
-}
+type RecordQueryFilter = viewskit.RecordQueryFilter
 
 func invalidRecordFilter(message string) error { return invalid("invalid_record_filter", message) }
 

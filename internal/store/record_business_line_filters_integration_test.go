@@ -57,7 +57,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	lines[1].Active = false
 	directory, err = definitionServiceForTest(repo).ReplaceSpaceBusinessLines(ctx, definitionActorForTest(admin), space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{Revision: directory.Revision, Items: lines})
 	must(t, err)
-	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "主线及未分配", Visibility: "shared", Mode: "list",
 		BusinessLineFilter: &store.BusinessLineFilter{RoutingKeys: []string{"delivery"}, IncludeDescendants: true, IncludeUnassigned: true},
 	})

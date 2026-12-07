@@ -11,6 +11,7 @@ import (
 	"ones.local/backend/internal/authz"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 const testPanoramaSettingsToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -75,6 +76,7 @@ func TestPanoramaViewHTTPValidation(t *testing.T) {
 type panoramaQueryTestStore struct {
 	testStore
 	panoramaapi.Reader
+	viewsWriteTestService
 	queryInput querypanorama.ViewQueryInput
 	viewInput  store.PanoramaViewInput
 	editInput  store.PanoramaViewEditInput
@@ -85,12 +87,12 @@ func (s *panoramaQueryTestStore) QueryPanoramaView(_ context.Context, _ authz.Su
 	return querypanorama.ViewPage{Items: []querypanorama.ViewItem{}, ViewRevision: testPanoramaSettingsToken}, nil
 }
 
-func (s *panoramaQueryTestStore) UpdatePanoramaView(_ context.Context, _ store.Principal, id string, input store.PanoramaViewEditInput) (store.PanoramaView, error) {
+func (s *panoramaQueryTestStore) UpdatePanoramaView(_ context.Context, _ viewskit.Actor, id string, input store.PanoramaViewEditInput) (store.PanoramaView, error) {
 	s.editInput = input
 	return store.PanoramaView{ID: id, Revision: input.Revision}, nil
 }
 
-func (s *panoramaQueryTestStore) CreatePanoramaView(_ context.Context, _ store.Principal, input store.PanoramaViewInput) (store.PanoramaView, error) {
+func (s *panoramaQueryTestStore) CreatePanoramaView(_ context.Context, _ viewskit.Actor, input store.PanoramaViewInput) (store.PanoramaView, error) {
 	s.viewInput = input
 	return store.PanoramaView{ID: "panorama", PanoramaViewInput: input}, nil
 }

@@ -69,7 +69,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		return item
 	}
 	shot, asset := create("shot", "zhou", "chen"), create("asset")
-	shotView, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	shotView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "镜头列表", Visibility: "shared", TypeID: "shot", Mode: "list",
 	})
 	must(t, err)
@@ -168,7 +168,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	}
 	_, err = repo.CreateRecord(ctx, chen, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "越权创建"}, "")
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.CreateView(ctx, chen, project.ID, store.ViewInput{
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(chen), project.ID, store.ViewInput{
 		Name: "越权创建", Visibility: "private", TypeID: "shot", Mode: "list",
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "unknown_view_type")

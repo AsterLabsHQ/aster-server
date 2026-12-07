@@ -6,384 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/viewskit"
 )
 
-type ViewInput struct {
-	Name               string                       `json:"name"`
-	Visibility         string                       `json:"visibility"`
-	CriteriaAudience   string                       `json:"criteriaAudience,omitempty"`
-	Scope              string                       `json:"scope,omitempty"`
-	TypeID             string                       `json:"typeId,omitempty"`
-	Mode               string                       `json:"mode"`
-	Search             string                       `json:"search,omitempty"`
-	StatusID           string                       `json:"statusId,omitempty"`
-	Descending         bool                         `json:"descending"`
-	Columns            *[]string                    `json:"columns,omitempty"`
-	AssigneeID         string                       `json:"assigneeId,omitempty"`
-	BusinessLineFilter *BusinessLineFilter          `json:"businessLineFilter,omitempty"`
-	Filter             *RecordQueryFilter           `json:"filter,omitempty"`
-	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
-	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
-	Tree               *ProjectTreeViewSettings     `json:"tree,omitempty"`
-	Schedule           *ProjectViewScheduleSettings `json:"schedule,omitempty"`
-	Revision           int64                        `json:"revision,omitempty"`
-	RecordIDs          *[]string                    `json:"recordIds,omitempty"`
-	Access             *ViewAccessSettings          `json:"access,omitempty"`
-}
-
-type SavedView struct {
-	ViewInput
-	ID                 string `json:"id"`
-	AccessMode         string `json:"accessMode,omitempty"`
-	CanEdit            bool   `json:"canEdit"`
-	CanQuery           bool   `json:"canQuery"`
-	CanDelete          bool   `json:"canDelete"`
-	CanManageAccess    bool   `json:"canManageAccess"`
-	Stale              bool   `json:"stale,omitempty"`
-	memberGrantRole    string
-	memberGrantDirect  bool
-	activeGeneration   int64
-	treeBinding        string
-	treeRevisionState  string
-	SettingsRevision   ProjectViewSettingsRevision   `json:"-"`
-	MembershipRevision ProjectViewMembershipRevision `json:"-"`
-	LifecycleRevision  ProjectViewLifecycleRevision  `json:"-"`
-	CanAddFixedMembers bool                          `json:"-"`
-}
-
-func (s *Store) CreateView(ctx context.Context, actor Principal, projectID string, input ViewInput) (SavedView, error) {
-	ctx = s.withSearchWriter(ctx)
-	if actor.IsApplication() {
-		return SavedView{}, applicationOperationForbidden()
-	}
-	if input.Revision != 0 {
-		return SavedView{}, invalid("invalid_view_revision", "新建视图时省略版本号")
-	}
-	if err := normalizeView(&input); err != nil {
-		return SavedView{}, err
-	}
-	seed, err := fixedViewSeed(input)
-	if err != nil {
-		return SavedView{}, err
-	}
-	access, err := initialViewAccess(input)
-	if err != nil {
-		return SavedView{}, err
-	}
-	input.RecordIDs, input.Access = nil, nil
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return SavedView{}, err
-	}
-	defer tx.Rollback()
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return SavedView{}, err
-	}
-	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.create", true)
-	if err != nil {
-		return SavedView{}, err
-	}
-	if err := allowViewWrite(input.Visibility, role); err != nil {
-		return SavedView{}, err
-	}
-	if err := requireViewTypeWriteAccess(ctx, tx, actor, projectID, input.TypeID, role); err != nil {
-		return SavedView{}, err
-	}
-	view := SavedView{ViewInput: input, ID: uuid.NewString(), AccessMode: access.Mode, activeGeneration: 1}
-	catalog, err := readViewCatalog(ctx, tx, actor.TenantID, projectID, []SavedView{view})
-	if err != nil {
-		return SavedView{}, err
-	}
-	viewAccess := newRecordAccess(tx, actor, projectID)
-	viewAccess.writing = true
-	projection := newProjectViewSettingsProjection(viewAccess, catalog, role)
-	if err := projection.validateTreeSelection(ctx, view.ViewInput); err != nil {
-		return SavedView{}, err
-	}
-	if err := projection.validateSubmittedFields(ctx, view.ViewInput); err != nil {
-		return SavedView{}, err
-	}
-	if err := catalog.validate(view.ViewInput); err != nil {
-		return SavedView{}, err
-	}
-	view.treeBinding, err = bindProjectTreeView(catalog.definition, view.ViewInput)
-	if err != nil {
-		return SavedView{}, err
-	}
-	if err := projection.validateSubmittedScheduleColumns(ctx, input, input.Schedule, view.treeBinding); err != nil {
-		return SavedView{}, err
-	}
-	if len(seed) != 0 {
-		if err := checkFixedViewRecords(ctx, tx, actor, projectID, input.TypeID, role, seed, true); err != nil {
-			return SavedView{}, err
-		}
-	}
-	if err := validateViewAccessMembers(ctx, tx, actor.TenantID, projectID, access.Grants); err != nil {
-		return SavedView{}, err
-	}
-	if err := validateViewAccessGroups(ctx, tx, actor.TenantID, projectID, nil, access.GroupGrants); err != nil {
-		return SavedView{}, err
-	}
-	data, err := marshalProjectViewSettings(input, view.treeBinding)
-	if err != nil {
-		return SavedView{}, err
-	}
-	view.Revision = 1
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_views (tenant_id, project_id, id, created_by_member_id, visibility, revision, settings, access_mode)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		actor.TenantID, projectID, view.ID, actor.MemberID, view.Visibility, view.Revision, string(data), access.Mode); err != nil {
-		return SavedView{}, err
-	}
-	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", view.ID, view.Name); err != nil {
-		return SavedView{}, err
-	}
-	if err := insertViewAccessGrants(ctx, tx, actor.TenantID, projectID, view.ID, access.Grants); err != nil {
-		return SavedView{}, err
-	}
-	if err := insertViewAccessGroupGrants(ctx, tx, actor.TenantID, projectID, view.ID, access.GroupGrants); err != nil {
-		return SavedView{}, err
-	}
-	if len(seed) != 0 {
-		if _, err := addFixedViewRecords(ctx, tx, actor.TenantID, projectID, view.ID, seed); err != nil {
-			return SavedView{}, err
-		}
-	}
-	if err := appendSharedViewEvent(ctx, tx, actor, projectID, view, "project.view_created"); err != nil {
-		return SavedView{}, err
-	}
-	if err := projection.commandMetadata(ctx, &view); err != nil {
-		return SavedView{}, err
-	}
-	return view, tx.Commit()
-}
-
-func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, viewID string, edit ProjectViewEditInput) (SavedView, error) {
-	ctx = s.withSearchWriter(ctx)
-	if !ValidProjectViewSettingsRevision(edit.Revision) {
-		return SavedView{}, invalid("invalid_view_revision", "请提供当前可编辑视图设置的版本")
-	}
-	input := edit.ViewInput
-	input.Revision = 0
-	if input.RecordIDs != nil {
-		return SavedView{}, invalidFixedViewMembership()
-	}
-	if input.Access != nil {
-		return SavedView{}, invalidViewAccess("请通过视图权限接口修改授权")
-	}
-	scopeSpecified := input.Scope != ""
-	requestedAudience := input.CriteriaAudience
-	if err := normalizeView(&input); err != nil {
-		return SavedView{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return SavedView{}, err
-	}
-	defer tx.Rollback()
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return SavedView{}, err
-	}
-	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.edit", true)
-	if err != nil {
-		return SavedView{}, err
-	}
-	item, err := findView(ctx, tx, actor, projectID, viewID, role == "admin")
-	if errors.Is(err, sql.ErrNoRows) {
-		return SavedView{}, missing("view_not_found", "视图不存在或无法访问")
-	}
-	if err != nil {
-		return SavedView{}, err
-	}
-	if err := allowViewEdit(ctx, tx, actor, projectID, item, role); err != nil {
-		return SavedView{}, err
-	}
-	if err := requireViewTypeWriteAccess(ctx, tx, actor, projectID, item.TypeID, role); err != nil {
-		return SavedView{}, err
-	}
-	if item.Visibility != input.Visibility {
-		return SavedView{}, invalid("immutable_view_visibility", "可见范围不可修改，可另存为新视图")
-	}
-	if scopeSpecified && item.Scope != input.Scope {
-		return SavedView{}, conflict("immutable_view_scope", "不能修改已保存视图的范围方式，请另存为新视图")
-	}
-	input.Scope = item.Scope
-	if input.Scope == viewScopeFixed && item.TypeID != input.TypeID {
-		return SavedView{}, conflict("immutable_fixed_view_type", "不能修改固定范围视图的工作项类型")
-	}
-	if requestedAudience == "" {
-		input.CriteriaAudience = item.CriteriaAudience
-	}
-	audienceChanged := item.CriteriaAudience != input.CriteriaAudience
-	if audienceChanged && (role != "admin" || !edit.ReplaceCriteria) {
-		return SavedView{}, projectViewCriteriaForbidden()
-	}
-	fullCriteria := role == "admin" || (item.Visibility == "private" && edit.ReplaceCriteria)
-	if edit.ReplaceCriteria && !fullCriteria {
-		return SavedView{}, projectViewCriteriaForbidden()
-	}
-	if !fullCriteria && (item.TypeID != input.TypeID || item.Mode != input.Mode) {
-		return SavedView{}, projectViewCriteriaForbidden()
-	}
-	if item.TypeID != input.TypeID {
-		if err := requireViewTypeWriteAccess(ctx, tx, actor, projectID, input.TypeID, role); err != nil {
-			return SavedView{}, err
-		}
-	}
-	candidate := item
-	candidate.ViewInput = input
-	catalog, err := readViewCatalog(ctx, tx, actor.TenantID, projectID, []SavedView{item, candidate})
-	if err != nil {
-		return SavedView{}, err
-	}
-	viewAccess := newRecordAccess(tx, actor, projectID)
-	viewAccess.writing = true
-	projection := newProjectViewSettingsProjection(viewAccess, catalog, role)
-	visible := item
-	if err := projection.metadata(ctx, &visible); err != nil {
-		return SavedView{}, err
-	}
-	if visible.SettingsRevision != edit.Revision {
-		return SavedView{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
-	}
-	if item.TypeID != input.TypeID {
-		scope := configScope{tx: tx, tenant: actor.TenantID, project: projectID}
-		if err := scope.requireViewUnbound(ctx, viewID); err != nil {
-			return SavedView{}, err
-		}
-	}
-	if edit.ReplaceCriteria {
-		if err := projection.validateTreeSelection(ctx, input); err != nil {
-			return SavedView{}, err
-		}
-	}
-	if err := projection.validateSubmittedFields(ctx, input); err != nil {
-		return SavedView{}, err
-	}
-	if item.CriteriaAudience == projectViewCriteriaAdmins && !edit.ReplaceCriteria {
-		// An unrelated edit retains this audience's query. An administrator
-		// explicitly confirms a replacement, including clearing a criterion.
-		input.Search, input.StatusID, input.AssigneeID = item.Search, item.StatusID, item.AssigneeID
-		input.BusinessLineFilter, input.Descending = item.BusinessLineFilter, item.Descending
-		if fullCriteria {
-			input.Filter, input.FormulaSort, input.GroupFieldID = item.Filter, item.FormulaSort, item.GroupFieldID
-		}
-	}
-	candidate.treeBinding, err = projection.prepareTreeViewUpdate(ctx, item, visible, &input, edit.ReplaceCriteria)
-	if err != nil {
-		return SavedView{}, err
-	}
-	submittedSchedule := input.Schedule
-	if err := projection.validateSubmittedScheduleColumns(ctx, input, submittedSchedule, candidate.treeBinding); err != nil {
-		return SavedView{}, err
-	}
-	if err := projection.prepareScheduleUpdate(ctx, item, visible, &input, edit.ReplaceCriteria); err != nil {
-		return SavedView{}, err
-	}
-	validation := input
-	if !fullCriteria {
-		fields, err := projection.readableFields(ctx, item.TypeID)
-		if err != nil {
-			return SavedView{}, err
-		}
-		input, err = mergeScopedProjectViewSettings(item.ViewInput, visible.ViewInput, input, fields)
-		if err != nil {
-			return SavedView{}, err
-		}
-		// Existing fields can become stale after a configuration release.
-		// Unrelated changes must not be rejected based on retained private settings.
-		validation.Filter, validation.FormulaSort, validation.GroupFieldID = nil, nil, ""
-		validation.Schedule = submittedSchedule
-		if validation.Tree != nil {
-			settings := *validation.Tree
-			settings.Levels = nil
-			validation.Tree = &settings
-		}
-	}
-	validationView := candidate
-	validationView.ViewInput = validation
-	if err := catalog.validateSaved(validationView); err != nil && (edit.ReplaceCriteria || !isStaleProjectTreeView(err)) {
-		return SavedView{}, err
-	}
-
-	input.Revision = item.Revision
-	if item.treeBinding == candidate.treeBinding && reflect.DeepEqual(item.ViewInput, input) {
-		if err := projectViewMembershipMetadata(ctx, projection.access, &visible); err != nil {
-			return SavedView{}, err
-		}
-		return visible, tx.Commit()
-	}
-	candidate.ViewInput = input
-	input.Revision = 0
-	data, err := marshalProjectViewSettings(input, candidate.treeBinding)
-	if err != nil {
-		return SavedView{}, err
-	}
-	candidate.Revision++
-	if _, err := tx.ExecContext(ctx, `UPDATE project_views SET settings = $4, revision = $5
-		WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
-		actor.TenantID, projectID, viewID, string(data), candidate.Revision); err != nil {
-		return SavedView{}, err
-	}
-	if item.Name != candidate.Name {
-		if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", viewID, candidate.Name); err != nil {
-			return SavedView{}, err
-		}
-	}
-	if err := appendSharedViewEvent(ctx, tx, actor, projectID, candidate, "project.view_updated"); err != nil {
-		return SavedView{}, err
-	}
-	if err := projection.commandMetadata(ctx, &candidate); err != nil {
-		return SavedView{}, err
-	}
-	return candidate, tx.Commit()
-}
-
-func (s *Store) DeleteView(ctx context.Context, actor Principal, projectID, viewID string, revision ProjectViewLifecycleRevision) error {
-	ctx = s.withSearchWriter(ctx)
-	if !ValidProjectViewLifecycleRevision(revision) {
-		return invalid("invalid_view_revision", "请提供视图版本号")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.delete", true)
-	if err != nil {
-		return err
-	}
-	item, err := findView(ctx, tx, actor, projectID, viewID, role == "admin")
-	if errors.Is(err, sql.ErrNoRows) {
-		return tx.Commit()
-	}
-	if err != nil {
-		return err
-	}
-	if err := allowViewWrite(item.Visibility, role); err != nil {
-		return err
-	}
-	if err := requireViewTypeWriteAccess(ctx, tx, actor, projectID, item.TypeID, role); err != nil {
-		return err
-	}
-	if projectViewLifecycleRevision(actor, projectID, item.ID, false, item.Revision) != revision {
-		return conflict("stale_view_revision", "视图已更改，请刷新后重试")
-	}
-	scope := configScope{tx: tx, tenant: actor.TenantID, project: projectID}
-	if err := scope.requireViewUnbound(ctx, viewID); err != nil {
-		return err
-	}
-	if err := markProjectViewDeleted(ctx, tx, actor, projectID, item); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
+type (
+	ViewInput = viewskit.ViewInput
+	SavedView = viewskit.SavedView
+)
 
 func projectViewRole(ctx context.Context, tx *sql.Tx, actor Principal, projectID, permissionID string, lock bool) (string, error) {
 	scope, err := recordAuthorizationContext(tx, actor, projectID, permissionID)
@@ -455,7 +88,7 @@ func scanProjectView(row scanner, withMode, withGrant bool) (SavedView, error) {
 		targets = append(targets, &item.AccessMode)
 	}
 	if withGrant {
-		targets = append(targets, &item.memberGrantRole, &item.memberGrantDirect, &item.activeGeneration)
+		targets = append(targets, &item.MemberGrantRole, &item.MemberGrantDirect, &item.ActiveGeneration)
 	}
 	if err := row.Scan(targets...); err != nil {
 		return SavedView{}, err
@@ -464,8 +97,14 @@ func scanProjectView(row scanner, withMode, withGrant bool) (SavedView, error) {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return SavedView{}, err
 	}
-	item.ViewInput, item.treeBinding = settings.ViewInput, settings.TreeBinding
+	item.ViewInput, item.TreeBinding = settings.ViewInput, settings.TreeBinding
 	item.RecordIDs, item.Access = nil, nil
+	normalizeStoredProjectView(&item)
+	item.Revision = revision
+	return item, nil
+}
+
+func normalizeStoredProjectView(item *SavedView) {
 	// JSONB rewrites numbers to decimal notation. Reapply the filter's
 	// canonical JSON so equivalent edits preserve the saved view revision.
 	if filter, err := normalizeRecordQueryFilter(item.Filter); err == nil {
@@ -477,8 +116,6 @@ func scanProjectView(row scanner, withMode, withGrant bool) (SavedView, error) {
 	if schedule, err := normalizeProjectViewScheduleSettings(item.Schedule, item.Mode); err == nil {
 		item.Schedule = schedule
 	}
-	item.Revision = revision
-	return item, nil
 }
 
 func normalizeView(input *ViewInput) error {
@@ -558,13 +195,6 @@ func normalizeViewFieldCriteria(input *ViewInput) error {
 	}
 	input.Filter = filter
 	return normalizeRecordFormulaSort(input.FormulaSort)
-}
-
-func allowViewWrite(visibility, role string) error {
-	if visibility == "shared" && role != "admin" {
-		return &Error{Code: "project_admin_required", Message: "需要项目管理员权限管理共享视图", Status: 403}
-	}
-	return nil
 }
 
 func appendSharedViewEvent(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, view SavedView, eventType string) error {

@@ -6,49 +6,17 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 const maxProjectViewScheduleAssignees = 100
 
-type ProjectViewScheduleSettings struct {
-	Columns          *[]string                      `json:"columns,omitempty"`
-	Levels           []ProjectViewScheduleLevel     `json:"levels,omitempty"`
-	NodeFilter       *ProjectViewScheduleNodeFilter `json:"nodeFilter,omitempty"`
-	ShowTasks        bool                           `json:"showTasks,omitempty"`
-	ShowDependencies bool                           `json:"showDependencies,omitempty"`
-}
-
-type ProjectViewScheduleLevel struct {
-	Level   int       `json:"level"`
-	Columns *[]string `json:"columns"`
-}
-
-type ProjectViewScheduleNodeFilter struct {
-	ScheduleRequired *bool    `json:"scheduleRequired,omitempty"`
-	Name             string   `json:"name,omitempty"`
-	Statuses         []string `json:"statuses,omitempty"`
-	AssigneeIDs      []string `json:"assigneeIds,omitempty"`
-	Scheduled        *bool    `json:"scheduled,omitempty"`
-}
-
-func (settings ProjectViewScheduleSettings) columns(level int) *[]string {
-	if level == 1 {
-		return settings.Columns
-	}
-	for _, override := range settings.Levels {
-		if override.Level == level {
-			return override.Columns
-		}
-	}
-	return nil
-}
-
-func (settings *ProjectViewScheduleSettings) assignees() []string {
-	if settings == nil || settings.NodeFilter == nil {
-		return nil
-	}
-	return settings.NodeFilter.AssigneeIDs
-}
+type (
+	ProjectViewScheduleSettings   = viewskit.ProjectViewScheduleSettings
+	ProjectViewScheduleLevel      = viewskit.ProjectViewScheduleLevel
+	ProjectViewScheduleNodeFilter = viewskit.ProjectViewScheduleNodeFilter
+)
 
 func normalizeProjectViewScheduleSettings(settings *ProjectViewScheduleSettings, mode string) (*ProjectViewScheduleSettings, error) {
 	if settings == nil {
@@ -115,7 +83,7 @@ func (catalog viewCatalog) validateSchedule(settings *ProjectViewScheduleSetting
 	if err := validateViewColumns(settings.Columns, rootFields); err != nil {
 		return err
 	}
-	for _, id := range settings.assignees() {
+	for _, id := range settings.Assignees() {
 		if !catalog.members[id] {
 			return invalid("unknown_view_schedule_assignee", "请选择当前项目的节点负责人")
 		}
@@ -148,7 +116,7 @@ func (projection projectViewSettingsProjection) validateSubmittedScheduleColumns
 	if len(submitted.Levels) == 0 {
 		return nil
 	}
-	tree, err := resolveProjectTreeView(projection.catalog.definition, SavedView{ViewInput: input, treeBinding: treeBinding})
+	tree, err := resolveProjectTreeView(projection.catalog.definition, SavedView{ViewInput: input, TreeBinding: treeBinding})
 	if err != nil {
 		return projectViewCriteriaForbidden()
 	}
@@ -231,7 +199,7 @@ func (projection projectViewSettingsProjection) mergeScheduleLevels(ctx context.
 			if !allowed {
 				return nil, projectViewCriteriaForbidden()
 			}
-			level.Columns, err = mergeScopedProjectViewColumns(stored.columns(level.Level), visible.columns(level.Level), level.Columns, fields)
+			level.Columns, err = mergeScopedProjectViewColumns(stored.ColumnsForLevel(level.Level), visible.ColumnsForLevel(level.Level), level.Columns, fields)
 			if err != nil {
 				return nil, err
 			}

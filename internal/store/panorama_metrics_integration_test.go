@@ -95,7 +95,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		}
 		return result
 	}
-	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), store.PanoramaViewInput{
 		Name: "发布评审指标", SpaceID: home.ID, Visibility: "shared", Scope: "fixed", Records: &selected,
 		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}},
 			GroupGrants: []store.ViewAccessGroupGrant{{GroupID: team.ID, Role: "collaborator"}}},
@@ -202,15 +202,15 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	})
 
 	chartInput := store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "分阶段估算", Query: input}
-	_, err = repo.CreatePanoramaMetricChart(ctx, reader, view.ID, chartInput)
+	_, err = viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(reader), view.ID, chartInput)
 	requireStatus(t, err, http.StatusForbidden)
-	chart, err := repo.CreatePanoramaMetricChart(ctx, editor, view.ID, chartInput)
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(editor), view.ID, chartInput)
 	must(t, err)
 	if !chart.Available || chart.Revision != 1 || chart.Query == nil || chart.Display == nil || chart.Display.Type != "table" ||
 		chart.Owner != (store.MetricChartOwner{Kind: "panorama_view", ID: view.ID}) || !store.ValidMetricChartID(chart.ID) {
 		t.Fatalf("unexpected saved metric chart: %+v", chart)
 	}
-	list, err := repo.PanoramaMetricCharts(ctx, reader, view.ID)
+	list, err := viewsServiceForTest(repo).PanoramaMetricCharts(ctx, viewsActorForTest(reader), view.ID)
 	must(t, err)
 	position := slices.IndexFunc(list, func(candidate store.MetricChart) bool { return candidate.ID == chart.ID })
 	if position < 0 || list[position].Owner != chart.Owner || !list[position].Available || list[position].Query != nil ||
@@ -227,24 +227,24 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_metrics_outbox_rollback
 		CHECK(event_type <> 'space.metric_chart_updated') NOT VALID`)
 	must(t, err)
-	if _, err := repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput); err == nil {
+	if _, err := viewsServiceForTest(repo).UpdatePanoramaMetricChart(ctx, viewsActorForTest(editor), view.ID, chart.ID, chartInput); err == nil {
 		t.Fatal("chart settings committed without their audit event")
 	}
-	retained, err := repo.PanoramaMetricChart(ctx, editor, view.ID, chart.ID)
+	retained, err := viewsServiceForTest(repo).PanoramaMetricChart(ctx, viewsActorForTest(editor), view.ID, chart.ID)
 	must(t, err)
 	if retained.Revision != chart.Revision || retained.Name != chart.Name || retained.Display == nil || retained.Display.Type != "table" {
 		t.Fatalf("outbox failure partially committed chart update: %+v", retained)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT test_panorama_metrics_outbox_rollback`)
 	must(t, err)
-	updated, err := repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput)
+	updated, err := viewsServiceForTest(repo).UpdatePanoramaMetricChart(ctx, viewsActorForTest(editor), view.ID, chart.ID, chartInput)
 	must(t, err)
 	if updated.Revision != chart.Revision+1 || updated.Name != chartInput.Name || updated.Display == nil || updated.Display.Type != "bar" || !updated.Display.ShowValues {
 		t.Fatalf("display-only update did not advance the chart revision: %+v", updated)
 	}
-	_, err = repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaMetricChart(ctx, viewsActorForTest(editor), view.ID, chart.ID, chartInput)
 	requireStatus(t, err, http.StatusConflict)
-	viewAgain, err := repo.PanoramaView(ctx, owner, view.ID)
+	viewAgain, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(owner), view.ID)
 	must(t, err)
 	if viewAgain.Revision != view.Revision {
 		t.Fatalf("editing a chart changed the underlying view revision: %+v", viewAgain)
@@ -252,10 +252,10 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	secondOnly := store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "第二来源投入", Query: store.PanoramaMetricQueryInput{
 		Measures: []store.PanoramaMetricMeasure{measure("sum", "sum", "second-effort")},
 	}}
-	chart2, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, secondOnly)
+	chart2, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(owner), view.ID, secondOnly)
 	must(t, err)
 	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
-	unavailable, err := repo.PanoramaMetricChart(ctx, reader, view.ID, chart2.ID)
+	unavailable, err := viewsServiceForTest(repo).PanoramaMetricChart(ctx, viewsActorForTest(reader), view.ID, chart2.ID)
 	must(t, err)
 	if unavailable.Available || unavailable.Query != nil || unavailable.Display != nil {
 		t.Fatalf("saved chart exposed a configuration tied to an unavailable source: %+v", unavailable)
@@ -272,9 +272,9 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		t.Fatalf("revoked source still affected saved metric: %+v", saved)
 	}
 	value(pending, "sum", "9007199254740993")
-	requireStatus(t, repo.DeletePanoramaMetricChart(ctx, reader, view.ID, chart.ID, updated.Revision), http.StatusForbidden)
-	must(t, repo.DeletePanoramaMetricChart(ctx, editor, view.ID, chart.ID, updated.Revision))
-	_, err = repo.PanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	requireStatus(t, viewsServiceForTest(repo).DeletePanoramaMetricChart(ctx, viewsActorForTest(reader), view.ID, chart.ID, updated.Revision), http.StatusForbidden)
+	must(t, viewsServiceForTest(repo).DeletePanoramaMetricChart(ctx, viewsActorForTest(editor), view.ID, chart.ID, updated.Revision))
+	_, err = viewsServiceForTest(repo).PanoramaMetricChart(ctx, viewsActorForTest(reader), view.ID, chart.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	var entries int
 	var payloads string
@@ -301,10 +301,10 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = queryPanoramaMetricChart(repo, ctx, editor, view.ID, chart2.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.CreatePanoramaMetricChart(ctx, editor, view.ID, secondOnly)
+	_, err = viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(editor), view.ID, secondOnly)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 
-	capacity, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{SpaceID: home.ID, Visibility: "private", Name: "分组边界",
+	capacity, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), store.PanoramaViewInput{SpaceID: home.ID, Visibility: "private", Name: "分组边界",
 		Sources: []store.PanoramaViewSource{{ProjectID: first.ID, TypeID: "work"}},
 		Columns: []store.PanoramaViewColumn{column("effort", "估算投入", "amount", first)},
 	})

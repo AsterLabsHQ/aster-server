@@ -78,7 +78,7 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 		{FieldID: "decision", Operator: "eq", Value: json.RawMessage(`"include"`)},
 		{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"pick"`)},
 	}}}
-	settings, err := repo.PutRecordRelatedViewSettings(ctx, editor, project.ID, anchor.ID, viewID, store.RecordRelatedViewSettingsInput{
+	settings, err := viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(editor), project.ID, anchor.ID, viewID, store.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: operations,
 	})
 	must(t, err)
@@ -128,7 +128,7 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	if got := counts(); got != before || after.Revision != adjustable.Revision || string(after.Values["review"]) != `"exclude"` {
 		t.Fatalf("candidate selection changed persistent state: %+v, before=%v after=%v", after, before, got)
 	}
-	_, err = repo.PutRecordRelatedViewSettings(ctx, editor, project.ID, anchor.ID, viewID, store.RecordRelatedViewSettingsInput{
+	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(editor), project.ID, anchor.ID, viewID, store.RecordRelatedViewSettingsInput{
 		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, ExpectedRevision: settings.Revision, ResetToDefaults: true,
 	})
 	must(t, err)

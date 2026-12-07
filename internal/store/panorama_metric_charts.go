@@ -4,77 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
 )
-
-func (s *Store) PanoramaMetricCharts(ctx context.Context, actor Principal, viewID string) ([]MetricChart, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	view, err := findPanoramaMetricReadView(ctx, tx, actor, viewID)
-	if err != nil {
-		return nil, err
-	}
-	charts, err := listMetricCharts(ctx, tx, actor.TenantID, panoramaMetricChartOwner(view.ID))
-	if err != nil {
-		return nil, err
-	}
-	visible := make([]MetricChart, 0, len(charts))
-	for i := range charts {
-		effective, err := panoramaSavedMetricReadScope(ctx, tx, actor, view, charts[i])
-		if err != nil {
-			if actor.IsApplication() && panoramaSourceUnavailable(err) {
-				continue
-			}
-			return nil, err
-		}
-		sources, err := loadPanoramaMetricReadSources(ctx, tx, actor, effective, false)
-		if err != nil {
-			if actor.IsApplication() && panoramaSourceUnavailable(err) {
-				continue
-			}
-			return nil, err
-		}
-		if err := projectPanoramaMetricChart(ctx, tx, actor, effective, sources, &charts[i]); err != nil {
-			return nil, err
-		}
-		visible = append(visible, charts[i])
-	}
-	if actor.IsApplication() && len(visible) == 0 {
-		return nil, missing("panorama_view_not_found", "全景视图不存在或无法访问")
-	}
-	return visible, tx.Commit()
-}
-
-func (s *Store) PanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string) (MetricChart, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return MetricChart{}, err
-	}
-	defer tx.Rollback()
-	view, err := findPanoramaMetricReadView(ctx, tx, actor, viewID)
-	if err != nil {
-		return MetricChart{}, err
-	}
-	chart, err := findMetricChart(ctx, tx, actor.TenantID, panoramaMetricChartOwner(view.ID), chartID)
-	if err != nil {
-		return MetricChart{}, err
-	}
-	view, err = panoramaSavedMetricReadScope(ctx, tx, actor, view, chart)
-	if err != nil {
-		return MetricChart{}, err
-	}
-	sources, err := loadPanoramaMetricReadSources(ctx, tx, actor, view, false)
-	if err != nil {
-		return MetricChart{}, err
-	}
-	if err := projectPanoramaMetricChart(ctx, tx, actor, view, sources, &chart); err != nil {
-		return MetricChart{}, err
-	}
-	return chart, tx.Commit()
-}
 
 const applicationPanoramaMetricVisibilitySQL = `v.deleted_at IS NULL AND v.visibility='shared' AND v.access_mode='space'`
 
@@ -118,90 +48,11 @@ func panoramaMetricChartQueryError(err error) error {
 	return err
 }
 
-func (s *Store) CreatePanoramaMetricChart(ctx context.Context, actor Principal, viewID string, input MetricChartInput) (MetricChart, error) {
-	if input.Revision != 0 {
-		return MetricChart{}, invalid("invalid_metric_chart", "新建图表时请省略修订号")
-	}
-	return s.savePanoramaMetricChart(ctx, actor, viewID, "", input)
-}
-
-func (s *Store) UpdatePanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string,
-	input MetricChartInput,
-) (MetricChart, error) {
-	if !ValidMetricChartID(chartID) || input.Revision < 1 {
-		return MetricChart{}, invalid("invalid_metric_chart", "请选择有效的全景图表和当前修订号")
-	}
-	return s.savePanoramaMetricChart(ctx, actor, viewID, chartID, input)
-}
-
-func (s *Store) savePanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string,
-	input MetricChartInput,
-) (MetricChart, error) {
-	ctx = s.withSearchWriter(ctx)
-	if actor.IsApplication() {
-		return MetricChart{}, applicationOperationForbidden()
-	}
-	chart, err := normalizeMetricChart(input)
-	if err != nil {
-		return MetricChart{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return MetricChart{}, err
-	}
-	defer tx.Rollback()
-	view, err := lockPanoramaMetricChartView(ctx, tx, actor, viewID, true)
-	if err != nil {
-		return MetricChart{}, err
-	}
-	chart.ID, chart.Owner = chartID, panoramaMetricChartOwner(view.ID)
-	chart.panoramaPublication, err = capturePanoramaMetricPublication(ctx, tx, actor, view)
-	if err != nil {
-		return MetricChart{}, panoramaMetricChartQueryError(err)
-	}
-	action, err := persistMetricChart(ctx, tx, actor.TenantID, &chart, input.Revision, func() error {
-		return validatePanoramaMetricQuery(ctx, tx, actor, view, *chart.Query)
-	})
-	if err != nil {
-		return MetricChart{}, err
-	}
-	if action != "" {
-		if err := s.appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, action); err != nil {
-			return MetricChart{}, err
-		}
-	}
-	return chart, tx.Commit()
-}
-
-func (s *Store) DeletePanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string, revision int64) error {
-	ctx = s.withSearchWriter(ctx)
-	if actor.IsApplication() {
-		return applicationOperationForbidden()
-	}
-	if !ValidMetricChartID(chartID) || revision < 1 {
-		return invalid("invalid_metric_chart", "请选择有效的全景图表和当前修订号")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	view, err := lockPanoramaMetricChartView(ctx, tx, actor, viewID, false)
-	if err != nil {
-		return err
-	}
-	chart, err := deleteMetricChart(ctx, tx, actor, panoramaMetricChartOwner(view.ID), chartID, revision)
-	if err != nil {
-		return err
-	}
-	if err := s.appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, "deleted"); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 func lockPanoramaMetricChartView(ctx context.Context, tx *sql.Tx, actor Principal, viewID string, lockSources bool) (PanoramaView, error) {
-	if err := lockPanoramaTenant(ctx, tx, actor); err != nil {
+	if actor.IsApplication() {
+		return PanoramaView{}, applicationOperationForbidden()
+	}
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
 		return PanoramaView{}, err
 	}
 	before, err := findPanoramaView(ctx, tx, actor, viewID)
@@ -212,8 +63,6 @@ func lockPanoramaMetricChartView(ctx context.Context, tx *sql.Tx, actor Principa
 		return PanoramaView{}, panoramaViewEditForbidden()
 	}
 	if lockSources {
-		// These source IDs come from the authorized definition. Project access
-		// and field grants will still be resolved for the current chart editor.
 		if err := lockPanoramaProjectsForWrite(ctx, tx, actor, before.Sources, nil); err != nil {
 			return PanoramaView{}, err
 		}
@@ -228,10 +77,10 @@ func lockPanoramaMetricChartView(ctx context.Context, tx *sql.Tx, actor Principa
 	if !view.CanEdit {
 		return PanoramaView{}, panoramaViewEditForbidden()
 	}
-	if lockSources && view.rowRevision != before.rowRevision {
-		return PanoramaView{}, stalePanoramaViewRevision()
+	if lockSources && view.RowRevision != before.RowRevision {
+		return PanoramaView{}, conflict("stale_panorama_view_revision", "全景视图已变更，请刷新后再编辑")
 	}
-	if err := lockPanoramaGroupCollaborator(ctx, tx, actor, view); err != nil {
+	if err := lockPanoramaMetricGroupCollaborator(ctx, tx, actor, view); err != nil {
 		return PanoramaView{}, err
 	}
 	if lockSources {
@@ -240,6 +89,33 @@ func lockPanoramaMetricChartView(ctx context.Context, tx *sql.Tx, actor Principa
 		}
 	}
 	return view, nil
+}
+
+func lockPanoramaMetricGroupCollaborator(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView) error {
+	if view.Visibility == "private" || view.CanManageAccess || view.MemberGrantDirect {
+		return nil
+	}
+	groups, err := queryRows(ctx, tx, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	}, `SELECT group_id FROM panorama_view_group_grants WHERE (tenant_id,view_id)=($1,$2) AND role='collaborator'`,
+		actor.TenantID, view.ID)
+	if err != nil {
+		return err
+	}
+	allowed, err := matchesPermissionGroup(ctx, tx, actor, permissionGroupScope{spaceID: view.SpaceID}, groups, true)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return panoramaViewEditForbidden()
+	}
+	return nil
+}
+
+func panoramaViewEditForbidden() error {
+	return &Error{Code: "space_admin_required", Message: "需要空间管理员或全景视图协作者权限", Status: 403}
 }
 
 func projectPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView,
@@ -283,13 +159,4 @@ func projectPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal
 		}
 	}
 	return nil
-}
-
-func (s *Store) appendPanoramaMetricChartEvent(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart MetricChart, action string) error {
-	if view.Visibility != "shared" {
-		return nil
-	}
-	resource := eventResource{Type: "metric_chart", ID: chart.ID, Revision: chart.Revision}
-	data := metricChartEventDetails(chart)
-	return s.appendSpaceEvent(ctx, tx, actor, view.SpaceID, "space.metric_chart_"+action, resource, time.Now().UTC(), data, data)
 }

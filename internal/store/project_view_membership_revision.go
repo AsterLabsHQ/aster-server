@@ -8,13 +8,14 @@ import (
 	"errors"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/viewskit"
 )
 
 // ProjectViewMembershipRevision binds one caller's editable fixed membership.
-type ProjectViewMembershipRevision string
+type ProjectViewMembershipRevision = viewskit.ProjectViewMembershipRevision
 
 func ValidProjectViewMembershipRevision(revision ProjectViewMembershipRevision) bool {
-	return ValidProjectViewSettingsRevision(ProjectViewSettingsRevision(revision))
+	return viewskit.ValidProjectViewMembershipRevision(revision)
 }
 
 func fixedViewAddAuthorityRequired() error {

@@ -99,7 +99,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	createTask(first, unselectedParent, "open-task", "不属于固定范围的父项下面的任务", "", estimateOnly(333))
 	selection := []store.PanoramaViewRecordRef{{ProjectID: first.ID, RecordID: firstParent.ID}, {ProjectID: second.ID, RecordID: secondParent.ID},
 		{ProjectID: second.ID, RecordID: filteredParent.ID}}
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "按对象度量固定父项", Visibility: "shared", SpaceID: home.ID, Scope: "fixed", Records: &selection,
 		Sources: []store.PanoramaViewSource{{ProjectID: first.ID, TypeID: "delivery"},
 			{ProjectID: second.ID, TypeID: "delivery", Filter: &store.RecordQueryFilter{FieldID: "extended", Operator: "eq", Value: json.RawMessage("true")}},
@@ -147,9 +147,9 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("restricted node exposed a metric group: %+v", groups)
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "节点工时", Query: grouped})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "节点工时", Query: grouped})
 	must(t, err)
-	stored, err := repo.PanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	stored, err := viewsServiceForTest(repo).PanoramaMetricChart(ctx, viewsActorForTest(reader), view.ID, chart.ID)
 	must(t, err)
 	if !stored.Available || stored.Query != nil {
 		t.Fatalf("node data catalog did not apply to saved chart availability: %+v", stored)
@@ -266,7 +266,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	}
 	window := store.PanoramaMetricQueryInput{Object: "node", Measures: allocationMeasures,
 		DateRange: &store.PanoramaMetricDateRange{StartDate: "2026-12-07", EndDate: "2026-12-09"}}
-	allocationChart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "节点区间计划投入", Query: window})
+	allocationChart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "节点区间计划投入", Query: window})
 	must(t, err)
 	assertAllocated(query(reader, window), "117", "8", "2")
 	allocationDrill := metricsfixture.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, reader, view.ID, allocationChart.ID), ChartRevision: allocationChart.Revision,

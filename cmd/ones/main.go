@@ -29,6 +29,7 @@ import (
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
+	domainviews "ones.local/backend/internal/domain/views"
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -259,7 +260,8 @@ func newStore(db *sql.DB, hooks crossspacekit.Hooks, opts ...store.StoreOption) 
 		store.WithNotificationWriter(notification.Writer()), store.WithCrossSpaceHooks(hooks),
 		store.WithReviewWriter(review.Writer()),
 		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
-		store.WithSearchWriter(domainsearch.Writer()))
+		store.WithSearchWriter(domainsearch.Writer()),
+		store.WithViewsWriter(domainviews.Writer()))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -381,6 +383,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		Planning:          planningService,
 		OpenPlatform:      openPlatform,
 		Views:             viewsReader,
+		ViewsWrite:        api.NewViewsService(txManager, planningRegionalHolidayReader),
 		Schedule:          scheduleReader,
 		Search:            searchReader,
 		SearchWriter:      searchWriter,

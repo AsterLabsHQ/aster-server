@@ -6,19 +6,11 @@ import (
 	"errors"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/viewskit"
 )
 
-type PanoramaWorkloadTimelineDefaults struct {
-	Scope                 string                               `json:"scope,omitempty"`
-	TeamIDs               []string                             `json:"teamIds,omitempty"`
-	MemberIDs             []string                             `json:"memberIds,omitempty"`
-	IncludeDirectSubtasks bool                                 `json:"includeDirectSubtasks,omitempty"`
-	IncludeUnscheduled    bool                                 `json:"includeUnscheduled,omitempty"`
-	IncludeNodeTasks      bool                                 `json:"includeNodeTasks,omitempty"`
-	OnlyScheduledMembers  bool                                 `json:"onlyScheduledMembers,omitempty"`
-	NodeFilters           []PanoramaWorkloadTimelineNodeFilter `json:"nodeFilters,omitempty"`
-	MemberSort            string                               `json:"memberSort,omitempty"`
-}
+type PanoramaWorkloadTimelineDefaults = viewskit.PanoramaWorkloadTimelineDefaults
 
 func invalidPanoramaWorkloadTimelineDefaults() error {
 	return invalid("invalid_panorama_workload_defaults", "请选择有效且当前可访问的工作量时间表默认设置、规划团队和成员")

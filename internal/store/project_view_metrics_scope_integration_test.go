@@ -101,7 +101,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 	must(t, err)
 	pinned := []string{first.ID, second.ID, hidden.ID, wrongSavedSearch.ID, wrongChartSearch.ID,
 		wrongLine.ID, wrongAssignee.ID, wrongField.ID, wrongFormula.ID, wrongStatus.ID}
-	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "交付发布度量", Visibility: "shared", Mode: "metrics", TypeID: "issue", Scope: "fixed", RecordIDs: &pinned,
 		Search: "release", StatusID: "open", AssigneeID: assignee,
 		BusinessLineFilter: &store.BusinessLineFilter{LineIDs: []string{"delivery"}},
@@ -121,7 +121,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 			},
 		},
 	}
-	chart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, input)
+	chart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, input)
 	must(t, err)
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
 	credential := installLinkTestApplication(t, repo, admin, project, "视图度量读取", "viewer", scopes)
@@ -171,7 +171,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 
 	input.Name = "受限字段汇总"
 	input.Query.Measures = []store.PanoramaMetricMeasure{{ID: "private", Operation: "sum", ColumnID: "secret"}}
-	restricted, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, input)
+	restricted, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, input)
 	must(t, err)
 	groupResult, err := queryProjectViewMetricChart(repo, ctx, finance, project.ID, view.ID, restricted.ID)
 	must(t, err)
@@ -179,7 +179,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		t.Fatalf("current group could not read chart values: %+v", groupResult)
 	}
 	for _, actor := range []store.Principal{reader, app} {
-		metadata, err := repo.ProjectViewMetricChart(ctx, actor, project.ID, view.ID, restricted.ID)
+		metadata, err := viewsServiceForTest(repo).ProjectViewMetricChart(ctx, viewsActorForTest(actor), project.ID, view.ID, restricted.ID)
 		must(t, err)
 		if metadata.Available || metadata.Query != nil || metadata.Display != nil {
 			t.Fatalf("restricted metric was projected without the field grant: %+v", metadata)
@@ -197,18 +197,18 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		{"node", actualMeasure}, {"subtask", actualMeasure},
 		{"node_contributor", countMeasure}, {"subtask_contributor", countMeasure},
 	} {
-		saved, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, store.MetricChartInput{
+		saved, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, store.MetricChartInput{
 			Name: test.object, Display: store.MetricChartDisplay{Type: "table"},
 			Query: store.PanoramaMetricQueryInput{Object: test.object, Measures: []store.PanoramaMetricMeasure{test.measure}},
 		})
 		must(t, err)
 		memberOnlyCharts = append(memberOnlyCharts, saved)
-		memberDetails, err := repo.ProjectViewMetricChart(ctx, admin, project.ID, view.ID, saved.ID)
+		memberDetails, err := viewsServiceForTest(repo).ProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, saved.ID)
 		must(t, err)
 		if !memberDetails.Available || memberDetails.Query == nil || memberDetails.Display == nil {
 			t.Fatalf("member chart lost its definition: %+v", memberDetails)
 		}
-		appDetails, err := repo.ProjectViewMetricChart(ctx, app, project.ID, view.ID, saved.ID)
+		appDetails, err := viewsServiceForTest(repo).ProjectViewMetricChart(ctx, viewsActorForTest(app), project.ID, view.ID, saved.ID)
 		must(t, err)
 		if appDetails.Available || appDetails.Query != nil || appDetails.Display != nil {
 			t.Fatalf("application received member-only chart details: %+v", appDetails)
@@ -220,12 +220,12 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		})
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	}
-	publicNodes, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, store.MetricChartInput{
+	publicNodes, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, store.MetricChartInput{
 		Name: "节点数量", Display: store.MetricChartDisplay{Type: "table"},
 		Query: store.PanoramaMetricQueryInput{Object: "node", Measures: []store.PanoramaMetricMeasure{countMeasure}},
 	})
 	must(t, err)
-	appList, err := repo.ProjectViewMetricCharts(ctx, app, project.ID, view.ID)
+	appList, err := viewsServiceForTest(repo).ProjectViewMetricCharts(ctx, viewsActorForTest(app), project.ID, view.ID)
 	must(t, err)
 	for _, saved := range memberOnlyCharts {
 		index := slices.IndexFunc(appList, func(item store.MetricChart) bool { return item.ID == saved.ID })

@@ -85,7 +85,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	}
 	columns[4].Mappings = []store.PanoramaViewColumnMapping{{ProjectID: hidden.ID, TypeID: "work", FieldID: "hidden-estimate"}}
 	columns[5].Mappings = []store.PanoramaViewColumnMapping{{ProjectID: second.ID, TypeID: "work", FieldID: "two-estimate"}}
-	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), store.PanoramaViewInput{
 		Name: "聚合列", SpaceID: first.SpaceID, Visibility: "shared", Sort: "title_asc", Columns: columns,
 		Sources: []store.PanoramaViewSource{
 			{ProjectID: first.ID, TypeID: "work"}, {ProjectID: second.ID, TypeID: "work",
@@ -93,7 +93,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	detail, err := repo.PanoramaView(ctx, reader, view.ID)
+	detail, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(reader), view.ID)
 	must(t, err)
 	wantColumns := []struct{ id, kind string }{
 		{"effort", "number"}, {"phase", "select"}, {"description", "text"}, {"second-only", "number"},
@@ -106,7 +106,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected reader column metadata: %+v", column)
 		}
 	}
-	list, err := repo.PanoramaViews(ctx, reader)
+	list, err := viewsServiceForTest(repo).PanoramaViews(ctx, viewsActorForTest(reader))
 	must(t, err)
 	if len(list) != 1 || list[0].Columns[0].OperationsKind != "" {
 		t.Fatalf("list exposed runtime capability: %+v", list)
@@ -169,7 +169,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
 	_, err = queryPanoramaView(repo, ctx, reader, view.ID, revoke)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	detail, err = repo.PanoramaView(ctx, reader, view.ID)
+	detail, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(reader), view.ID)
 	must(t, err)
 	if len(detail.Columns) != len(wantColumns)-1 || slices.ContainsFunc(detail.Columns, func(column store.PanoramaViewColumn) bool {
 		return column.ID == "second-only"

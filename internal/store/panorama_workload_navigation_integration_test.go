@@ -34,7 +34,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 		if !hasDefaults {
 			input.WorkloadTimelineDefaults = nil
 		}
-		view, err := repo.CreatePanoramaView(ctx, admin, input)
+		view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), input)
 		must(t, err)
 		return view
 	}
@@ -43,7 +43,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	table := create("普通列表", "shared", false)
 	private := create("私人排期", "private", true)
 	setPublished := func(actor store.Principal, id string, revision store.PanoramaSettingsRevision, published bool) (store.PanoramaWorkloadNavigationPublication, error) {
-		return repo.SetPanoramaWorkloadNavigation(ctx, actor, id, store.PanoramaWorkloadNavigationPublication{Revision: revision, Published: published})
+		return viewsServiceForTest(repo).SetPanoramaWorkloadNavigation(ctx, viewsActorForTest(actor), id, store.PanoramaWorkloadNavigationPublication{Revision: revision, Published: published})
 	}
 	nav := func(systemIDs, personalIDs []string) panoramafixture.WorkloadNavigation {
 		t.Helper()
@@ -65,7 +65,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 		}
 		return page
 	}
-	pin, err := repo.PinPanoramaWorkloadView(ctx, reader, central.ID)
+	pin, err := viewsServiceForTest(repo).PinPanoramaWorkloadView(ctx, viewsActorForTest(reader), central.ID)
 	must(t, err)
 	nav(nil, []string{central.ID})
 	_, err = panoramaWorkloadNavigation(repo, ctx, outsider, space.ID)
@@ -97,21 +97,21 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	listedOther, err := setPublished(admin, other.ID, other.Revision, true)
 	must(t, err)
 	nav([]string{central.ID, other.ID}, nil)
-	pins, err := repo.PanoramaWorkloadViewPins(ctx, reader, space.ID)
+	pins, err := viewsServiceForTest(repo).PanoramaWorkloadViewPins(ctx, viewsActorForTest(reader), space.ID)
 	must(t, err)
 	if len(pins) != 1 || pins[0] != pin {
 		t.Fatalf("navigation de-duplication rewrote the backing pin: %+v", pins)
 	}
 	_, err = repo.Config(ctx, reader, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	projected, err := repo.PanoramaView(ctx, reader, central.ID)
+	projected, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(reader), central.ID)
 	must(t, err)
 	if !projected.WorkloadNavigationPublished || projected.CanEdit || len(projected.Sources) != 0 {
 		t.Fatalf("system navigation widened view administration or source disclosure: %+v", projected)
 	}
 	newName := "Z 团队排期"
 	edit := store.PanoramaViewEditInput{Name: &newName, Revision: first.Revision}
-	renamed, err := repo.UpdatePanoramaView(ctx, admin, central.ID, edit)
+	renamed, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), central.ID, edit)
 	must(t, err)
 	page := nav([]string{other.ID, central.ID}, nil)
 	if page.System[1].Name != newName || renamed.Revision == first.Revision {
@@ -126,11 +126,11 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 
 	setAccess := func(settings store.ViewAccessSettings) store.PanoramaSettingsRevision {
 		t.Helper()
-		current, err := repo.PanoramaViewAccess(ctx, admin, central.ID)
+		current, err := viewsServiceForTest(repo).PanoramaViewAccess(ctx, viewsActorForTest(admin), central.ID)
 		must(t, err)
-		_, err = repo.UpdatePanoramaViewAccess(ctx, admin, central.ID, store.PanoramaViewAccessInput{Revision: current.Revision, ViewAccessSettings: settings})
+		_, err = viewsServiceForTest(repo).UpdatePanoramaViewAccess(ctx, viewsActorForTest(admin), central.ID, store.PanoramaViewAccessInput{Revision: current.Revision, ViewAccessSettings: settings})
 		must(t, err)
-		view, err := repo.PanoramaView(ctx, admin, central.ID)
+		view, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(admin), central.ID)
 		must(t, err)
 		return view.Revision
 	}
@@ -140,7 +140,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	nav([]string{other.ID}, []string{central.ID})
 	assertWithdrawn := func(revision store.PanoramaSettingsRevision) {
 		t.Helper()
-		view, err := repo.PanoramaView(ctx, admin, central.ID)
+		view, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(admin), central.ID)
 		must(t, err)
 		if view.WorkloadNavigationPublished || view.Revision != revision {
 			t.Fatalf("access change did not clear publication in the same revision: %+v", view)
@@ -169,14 +169,14 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	republished, err = setPublished(admin, central.ID, revision, true)
 	must(t, err)
 	edit.Revision, edit.WorkloadTimelineDefaults = republished.Revision, &store.PanoramaWorkloadTimelineDefaults{}
-	cleared, err := repo.UpdatePanoramaView(ctx, admin, central.ID, edit)
+	cleared, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), central.ID, edit)
 	must(t, err)
 	if cleared.WorkloadNavigationPublished || cleared.Revision == republished.Revision {
 		t.Fatalf("clearing settings failed to withdraw navigation in the same revision: %+v", cleared)
 	}
 	nav([]string{other.ID}, nil)
 	edit.Revision, edit.WorkloadTimelineDefaults = cleared.Revision, defaults
-	_, err = repo.UpdatePanoramaView(ctx, admin, central.ID, edit)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), central.ID, edit)
 	must(t, err)
 	page = nav([]string{other.ID}, []string{central.ID})
 	if !page.Personal[0].PinnedAt.Equal(pin.PinnedAt) {

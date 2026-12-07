@@ -44,51 +44,6 @@ import (
 type Store interface {
 	Ping(context.Context) error
 	MyWork(context.Context, store.Principal, store.MyWorkQuery) (store.MyWorkPage, error)
-	PanoramaViews(context.Context, store.Principal) ([]store.PanoramaView, error)
-	PanoramaView(context.Context, store.Principal, string) (store.PanoramaView, error)
-	PanoramaViewAccess(context.Context, store.Principal, string) (store.PanoramaViewAccessInput, error)
-	UpdatePanoramaViewAccess(context.Context, store.Principal, string, store.PanoramaViewAccessInput) (store.PanoramaViewAccessInput, error)
-	CreatePanoramaView(context.Context, store.Principal, store.PanoramaViewInput) (store.PanoramaView, error)
-	UpdatePanoramaView(context.Context, store.Principal, string, store.PanoramaViewEditInput) (store.PanoramaView, error)
-	DeletePanoramaView(context.Context, store.Principal, string, store.PanoramaSettingsRevision) error
-	PanoramaViewRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.PanoramaViewRecycleBinPage, error)
-	RestorePanoramaViewFromRecycleBin(context.Context, store.Principal, string, string, store.PanoramaRecycleRevision) (store.PanoramaView, error)
-	UpdatePanoramaViewMembership(context.Context, store.Principal, string, store.PanoramaViewMembershipInput) (store.PanoramaView, error)
-	PanoramaWorkloadViewPins(context.Context, store.Principal, string) ([]store.PanoramaWorkloadViewPin, error)
-	PinPanoramaWorkloadView(context.Context, store.Principal, string) (store.PanoramaWorkloadViewPin, error)
-	UnpinPanoramaWorkloadView(context.Context, store.Principal, string) error
-	SetPanoramaWorkloadNavigation(context.Context, store.Principal, string, store.PanoramaWorkloadNavigationPublication) (store.PanoramaWorkloadNavigationPublication, error)
-	PanoramaMetricCharts(context.Context, store.Principal, string) ([]store.MetricChart, error)
-	PanoramaMetricChart(context.Context, store.Principal, string, string) (store.MetricChart, error)
-	CreatePanoramaMetricChart(context.Context, store.Principal, string, store.MetricChartInput) (store.MetricChart, error)
-	UpdatePanoramaMetricChart(context.Context, store.Principal, string, string, store.MetricChartInput) (store.MetricChart, error)
-	DeletePanoramaMetricChart(context.Context, store.Principal, string, string, int64) error
-	PanoramaMetricChartRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.MetricChartRecycleBinPage, error)
-	RestorePanoramaMetricChartFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.MetricChartRecycleBinEntry, error)
-	ProjectViewMetricCharts(context.Context, store.Principal, string, string) ([]store.MetricChart, error)
-	ProjectViewMetricChart(context.Context, store.Principal, string, string, string) (store.MetricChart, error)
-	CreateProjectViewMetricChart(context.Context, store.Principal, string, string, store.MetricChartInput) (store.MetricChart, error)
-	UpdateProjectViewMetricChart(context.Context, store.Principal, string, string, string, store.MetricChartInput) (store.MetricChart, error)
-	DeleteProjectViewMetricChart(context.Context, store.Principal, string, string, string, int64) error
-	ProjectViewMetricChartRecycleBin(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.MetricChartRecycleBinPage, error)
-	RestoreProjectViewMetricChartFromRecycleBin(context.Context, store.Principal, string, string, string, int64) (store.MetricChartRecycleBinEntry, error)
-	MetricBoards(context.Context, store.Principal, store.MetricBoardScope) ([]store.MetricBoard, error)
-	MetricBoard(context.Context, store.Principal, string) (store.MetricBoard, error)
-	CreateMetricBoard(context.Context, store.Principal, store.MetricBoardScope, store.MetricBoardInput) (store.MetricBoard, error)
-	UpdateMetricBoard(context.Context, store.Principal, string, store.MetricBoardInput) (store.MetricBoard, error)
-	DeleteMetricBoard(context.Context, store.Principal, string, int64) error
-	MetricBoardRecycleBin(context.Context, store.Principal, store.MetricBoardScope, store.RecordPageQuery) (store.MetricBoardRecycleBinPage, error)
-	RestoreMetricBoardFromRecycleBin(context.Context, store.Principal, string, int64) (store.MetricBoardRecycleBinEntry, error)
-	MetricBoardAccess(context.Context, store.Principal, string) (store.ViewAccessInput, error)
-	UpdateMetricBoardAccess(context.Context, store.Principal, string, store.ViewAccessInput) (store.ViewAccessInput, error)
-	MetricBoardCharts(context.Context, store.Principal, string) ([]store.MetricBoardChart, error)
-	MetricBoardChart(context.Context, store.Principal, string, string) (store.MetricBoardChart, error)
-	CreateMetricBoardChart(context.Context, store.Principal, string, store.MetricBoardChartInput) (store.MetricBoardChart, error)
-	UpdateMetricBoardChart(context.Context, store.Principal, string, string, store.MetricBoardChartInput) (store.MetricBoardChart, error)
-	DeleteMetricBoardChart(context.Context, store.Principal, string, string, int64) error
-	MetricBoardChartRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.MetricChartRecycleBinPage, error)
-	RestoreMetricBoardChartFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.MetricChartRecycleBinEntry, error)
-	RefreshMetricChartSnapshot(context.Context, store.Principal, store.MetricChartSnapshotRefreshInput) (store.MetricChartSnapshot, error)
 	Projects(context.Context, store.Principal) ([]store.Project, error)
 	CreateProject(context.Context, store.Principal, store.CreateProjectInput) (store.Project, error)
 	ProjectLifecycle(context.Context, store.Principal, string) (store.ProjectRecycleBinEntry, error)
@@ -145,14 +100,6 @@ type Store interface {
 	MemberCandidates(context.Context, store.Principal, string) ([]store.Member, error)
 	SetProjectMember(context.Context, store.Principal, string, string, string) (store.ProjectMember, error)
 	RemoveProjectMember(context.Context, store.Principal, string, string) error
-	ProjectViewAccess(context.Context, store.Principal, string, string) (store.ViewAccessInput, error)
-	UpdateProjectViewAccess(context.Context, store.Principal, string, string, store.ViewAccessInput) (store.ViewAccessInput, error)
-	CreateView(context.Context, store.Principal, string, store.ViewInput) (store.SavedView, error)
-	UpdateView(context.Context, store.Principal, string, string, store.ProjectViewEditInput) (store.SavedView, error)
-	UpdateFixedViewMembership(context.Context, store.Principal, string, string, store.FixedViewMembershipInput) (store.SavedView, error)
-	DeleteView(context.Context, store.Principal, string, string, store.ProjectViewLifecycleRevision) error
-	ViewRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.ViewRecycleBinPage, error)
-	RestoreViewFromRecycleBin(context.Context, store.Principal, string, string, store.ProjectViewLifecycleRevision) (store.ViewRecycleBinEntry, error)
 	TaskTemplateCatalog(context.Context, store.Principal, string) (store.TaskTemplateCatalog, error)
 	PreviewTaskTemplateSchedule(context.Context, store.Principal, string, string, string, store.TaskTemplateScheduleInput) (store.TaskTemplateSchedulePreview, error)
 	ApplyTaskTemplate(context.Context, store.Principal, string, string, string, store.ApplyTaskTemplateInput) (store.ApplyTaskTemplateResult, error)
@@ -234,8 +181,6 @@ type Store interface {
 	ListRecordLinks(context.Context, store.Principal, string, string, store.RecordLinkQueryInput) (store.RecordLinkPage, error)
 	ReadRecordRelatedView(context.Context, store.Principal, string, string, string, store.RecordPageQuery) (store.RecordRelatedViewPage, error)
 	QueryRecordRelatedView(context.Context, store.Principal, string, string, string, store.RecordRelatedViewQuery) (store.RecordRelatedViewPage, error)
-	GetRecordRelatedViewSettings(context.Context, store.Principal, string, string, string) (store.RecordRelatedViewSettings, error)
-	PutRecordRelatedViewSettings(context.Context, store.Principal, string, string, string, store.RecordRelatedViewSettingsInput) (store.RecordRelatedViewSettings, error)
 	BatchCreateRecordLinksFromView(context.Context, store.Principal, string, string, store.RecordLinkViewAttachGuard, []string) ([]store.Link, error)
 	LocalRelatedViewCreateOptions(context.Context, store.Principal, string, string, string, string) (store.RecordLinkViewCreateOptions, error)
 	PreviewLocalRelatedViewAttach(context.Context, store.Principal, string, string, store.RecordLinkViewAttachGuard, []string) (store.RelatedViewAttachPreview, error)
@@ -274,6 +219,9 @@ type Config struct {
 	// Views serves the read-only project views listing, detail, and tree query
 	// routes owned by internal/query/views.
 	Views viewsapi.Reader
+	// ViewsWrite serves the views, panorama views, metric boards/charts/snapshots,
+	// and related-view-settings write domain owned by internal/domain/views.
+	ViewsWrite viewsapi.WriteService
 	// Schedule serves the read-only project view schedule (Gantt) query route
 	// owned by internal/query/schedule.
 	Schedule scheduleapi.Reader
@@ -338,6 +286,7 @@ type service struct {
 	workTime         planningapi.WorkTimeStore
 	planning         planningapi.Service
 	views            viewsapi.Reader
+	viewsWrite       viewsapi.WriteService
 	schedule         scheduleapi.Reader
 	search           searchapi.Reader
 	searchWriter     searchapi.Writer
@@ -370,6 +319,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		workTime:         cfg.WorkTime,
 		planning:         cfg.Planning,
 		views:            cfg.Views,
+		viewsWrite:       cfg.ViewsWrite,
 		schedule:         cfg.Schedule,
 		search:           cfg.Search,
 		searchWriter:     cfg.SearchWriter,

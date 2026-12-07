@@ -128,10 +128,10 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Record(ctx, member, project.ID, restricted.ID)
 	must(t, err)
-	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{Name: "空间部门全景", SpaceID: space.ID, Visibility: "shared",
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), store.PanoramaViewInput{Name: "空间部门全景", SpaceID: space.ID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "public-ticket"}}})
 	must(t, err)
-	_, err = repo.PanoramaView(ctx, member, view.ID)
+	_, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(member), view.ID)
 	must(t, err)
 
 	moved := slices.Clone(definitions)
@@ -146,7 +146,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 	_, err = repo.TemplateRelease(ctx, member, template.ID, template.Revision)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.PanoramaView(ctx, member, view.ID)
+	_, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(member), view.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = repo.Record(ctx, member, project.ID, restricted.ID)
 	requireStatus(t, err, http.StatusNotFound)

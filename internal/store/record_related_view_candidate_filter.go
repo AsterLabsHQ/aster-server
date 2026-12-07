@@ -29,7 +29,7 @@ func loadRelatedViewCandidateFilter(ctx context.Context, anchor crossSpaceLinkRe
 		return relatedViewCandidateFilter{}, err
 	}
 	filter := relatedViewCandidateFilter{anchor: anchor, view: view, sourceID: sourceID, stamp: strconv.FormatInt(settings.Revision, 10)}
-	operations := settings.effectiveOperations(view.definition)
+	operations := effectiveRecordRelatedViewOperations(settings, view.definition)
 	if operations == nil || operations.Filter == nil {
 		return filter, nil
 	}

@@ -77,7 +77,7 @@ func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, plan pro
 		if err != nil {
 			return err
 		}
-		item.treeBinding = binding
+		item.TreeBinding = binding
 		byID[item.ID] = item
 		next = append(next, item)
 	}
@@ -173,14 +173,16 @@ func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Pr
 		if err != nil {
 			return err
 		}
+		writer, err := viewsWriterFrom(ctx)
+		if err != nil {
+			return err
+		}
 		eventType := "project.view_updated"
 		if old.ID == "" {
 			eventType = "project.view_created"
-			err = scope.exec(ctx, `INSERT INTO project_views (tenant_id,project_id,id,created_by_member_id,visibility,revision,settings)
-				VALUES ($1,$2,$3,$4,'shared',1,$5)`, candidate.SourceID, actor.MemberID, string(encoded))
+			err = writer.InsertSharedProjectView(ctx, scope.tx, scope.tenant, scope.project, candidate.SourceID, actor.MemberID, string(encoded))
 		} else {
-			err = scope.exec(ctx, `UPDATE project_views SET settings=$4, revision=$5
-				WHERE (tenant_id,project_id,id)=($1,$2,$3)`, candidate.SourceID, string(encoded), revision)
+			err = writer.UpdateSharedProjectView(ctx, scope.tx, scope.tenant, scope.project, candidate.SourceID, string(encoded), revision)
 		}
 		if err != nil {
 			return err
@@ -202,7 +204,7 @@ func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Pr
 func templateUpgradeTreeViewBinding(definition *ProjectDefinition, previous SavedView, next ViewInput) (string, error) {
 	if previous.Mode == projectViewModeTree && next.Mode == projectViewModeTree && previous.TypeID == next.TypeID &&
 		previous.Tree != nil && next.Tree != nil && previous.Tree.TreeID == next.Tree.TreeID && previous.Tree.Depth == next.Tree.Depth {
-		return previous.treeBinding, nil
+		return previous.TreeBinding, nil
 	}
 	return bindProjectTreeView(definition, next)
 }
@@ -212,7 +214,19 @@ func (scope configScope) finishProjectTemplateUpgrade(ctx context.Context, actor
 	kept := indexBy(upgrade.Contents.views, func(view templateViewSnapshot) string { return view.SourceID })
 	for _, view := range previous {
 		if kept[view.ID].SourceID == "" {
-			if err := markProjectViewDeleted(ctx, scope.tx, actor, scope.project, view); err != nil {
+			writer, err := viewsWriterFrom(ctx)
+			if err != nil {
+				return err
+			}
+			nextRevision, err := writer.MarkProjectViewDeleted(ctx, scope.tx, scope.tenant, scope.project, view.ID, actor.MemberID, view.Revision)
+			if err != nil {
+				return err
+			}
+			view.Revision = nextRevision
+			if err := writeCatalogSearchTitle(ctx, scope.tx, scope.tenant, scope.project, "view", view.ID, ""); err != nil {
+				return err
+			}
+			if err := appendSharedViewEvent(ctx, scope.tx, actor, scope.project, view, "project.view_deleted"); err != nil {
 				return err
 			}
 		}

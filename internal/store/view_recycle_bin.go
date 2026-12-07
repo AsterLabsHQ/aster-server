@@ -4,22 +4,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"time"
+
+	"ones.local/backend/internal/viewskit"
 )
 
-type ViewRecycleBinEntry struct {
-	ID                string                       `json:"id"`
-	Name              string                       `json:"name"`
-	Visibility        string                       `json:"visibility"`
-	Revision          ProjectViewLifecycleRevision `json:"revision"`
-	DeletedAt         time.Time                    `json:"deletedAt"`
-	DeletedByMemberID string                       `json:"deletedByMemberId,omitempty"`
-	rowRevision       int64
-}
-
-type ViewRecycleBinPage struct {
-	Items      []ViewRecycleBinEntry `json:"items"`
-	NextCursor string                `json:"nextCursor,omitempty"`
-}
+type (
+	ViewRecycleBinEntry = viewskit.ViewRecycleBinEntry
+	ViewRecycleBinPage  = viewskit.ViewRecycleBinPage
+)
 
 type recycleBinPosition struct {
 	Scope     string     `json:"scope"`
@@ -59,23 +51,4 @@ func recycleBinCursor(scope, id string, deletedAt time.Time) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(encoded), nil
-}
-
-func scanViewRecycleBinEntry(row scanner) (ViewRecycleBinEntry, error) {
-	var entry ViewRecycleBinEntry
-	err := row.Scan(&entry.ID, &entry.Name, &entry.Visibility, &entry.rowRevision, &entry.DeletedAt, &entry.DeletedByMemberID)
-	entry.DeletedAt = entry.DeletedAt.UTC()
-	return entry, err
-}
-
-func paginateViewRecycleBin(items []ViewRecycleBinEntry, limit int, scope string) (ViewRecycleBinPage, error) {
-	page := ViewRecycleBinPage{Items: sliceOrEmpty(items)}
-	if len(items) <= limit {
-		return page, nil
-	}
-	page.Items = items[:limit]
-	last := page.Items[limit-1]
-	var err error
-	page.NextCursor, err = recycleBinCursor(scope, last.ID, last.DeletedAt)
-	return page, err
 }

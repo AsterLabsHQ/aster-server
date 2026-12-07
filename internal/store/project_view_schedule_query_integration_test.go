@@ -81,7 +81,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 	normalColumns, scheduleColumns := []string{"extended"}, []string{"dates"}
 	createView := func(name, typeID string, nodeFilter *store.ProjectViewScheduleNodeFilter, showTasks bool) store.SavedView {
 		t.Helper()
-		view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+		view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 			Name: name, Visibility: "private", Mode: "list", TypeID: typeID, Columns: &normalColumns,
 			Schedule: &store.ProjectViewScheduleSettings{Columns: &scheduleColumns, NodeFilter: nodeFilter, ShowTasks: showTasks},
 		})
@@ -135,7 +135,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 			t.Fatalf("expected one bar per kind, got %v", kinds)
 		}
 	}
-	shared, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	shared, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "可读整体日期与受限估算", Visibility: "shared", CriteriaAudience: "view_readers", Mode: "list", TypeID: "delivery",
 		Schedule: &store.ProjectViewScheduleSettings{Columns: &scheduleColumns},
 	})
@@ -168,7 +168,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 	}
 
 	plainColumns := []string{"__status"}
-	plainView, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	plainView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "无排期类型列表", Visibility: "private", Mode: "list", TypeID: "plain",
 		Schedule: &store.ProjectViewScheduleSettings{Columns: &plainColumns},
 	})
@@ -241,7 +241,7 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 		Title: "有日期的任务", TypeID: "step", Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},
 	}, "")
 	must(t, err)
-	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "任务排期列表", Visibility: "shared", CriteriaAudience: "view_readers", Mode: "list", TypeID: "step",
 		Schedule: &store.ProjectViewScheduleSettings{ShowTasks: true, ShowDependencies: true},
 	})

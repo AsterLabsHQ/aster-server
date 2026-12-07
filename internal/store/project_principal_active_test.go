@@ -59,7 +59,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), first.SpaceID, member.MemberID, "member")
 	must(t, err)
-	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), store.PanoramaViewInput{
 		Name: "Project admission panorama", SpaceID: first.SpaceID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: first.ID, TypeID: "bug"}, {ProjectID: second.ID, TypeID: "bug"}},
 	})

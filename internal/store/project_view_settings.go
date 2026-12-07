@@ -7,39 +7,18 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+
+	"ones.local/backend/internal/viewskit"
 )
 
-type ProjectViewSettingsRevision string
-
-type ProjectViewEditInput struct {
-	ViewInput
-	Revision        ProjectViewSettingsRevision `json:"revision"`
-	ReplaceCriteria bool                        `json:"replaceCriteria,omitempty"`
-}
-
-type ProjectViewSettings struct {
-	SavedView
-	Revision           ProjectViewSettingsRevision   `json:"revision"`
-	MembershipRevision ProjectViewMembershipRevision `json:"membershipRevision,omitempty"`
-	CanAddFixedMembers bool                          `json:"canAddFixedMembers,omitempty"`
-	LifecycleRevision  ProjectViewLifecycleRevision  `json:"lifecycleRevision,omitempty"`
-	CanReplaceCriteria bool                          `json:"canReplaceCriteria"`
-}
+type (
+	ProjectViewSettingsRevision = viewskit.ProjectViewSettingsRevision
+	ProjectViewEditInput        = viewskit.ProjectViewEditInput
+	ProjectViewSettings         = viewskit.ProjectViewSettings
+)
 
 func ValidProjectViewSettingsRevision(revision ProjectViewSettingsRevision) bool {
-	if len(revision) != sha256.Size*2 {
-		return false
-	}
-	bytes, err := hex.DecodeString(string(revision))
-	return err == nil && hex.EncodeToString(bytes) == string(revision)
-}
-
-// Settings returns the settings transport. Other view commands use their own
-// revision contract and never accept a settings revision as their row version.
-func (view SavedView) Settings() ProjectViewSettings {
-	return ProjectViewSettings{SavedView: view, Revision: view.SettingsRevision,
-		MembershipRevision: view.MembershipRevision, CanAddFixedMembers: view.CanAddFixedMembers,
-		LifecycleRevision: view.LifecycleRevision, CanReplaceCriteria: view.CanEdit && (view.Visibility == "private" || view.CanManageAccess)}
+	return viewskit.ValidProjectViewSettingsRevision(revision)
 }
 
 func projectViewSettingsRevisionFor(access recordAccess, view SavedView) (ProjectViewSettingsRevision, error) {
@@ -54,9 +33,9 @@ func projectViewSettingsRevisionFor(access recordAccess, view SavedView) (Projec
 		Settings                                          ViewInput
 	}{
 		TenantID: access.actor.TenantID, MemberID: access.memberID(), ProjectID: access.projectID, ViewID: view.ID,
-		AccessMode: view.AccessMode, ActiveGeneration: view.activeGeneration, CanEdit: view.CanEdit,
+		AccessMode: view.AccessMode, ActiveGeneration: view.ActiveGeneration, CanEdit: view.CanEdit,
 		AppID: access.actor.AppID, InstallationID: access.actor.InstallationID,
-		CanManageAccess: view.CanManageAccess, TreeState: view.treeRevisionState, Settings: input,
+		CanManageAccess: view.CanManageAccess, TreeState: view.TreeRevisionState, Settings: input,
 	}
 	raw, err := json.Marshal(scope)
 	if err != nil {
@@ -147,7 +126,7 @@ func (projection projectViewSettingsProjection) prepareTreeViewUpdate(ctx contex
 	}
 	if input.Tree == nil {
 		input.Tree = stored.Tree
-		return stored.treeBinding, nil
+		return stored.TreeBinding, nil
 	}
 	if stored.Tree == nil || input.Tree.TreeID != stored.Tree.TreeID || input.Tree.Depth != stored.Tree.Depth ||
 		input.Tree.RootSort != stored.Tree.RootSort || input.Tree.HideEmptyAncestors != stored.Tree.HideEmptyAncestors {
@@ -159,12 +138,12 @@ func (projection projectViewSettingsProjection) prepareTreeViewUpdate(ctx contex
 			return "", projectViewCriteriaForbidden()
 		}
 		input.Tree = stored.Tree
-		return stored.treeBinding, nil
+		return stored.TreeBinding, nil
 	}
 	merged := *stored.Tree
 	merged.Levels = slices.Clone(stored.Tree.Levels)
 	for _, level := range input.Tree.Levels {
-		shown := visible.Tree.level(level.Level)
+		shown := visible.Tree.Level(level.Level)
 		if (level.Filter != nil && !reflect.DeepEqual(level.Filter, shown.Filter)) ||
 			(level.FormulaSort != nil && !reflect.DeepEqual(level.FormulaSort, shown.FormulaSort)) ||
 			(level.Sort != "" && level.Sort != shown.Sort) {
@@ -173,7 +152,7 @@ func (projection projectViewSettingsProjection) prepareTreeViewUpdate(ctx contex
 		if level.Columns == nil {
 			continue
 		}
-		oldLevel := stored.Tree.level(level.Level)
+		oldLevel := stored.Tree.Level(level.Level)
 		if projection.access.admin {
 			oldLevel.Columns = level.Columns
 		} else {
@@ -197,7 +176,7 @@ func (projection projectViewSettingsProjection) prepareTreeViewUpdate(ctx contex
 		}
 	}
 	input.Tree, err = normalizeProjectTreeViewSettings(&merged, input.FormulaSort)
-	return stored.treeBinding, err
+	return stored.TreeBinding, err
 }
 
 // Scoped saves may update neighboring settings. Omission retains exact stored

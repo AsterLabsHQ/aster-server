@@ -71,23 +71,23 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	groupAccess := store.ViewAccessSettings{Mode: "restricted", GroupGrants: []store.ViewAccessGroupGrant{
 		{GroupID: group.ID, Role: "viewer"},
 	}}
-	private, err := repo.CreateView(ctx, reader, project.ID, store.ViewInput{
+	private, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(reader), project.ID, store.ViewInput{
 		Name: query + "个人视图", TypeID: "bug", Visibility: "private", Mode: "list",
 	})
 	must(t, err)
-	shared, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	shared, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: query + "共享视图", TypeID: "bug", Visibility: "shared", Mode: "list",
 	})
 	must(t, err)
-	restricted, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	restricted, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: query + "组内视图", TypeID: "bug", Visibility: "shared", Mode: "list", Access: &groupAccess,
 	})
 	must(t, err)
-	hiddenType, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	hiddenType, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: query + "类型受限视图", TypeID: "sealed", Visibility: "shared", Mode: "list",
 	})
 	must(t, err)
-	panorama, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	panorama, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: query + "空间全景", SpaceID: project.SpaceID, Visibility: "shared", Access: &groupAccess,
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
 	})
@@ -164,9 +164,9 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	assertSearchItemIDs(t, views(reader, restricted.Name), 0)
 	assertSearchItemIDs(t, views(admin, restricted.Name), 1, restricted.ID)
 
-	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.LifecycleRevision))
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(admin), project.ID, shared.ID, shared.LifecycleRevision))
 	assertSearchItemIDs(t, views(reader, shared.Name), 0)
-	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, projectViewTombstoneRevisionFixture(t, repo, admin, project.ID, shared.ID))
+	_, err = viewsServiceForTest(repo).RestoreViewFromRecycleBin(ctx, viewsActorForTest(admin), project.ID, shared.ID, projectViewTombstoneRevisionFixture(t, repo, admin, project.ID, shared.ID))
 	must(t, err)
 	assertSearchItemIDs(t, views(reader, shared.Name), 1, shared.ID)
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))
@@ -186,28 +186,28 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, reader.MemberID, "member")
 	must(t, err)
-	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "指标公开视图", TypeID: "bug", Visibility: "shared", Mode: "metrics",
 	})
 	must(t, err)
-	panorama, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	panorama, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "指标全景视图", SpaceID: project.SpaceID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}, {ProjectID: source.ID, TypeID: "bug"}},
 	})
 	must(t, err)
-	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "指标项目看板"})
+	board, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "指标项目看板"})
 	must(t, err)
-	spaceBoard, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{SpaceID: project.SpaceID}, store.MetricBoardInput{Name: "指标空间看板"})
+	spaceBoard, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{SpaceID: project.SpaceID}, store.MetricBoardInput{Name: "指标空间看板"})
 	must(t, err)
 	chartInput := func(name string) store.MetricChartInput {
 		return store.MetricChartInput{Name: name, Display: store.MetricChartDisplay{Type: "indicator"},
 			Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
 	}
-	viewChart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, chartInput("指标视图数量"))
+	viewChart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, chartInput("指标视图数量"))
 	must(t, err)
-	panoramaChart, err := repo.CreatePanoramaMetricChart(ctx, admin, panorama.ID, chartInput("指标跨空间汇总"))
+	panoramaChart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), panorama.ID, chartInput("指标跨空间汇总"))
 	must(t, err)
-	boardChart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, store.MetricBoardChartInput{
+	boardChart, err := viewsServiceForTest(repo).CreateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, store.MetricBoardChartInput{
 		MetricChartInput: chartInput("指标看板数量"),
 		Source:           store.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
 	})
@@ -278,7 +278,7 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	sources := []store.PanoramaViewSource{
 		{ProjectID: project.ID, TypeID: "bug"}, {ProjectID: source.ID, TypeID: "bug"}, {ProjectID: hidden.ID, TypeID: "bug"},
 	}
-	_, err = repo.UpdatePanoramaView(ctx, admin, panorama.ID, store.PanoramaViewEditInput{Revision: panorama.Revision, Sources: &sources})
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), panorama.ID, store.PanoramaViewEditInput{Revision: panorama.Revision, Sources: &sources})
 	must(t, err)
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 1, panoramaChart.ID)
 
@@ -290,7 +290,7 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, source.ID))
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 0)
 
-	_, err = repo.UpdateProjectViewAccess(ctx, admin, project.ID, view.ID, store.ViewAccessInput{
+	_, err = viewsServiceForTest(repo).UpdateProjectViewAccess(ctx, viewsActorForTest(admin), project.ID, view.ID, store.ViewAccessInput{
 		Revision: view.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "restricted"},
 	})
 	must(t, err)
@@ -298,7 +298,7 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	assertSearchItemIDs(t, charts(app, viewChart.Name), 0)
 	assertSearchItemIDs(t, charts(admin, viewChart.Name), 1, viewChart.ID)
 
-	access, err := repo.UpdateMetricBoardAccess(ctx, admin, board.ID, store.ViewAccessInput{
+	access, err := viewsServiceForTest(repo).UpdateMetricBoardAccess(ctx, viewsActorForTest(admin), board.ID, store.ViewAccessInput{
 		Revision: board.Revision, ViewAccessSettings: store.ViewAccessSettings{
 			Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}},
 		},
@@ -309,12 +309,12 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	assertSearchItemIDs(t, charts(app, board.Name), 0)
 	assertSearchItemIDs(t, charts(app, boardChart.Name), 0)
 
-	must(t, repo.DeleteMetricBoard(ctx, admin, board.ID, access.Revision))
+	must(t, viewsServiceForTest(repo).DeleteMetricBoard(ctx, viewsActorForTest(admin), board.ID, access.Revision))
 	assertSearchItemIDs(t, charts(reader, board.Name), 0)
 	assertSearchItemIDs(t, charts(admin, boardChart.Name), 0)
-	_, err = repo.RestoreMetricBoardFromRecycleBin(ctx, admin, board.ID, access.Revision+1)
+	_, err = viewsServiceForTest(repo).RestoreMetricBoardFromRecycleBin(ctx, viewsActorForTest(admin), board.ID, access.Revision+1)
 	must(t, err)
 	assertSearchItemIDs(t, charts(reader, boardChart.Name), 1, boardChart.ID)
-	must(t, repo.DeleteMetricBoardChart(ctx, admin, board.ID, boardChart.ID, boardChart.Revision))
+	must(t, viewsServiceForTest(repo).DeleteMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, boardChart.ID, boardChart.Revision))
 	assertSearchItemIDs(t, charts(reader, boardChart.Name), 0)
 }

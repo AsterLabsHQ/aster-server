@@ -45,12 +45,12 @@ func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 
 	// A private saved view can use reader-specific criteria. The snapshot must
 	// recompute them over the project-public graph, regardless of its author.
-	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "按后代数量筛选", TypeID: "portfolio", Visibility: "private", Mode: "metrics",
 		Filter: &store.RecordQueryFilter{FieldID: "desc-count", Operator: "eq", Value: json.RawMessage(`2`)},
 	})
 	must(t, err)
-	chart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, store.MetricChartInput{
+	chart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, store.MetricChartInput{
 		Name: "公开后代统计", UpdateMode: "snapshot", Display: store.MetricChartDisplay{Type: "table"},
 		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
 	})
@@ -58,7 +58,7 @@ func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 	ref := store.MetricChartRef{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}
 	refresh := func() store.MetricChartSnapshot {
 		t.Helper()
-		item, err := repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: chart.Revision})
+		item, err := viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(admin), store.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: chart.Revision})
 		must(t, err)
 		if !item.Available || item.Result == nil || len(item.Result.Buckets) != 1 || item.Result.Buckets[0].RowCount != 1 {
 			t.Fatalf("public snapshot selected the wrong roots: %+v", item)

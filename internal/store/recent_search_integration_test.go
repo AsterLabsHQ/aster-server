@@ -45,21 +45,21 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	})
 	must(t, err)
 	record := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "最近访问工作项"})
-	private, err := repo.CreateView(ctx, member, project.ID, store.ViewInput{
+	private, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(member), project.ID, store.ViewInput{
 		Name: "最近访问私人视图", TypeID: "bug", Visibility: "private", Mode: "list",
 	})
 	must(t, err)
-	restricted, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	restricted, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "最近访问受限视图", TypeID: "bug", Visibility: "shared", Mode: "list",
 		Access: &store.ViewAccessSettings{Mode: "restricted", GroupGrants: []store.ViewAccessGroupGrant{{GroupID: group.ID, Role: "viewer"}}},
 	})
 	must(t, err)
-	panorama, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	panorama, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "最近访问空间全景", SpaceID: project.SpaceID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
 	})
 	must(t, err)
-	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "最近访问看板"})
+	board, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "最近访问看板"})
 	must(t, err)
 
 	recent := func(actor store.Principal) []searchfixture.RecentSearchItem {
@@ -171,7 +171,7 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	must(t, err)
 	mark(recordRef)
 	assertRecentSearchIDs(t, recent(member), record.ID, board.ID, private.ID)
-	must(t, repo.DeleteMetricBoard(ctx, admin, board.ID, board.Revision))
+	must(t, viewsServiceForTest(repo).DeleteMetricBoard(ctx, viewsActorForTest(admin), board.ID, board.Revision))
 	assertRecentSearchIDs(t, recent(member), record.ID, private.ID)
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, member.MemberID))
 	assertRecentSearchIDs(t, recent(member))

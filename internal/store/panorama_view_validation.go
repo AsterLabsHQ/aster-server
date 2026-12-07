@@ -258,7 +258,7 @@ func summarizePanoramaView(view PanoramaView) PanoramaView {
 	view.Sources = nil
 	view.DefaultOperations = nil
 	view.WorkloadTimelineDefaults = nil
-	view.columnKinds = nil
+	view.ColumnKinds = nil
 	view.Columns = slices.Clone(view.Columns)
 	for i := range view.Columns {
 		view.Columns[i].Mappings = nil

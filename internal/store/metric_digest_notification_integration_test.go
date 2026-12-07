@@ -43,9 +43,9 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	const privateName = "不公开的图表名"
 	newChart := func(visibility, name string) store.MetricChartRef {
 		t.Helper()
-		view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: name, TypeID: "work", Visibility: visibility, Mode: "metrics"})
+		view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{Name: name, TypeID: "work", Visibility: visibility, Mode: "metrics"})
 		must(t, err)
-		chart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, store.MetricChartInput{
+		chart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), project.ID, view.ID, store.MetricChartInput{
 			Name: name, Display: store.MetricChartDisplay{Type: "indicator"},
 			Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
 		})

@@ -5,25 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 const projectViewModeTree = "tree"
 
-type ProjectTreeViewSettings struct {
-	TreeID             string                 `json:"treeId"`
-	Depth              int                    `json:"depth"`
-	RootSort           string                 `json:"rootSort,omitempty"`
-	Levels             []ProjectTreeViewLevel `json:"levels,omitempty"`
-	HideEmptyAncestors bool                   `json:"hideEmptyAncestors,omitempty"`
-}
-
-type ProjectTreeViewLevel struct {
-	Level       int                `json:"level"`
-	Filter      *RecordQueryFilter `json:"filter,omitempty"`
-	Sort        string             `json:"sort,omitempty"`
-	FormulaSort *RecordFormulaSort `json:"formulaSort,omitempty"`
-	Columns     *[]string          `json:"columns,omitempty"`
-}
+type (
+	ProjectTreeViewSettings = viewskit.ProjectTreeViewSettings
+	ProjectTreeViewLevel    = viewskit.ProjectTreeViewLevel
+)
 
 type storedProjectViewSettings struct {
 	ViewInput
@@ -40,15 +31,6 @@ func bindProjectTreeView(definition *ProjectDefinition, input ViewInput) (string
 	}
 	_, binding, err := projectTreeViewDefinition(definition, input)
 	return binding, err
-}
-
-func (settings ProjectTreeViewSettings) level(number int) ProjectTreeViewLevel {
-	for _, level := range settings.Levels {
-		if level.Level == number {
-			return level
-		}
-	}
-	return ProjectTreeViewLevel{Level: number}
 }
 
 func normalizeProjectTreeViewSettings(settings *ProjectTreeViewSettings, rootFormulaSort *RecordFormulaSort) (*ProjectTreeViewSettings, error) {
@@ -132,7 +114,7 @@ func projectTreeViewDefinition(definition *ProjectDefinition, input ViewInput) (
 
 func resolveProjectTreeView(definition *ProjectDefinition, view SavedView) (ProjectHierarchyTree, error) {
 	tree, binding, err := projectTreeViewDefinition(definition, view.ViewInput)
-	if err != nil || binding != view.treeBinding {
+	if err != nil || binding != view.TreeBinding {
 		return ProjectHierarchyTree{}, conflict("stale_tree_view", "视图使用的层级结构已变化，请重新配置")
 	}
 	return tree, nil

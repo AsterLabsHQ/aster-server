@@ -22,13 +22,13 @@ func TestPanoramaScopedMappingMergePreservesHiddenColumnsAndCells(t *testing.T) 
 			{ID: "known", Name: "Rank", Mappings: []PanoramaViewColumnMapping{private, public}},
 			hiddenColumn,
 		}},
-		columnKinds: map[string]string{"known": "number", "hidden": "number"},
+		ColumnKinds: map[string]string{"known": "number", "hidden": "number"},
 	}
 	projected := access.fields.viewProjection(stored)
 	updated := []PanoramaViewColumn{{ID: "known", Name: "Size", Mappings: []PanoramaViewColumnMapping{proposed}}}
 	got, kinds, err := mergePanoramaVisibleColumns(stored, projected, stored.Sources, updated, access)
 	want := []PanoramaViewColumn{{ID: "known", Name: "Size", Mappings: []PanoramaViewColumnMapping{private, proposed}}, hiddenColumn}
-	if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(kinds, stored.columnKinds) {
+	if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(kinds, stored.ColumnKinds) {
 		t.Fatalf("expected visible edit and unchanged hidden settings, got %+v (%+v), %v", got, kinds, err)
 	}
 	unchanged, _, err := mergePanoramaVisibleColumns(stored, projected, stored.Sources, nil, access)
@@ -58,7 +58,7 @@ func TestPanoramaScopedMappingMergeGuardsUnknownSlotWithoutProbingOccupancy(t *t
 	change := PanoramaViewColumn{ID: "known", Name: "Rank", Mappings: []PanoramaViewColumnMapping{public, requested}}
 	stored := PanoramaView{
 		PanoramaViewInput: PanoramaViewInput{Sources: sources, Columns: []PanoramaViewColumn{column}},
-		columnKinds:       map[string]string{"known": "number"},
+		ColumnKinds:       map[string]string{"known": "number"},
 	}
 	_, _, emptyErr := mergePanoramaVisibleColumns(stored, access.fields.viewProjection(stored), sources, []PanoramaViewColumn{change}, access)
 	stored.Columns[0].Mappings = []PanoramaViewColumnMapping{protected, public}

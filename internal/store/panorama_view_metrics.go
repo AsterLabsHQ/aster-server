@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/viewskit"
 )
 
 const (
@@ -29,31 +31,12 @@ const (
 	panoramaMetricEntryCount                     = "entryCount"
 )
 
-type PanoramaMetricQueryInput struct {
-	Object                string                    `json:"object,omitempty"`
-	DateRange             *PanoramaMetricDateRange  `json:"dateRange,omitempty"`
-	ActualDateRange       *PanoramaMetricDateRange  `json:"actualDateRange,omitempty"`
-	IncludeDirectSubtasks bool                      `json:"includeDirectSubtasks,omitempty"`
-	TeamIDs               []string                  `json:"teamIds,omitempty"`
-	Search                string                    `json:"search,omitempty"`
-	Filter                *RecordQueryFilter        `json:"filter,omitempty"`
-	Dimension             *PanoramaMetricDimension  `json:"dimension,omitempty"`
-	Dimensions            []PanoramaMetricDimension `json:"dimensions,omitempty"`
-	Measures              []PanoramaMetricMeasure   `json:"measures"`
-}
-
-type PanoramaMetricDimension struct {
-	Kind     string `json:"kind"`
-	ColumnID string `json:"columnId,omitempty"`
-}
-
-type PanoramaMetricMeasure struct {
-	ID        string                 `json:"id"`
-	Operation string                 `json:"operation"`
-	ColumnID  string                 `json:"columnId,omitempty"`
-	Filter    *RecordQueryFilter     `json:"filter,omitempty"`
-	Formula   *PanoramaMetricFormula `json:"formula,omitempty"`
-}
+type (
+	PanoramaMetricQueryInput = viewskit.PanoramaMetricQueryInput
+	PanoramaMetricDimension  = viewskit.PanoramaMetricDimension
+	PanoramaMetricMeasure    = viewskit.PanoramaMetricMeasure
+	PanoramaMetricBucket     = viewskit.PanoramaMetricBucket
+)
 
 type metricViewRevision interface {
 	int64 | PanoramaReadRevision | ProjectViewReadRevision
@@ -69,13 +52,6 @@ type metricResult[V metricViewRevision] struct {
 	Buckets            []PanoramaMetricBucket      `json:"buckets"`
 	Pivot              *MetricChartPivotResult     `json:"pivot,omitempty"`
 	PermissionFiltered bool                        `json:"permissionFiltered,omitempty"`
-}
-
-type PanoramaMetricBucket struct {
-	Key      *string            `json:"key"`
-	Keys     []*string          `json:"keys,omitempty"`
-	RowCount int64              `json:"rowCount"`
-	Values   map[string]*string `json:"values"`
 }
 
 func normalizePanoramaMetricQuery(input PanoramaMetricQueryInput) (PanoramaMetricQueryInput, error) {

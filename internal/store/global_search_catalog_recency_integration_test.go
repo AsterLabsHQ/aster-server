@@ -20,7 +20,7 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	project := newSearchAcceptanceProject(t, repo, admin, term+"项目", definition)
 	_, err := repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
 	must(t, err)
-	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID},
+	board, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{ProjectID: project.ID},
 		store.MetricBoardInput{Name: term + "看板"})
 	must(t, err)
 	chartInput := store.MetricBoardChartInput{
@@ -32,7 +32,7 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 		},
 		Source: store.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
 	}
-	chart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, chartInput)
+	chart, err := viewsServiceForTest(repo).CreateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, chartInput)
 	must(t, err)
 	boardRef := searchfixture.RecentSearchItemRef{Kind: "dashboard", ID: board.ID}
 	must(t, recordRecentSearchItem(repo, ctx, reader, boardRef))
@@ -74,7 +74,7 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	})
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
-	boardChanged, err := repo.UpdateMetricBoard(ctx, admin, board.ID, store.MetricBoardInput{
+	boardChanged, err := viewsServiceForTest(repo).UpdateMetricBoard(ctx, viewsActorForTest(admin), board.ID, store.MetricBoardInput{
 		Name: board.Name, Revision: board.Revision, Filters: store.MetricBoardFilters{
 			WorkItemTypes: []store.MetricBoardTypeFilter{{ProjectID: project.ID, TypeID: "unshared-kind"}},
 		},
@@ -82,7 +82,7 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	must(t, err)
 	chartInput.Revision = chart.Revision
 	chartInput.Query.Measures[0].ID = "replacement_count"
-	chartChanged, err := repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, chartInput)
+	chartChanged, err := viewsServiceForTest(repo).UpdateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, chart.ID, chartInput)
 	must(t, err)
 	if boardChanged.Revision <= board.Revision || chartChanged.Revision <= chart.Revision {
 		t.Fatal("owner settings changes did not advance the internal revisions")
@@ -101,12 +101,12 @@ func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *te
 	}
 
 	boardName := term + "看板重新命名"
-	_, err = repo.UpdateMetricBoard(ctx, admin, board.ID, store.MetricBoardInput{
+	_, err = viewsServiceForTest(repo).UpdateMetricBoard(ctx, viewsActorForTest(admin), board.ID, store.MetricBoardInput{
 		Name: boardName, Revision: boardChanged.Revision, Filters: boardChanged.Filters,
 	})
 	must(t, err)
 	chartInput.Revision, chartInput.Name = chartChanged.Revision, term+"指标重新命名"
-	_, err = repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, chartInput)
+	_, err = viewsServiceForTest(repo).UpdateMetricBoardChart(ctx, viewsActorForTest(admin), board.ID, chart.ID, chartInput)
 	must(t, err)
 	renamed := search(input)
 	if len(renamed) != 2 || renamed[board.ID].Title != boardName || renamed[chart.ID].Title != chartInput.Name {

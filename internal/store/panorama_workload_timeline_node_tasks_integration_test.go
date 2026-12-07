@@ -91,7 +91,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	ordinary := create("timeline-task", "", "普通子任务", schedule(tuesday, tuesday, 23), subject.MemberID)
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{
 		Name: "查看节点任务明细", Visibility: "shared", SpaceID: space.ID,
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
 	})

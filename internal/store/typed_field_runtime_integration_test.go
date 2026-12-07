@@ -112,7 +112,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	}
 	view := func(search string) string {
 		t.Helper()
-		result, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: search, Search: search, TypeID: "delivery", Mode: "list", Visibility: "shared"})
+		result, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{Name: search, Search: search, TypeID: "delivery", Mode: "list", Visibility: "shared"})
 		must(t, err)
 		return result.ID
 	}

@@ -5,78 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/viewskit"
 )
 
-type MetricChartSnapshotRefreshInput struct {
-	Chart         MetricChartRef `json:"chart"`
-	ChartRevision int64          `json:"chartRevision"`
-}
-
-func (s *Store) RefreshMetricChartSnapshot(ctx context.Context, actor Principal, input MetricChartSnapshotRefreshInput) (MetricChartSnapshot, error) {
-	if actor.IsApplication() {
-		return MetricChartSnapshot{}, applicationOperationForbidden()
-	}
-	if err := validateMetricChartRef(input.Chart); err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	if input.ChartRevision < 1 {
-		return MetricChartSnapshot{}, invalid("invalid_revision", "请提供当前图表修订号")
-	}
-	for range 3 {
-		snapshot, err := s.refreshMetricChartSnapshot(ctx, actor, input)
-		var postgresError interface{ SQLState() string }
-		if !errors.As(err, &postgresError) || postgresError.SQLState() != "40001" {
-			return snapshot, err
-		}
-	}
-	return MetricChartSnapshot{}, conflict("metric_chart_snapshot_refresh_conflict", "图表正在刷新，请重新尝试")
-}
-
-func (s *Store) refreshMetricChartSnapshot(ctx context.Context, actor Principal, input MetricChartSnapshotRefreshInput) (MetricChartSnapshot, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	defer tx.Rollback()
-	chart, err := resolveMetricSnapshotChart(ctx, tx, s.regionalHolidays, actor, input.Chart, true)
-	if err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	if chart.chart.Revision != input.ChartRevision {
-		return MetricChartSnapshot{}, staleMetricChartRevision()
-	}
-	if chart.chart.UpdateMode != metricChartSnapshotMode {
-		return MetricChartSnapshot{}, conflict("metric_chart_snapshot_mode_required", "请先将图表设置为快照模式")
-	}
-	if chart.sourceError != nil {
-		return MetricChartSnapshot{}, chart.sourceError
-	}
-	plan, err := preparePublicMetricPlan(ctx, tx, chart.plan, true)
-	if err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	metrics, proof, err := capturePublicMetricResult(ctx, tx, plan)
-	if err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	display, err := normalizeMetricChartDisplay(*chart.chart.Display, plan.input)
-	if err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	if err := applyMetricChartDisplay(display, &metrics); err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	capture := metricSnapshotCapture{ChartRevision: chart.chart.Revision, SourceScope: chart.sourceScope, QueryScope: chart.queryScope, Proof: proof,
-		Result: MetricChartSnapshotResult{Buckets: metrics.Buckets, Pivot: metrics.Pivot, Display: display}}
-	stored, err := persistMetricSnapshot(ctx, tx, actor.TenantID, chart.scope, actor.MemberID, capture)
-	if err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return MetricChartSnapshot{}, err
-	}
-	return metricSnapshotProjection(stored, true, true), nil
-}
+type MetricChartSnapshotRefreshInput = viewskit.MetricChartSnapshotRefreshInput
 
 func queryLatestMetricSnapshot(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef) (MetricChartSnapshot, error) {
 	chart, err := resolveMetricSnapshotChart(ctx, tx, nil, actor, ref, false)

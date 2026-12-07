@@ -131,7 +131,7 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 	_, err = panoramaWorkloadSourceOptions(repo, ctx, store.Principal{TenantID: admin.TenantID, AppID: "source-options-app"}, project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
-	_, err = repo.CreatePanoramaView(ctx, reader, store.PanoramaViewInput{Name: "按可选类型配置", SpaceID: space.ID, Visibility: "private",
+	_, err = viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(reader), store.PanoramaViewInput{Name: "按可选类型配置", SpaceID: space.ID, Visibility: "private",
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: delivery.TypeID}},
 		WorkloadTimelineDefaults: &store.PanoramaWorkloadTimelineDefaults{
 			NodeFilters: []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: project.ID, TypeID: delivery.TypeID, NodeIDs: []string{"intake"}}},

@@ -60,7 +60,7 @@ func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 		AdminDepartmentIDs: []string{directory.Departments[lead].ID}, MemberDepartmentIDs: []string{},
 	})
 	must(t, err)
-	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), store.PanoramaViewInput{
 		Name: "Space admission panorama", SpaceID: project.SpaceID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
 	})
@@ -77,7 +77,7 @@ func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 	}
 	assertRole(member, project.SpaceID, "admin")
 	assertRole(member, inheritedSpace.ID, "admin")
-	visible, err := repo.PanoramaView(ctx, member, view.ID)
+	visible, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(member), view.ID)
 	must(t, err)
 	if visible.ID != view.ID || !visible.CanEdit {
 		t.Fatalf("active space administrator cannot read panorama metadata: %+v", visible)
@@ -104,7 +104,7 @@ func TestSuspendedAccountSpaceAdmissionOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SpaceSettings(ctx, definitionActorForTest(member), spaceID)
 		requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	}
-	_, err = repo.PanoramaView(ctx, member, view.ID)
+	_, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(member), view.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = querySpaceWorkloadTimeline(repo, ctx, member, project.SpaceID, panoramafixture.WorkloadTimelineInput{
 		Scope: "team", MemberIDs: []string{owner.MemberID},

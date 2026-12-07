@@ -7,8 +7,10 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -267,4 +269,57 @@ func validatePlanningIdentifierList(raw json.RawMessage, minItems, maxItems int,
 		seen[id] = true
 	}
 	return nil
+}
+
+func readRecycleBinPage(ctx kratoshttp.Context) (store.RecordPageQuery, bool) {
+	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	if err != nil {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
+		return store.RecordPageQuery{}, false
+	}
+	for key := range values {
+		if key != "limit" && key != "cursor" {
+			_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "unknown recycle bin query parameter")
+			return store.RecordPageQuery{}, false
+		}
+	}
+	return readRecordPageValues(ctx, values, 512)
+}
+
+func readRecycleBinRestoreRevision(ctx kratoshttp.Context, resource string) (int64, bool) {
+	input, ok := readJSONWithValidator[struct {
+		Revision *int64 `json:"revision"`
+	}](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectProperties(raw, "revision")
+	})
+	if !ok {
+		return 0, false
+	}
+	if input.Revision == nil {
+		writeJSONError(ctx, errors.New("revision is required"))
+		return 0, false
+	}
+	if *input.Revision < 1 {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current deleted "+resource+" revision")
+		return 0, false
+	}
+	return *input.Revision, true
+}
+
+func readLifecycleDeleteRevision(ctx kratoshttp.Context, resource string) (int64, bool) {
+	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	if err != nil || len(values) != 1 || len(values["revision"]) != 1 {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current "+resource+" lifecycle revision")
+		return 0, false
+	}
+	revision, err := strconv.ParseInt(values.Get("revision"), 10, 64)
+	if err != nil || revision < 1 {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "invalid "+resource+" lifecycle revision")
+		return 0, false
+	}
+	if requestHasBody(ctx.Request()) {
+		_ = writeError(ctx, http.StatusBadRequest, "unexpected_request_body", "deleting a "+resource+" takes no request body")
+		return 0, false
+	}
+	return revision, true
 }

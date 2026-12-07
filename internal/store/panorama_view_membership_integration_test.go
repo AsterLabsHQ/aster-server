@@ -71,19 +71,19 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	bad := settings
 	wrongSelection := []store.PanoramaViewRecordRef{firstItem, wrongTypeRef}
 	bad.Records = &wrongSelection
-	_, err = repo.CreatePanoramaView(ctx, owner, bad)
+	_, err = viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), bad)
 	requireStatus(t, err, http.StatusBadRequest)
-	list, err := repo.PanoramaViews(ctx, owner)
+	list, err := viewsServiceForTest(repo).PanoramaViews(ctx, viewsActorForTest(owner))
 	must(t, err)
 	if len(list) != 0 {
 		t.Fatalf("invalid seed left saved panorama state: %+v", list)
 	}
-	view, err := repo.CreatePanoramaView(ctx, owner, settings)
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), settings)
 	must(t, err)
 	if view.Scope != "fixed" || !store.ValidPanoramaSettingsRevision(view.Revision) || view.Records != nil {
 		t.Fatalf("fixed view stored or returned an invalid scope: %+v", view)
 	}
-	list, err = repo.PanoramaViews(ctx, reader)
+	list, err = viewsServiceForTest(repo).PanoramaViews(ctx, viewsActorForTest(reader))
 	must(t, err)
 	metadata, err := json.Marshal(list)
 	must(t, err)
@@ -123,62 +123,62 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		t.Fatal("operation query counted items outside the fixed data set")
 	}
 
-	retained, err := repo.UpdatePanoramaView(ctx, owner, view.ID, store.PanoramaViewEditInput{Revision: view.Revision})
+	retained, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(owner), view.ID, store.PanoramaViewEditInput{Revision: view.Revision})
 	must(t, err)
 	if retained.Scope != "fixed" || retained.Revision != view.Revision {
 		t.Fatalf("editing settings without changes lost the fixed scope: %+v", retained)
 	}
-	collaboratorView, err := repo.PanoramaView(ctx, collaborator, view.ID)
+	collaboratorView, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), view.ID)
 	must(t, err)
-	withoutPrivatePin, err := repo.UpdatePanoramaViewMembership(ctx, owner, view.ID, store.PanoramaViewMembershipInput{
+	withoutPrivatePin, err := viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(owner), view.ID, store.PanoramaViewMembershipInput{
 		Revision: view.Revision, RemoveRecords: []store.PanoramaViewRecordRef{privateRef},
 	})
 	must(t, err)
 	if withoutPrivatePin.Revision == view.Revision {
 		t.Fatal("owner's visible private pin did not change")
 	}
-	_, err = repo.UpdatePanoramaViewMembership(ctx, owner, view.ID, store.PanoramaViewMembershipInput{
+	_, err = viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(owner), view.ID, store.PanoramaViewMembershipInput{
 		Revision: withoutPrivatePin.Revision, AddRecords: []store.PanoramaViewRecordRef{privateRef},
 	})
 	must(t, err)
-	secondCollaboratorView, err := repo.PanoramaView(ctx, collaborator, view.ID)
+	secondCollaboratorView, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), view.ID)
 	must(t, err)
 	if secondCollaboratorView.Revision != collaboratorView.Revision {
 		t.Fatal("private pin updates changed the collaborator's membership revision")
 	}
 	change := store.PanoramaViewMembershipInput{Revision: collaboratorView.Revision, AddRecords: []store.PanoramaViewRecordRef{replacement},
 		RemoveRecords: []store.PanoramaViewRecordRef{firstItem}}
-	_, err = repo.UpdatePanoramaViewMembership(ctx, reader, view.ID, change)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(reader), view.ID, change)
 	requireStatus(t, err, http.StatusForbidden)
 	invalid := change
 	invalid.AddRecords = []store.PanoramaViewRecordRef{replacement, {ProjectID: second.ID, RecordID: firstItem.RecordID}}
-	_, err = repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, invalid)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(collaborator), view.ID, invalid)
 	requireStatus(t, err, http.StatusBadRequest)
 	invalid = change
 	invalid.RemoveRecords = []store.PanoramaViewRecordRef{privateRef}
-	_, err = repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, invalid)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(collaborator), view.ID, invalid)
 	requireStatus(t, err, http.StatusBadRequest)
 	assertQuery(collaborator, base, firstItem, secondItem)
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_membership_rollback
 		CHECK (event_type <> 'space.panorama_view_updated') NOT VALID`)
 	must(t, err)
-	if _, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change); err == nil {
+	if _, err := viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(collaborator), view.ID, change); err == nil {
 		t.Fatal("fixed membership was allowed to commit without its event")
 	}
 	assertQuery(collaborator, base, firstItem, secondItem)
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT test_panorama_membership_rollback`)
 	must(t, err)
-	updated, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change)
+	updated, err := viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(collaborator), view.ID, change)
 	must(t, err)
 	if updated.Revision == collaboratorView.Revision || updated.Records != nil || !updated.CanEdit || updated.CanDelete {
 		t.Fatalf("incorrect membership update response: %+v", updated)
 	}
 	_, err = queryPanoramaView(repo, ctx, reader, view.ID, operation)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	_, err = repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(collaborator), view.ID, change)
 	requireStatus(t, err, http.StatusConflict)
 	change.Revision = updated.Revision
-	unchanged, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change)
+	unchanged, err := viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(collaborator), view.ID, change)
 	must(t, err)
 	if unchanged.Revision != updated.Revision {
 		t.Fatalf("equivalent update advanced fixed membership revision: %+v", unchanged)
@@ -191,9 +191,9 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, lifecycleFixtureRevision(t, repo, owner, second.ID, secondItem.RecordID), true)
 	must(t, err)
 	assertQuery(reader, base, replacement)
-	ownerAfterArchive, err := repo.PanoramaView(ctx, owner, view.ID)
+	ownerAfterArchive, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(owner), view.ID)
 	must(t, err)
-	_, err = repo.UpdatePanoramaViewMembership(ctx, owner, view.ID, store.PanoramaViewMembershipInput{
+	_, err = viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(owner), view.ID, store.PanoramaViewMembershipInput{
 		Revision: ownerAfterArchive.Revision, AddRecords: []store.PanoramaViewRecordRef{secondItem},
 	})
 	requireStatus(t, err, http.StatusBadRequest)
@@ -206,17 +206,17 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	must(t, err)
 	assertQuery(reader, base, secondItem, replacement)
 
-	current, err := repo.PanoramaView(ctx, owner, view.ID)
+	current, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(owner), view.ID)
 	must(t, err)
 	reducedSources := []store.PanoramaViewSource{settings.Sources[0], settings.Sources[2]}
 	reducedColumns := []store.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: settings.Columns[0].Mappings[:1]}}
 	replacementSettings := store.PanoramaViewEditInput{Revision: current.Revision, Sources: &reducedSources, Columns: &reducedColumns}
-	pruned, err := repo.UpdatePanoramaView(ctx, owner, view.ID, replacementSettings)
+	pruned, err := viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(owner), view.ID, replacementSettings)
 	must(t, err)
 	assertQuery(owner, base, privateRef)
 	replacementSettings.Revision = pruned.Revision
 	replacementSettings.Sources, replacementSettings.Columns = &settings.Sources, &settings.Columns
-	_, err = repo.UpdatePanoramaView(ctx, owner, view.ID, replacementSettings)
+	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(owner), view.ID, replacementSettings)
 	must(t, err)
 	assertQuery(owner, base, privateRef)
 	assertQuery(reader, base)
@@ -230,7 +230,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	emptySettings := settings
 	emptySettings.Name, emptySettings.Visibility = "个人空白固定清单", "private"
 	emptySettings.Access, emptySettings.Records = nil, nil
-	empty, err := repo.CreatePanoramaView(ctx, owner, emptySettings)
+	empty, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), emptySettings)
 	must(t, err)
 	for _, input := range []panoramafixture.ViewQueryInput{base, {Filter: &panoramafixture.RecordQueryFilter{FieldID: "severity", Operator: "is_empty"}}} {
 		page, err := queryPanoramaView(repo, ctx, owner, empty.ID, input)
@@ -241,7 +241,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	}
 	_, err = queryPanoramaView(repo, ctx, reader, empty.ID, base)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.UpdatePanoramaViewMembership(ctx, owner, empty.ID, store.PanoramaViewMembershipInput{
+	_, err = viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(owner), empty.ID, store.PanoramaViewMembershipInput{
 		Revision: empty.Revision, AddRecords: []store.PanoramaViewRecordRef{firstItem},
 	})
 	must(t, err)
@@ -250,12 +250,12 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	guardedSettings.Sources = settings.Sources[:2]
 	guardedSettings.Columns = []store.PanoramaViewColumn{{ID: "second-severity", Name: "第二项目的紧急程度", Mappings: settings.Columns[0].Mappings[1:]}}
 	guardedSettings.DefaultOperations = &store.PanoramaViewOperations{SortColumnID: "second-severity"}
-	guarded, err := repo.CreatePanoramaView(ctx, owner, guardedSettings)
+	guarded, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(owner), guardedSettings)
 	must(t, err)
 	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, collaborator.MemberID))
-	collaboratorGuarded, err := repo.PanoramaView(ctx, collaborator, guarded.ID)
+	collaboratorGuarded, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), guarded.ID)
 	must(t, err)
-	projected, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, guarded.ID, store.PanoramaViewMembershipInput{
+	projected, err := viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(collaborator), guarded.ID, store.PanoramaViewMembershipInput{
 		Revision: collaboratorGuarded.Revision, AddRecords: []store.PanoramaViewRecordRef{firstItem},
 	})
 	must(t, err)
@@ -269,7 +269,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	t.Run("waiting membership edit rechecks collaborator grant", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
-		current, err := repo.PanoramaView(ctx, collaborator, view.ID)
+		current, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), view.ID)
 		must(t, err)
 		storedRevision := func() int64 {
 			t.Helper()
@@ -288,7 +288,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		must(t, err)
 		done := make(chan error, 1)
 		go func() {
-			_, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, store.PanoramaViewMembershipInput{
+			_, err := viewsServiceForTest(repo).UpdatePanoramaViewMembership(ctx, viewsActorForTest(collaborator), view.ID, store.PanoramaViewMembershipInput{
 				Revision: current.Revision, AddRecords: []store.PanoramaViewRecordRef{firstItem},
 			})
 			done <- err
@@ -317,7 +317,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("membership update never returned after the revocation")
 		}
-		after, err := repo.PanoramaView(ctx, collaborator, view.ID)
+		after, err := viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(collaborator), view.ID)
 		must(t, err)
 		if after.CanEdit || after.Revision == current.Revision {
 			t.Fatalf("revocation did not invalidate the collaborator's editing projection: %+v", after)

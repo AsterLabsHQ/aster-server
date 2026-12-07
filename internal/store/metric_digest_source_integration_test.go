@@ -37,27 +37,27 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	must(t, err)
 	input := store.MetricChartInput{Name: "事项数量", Display: store.MetricChartDisplay{Type: "indicator"},
 		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
-	panorama, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "全景日报", SpaceID: home.SpaceID, Visibility: "shared",
+	panorama, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{Name: "全景日报", SpaceID: home.SpaceID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: home.ID, TypeID: "bug"}, {ProjectID: source.ID, TypeID: "bug"}},
 	})
 	must(t, err)
 	snapshotInput := input
 	snapshotInput.UpdateMode = "snapshot"
-	panoramaChart, err := repo.CreatePanoramaMetricChart(ctx, admin, panorama.ID, snapshotInput)
+	panoramaChart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), panorama.ID, snapshotInput)
 	must(t, err)
 	panoramaRef := store.MetricChartRef{Kind: "panorama_view", ViewID: panorama.ID, ChartID: panoramaChart.ID}
-	capture, err := repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: panoramaRef, ChartRevision: panoramaChart.Revision})
+	capture, err := viewsServiceForTest(repo).RefreshMetricChartSnapshot(ctx, viewsActorForTest(admin), store.MetricChartSnapshotRefreshInput{Chart: panoramaRef, ChartRevision: panoramaChart.Revision})
 	must(t, err)
 
-	spaceBoard, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{SpaceID: home.SpaceID}, store.MetricBoardInput{Name: "空间日报"})
+	spaceBoard, err := viewsServiceForTest(repo).CreateMetricBoard(ctx, viewsActorForTest(admin), store.MetricBoardScope{SpaceID: home.SpaceID}, store.MetricBoardInput{Name: "空间日报"})
 	must(t, err)
-	spaceChart, err := repo.CreateMetricBoardChart(ctx, admin, spaceBoard.ID, store.MetricBoardChartInput{
+	spaceChart, err := viewsServiceForTest(repo).CreateMetricBoardChart(ctx, viewsActorForTest(admin), spaceBoard.ID, store.MetricBoardChartInput{
 		MetricChartInput: input, Source: store.MetricBoardChartSource{Kind: "project", ProjectID: source.ID},
 	})
 	must(t, err)
-	view, err := repo.CreateView(ctx, admin, home.ID, store.ViewInput{Name: "本项目日报", Mode: "metrics", TypeID: "bug", Visibility: "shared"})
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), home.ID, store.ViewInput{Name: "本项目日报", Mode: "metrics", TypeID: "bug", Visibility: "shared"})
 	must(t, err)
-	projectChart, err := repo.CreateProjectViewMetricChart(ctx, admin, home.ID, view.ID, input)
+	projectChart, err := viewsServiceForTest(repo).CreateProjectViewMetricChart(ctx, viewsActorForTest(admin), home.ID, view.ID, input)
 	must(t, err)
 	channel, err := channels.CreateSpaceNotificationChannel(ctx, openPlatformSubject(admin), admin.RequestID, home.SpaceID, notificationfixture.CreateNotificationChannelInput{
 		Name: "日报频道", Kind: "feishu_bot", EndpointURL: "https://bot.example/hooks/digest",

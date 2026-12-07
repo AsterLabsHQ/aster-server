@@ -150,7 +150,7 @@ func newRecordTreePlan(access recordAccess, tree ProjectHierarchyTree, view Save
 		order: recordQueryOrderFor(view.Tree.RootSort, view), columns: rootColumns,
 	})
 	for i, level := range tree.Levels {
-		override := view.Tree.level(i + 2)
+		override := view.Tree.Level(i + 2)
 		layerView := SavedView{ViewInput: ViewInput{TypeID: level.TypeID, Search: view.Search,
 			Filter: override.Filter, FormulaSort: override.FormulaSort, Columns: override.Columns}}
 		plan.layers = append(plan.layers, recordTreeLayer{definition: level, view: layerView,

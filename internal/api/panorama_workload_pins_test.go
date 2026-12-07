@@ -10,10 +10,12 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 type panoramaWorkloadPinsHTTPStore struct {
 	testStore
+	viewsWriteTestService
 	actor  store.Principal
 	target string
 	calls  int
@@ -31,18 +33,18 @@ func (s *panoramaWorkloadPinsHTTPStore) capture(actor store.Principal, target st
 	s.calls++
 }
 
-func (s *panoramaWorkloadPinsHTTPStore) PanoramaWorkloadViewPins(_ context.Context, actor store.Principal, spaceID string) ([]store.PanoramaWorkloadViewPin, error) {
-	s.capture(actor, spaceID)
+func (s *panoramaWorkloadPinsHTTPStore) PanoramaWorkloadViewPins(_ context.Context, actor viewskit.Actor, spaceID string) ([]store.PanoramaWorkloadViewPin, error) {
+	s.capture(viewsActorPrincipal(actor), spaceID)
 	return s.items, s.err
 }
 
-func (s *panoramaWorkloadPinsHTTPStore) PinPanoramaWorkloadView(_ context.Context, actor store.Principal, viewID string) (store.PanoramaWorkloadViewPin, error) {
-	s.capture(actor, viewID)
+func (s *panoramaWorkloadPinsHTTPStore) PinPanoramaWorkloadView(_ context.Context, actor viewskit.Actor, viewID string) (store.PanoramaWorkloadViewPin, error) {
+	s.capture(viewsActorPrincipal(actor), viewID)
 	return s.pin, s.err
 }
 
-func (s *panoramaWorkloadPinsHTTPStore) UnpinPanoramaWorkloadView(_ context.Context, actor store.Principal, viewID string) error {
-	s.capture(actor, viewID)
+func (s *panoramaWorkloadPinsHTTPStore) UnpinPanoramaWorkloadView(_ context.Context, actor viewskit.Actor, viewID string) error {
+	s.capture(viewsActorPrincipal(actor), viewID)
 	return s.err
 }
 

@@ -27,7 +27,7 @@ func TestPanoramaSettingsEditDistinguishesOmittedAndClearedSections(t *testing.T
 	}
 	cleared := decode(`{"revision":"` + revision + `","sources":[],"columns":[],"defaultOperations":{},"workloadTimelineDefaults":{}}`)
 	if cleared.Sources == nil || len(*cleared.Sources) != 0 || cleared.Columns == nil || len(*cleared.Columns) != 0 ||
-		cleared.DefaultOperations == nil || cleared.DefaultOperations.active() || cleared.WorkloadTimelineDefaults == nil {
+		cleared.DefaultOperations == nil || cleared.DefaultOperations.Active() || cleared.WorkloadTimelineDefaults == nil {
 		t.Fatalf("clear requests were lost: %+v", cleared)
 	}
 }

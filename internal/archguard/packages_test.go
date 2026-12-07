@@ -96,6 +96,39 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/api/views (imports) -> internal/store: direct legacy Store import is forbidden",
 		},
 		{
+			name: "views domain direct Store import",
+			files: map[string]string{
+				"internal/domain/views/service.go": "package views\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":          "package store\n",
+			},
+			reject: "internal/domain/views (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "views domain external test Store import",
+			files: map[string]string{
+				"internal/domain/views/service.go":      "package views\n",
+				"internal/domain/views/service_test.go": "package views_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":               "package store\n",
+			},
+			reject: "internal/domain/views (external test imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "viewskit contract direct Store import",
+			files: map[string]string{
+				"internal/viewskit/writer.go": "package viewskit\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":     "package store\n",
+			},
+			reject: "internal/viewskit (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "viewskit contract inverted layer import",
+			files: map[string]string{
+				"internal/viewskit/writer.go":      "package viewskit\nimport _ \"" + fixtureModule + "/internal/domain/views\"\n",
+				"internal/domain/views/service.go": "package views\n",
+			},
+			reject: "internal/viewskit (imports) -> internal/domain/views: L2 may not depend on L3",
+		},
+		{
 			name: "search query direct Store import",
 			files: map[string]string{
 				"internal/query/search/service.go": "package search\nimport _ \"" + fixtureModule + "/internal/store\"\n",

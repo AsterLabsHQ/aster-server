@@ -14,10 +14,12 @@ import (
 	"ones.local/backend/internal/platform/errs"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 type panoramaMetricsHTTPStore struct {
 	testStore
+	viewsWriteTestService
 	adHoc      *querymetrics.PanoramaMetricQueryInput
 	adHocError error
 	chart      store.MetricChart
@@ -122,24 +124,24 @@ func (s *panoramaMetricsHTTPStore) ExportMetricChartCSV(context.Context, queryme
 	return querymetrics.ExportResult{}, nil
 }
 
-func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor store.Principal, viewID string) ([]store.MetricChart, error) {
-	s.actor, s.viewID = actor, viewID
+func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor viewskit.Actor, viewID string) ([]store.MetricChart, error) {
+	s.actor, s.viewID = viewsActorPrincipal(actor), viewID
 	if s.chart.ID == "" {
 		return nil, nil
 	}
 	return []store.MetricChart{s.chart}, nil
 }
 
-func (s *panoramaMetricsHTTPStore) PanoramaMetricChart(_ context.Context, actor store.Principal, viewID, chartID string) (store.MetricChart, error) {
-	s.actor, s.viewID, s.chartID = actor, viewID, chartID
+func (s *panoramaMetricsHTTPStore) PanoramaMetricChart(_ context.Context, actor viewskit.Actor, viewID, chartID string) (store.MetricChart, error) {
+	s.actor, s.viewID, s.chartID = viewsActorPrincipal(actor), viewID, chartID
 	if chartID != s.chart.ID {
 		return store.MetricChart{}, &store.Error{Code: "metric_chart_not_found", Status: http.StatusNotFound}
 	}
 	return s.chart, nil
 }
 
-func (s *panoramaMetricsHTTPStore) CreatePanoramaMetricChart(_ context.Context, actor store.Principal, viewID string, input store.MetricChartInput) (store.MetricChart, error) {
-	s.actor, s.viewID = actor, viewID
+func (s *panoramaMetricsHTTPStore) CreatePanoramaMetricChart(_ context.Context, actor viewskit.Actor, viewID string, input store.MetricChartInput) (store.MetricChart, error) {
+	s.actor, s.viewID = viewsActorPrincipal(actor), viewID
 	s.chart = store.MetricChart{ID: testMetricChartID, Name: input.Name, Revision: 1, Query: &input.Query, Display: &input.Display, Available: true,
 		Owner: store.MetricChartOwner{Kind: "panorama_view", ID: viewID}, UpdateMode: input.UpdateMode}
 	if s.chart.UpdateMode == "" {
@@ -148,7 +150,7 @@ func (s *panoramaMetricsHTTPStore) CreatePanoramaMetricChart(_ context.Context, 
 	return s.chart, nil
 }
 
-func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context, actor store.Principal, viewID, chartID string, input store.MetricChartInput) (store.MetricChart, error) {
+func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context, actor viewskit.Actor, viewID, chartID string, input store.MetricChartInput) (store.MetricChart, error) {
 	chart, err := s.PanoramaMetricChart(ctx, actor, viewID, chartID)
 	if err != nil {
 		return store.MetricChart{}, err
@@ -165,7 +167,7 @@ func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context
 	return chart, nil
 }
 
-func (s *panoramaMetricsHTTPStore) DeletePanoramaMetricChart(ctx context.Context, actor store.Principal, viewID, chartID string, revision int64) error {
+func (s *panoramaMetricsHTTPStore) DeletePanoramaMetricChart(ctx context.Context, actor viewskit.Actor, viewID, chartID string, revision int64) error {
 	chart, err := s.PanoramaMetricChart(ctx, actor, viewID, chartID)
 	if err != nil {
 		return err
@@ -178,7 +180,7 @@ func (s *panoramaMetricsHTTPStore) DeletePanoramaMetricChart(ctx context.Context
 }
 
 func (s *panoramaMetricsHTTPStore) QueryPanoramaMetricChart(ctx context.Context, caller querymetrics.Caller, viewID, chartID string) (querymetrics.PanoramaMetricResult, error) {
-	chart, err := s.PanoramaMetricChart(ctx, metricsCallerPrincipal(caller), viewID, chartID)
+	chart, err := s.PanoramaMetricChart(ctx, viewskit.Actor{Subject: caller.Subject}, viewID, chartID)
 	if err != nil {
 		return querymetrics.PanoramaMetricResult{}, metricsTestErr(err)
 	}

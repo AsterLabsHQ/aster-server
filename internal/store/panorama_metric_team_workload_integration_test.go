@@ -111,7 +111,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	for _, project := range []store.Project{allowed, disabled, adminOnly, private} {
 		sources = append(sources, store.PanoramaViewSource{ProjectID: project.ID, TypeID: "delivery"})
 	}
-	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "团队节点投入", Visibility: "shared", SpaceID: home.ID, Sources: sources})
+	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{Name: "团队节点投入", Visibility: "shared", SpaceID: home.ID, Sources: sources})
 	must(t, err)
 	input := store.PanoramaMetricQueryInput{
 		Object: "node_team_workload", DateRange: &store.PanoramaMetricDateRange{StartDate: monday, EndDate: tuesday},
@@ -119,7 +119,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 		Measures: []store.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"},
 			{ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "项目和人员负载", Query: input})
+	chart, err := viewsServiceForTest(repo).CreatePanoramaMetricChart(ctx, viewsActorForTest(admin), view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "项目和人员负载", Query: input})
 	must(t, err)
 	metrics := func(actor store.Principal) metricsfixture.PanoramaMetricResult {
 		t.Helper()

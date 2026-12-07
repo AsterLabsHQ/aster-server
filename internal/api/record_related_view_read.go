@@ -89,7 +89,7 @@ func validateRecordRelatedViewQueryJSON(raw []byte) error {
 			listOptions = true
 			sortColumn = sortColumn || name == "sortColumnId"
 			direction = direction || name == "sortDirection"
-			return validateMappedViewOperationProperty(name, value)
+			return viewsValidationOnlyHooks().ValidateMappedViewOperationProperty(name, value)
 		case "parentId", "parentLevel", "expandDepth", "search":
 			treeOptions = true
 			parent = parent || name == "parentId"

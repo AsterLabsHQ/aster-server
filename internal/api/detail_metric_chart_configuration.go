@@ -44,7 +44,7 @@ func validateDefinitionDetailMetricChartsJSON(raw json.RawMessage) error {
 		if err := validateDetailMetricChartQueryJSON(input.Query); err != nil {
 			return err
 		}
-		if err := validateMetricChartContents(input.Name, input.Query, input.Display, input.UpdateMode); err != nil {
+		if err := viewsValidationOnlyHooks().ValidateMetricChartContents(input.Name, input.Query, input.Display, input.UpdateMode); err != nil {
 			return err
 		}
 	}

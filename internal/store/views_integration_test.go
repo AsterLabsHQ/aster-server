@@ -23,15 +23,15 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 		Name: "评审看板", Visibility: "shared", Mode: "board", TypeID: "requirement",
 		Search: "交付", StatusID: "review", Descending: true, Columns: &columns, GroupFieldID: "requirement_priority",
 	}
-	_, err = repo.CreateView(ctx, viewer, project.ID, input)
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(viewer), project.ID, input)
 	requireStatus(t, err, http.StatusForbidden)
-	shared, err := repo.CreateView(ctx, admin, project.ID, input)
+	shared, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	must(t, err)
 	if shared.Revision != 1 || !shared.CanEdit || shared.Stale || shared.Columns == nil || !slices.Equal(*shared.Columns, columns) {
 		t.Fatalf("unexpected newly created view: %+v", shared)
 	}
 	titleOnly := []string{}
-	personal, err := repo.CreateView(ctx, viewer, project.ID, store.ViewInput{
+	personal, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(viewer), project.ID, store.ViewInput{
 		Name: "只看我自己", Visibility: "private", Mode: "list", Columns: &titleOnly, AssigneeID: viewer.MemberID,
 	})
 	must(t, err)
@@ -50,24 +50,24 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	}
 	_, err = viewsReader.Views(ctx, store.Principal{TenantID: "another-tenant", MemberID: viewer.MemberID}, project.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.UpdateView(ctx, admin, project.ID, personal.ID, store.ProjectViewEditInput{ViewInput: personal.ViewInput, Revision: personal.SettingsRevision})
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, personal.ID, store.ProjectViewEditInput{ViewInput: personal.ViewInput, Revision: personal.SettingsRevision})
 	requireStatus(t, err, http.StatusNotFound)
-	must(t, repo.DeleteView(ctx, admin, project.ID, personal.ID, personal.LifecycleRevision))
-	_, err = repo.UpdateView(ctx, viewer, project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: shared.ViewInput, Revision: shared.SettingsRevision})
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(admin), project.ID, personal.ID, personal.LifecycleRevision))
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(viewer), project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: shared.ViewInput, Revision: shared.SettingsRevision})
 	requireStatus(t, err, http.StatusForbidden)
-	requireStatus(t, repo.DeleteView(ctx, viewer, project.ID, shared.ID, shared.LifecycleRevision), http.StatusForbidden)
+	requireStatus(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(viewer), project.ID, shared.ID, shared.LifecycleRevision), http.StatusForbidden)
 
 	invalid := input
 	invalid.GroupFieldID = "requirement_acceptance"
-	_, err = repo.CreateView(ctx, admin, project.ID, invalid)
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, invalid)
 	requireStatus(t, err, http.StatusBadRequest)
 	invalid = input
 	invalid.TypeID, invalid.GroupFieldID, invalid.Columns = "", "", nil
-	_, err = repo.CreateView(ctx, admin, project.ID, invalid)
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, invalid)
 	requireStatus(t, err, http.StatusBadRequest)
 	invalid = input
 	invalid.AssigneeID = "chen"
-	_, err = repo.CreateView(ctx, admin, project.ID, invalid)
+	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, invalid)
 	requireStatus(t, err, http.StatusBadRequest)
 
 	// A work item retains every status in the workflow it was created with.
@@ -114,17 +114,17 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	}
 	edited := shared.ViewInput
 	edited.Name = "团队评审看板"
-	updated, err := repo.UpdateView(ctx, admin, project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: edited, Revision: shared.SettingsRevision})
+	updated, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: edited, Revision: shared.SettingsRevision})
 	must(t, err)
 	if updated.Revision != 2 || updated.Name != edited.Name {
 		t.Fatalf("expected saved update: %+v", updated)
 	}
-	noOp, err := repo.UpdateView(ctx, admin, project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: updated.ViewInput, Revision: updated.SettingsRevision})
+	noOp, err := viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(admin), project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: updated.ViewInput, Revision: updated.SettingsRevision})
 	must(t, err)
 	if noOp.Revision != updated.Revision {
 		t.Fatal("no-op update changed the revision")
 	}
-	requireStatus(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, unmatchedProjectViewLifecycleRevision), http.StatusConflict)
+	requireStatus(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(admin), project.ID, shared.ID, unmatchedProjectViewLifecycleRevision), http.StatusConflict)
 
 	_, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.ProjectDefinition) {
 		kind := requirementType(definition)
@@ -139,9 +139,9 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	if adminViews[0].Stale {
 		t.Fatal("a rejected definition change marked the view stale")
 	}
-	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.LifecycleRevision))
-	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.LifecycleRevision))
-	must(t, repo.DeleteView(ctx, viewer, project.ID, personal.ID, personal.LifecycleRevision))
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(admin), project.ID, shared.ID, updated.LifecycleRevision))
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(admin), project.ID, shared.ID, updated.LifecycleRevision))
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(viewer), project.ID, personal.ID, personal.LifecycleRevision))
 	viewerViews, err = viewsReader.Views(ctx, viewer, project.ID)
 	must(t, err)
 	if len(viewerViews) != 0 {
@@ -191,7 +191,7 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
-	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "历史排查", TypeID: removedTypeID, Visibility: "shared", Mode: "list", Search: "财务复盘",
 		AssigneeID: formerAssignee.MemberID,
 		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{
@@ -199,7 +199,7 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 		}},
 	})
 	must(t, err)
-	untyped, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "全部工作项", Visibility: "shared", Mode: "list"})
+	untyped, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{Name: "全部工作项", Visibility: "shared", Mode: "list"})
 	must(t, err)
 	assertVisibility := func(actor store.Principal, expected bool) {
 		t.Helper()

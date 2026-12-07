@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 type projectViewAccessHTTPStore struct {
@@ -19,17 +20,17 @@ type projectViewAccessHTTPStore struct {
 	updates        *store.ViewAccessInput
 }
 
-func (s *projectViewAccessHTTPStore) ProjectViewAccess(_ context.Context, actor store.Principal, projectID, viewID string) (store.ViewAccessInput, error) {
+func (s *projectViewAccessHTTPStore) ProjectViewAccess(_ context.Context, actor viewskit.Actor, projectID, viewID string) (store.ViewAccessInput, error) {
 	s.accessReads++
-	s.actor, s.project = actor, projectID
+	s.actor, s.project = viewsActorPrincipal(actor), projectID
 	if viewID != s.viewID {
 		return store.ViewAccessInput{}, &store.Error{Code: "project_admin_required", Status: http.StatusForbidden}
 	}
 	return store.ViewAccessInput{ViewAccessSettings: *s.view.Access, Revision: s.accessRevision}, nil
 }
 
-func (s *projectViewAccessHTTPStore) UpdateProjectViewAccess(_ context.Context, actor store.Principal, projectID, viewID string, input store.ViewAccessInput) (store.ViewAccessInput, error) {
-	s.actor, s.project, s.viewID = actor, projectID, viewID
+func (s *projectViewAccessHTTPStore) UpdateProjectViewAccess(_ context.Context, actor viewskit.Actor, projectID, viewID string, input store.ViewAccessInput) (store.ViewAccessInput, error) {
+	s.actor, s.project, s.viewID = viewsActorPrincipal(actor), projectID, viewID
 	s.updates = &input
 	if input.Revision != s.accessRevision {
 		return store.ViewAccessInput{}, &store.Error{Code: "stale_view_revision", Status: http.StatusConflict}

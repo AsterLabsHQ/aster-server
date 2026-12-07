@@ -155,19 +155,19 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	}
 	_, err = repo.SetProjectMember(ctx, actor, project.ID, "zhou", "editor")
 	must(t, err)
-	board, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+	board, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{
 		Name: "优先级看板", TypeID: "ticket", Mode: "board", GroupFieldID: "priority", Visibility: "shared",
 	})
 	must(t, err)
-	assigned, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+	assigned, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{
 		Name: "当前人员分工", TypeID: "ticket", Mode: "list", AssigneeID: "zhou", Visibility: "shared",
 	})
 	must(t, err)
-	personal, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+	personal, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{
 		Name: "个人清单", TypeID: "ticket", Mode: "list", Visibility: "private",
 	})
 	must(t, err)
-	wrongType, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+	wrongType, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{
 		Name: "缺陷清单", TypeID: "bug", Mode: "list", Visibility: "shared",
 	})
 	must(t, err)
@@ -178,7 +178,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	foreignConfig.Types = config.Types
 	_, err = publishRuntimeTypeFixture(ctx, repo, actor, foreignProject.ID, foreignConfig)
 	must(t, err)
-	foreignView, err := repo.CreateView(ctx, actor, foreignProject.ID, store.ViewInput{
+	foreignView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), foreignProject.ID, store.ViewInput{
 		Name: "其他项目共享请求", TypeID: "ticket", Mode: "list", Visibility: "shared",
 	})
 	must(t, err)
@@ -223,10 +223,10 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 		t.Fatalf("failed module changes emitted events or accepted changes did not: %d", publishedCount)
 	}
 
-	requireDomainError(t, repo.DeleteView(ctx, actor, project.ID, board.ID, board.LifecycleRevision), http.StatusConflict, "view_bound_to_module")
+	requireDomainError(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(actor), project.ID, board.ID, board.LifecycleRevision), http.StatusConflict, "view_bound_to_module")
 	move := board.ViewInput
 	move.TypeID, move.GroupFieldID = "bug", ""
-	_, err = repo.UpdateView(ctx, actor, project.ID, board.ID, store.ProjectViewEditInput{ViewInput: move, Revision: board.SettingsRevision})
+	_, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(actor), project.ID, board.ID, store.ProjectViewEditInput{ViewInput: move, Revision: board.SettingsRevision})
 	requireDomainError(t, err, http.StatusConflict, "view_bound_to_module")
 	_, err = db.ExecContext(ctx, `DELETE FROM project_views WHERE tenant_id = $1 AND project_id = $2 AND id = $3`, actor.TenantID, project.ID, board.ID)
 	var pgErr *pgconn.PgError
@@ -238,7 +238,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	must(t, err)
 	renamed := board.ViewInput
 	renamed.Name = "已经改名的源视图"
-	board, err = repo.UpdateView(ctx, actor, project.ID, board.ID, store.ProjectViewEditInput{ViewInput: renamed, Revision: board.SettingsRevision})
+	board, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(actor), project.ID, board.ID, store.ProjectViewEditInput{ViewInput: renamed, Revision: board.SettingsRevision})
 	must(t, err)
 	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "导航副本", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
@@ -284,7 +284,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	// Remove the type's navigation entry before removing the type from the definition.
 	withoutDefects, err := repo.PublishConfig(ctx, actor, project.ID, store.ProjectContentInput{Revision: config.Revision, Modules: reordered[:2]})
 	must(t, err)
-	must(t, repo.DeleteView(ctx, actor, project.ID, wrongType.ID, wrongType.LifecycleRevision))
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(actor), project.ID, wrongType.ID, wrongType.LifecycleRevision))
 	config.Revision, config.Modules = withoutDefects.Revision, nil
 	config.Types[0].Name = "更新后的请求类型"
 	config, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
@@ -297,11 +297,11 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	must(t, err)
 	move = board.ViewInput
 	move.TypeID, move.GroupFieldID = "", ""
-	board, err = repo.UpdateView(ctx, actor, project.ID, board.ID, store.ProjectViewEditInput{ViewInput: move, Revision: board.SettingsRevision})
+	board, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(actor), project.ID, board.ID, store.ProjectViewEditInput{ViewInput: move, Revision: board.SettingsRevision})
 	must(t, err)
-	must(t, repo.DeleteView(ctx, actor, project.ID, board.ID, board.LifecycleRevision))
+	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(actor), project.ID, board.ID, board.LifecycleRevision))
 
-	raceView, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+	raceView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{
 		Name: "并发绑定视图", TypeID: "ticket", Mode: "list", Visibility: "shared",
 	})
 	must(t, err)
@@ -312,7 +312,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 		published <- err
 	}()
 	go func() {
-		deleted <- repo.DeleteView(ctx, actor, project.ID, raceView.ID, raceView.LifecycleRevision)
+		deleted <- viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(actor), project.ID, raceView.ID, raceView.LifecycleRevision)
 	}()
 	publishErr, deleteErr := <-published, <-deleted
 	if publishErr == nil {

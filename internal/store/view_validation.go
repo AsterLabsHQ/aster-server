@@ -60,7 +60,7 @@ func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, project
 	var lineIDs []string
 	var unresolved []string
 	for _, view := range views {
-		withAssignee = withAssignee || view.AssigneeID != "" || len(view.Schedule.assignees()) != 0
+		withAssignee = withAssignee || view.AssigneeID != "" || len(view.Schedule.Assignees()) != 0
 		if view.BusinessLineFilter != nil {
 			lineIDs = append(lineIDs, view.BusinessLineFilter.LineIDs...)
 		}
@@ -173,7 +173,7 @@ func (catalog viewCatalog) validate(input ViewInput) error {
 }
 
 func (catalog viewCatalog) validateSaved(view SavedView) error {
-	return catalog.validateView(view.ViewInput, &view.treeBinding)
+	return catalog.validateView(view.ViewInput, &view.TreeBinding)
 }
 
 func (catalog viewCatalog) validateView(input ViewInput, treeBinding *string) error {
@@ -222,7 +222,7 @@ func (catalog viewCatalog) validateView(input ViewInput, treeBinding *string) er
 	if treeBinding == nil {
 		tree, _, err = projectTreeViewDefinition(catalog.definition, input)
 	} else {
-		tree, err = resolveProjectTreeView(catalog.definition, SavedView{ViewInput: input, treeBinding: *treeBinding})
+		tree, err = resolveProjectTreeView(catalog.definition, SavedView{ViewInput: input, TreeBinding: *treeBinding})
 	}
 	if err != nil {
 		return err
