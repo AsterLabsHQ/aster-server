@@ -8,10 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/eventkit"
@@ -98,48 +94,40 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 	if err != nil {
 		return err
 	}
-	var privateChanges, customerPayload any
+	var privateChanges json.RawMessage
 	if len(changes) > 0 {
 		encoded, err := json.Marshal(changes)
 		if err != nil {
 			return err
 		}
-		privateChanges = string(encoded)
+		privateChanges = encoded
 	}
-	if publicPayload != nil {
-		customerPayload = string(publicPayload)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events (id, tenant_id, project_id, actor_member_id,
-		actor_application_id, actor_installation_id, actor_automation_run_id, actor_cross_space_sync_job_id,
-		caused_by_automation_project_id, caused_by_automation_run_id, request_id, event_type, resource_type,
-		resource_id, resource_revision, details, occurred_at, private_changes, actor_work_item_type_reuse_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::bigint, 0), $16, $17, $18, $19)`,
-		event.EventID, principal.TenantID, projectID, eventActorID(event.Actor.MemberID), eventActorID(event.Actor.AppID),
-		eventActorID(event.Actor.InstallationID), eventActorID(event.Actor.AutomationRunID),
-		eventActorID(event.Actor.CrossSpaceSyncJobID), eventActorID(cause.ProjectID),
-		eventActorID(cause.RunID), requestID, eventType, resource.Type, resource.ID,
-		resource.Revision, string(details), event.OccurredAt, privateChanges, eventActorID(event.Actor.WorkItemTypeReuseID)); err != nil {
+	if err := eventkit.AppendProjectAuditAndOutboxTx(ctx, tx, eventkit.ProjectAuditAndOutboxEntry{
+		EventID:                     event.EventID,
+		TenantID:                    event.TenantID,
+		ProjectID:                   event.ProjectID,
+		ActorMemberID:               event.Actor.MemberID,
+		ActorApplicationID:          event.Actor.AppID,
+		ActorInstallationID:         event.Actor.InstallationID,
+		ActorAutomationRunID:        event.Actor.AutomationRunID,
+		ActorCrossSpaceSyncJobID:    event.Actor.CrossSpaceSyncJobID,
+		ActorWorkItemTypeReuseID:    event.Actor.WorkItemTypeReuseID,
+		CausedByAutomationProjectID: cause.ProjectID,
+		CausedByAutomationRunID:     cause.RunID,
+		RequestID:                   requestID,
+		EventType:                   event.Type,
+		SchemaVersion:               event.SchemaVersion,
+		ResourceType:                resource.Type,
+		ResourceID:                  resource.ID,
+		ResourceRevision:            resource.Revision,
+		Details:                     details,
+		PrivateChanges:              privateChanges,
+		Payload:                     payload,
+		CustomerPayload:             publicPayload,
+		OccurredAt:                  event.OccurredAt,
+	}); err != nil {
 		return err
 	}
-	// A project lock precedes outbox allocation. Position orders writes within a project, not across projects.
-	outboxCtx, outboxSpan := otel.GetTracerProvider().Tracer("ones.local/backend/internal/store").Start(ctx, "event_outbox.append",
-		trace.WithSpanKind(trace.SpanKindProducer),
-		trace.WithAttributes(
-			attribute.String("ones.event.type", event.Type),
-			attribute.String("ones.resource.type", resource.Type),
-			attribute.String("messaging.message.id", event.EventID),
-		),
-	)
-	if _, err := tx.ExecContext(outboxCtx, `INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
-		schema_version, payload, occurred_at, customer_visible, customer_payload)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, event.EventID, event.TenantID, event.ProjectID, event.Type,
-		event.SchemaVersion, string(payload), event.OccurredAt, publicPayload != nil, customerPayload); err != nil {
-		outboxSpan.RecordError(err)
-		outboxSpan.SetStatus(codes.Error, "event_outbox_insert_failed")
-		outboxSpan.End()
-		return err
-	}
-	outboxSpan.End()
 	if err := appendFollowerNotificationsForEvent(ctx, tx, event); err != nil {
 		return err
 	}
@@ -168,13 +156,6 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 		return hook(ctx, tx, event, publicPayload, fields)
 	}
 	return nil
-}
-
-func eventActorID(id string) *string {
-	if id == "" {
-		return nil
-	}
-	return &id
 }
 
 func snapshotCustomerEvent(ctx context.Context, tx *sql.Tx, event eventEnvelope, payload []byte) (json.RawMessage, error) {

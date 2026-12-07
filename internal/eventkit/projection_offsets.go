@@ -1,4 +1,4 @@
-package store
+package eventkit
 
 import (
 	"context"
@@ -10,7 +10,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
 	"ones.local/backend/internal/eventbus"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 const unboundBrokerTopicID = "00000000-0000-0000-0000-000000000000"
@@ -28,7 +30,7 @@ func validateBrokerSource(source eventbus.BrokerSource) error {
 
 // CheckBrokerOffsets compares the broker's sampled commits against durable
 // PostgreSQL progress. Callers must sample the broker before reading PostgreSQL.
-func (s *Store) CheckBrokerOffsets(ctx context.Context, source eventbus.BrokerSource, committed map[int32]int64) error {
+func (s *Service) CheckBrokerOffsets(ctx context.Context, source eventbus.BrokerSource, committed map[int32]int64) error {
 	if err := validateBrokerSource(source); err != nil {
 		return err
 	}
@@ -47,11 +49,15 @@ func (s *Store) CheckBrokerOffsets(ctx context.Context, source eventbus.BrokerSo
 	if len(partitions) == 0 {
 		return nil
 	}
+	conn, err := s.db()
+	if err != nil {
+		return err
+	}
 
 	var partition int32
 	var brokerOffset int64
 	var durable sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT committed.partition, committed.next_offset, stored.next_offset
+	err = conn.QueryRowContext(ctx, `SELECT committed.partition, committed.next_offset, stored.next_offset
 		FROM unnest($5::integer[], $6::bigint[]) AS committed(partition, next_offset)
 		LEFT JOIN event_projection_partition_offsets stored
 		ON (stored.consumer, stored.cluster_id, stored.topic_id, stored.group_id, stored.partition) =
@@ -75,7 +81,7 @@ func (s *Store) CheckBrokerOffsets(ctx context.Context, source eventbus.BrokerSo
 
 // ApplyBrokerRecord advances an assigned partition only with its durable
 // effect. The broker supplies records in order and can leave gaps in offsets.
-func (s *Store) ApplyBrokerRecord(ctx context.Context, record eventbus.BrokerRecord) (string, error) {
+func (s *Service) ApplyBrokerRecord(ctx context.Context, record eventbus.BrokerRecord) (string, error) {
 	if err := validateBrokerSource(record.Source); err != nil {
 		return "", err
 	}
@@ -90,54 +96,57 @@ func (s *Store) ApplyBrokerRecord(ctx context.Context, record eventbus.BrokerRec
 	} else if !validBrokerQuarantineReason(reason) {
 		return "", errors.New("invalid broker event quarantine reason")
 	}
-
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-
-	key := []any{brokerEventProjection, record.Source.ClusterID, record.Source.TopicID, record.Source.GroupID, record.Partition}
-	_, err = tx.ExecContext(ctx, `INSERT INTO event_projection_partition_offsets
-		(consumer, cluster_id, topic_id, group_id, partition, next_offset) VALUES ($1,$2,$3,$4,$5,$6)
-		ON CONFLICT DO NOTHING`, append(key, record.Offset)...)
-	if err != nil {
-		return "", err
-	}
-	var nextOffset int64
-	err = tx.QueryRowContext(ctx, `SELECT next_offset FROM event_projection_partition_offsets
-		WHERE (consumer,cluster_id,topic_id,group_id,partition)=($1,$2,$3,$4,$5) FOR UPDATE`, key...).Scan(&nextOffset)
-	if err != nil {
-		return "", err
-	}
-	if record.Offset < nextOffset {
-		return "", tx.Commit()
+	if s == nil || s.tx == nil {
+		return "", platformdb.ErrNilDB
 	}
 
-	if reason == "" {
-		err := projectBrokerEvent(ctx, tx, record.Event)
-		switch {
-		case errors.Is(err, eventbus.ErrBrokerEventOutsideHistory):
-			reason = "outside_history"
-		case errors.Is(err, eventbus.ErrBrokerEventConflict):
-			reason = "identity_conflict"
-		case err != nil:
-			return "", err
+	var appliedReason string
+	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		key := []any{brokerEventProjection, record.Source.ClusterID, record.Source.TopicID, record.Source.GroupID, record.Partition}
+		_, err := tx.ExecContext(ctx, `INSERT INTO event_projection_partition_offsets
+			(consumer, cluster_id, topic_id, group_id, partition, next_offset) VALUES ($1,$2,$3,$4,$5,$6)
+			ON CONFLICT DO NOTHING`, append(key, record.Offset)...)
+		if err != nil {
+			return err
 		}
-	}
-	if reason != "" {
-		if err := quarantineBrokerRecord(ctx, tx, record.Source, record.Partition, record.Offset, reason); err != nil {
-			return "", err
+		var nextOffset int64
+		err = tx.QueryRowContext(ctx, `SELECT next_offset FROM event_projection_partition_offsets
+			WHERE (consumer,cluster_id,topic_id,group_id,partition)=($1,$2,$3,$4,$5) FOR UPDATE`, key...).Scan(&nextOffset)
+		if err != nil {
+			return err
 		}
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE event_projection_partition_offsets
-		SET next_offset=$6, updated_at=statement_timestamp()
-		WHERE (consumer,cluster_id,topic_id,group_id,partition)=($1,$2,$3,$4,$5)`, append(key, record.Offset+1)...)
+		if record.Offset < nextOffset {
+			return nil
+		}
+
+		outcome := reason
+		if outcome == "" {
+			err := projectBrokerEvent(ctx, tx, record.Event)
+			switch {
+			case errors.Is(err, eventbus.ErrBrokerEventOutsideHistory):
+				outcome = "outside_history"
+			case errors.Is(err, eventbus.ErrBrokerEventConflict):
+				outcome = "identity_conflict"
+			case err != nil:
+				return err
+			}
+		}
+		if outcome != "" {
+			if err := quarantineBrokerRecord(ctx, tx, record.Source, record.Partition, record.Offset, outcome); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE event_projection_partition_offsets
+			SET next_offset=$6, updated_at=statement_timestamp()
+			WHERE (consumer,cluster_id,topic_id,group_id,partition)=($1,$2,$3,$4,$5)`, append(key, record.Offset+1)...)
+		if err != nil {
+			return err
+		}
+		appliedReason = outcome
+		return nil
+	})
 	if err != nil {
 		return "", err
 	}
-	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-	return reason, nil
+	return appliedReason, nil
 }

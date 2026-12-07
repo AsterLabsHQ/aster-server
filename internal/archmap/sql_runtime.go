@@ -103,6 +103,12 @@ func inspectRuntimeStatement(tokens []sqlToken) ([]SQLWrite, error) {
 		}
 	case sqlIs(tokens, command, "savepoint"), sqlIs(tokens, command, "release", "savepoint"),
 		sqlIs(tokens, command, "rollback", "to"):
+	case sqlIs(tokens, command, "lock"):
+		locked, err := parseRuntimeLockTargets(tokens[command:])
+		if err != nil {
+			return nil, err
+		}
+		writes = append(writes, locked...)
 	case sqlIs(tokens, command, "set", "local"):
 		if !sqlIs(tokens, command+2, "statement_timeout") && !sqlIs(tokens, command+2, "lock_timeout") &&
 			!sqlIs(tokens, command+2, "jit") && !sqlIs(tokens, command+2, "plan_cache_mode") &&
@@ -116,6 +122,66 @@ func inspectRuntimeStatement(tokens []sqlToken) ([]SQLWrite, error) {
 		return nil, fmt.Errorf("cannot resolve the command after WITH")
 	}
 	return writes, nil
+}
+
+func parseRuntimeLockTargets(tokens []sqlToken) ([]SQLWrite, error) {
+	line := tokens[0].line
+	index := 1
+	if sqlIs(tokens, index, "table") {
+		index++
+	}
+	var targets []SQLWrite
+	for {
+		if sqlIs(tokens, index, "only") {
+			index++
+		}
+		target, next := sqlNameAt(tokens, index)
+		if target == "" {
+			return nil, fmt.Errorf("cannot establish the LOCK TABLE target")
+		}
+		targets = append(targets, SQLWrite{Operation: "lock", Table: target, Line: line})
+		index = next
+		if sqlIs(tokens, index, "*") {
+			index++
+		}
+		if !sqlIs(tokens, index, ",") {
+			break
+		}
+		index++
+	}
+	if sqlIs(tokens, index, "in") {
+		index++
+		next, ok := parseRuntimeLockMode(tokens, index)
+		if !ok || !sqlIs(tokens, next, "mode") {
+			return nil, fmt.Errorf("unsupported LOCK TABLE mode")
+		}
+		index = next + 1
+	}
+	if sqlIs(tokens, index, "nowait") {
+		index++
+	}
+	if index != len(tokens) {
+		return nil, fmt.Errorf("unexpected LOCK TABLE clause %q", tokens[index].value)
+	}
+	return targets, nil
+}
+
+func parseRuntimeLockMode(tokens []sqlToken, index int) (int, bool) {
+	for _, mode := range [][]string{
+		{"share", "update", "exclusive"},
+		{"share", "row", "exclusive"},
+		{"access", "share"},
+		{"access", "exclusive"},
+		{"row", "share"},
+		{"row", "exclusive"},
+		{"share"},
+		{"exclusive"},
+	} {
+		if sqlIs(tokens, index, mode...) {
+			return index + len(mode), true
+		}
+	}
+	return index, false
 }
 
 func runtimeSQLCommand(tokens []sqlToken) int {

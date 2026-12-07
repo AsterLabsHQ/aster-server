@@ -6,13 +6,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"ones.local/backend/internal/eventbus"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/eventkit"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 func TestRebuildBrokerProjectionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	events := eventkit.NewService(platformdb.NewTxManager(db))
 	source, first := brokerOffsetFixture()
 	pending := first
 	pending.EventID, pending.Sequence = "rebuild-pending", 2
@@ -25,8 +26,8 @@ func TestRebuildBrokerProjectionOnPostgres(t *testing.T) {
 		[]string{first.EventID, last.EventID})
 	must(t, err)
 
-	applyBrokerOffsetFixture(t, repo, eventbus.BrokerRecord{Source: source, Partition: 0, Offset: 5, Event: first}, "")
-	applyBrokerOffsetFixture(t, repo, eventbus.BrokerRecord{Source: source, Partition: 0, Offset: 6, QuarantineReason: "invalid_key"}, "invalid_key")
+	applyBrokerOffsetFixture(t, events, eventbus.BrokerRecord{Source: source, Partition: 0, Offset: 5, Event: first}, "")
+	applyBrokerOffsetFixture(t, events, eventbus.BrokerRecord{Source: source, Partition: 0, Offset: 6, QuarantineReason: "invalid_key"}, "invalid_key")
 	_, err = db.ExecContext(ctx, `INSERT INTO event_projection_inbox
 		(consumer,tenant_id,event_id,scope_kind,scope_id,sequence,event_type,schema_version,occurred_at)
 		SELECT consumer,tenant_id,'rebuild-stale-branch',scope_kind,scope_id,3,event_type,schema_version,occurred_at
@@ -44,7 +45,7 @@ func TestRebuildBrokerProjectionOnPostgres(t *testing.T) {
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_projection_counts ADD CONSTRAINT fixture_block_rebuild CHECK (latest_sequence <> 3)`)
 	must(t, err)
-	_, err = repo.RebuildBrokerProjection(ctx)
+	_, err = events.RebuildBrokerProjection(ctx)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "fixture_block_rebuild" {
 		t.Fatalf("expected blocked rebuild, got %v", err)
@@ -66,7 +67,7 @@ func TestRebuildBrokerProjectionOnPostgres(t *testing.T) {
 	must(t, err)
 
 	for range 2 {
-		result, err := repo.RebuildBrokerProjection(ctx)
+		result, err := events.RebuildBrokerProjection(ctx)
 		must(t, err)
 		if result.InboxEvents != 3 || result.CountRows != 2 {
 			t.Fatalf("rebuild did not reproduce published groups: %+v", result)
@@ -92,6 +93,6 @@ func TestRebuildBrokerProjectionOnPostgres(t *testing.T) {
 		t.Fatalf("rebuild changed published identity or unrelated data: matching=%d other=%d/%d quarantine=%d",
 			matching, otherInbox, otherCount, quarantine)
 	}
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 7}, nil)
-	assertBrokerOffsetCheck(t, repo, source, map[int32]int64{0: 8}, eventbus.ErrBrokerOffsetAhead)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 7}, nil)
+	assertBrokerOffsetCheck(t, events, source, map[int32]int64{0: 8}, eventbus.ErrBrokerOffsetAhead)
 }

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"ones.local/backend/internal/eventbus"
+	"ones.local/backend/internal/eventkit"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
 
@@ -14,7 +16,7 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	events := eventkit.NewService(platformdb.NewTxManager(db))
 	const tenantID = store.DemoTenantID
 	const firstProject = store.DemoProjectID
 	const secondProject = "relay-second-project"
@@ -37,7 +39,7 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	}
 	lease := func(kind, scopeID, eventID, eventType string, sequence int64, attempt int) eventbus.Lease {
 		t.Helper()
-		got, err := repo.LeaseEventRelay(ctx)
+		got, err := events.LeaseEventRelay(ctx)
 		must(t, err)
 		want := eventbus.Event{EventID: eventID, TenantID: tenantID, ScopeKind: kind, ScopeID: scopeID,
 			Type: eventType, SchemaVersion: 2, Sequence: sequence, OccurredAt: when}
@@ -48,7 +50,7 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	}
 	assertIdle := func() {
 		t.Helper()
-		got, err := repo.LeaseEventRelay(ctx)
+		got, err := events.LeaseEventRelay(ctx)
 		must(t, err)
 		if got != nil {
 			t.Fatalf("unexpected eligible lease: %+v", got.Event)
@@ -56,7 +58,7 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	}
 	complete := func(lease eventbus.Lease, want bool) {
 		t.Helper()
-		changed, err := repo.CompleteEventRelay(ctx, lease)
+		changed, err := events.CompleteEventRelay(ctx, lease)
 		must(t, err)
 		if changed != want {
 			t.Fatalf("complete %s returned %t, want %t", lease.Event.EventID, changed, want)
@@ -64,7 +66,7 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	}
 	retry := func(lease eventbus.Lease, want bool) {
 		t.Helper()
-		changed, err := repo.RetryEventRelay(ctx, lease)
+		changed, err := events.RetryEventRelay(ctx, lease)
 		must(t, err)
 		if changed != want {
 			t.Fatalf("retry %s returned %t, want %t", lease.Event.EventID, changed, want)
@@ -157,12 +159,12 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 	projectEvent(db, firstProject, "relay-invalid-head")
 	projectEvent(db, firstProject, "relay-ordered-after-invalid")
 	poison := lease(eventbus.ProjectScope, firstProject, "relay-invalid-head", "work_item.updated", 4, 1)
-	changed, err := repo.BlockEventRelay(ctx, poison)
+	changed, err := events.BlockEventRelay(ctx, poison)
 	must(t, err)
 	if !changed {
 		t.Fatal("live lease could not block a deterministic invalid head")
 	}
-	changed, err = repo.BlockEventRelay(ctx, poison)
+	changed, err = events.BlockEventRelay(ctx, poison)
 	must(t, err)
 	if changed {
 		t.Fatal("settled lease could block an event again")

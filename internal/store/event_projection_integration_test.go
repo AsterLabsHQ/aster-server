@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"ones.local/backend/internal/eventbus"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/eventkit"
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 const activityConsumer = "scope-activity-v1"
@@ -36,7 +37,7 @@ func seedBrokerProjectionHistory(t *testing.T, db *sql.DB, events ...eventbus.Ev
 func TestBrokerEventProjectionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	events := eventkit.NewService(platformdb.NewTxManager(db))
 	newer := eventbus.Event{EventID: "event-11", TenantID: "tenant-a", ScopeKind: eventbus.ProjectScope, ScopeID: "project-a",
 		Type: "work_item.created", SchemaVersion: 1, Sequence: 11, OccurredAt: time.Date(2026, 3, 4, 5, 6, 7, 45000, time.UTC)}
 	latest := newer
@@ -66,11 +67,11 @@ func TestBrokerEventProjectionOnPostgres(t *testing.T) {
 	}
 
 	for _, event := range []eventbus.Event{newer, latest, late, late} {
-		must(t, repo.ProjectBrokerEvent(ctx, event))
+		must(t, events.ProjectBrokerEvent(ctx, event))
 	}
 	sameInstant := newer
 	sameInstant.OccurredAt = newer.OccurredAt.In(time.FixedZone("UTC+08", 8*60*60))
-	must(t, repo.ProjectBrokerEvent(ctx, sameInstant))
+	must(t, events.ProjectBrokerEvent(ctx, sameInstant))
 	assertCount(newer, 2, 11)
 	assertCount(latest, 1, 14)
 	assertInbox(newer.TenantID, 3)
@@ -82,7 +83,7 @@ func TestBrokerEventProjectionOnPostgres(t *testing.T) {
 	const concurrentDeliveries = 6
 	results := make(chan error, concurrentDeliveries)
 	for range concurrentDeliveries {
-		go func() { results <- repo.ProjectBrokerEvent(ctx, concurrent) }()
+		go func() { results <- events.ProjectBrokerEvent(ctx, concurrent) }()
 	}
 	for range concurrentDeliveries {
 		must(t, <-results)
@@ -100,7 +101,7 @@ func TestBrokerEventProjectionOnPostgres(t *testing.T) {
 	} {
 		conflicting := newer
 		mutate(&conflicting)
-		if err := repo.ProjectBrokerEvent(ctx, conflicting); !errors.Is(err, eventbus.ErrBrokerEventOutsideHistory) {
+		if err := events.ProjectBrokerEvent(ctx, conflicting); !errors.Is(err, eventbus.ErrBrokerEventOutsideHistory) {
 			t.Fatalf("expected mismatch against authoritative history for %+v, got %v", conflicting, err)
 		}
 	}
@@ -113,13 +114,13 @@ func TestBrokerEventProjectionOnPostgres(t *testing.T) {
 	otherScopeKind := newer
 	otherScopeKind.ScopeKind, otherScopeKind.Type = eventbus.SpaceScope, "space.settings_updated"
 	seedBrokerProjectionHistory(t, db, otherTenant, otherScopeKind)
-	must(t, repo.ProjectBrokerEvent(ctx, otherTenant))
-	must(t, repo.ProjectBrokerEvent(ctx, otherScopeKind))
-	must(t, repo.ProjectBrokerEvent(ctx, otherScopeKind))
-	must(t, repo.ProjectBrokerEvent(ctx, newer))
+	must(t, events.ProjectBrokerEvent(ctx, otherTenant))
+	must(t, events.ProjectBrokerEvent(ctx, otherScopeKind))
+	must(t, events.ProjectBrokerEvent(ctx, otherScopeKind))
+	must(t, events.ProjectBrokerEvent(ctx, newer))
 	conflictingSpace := otherScopeKind
 	conflictingSpace.ScopeID = "renumbered-space"
-	if err := repo.ProjectBrokerEvent(ctx, conflictingSpace); !errors.Is(err, eventbus.ErrBrokerEventOutsideHistory) {
+	if err := events.ProjectBrokerEvent(ctx, conflictingSpace); !errors.Is(err, eventbus.ErrBrokerEventOutsideHistory) {
 		t.Fatalf("expected mismatch against authoritative space history, got %v", err)
 	}
 	assertCount(otherTenant, 1, 11)
@@ -133,14 +134,14 @@ func TestBrokerEventProjectionOnPostgres(t *testing.T) {
 	seedBrokerProjectionHistory(t, db, failing)
 	_, err := db.ExecContext(ctx, `ALTER TABLE event_projection_counts ADD CONSTRAINT test_fail_projection CHECK (latest_sequence <> 50)`)
 	must(t, err)
-	if err := repo.ProjectBrokerEvent(ctx, failing); err == nil {
+	if err := events.ProjectBrokerEvent(ctx, failing); err == nil {
 		t.Fatal("expected the projection update to fail")
 	}
 	assertCount(newer, 3, 13)
 	assertInbox(newer.TenantID, 5)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_projection_counts DROP CONSTRAINT test_fail_projection`)
 	must(t, err)
-	must(t, repo.ProjectBrokerEvent(ctx, failing))
+	must(t, events.ProjectBrokerEvent(ctx, failing))
 	assertCount(newer, 4, 50)
 	assertInbox(newer.TenantID, 6)
 }
@@ -148,7 +149,7 @@ func TestBrokerEventProjectionOnPostgres(t *testing.T) {
 func TestBrokerEventProjectionRejectsOtherHistoryOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	events := eventkit.NewService(platformdb.NewTxManager(db))
 	current := eventbus.Event{EventID: "after-recovery", TenantID: "recovered-tenant", ScopeKind: eventbus.ProjectScope,
 		ScopeID: "recovered-project", Sequence: 13, Type: "work_item.created", SchemaVersion: 1,
 		OccurredAt: time.Date(2026, 3, 4, 5, 6, 7, 45000, time.UTC)}
@@ -171,14 +172,14 @@ func TestBrokerEventProjectionRejectsOtherHistoryOnPostgres(t *testing.T) {
 		{EventID: current.EventID, TenantID: "other-tenant", ScopeKind: current.ScopeKind, ScopeID: current.ScopeID,
 			Sequence: current.Sequence, Type: current.Type, SchemaVersion: current.SchemaVersion, OccurredAt: current.OccurredAt},
 	} {
-		if err := repo.ProjectBrokerEvent(ctx, event); !errors.Is(err, eventbus.ErrBrokerEventOutsideHistory) {
+		if err := events.ProjectBrokerEvent(ctx, event); !errors.Is(err, eventbus.ErrBrokerEventOutsideHistory) {
 			t.Fatalf("noncanonical event was not rejected before projection: %v", err)
 		}
 	}
 	assertProjectionRows(0, 0)
-	must(t, repo.ProjectBrokerEvent(ctx, current))
-	must(t, repo.ProjectBrokerEvent(ctx, current))
-	if err := repo.ProjectBrokerEvent(ctx, old); !errors.Is(err, eventbus.ErrBrokerEventOutsideHistory) {
+	must(t, events.ProjectBrokerEvent(ctx, current))
+	must(t, events.ProjectBrokerEvent(ctx, current))
+	if err := events.ProjectBrokerEvent(ctx, old); !errors.Is(err, eventbus.ErrBrokerEventOutsideHistory) {
 		t.Fatalf("old branch fell through to a projection inbox conflict: %v", err)
 	}
 	assertProjectionRows(1, 1)
@@ -203,7 +204,7 @@ func TestBrokerEventProjectionRejectsOtherHistoryOnPostgres(t *testing.T) {
 	next := stale
 	next.EventID = "canonical-after-stale-projection"
 	seedBrokerProjectionHistory(t, db, next)
-	if err := repo.ProjectBrokerEvent(ctx, next); !errors.Is(err, eventbus.ErrBrokerEventConflict) {
+	if err := events.ProjectBrokerEvent(ctx, next); !errors.Is(err, eventbus.ErrBrokerEventConflict) {
 		t.Fatalf("expected a canonical source event to detect stale durable projection state, got %v", err)
 	}
 	assertProjectionRows(2, 1)
@@ -218,13 +219,13 @@ func TestBrokerEventProjectionRejectsOtherHistoryOnPostgres(t *testing.T) {
 func TestBrokerEventQuarantineOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	events := eventkit.NewService(platformdb.NewTxManager(db))
 	const stream = "ones.domain-events.v1"
-	must(t, repo.QuarantineBrokerEvent(ctx, stream, 0, 17, "invalid_envelope"))
-	must(t, repo.QuarantineBrokerEvent(ctx, stream, 0, 17, "invalid_key"))
-	must(t, repo.QuarantineBrokerEvent(ctx, stream, 1, 17, "identity_conflict"))
-	must(t, repo.QuarantineBrokerEvent(ctx, stream, 1, 18, "outside_history"))
-	must(t, repo.QuarantineBrokerEvent(ctx, stream, 1, 18, "identity_conflict"))
+	must(t, events.QuarantineBrokerEvent(ctx, stream, 0, 17, "invalid_envelope"))
+	must(t, events.QuarantineBrokerEvent(ctx, stream, 0, 17, "invalid_key"))
+	must(t, events.QuarantineBrokerEvent(ctx, stream, 1, 17, "identity_conflict"))
+	must(t, events.QuarantineBrokerEvent(ctx, stream, 1, 18, "outside_history"))
+	must(t, events.QuarantineBrokerEvent(ctx, stream, 1, 18, "identity_conflict"))
 	for _, invalid := range []struct {
 		stream    string
 		partition int32
@@ -236,7 +237,7 @@ func TestBrokerEventQuarantineOnPostgres(t *testing.T) {
 		{stream, 0, -1, "invalid_envelope"},
 		{"..", 0, 18, "invalid_envelope"},
 	} {
-		if err := repo.QuarantineBrokerEvent(ctx, invalid.stream, invalid.partition, invalid.offset, invalid.reason); err == nil {
+		if err := events.QuarantineBrokerEvent(ctx, invalid.stream, invalid.partition, invalid.offset, invalid.reason); err == nil {
 			t.Fatalf("quarantine accepted invalid coordinates or reason: %+v", invalid)
 		}
 	}
@@ -256,9 +257,9 @@ func TestBrokerEventQuarantineOnPostgres(t *testing.T) {
 	if count != 3 {
 		t.Fatalf("expected three quarantined offsets by partition, got %d", count)
 	}
-	inspection, err := repo.InspectEventPipeline(ctx, stream)
+	inspection, err := events.InspectEventPipeline(ctx, stream)
 	must(t, err)
-	wantReasons := store.EventProjectionQuarantineCounts{InvalidEnvelope: 1, IdentityConflict: 1, OutsideHistory: 1}
+	wantReasons := eventkit.EventProjectionQuarantineCounts{InvalidEnvelope: 1, IdentityConflict: 1, OutsideHistory: 1}
 	if inspection.Projection.QuarantinedEvents != 3 || inspection.Projection.Reasons != wantReasons {
 		t.Fatalf("history quarantine not represented in pipeline diagnostics: %+v", inspection.Projection)
 	}

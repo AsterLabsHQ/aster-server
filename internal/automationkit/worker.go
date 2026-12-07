@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
@@ -13,8 +14,7 @@ import (
 
 // EventOriginSQL excludes both direct and system-derived effects of automation runs.
 // An independently triggered system action can still start an automation.
-const EventOriginSQL = `audit.actor_automation_run_id IS NULL
-	AND audit.caused_by_automation_run_id IS NULL AND audit.actor_cross_space_sync_job_id IS NULL`
+const EventOriginSQL = eventkit.EventOriginSQL
 
 // WorkerSource is the work-item state relevant to automation eligibility and causation.
 type WorkerSource struct {

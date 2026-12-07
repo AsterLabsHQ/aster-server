@@ -1,4 +1,4 @@
-package store
+package eventkit
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	platformdb "ones.local/backend/internal/platform/db"
 )
 
 const maxEventRelayBlockedHeadSamples = 20
@@ -62,60 +64,60 @@ type EventProjectionQuarantineCounts struct {
 // InspectEventPipeline takes an operator snapshot. The database's relay queue
 // includes all tenants and both scope kinds. Quarantine is specific to the
 // supplied topic and the activity projector's consumer identity.
-func (s *Store) InspectEventPipeline(ctx context.Context, topic string) (EventPipelineInspection, error) {
+func (s *Service) InspectEventPipeline(ctx context.Context, topic string) (EventPipelineInspection, error) {
 	if !brokerStreamName.MatchString(topic) || topic == "." || topic == ".." {
 		return EventPipelineInspection{}, errors.New("invalid broker event topic")
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return EventPipelineInspection{}, err
+	if s == nil || s.tx == nil {
+		return EventPipelineInspection{}, platformdb.ErrNilDB
 	}
-	defer tx.Rollback()
 	var inspection EventPipelineInspection
-	var oldest sql.NullTime
-	var age int64
-	err = tx.QueryRowContext(ctx, `SELECT statement_timestamp(), pending.event_count, pending.oldest_at,
-		GREATEST(0, floor(EXTRACT(EPOCH FROM statement_timestamp() - pending.oldest_at)))::bigint
-		FROM (SELECT count(*) AS event_count, min(occurred_at) AS oldest_at
-			FROM event_relay_queue WHERE published_at IS NULL) pending`).
-		Scan(&inspection.SampledAt, &inspection.Relay.PendingEvents, &oldest, &age)
-	if err != nil {
-		return EventPipelineInspection{}, err
-	}
-	inspection.SampledAt = inspection.SampledAt.UTC()
-	if oldest.Valid {
-		occurredAt := oldest.Time.UTC()
-		inspection.Relay.OldestPendingOccurredAt = &occurredAt
-		inspection.Relay.OldestPendingAgeSeconds = &age
-	}
+	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		var oldest sql.NullTime
+		var age int64
+		err := tx.QueryRowContext(ctx, `SELECT statement_timestamp(), pending.event_count, pending.oldest_at,
+			GREATEST(0, floor(EXTRACT(EPOCH FROM statement_timestamp() - pending.oldest_at)))::bigint
+			FROM (SELECT count(*) AS event_count, min(occurred_at) AS oldest_at
+				FROM event_relay_queue WHERE published_at IS NULL) pending`).
+			Scan(&inspection.SampledAt, &inspection.Relay.PendingEvents, &oldest, &age)
+		if err != nil {
+			return err
+		}
+		inspection.SampledAt = inspection.SampledAt.UTC()
+		if oldest.Valid {
+			occurredAt := oldest.Time.UTC()
+			inspection.Relay.OldestPendingOccurredAt = &occurredAt
+			inspection.Relay.OldestPendingAgeSeconds = &age
+		}
 
-	heads := &inspection.Relay.Heads
-	var blockedSample []byte
-	err = tx.QueryRowContext(ctx, eventRelayInspectHeadsSQL, inspection.SampledAt, maxEventRelayBlockedHeadSamples).
-		Scan(&heads.Ready, &heads.Leased, &heads.RetryWaiting, &heads.Blocked, &blockedSample)
-	if err != nil {
-		return EventPipelineInspection{}, err
-	}
-	if err := json.Unmarshal(blockedSample, &inspection.Relay.BlockedHeads); err != nil {
-		return EventPipelineInspection{}, err
-	}
-	for i := range inspection.Relay.BlockedHeads {
-		head := &inspection.Relay.BlockedHeads[i]
-		head.BlockedAt = head.BlockedAt.UTC()
-	}
+		heads := &inspection.Relay.Heads
+		var blockedSample []byte
+		err = tx.QueryRowContext(ctx, eventRelayInspectHeadsSQL, inspection.SampledAt, maxEventRelayBlockedHeadSamples).
+			Scan(&heads.Ready, &heads.Leased, &heads.RetryWaiting, &heads.Blocked, &blockedSample)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(blockedSample, &inspection.Relay.BlockedHeads); err != nil {
+			return err
+		}
+		for i := range inspection.Relay.BlockedHeads {
+			head := &inspection.Relay.BlockedHeads[i]
+			head.BlockedAt = head.BlockedAt.UTC()
+		}
 
-	projection := &inspection.Projection
-	projection.Consumer, projection.Topic = brokerEventProjection, topic
-	err = tx.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE reason = 'invalid_envelope'),
-		count(*) FILTER (WHERE reason = 'invalid_key'), count(*) FILTER (WHERE reason = 'identity_conflict'),
-		count(*) FILTER (WHERE reason = 'outside_history')
-		FROM event_projection_quarantine WHERE (consumer, stream) = ($1, $2)`, projection.Consumer, topic).
-		Scan(&projection.QuarantinedEvents, &projection.Reasons.InvalidEnvelope,
-			&projection.Reasons.InvalidKey, &projection.Reasons.IdentityConflict, &projection.Reasons.OutsideHistory)
+		projection := &inspection.Projection
+		projection.Consumer, projection.Topic = brokerEventProjection, topic
+		return tx.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE reason = 'invalid_envelope'),
+			count(*) FILTER (WHERE reason = 'invalid_key'), count(*) FILTER (WHERE reason = 'identity_conflict'),
+			count(*) FILTER (WHERE reason = 'outside_history')
+			FROM event_projection_quarantine WHERE (consumer, stream) = ($1, $2)`, projection.Consumer, topic).
+			Scan(&projection.QuarantinedEvents, &projection.Reasons.InvalidEnvelope,
+				&projection.Reasons.InvalidKey, &projection.Reasons.IdentityConflict, &projection.Reasons.OutsideHistory)
+	})
 	if err != nil {
 		return EventPipelineInspection{}, err
 	}
-	return inspection, tx.Commit()
+	return inspection, nil
 }
 
 // Select the first unpublished sequence even if it is blocked, leased or not
