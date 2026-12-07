@@ -73,7 +73,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 			input.RoleAssignments = map[string][]string{"finance": {reader.MemberID}}
 		}
 		work := create(input)
-		_, err := repo.CreateLink(ctx, admin, project.ID, store.Link{
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{
 			RelationID: "portfolio-work", SourceID: root.ID, TargetID: work.ID,
 		})
 		must(t, err)
@@ -309,7 +309,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	if filtered.Cursor == "" {
 		t.Fatal("formula-only filter has no continuation")
 	}
-	must(t, repo.DeleteLink(ctx, admin, project.ID, store.Link{
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, store.Link{
 		RelationID: "portfolio-work", SourceID: tie.ID, TargetID: tieAmount.ID,
 	}))
 	_, err = queryRecords(repo, ctx, reader, project.ID, filtered)

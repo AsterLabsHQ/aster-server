@@ -8,63 +8,23 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
-func (s *Store) CreateLink(ctx context.Context, principal Principal, projectID string, input CreateLinkInput) (Link, error) {
-	if input.RelationID == "" || input.SourceID == "" || input.TargetID == "" || input.SourceID == input.TargetID {
-		return Link{}, invalid("invalid_link", "请选择关系及两条不同的工作项")
-	}
-	err := s.writeProject(ctx, principal, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, revision int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, principal, projectID)
-		if err != nil {
-			return err
-		}
-		return createPlanDeliverableLinkInTransaction(ctx, access, input, revision)
-	})
-	return input, err
-}
-
 func createLinkInTransaction(ctx context.Context, access recordAccess, input CreateLinkInput) error {
-	return createPlanDeliverableLinkInTransaction(ctx, access, input, 0)
-}
-
-func createPlanDeliverableLinkInTransaction(ctx context.Context, access recordAccess, input CreateLinkInput, revision int64) error {
 	definition, err := validateLink(ctx, access, input, true)
 	if err != nil {
 		return err
-	}
-	if revision != 0 {
-		if err := requireDeliverableLinkPublication(ctx, access, revision, input); err != nil {
-			return err
-		}
 	}
 	return insertRecordLinkWithEvent(ctx, access, input, definition)
 }
 
 func insertRecordLinkWithEvent(ctx context.Context, access recordAccess, input Link, definition Relation) error {
-	created, err := insertRecordLink(ctx, access, input, definition, recordLinkCapacity{exactReplay: true})
+	created, err := insertRecordLink(ctx, access, input, definition, workitemkit.LinkCapacity{ExactReplay: true})
 	if err != nil || !created {
 		return err
 	}
 	return appendLinkEvent(ctx, access.tx, access.actor, access.projectID, "work_item.linked", input)
-}
-
-type recordLinkCapacity struct {
-	sourceKnown    bool
-	targetKnown    bool
-	hierarchyKnown bool
-	exactReplay    bool
-}
-
-func (capacity recordLinkCapacity) covers(definition Relation) bool {
-	if definition.Hierarchy {
-		return capacity.hierarchyKnown
-	}
-	return (definition.SourceMax == nil || capacity.sourceKnown) && (definition.TargetMax == nil || capacity.targetKnown)
-}
-
-func recordLinkCapacityForbidden() error {
-	return &Error{Status: 403, Code: "record_link_capacity_forbidden", Message: "现有端点的有上限关联需要项目管理员权限"}
 }
 
 func requireLinkReplayRead(ctx context.Context, access recordAccess) error {
@@ -74,92 +34,30 @@ func requireLinkReplayRead(ctx context.Context, access recordAccess) error {
 	return nil
 }
 
-// The caller has already authorized both ends and the relation selector. An
-// exact repeat only checks this edge and cannot observe other occupants.
-func replayBoundedRecordLink(ctx context.Context, access recordAccess, input Link) error {
-	if err := requireLinkReplayRead(ctx, access); err != nil {
-		return err
-	}
-	var linked bool
-	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_links
-		WHERE (tenant_id,project_id,relation_id,source_id,target_id)=($1,$2,$3,$4,$5))`,
-		access.actor.TenantID, access.projectID, input.RelationID, input.SourceID, input.TargetID).Scan(&linked)
-	if err != nil || linked {
-		return err
-	}
-	return recordLinkCapacityForbidden()
-}
-
-func insertRecordLink(ctx context.Context, access recordAccess, input Link, definition Relation, capacity recordLinkCapacity) (bool, error) {
-	if !access.admin && !capacity.covers(definition) {
-		if definition.Hierarchy {
-			if capacity.exactReplay {
-				return false, replayVisibleHierarchyLink(ctx, access, input)
-			}
-			return false, recordHierarchyWriteForbidden()
-		}
-		if capacity.exactReplay {
-			return false, replayBoundedRecordLink(ctx, access, input)
-		}
-		return false, recordLinkCapacityForbidden()
-	}
-	tx, tenantID, projectID := access.tx, access.actor.TenantID, access.projectID
-	var alreadyLinked bool
-	var sourceCount, targetCount int
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM record_links WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4 AND target_id = $5
-		), CASE WHEN $6::boolean THEN (
-			SELECT COUNT(*) FROM record_links WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4
-		) ELSE 0 END, CASE WHEN $7::boolean THEN (
-			SELECT COUNT(*) FROM record_links WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND target_id = $5
-		) ELSE 0 END`, tenantID, projectID, input.RelationID, input.SourceID, input.TargetID, definition.SourceMax != nil, definition.TargetMax != nil).
-		Scan(&alreadyLinked, &sourceCount, &targetCount); err != nil {
+func insertRecordLink(ctx context.Context, access recordAccess, input Link, definition Relation, capacity workitemkit.LinkCapacity) (bool, error) {
+	writer, err := linkWriterFrom(ctx)
+	if err != nil {
 		return false, err
 	}
-	if alreadyLinked {
-		return false, nil
+	actor, err := workItemActorFromPrincipal(access.actor)
+	if err != nil {
+		return false, err
 	}
-	if definition.Hierarchy {
-		if err := checkRecordHierarchyInsert(ctx, access, input); err != nil {
-			return false, err
-		}
-	}
-	if (definition.SourceMax != nil && sourceCount >= *definition.SourceMax) ||
-		(definition.TargetMax != nil && targetCount >= *definition.TargetMax) {
-		return false, conflict("relation_limit", "此关系的关联数量已达到上限")
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO record_links
-		(tenant_id, project_id, relation_id, source_type_id, target_type_id, source_id, target_id, hierarchy)
-		VALUES ($1, $2, $3, $4, $5, $6::uuid, $7::uuid, $8)`,
-		tenantID, projectID, input.RelationID,
-		definition.SourceTypeID, definition.TargetTypeID, input.SourceID, input.TargetID, definition.Hierarchy)
-	if isRecordHierarchyParentConflict(err) {
-		err = recordHierarchyParentConflict()
-	}
-	return err == nil, err
-}
-
-func (s *Store) DeleteLink(ctx context.Context, principal Principal, projectID string, link Link) error {
-	if !ValidWorkItemID(link.SourceID) || !ValidWorkItemID(link.TargetID) {
-		return invalid("invalid_link", "请选择关系及两条不同的工作项")
-	}
-	return s.writeProject(ctx, principal, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, revision int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, principal, projectID)
-		if err != nil {
-			return err
-		}
-		return deleteLinkInTransaction(ctx, access, link, revision)
+	return writer.InsertLink(ctx, access.tx, workitemkit.InsertLinkInput{
+		Actor:        actor,
+		ProjectID:    access.projectID,
+		Admin:        access.admin,
+		Link:         input,
+		SourceTypeID: definition.SourceTypeID,
+		TargetTypeID: definition.TargetTypeID,
+		SourceMax:    definition.SourceMax,
+		TargetMax:    definition.TargetMax,
+		Hierarchy:    definition.Hierarchy,
+		Capacity:     capacity,
+		RequireReplayRead: func(callCtx context.Context) error {
+			return requireLinkReplayRead(callCtx, access)
+		},
 	})
-}
-
-func deleteLinkInTransaction(ctx context.Context, access recordAccess, link Link, revision int64) error {
-	if !access.admin {
-		// Authorize both endpoints and the selector before looking for this edge.
-		if _, err := validateLink(ctx, access, link, false); err != nil {
-			return err
-		}
-	}
-	return deleteAuthorizedLinkInTransaction(ctx, access, link, revision)
 }
 
 func deleteAuthorizedLinkInTransaction(ctx context.Context, access recordAccess, link Link, revision int64) error {
@@ -187,9 +85,11 @@ func deleteAuthorizedLinkInTransaction(ctx context.Context, access recordAccess,
 	if err := requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM record_links
-			WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4 AND target_id = $5`,
-		principal.TenantID, projectID, link.RelationID, link.SourceID, link.TargetID); err != nil {
+	writer, err := linkWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	if err := writer.DeleteLink(ctx, tx, principal.TenantID, projectID, link); err != nil {
 		return err
 	}
 	return appendLinkEvent(ctx, tx, principal, projectID, "work_item.unlinked", link)

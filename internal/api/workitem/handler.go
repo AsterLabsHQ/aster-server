@@ -1,5 +1,6 @@
 // Package workitem serves the work-item collaboration (comments, followers),
-// project attachment, and project role default bindings HTTP routes.
+// project attachment, project role default bindings, record links, and local
+// related view HTTP routes.
 package workitem
 
 import (
@@ -12,6 +13,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	"ones.local/backend/internal/crossspacekit"
 	domain "ones.local/backend/internal/domain/workitem"
 )
 
@@ -29,26 +31,53 @@ type Service interface {
 	DownloadWorkItemAttachment(context.Context, domain.Actor, string, string, string) (domain.WorkItemAttachment, []byte, error)
 	ProjectRoleDefaultBindings(context.Context, domain.Actor, string) (domain.ProjectRoleDefaultBindings, error)
 	ReplaceProjectRoleDefaultBindings(context.Context, domain.Actor, string, domain.ReplaceProjectRoleDefaultBindingsInput) (domain.ProjectRoleDefaultBindings, error)
+	ListRecordLinks(context.Context, domain.Actor, string, string, domain.RecordLinkQueryInput) (domain.RecordLinkPage, error)
+	CreateLink(context.Context, domain.Actor, string, domain.CreateLinkInput) (domain.Link, error)
+	DeleteLink(context.Context, domain.Actor, string, domain.Link) error
+	ReplaceLink(context.Context, domain.Actor, string, string, domain.ReplaceLinkInput, string) (domain.Link, error)
+	ListRecordLinkCandidates(context.Context, domain.Actor, string, string, domain.RecordLinkCandidateQuery) (domain.RecordLinkCandidatePage, error)
+	LocalRelatedViewCreateOptions(context.Context, domain.Actor, string, string, string, string) (domain.RecordLinkViewCreateOptions, error)
+	PreviewLocalRelatedViewAttach(context.Context, domain.Actor, string, string, domain.RecordLinkViewAttachGuard, []string) (domain.RelatedViewAttachPreview, error)
+	ConfirmLocalRelatedViewAttach(context.Context, domain.Actor, string, string, domain.RecordLinkViewAttachGuard, []string, string) ([]domain.Link, error)
+	CreateRecordLinkFromView(context.Context, domain.Actor, string, string, domain.CreateRecordLinkFromViewInput) (domain.Link, error)
+	BatchCreateRecordLinksFromView(context.Context, domain.Actor, string, string, domain.RecordLinkViewAttachGuard, []string) ([]domain.Link, error)
+	ReadRecordRelatedView(context.Context, domain.Actor, string, string, string, domain.RecordPageQuery) (domain.RecordRelatedViewPage, error)
+	QueryRecordRelatedView(context.Context, domain.Actor, string, string, string, domain.RecordRelatedViewQuery) (domain.RecordRelatedViewPage, error)
+}
+
+// CrossSpaceAttachService dispatches the cross-space branch of detail related-view
+// preview-attach and attach endpoints.
+type CrossSpaceAttachService interface {
+	Preview(ctx kratoshttp.Context, actor domain.Actor, projectID, recordID string, guard crossspacekit.CrossSpaceRelatedViewGuard, items []crossspacekit.RelatedViewAttachTarget) (crossspacekit.RelatedViewAttachPreview, error)
+	Attach(ctx kratoshttp.Context, actor domain.Actor, projectID, recordID string, guard crossspacekit.CrossSpaceRelatedViewGuard, items []crossspacekit.RelatedViewAttachTarget, previewHash string) ([]crossspacekit.CrossSpaceRecordLink, error)
 }
 
 // Hooks reuse the shared HTTP validation and response policies from the API root.
 type Hooks struct {
-	ConfigJSONBodyLimit      int64
-	ReadJSON                 func(kratoshttp.Context, int64, func([]byte) error, any) bool
-	ValidateObjectMembers    func([]byte, bool, func(string, json.RawMessage) error, ...string) error
-	ValidateObjectProperties func([]byte, ...string) error
-	ValidIdentifier          func(string) bool
-	ValidIdentifiers         func([]string) bool
-	LimitRequestBody         func(kratoshttp.Context, int64) io.ReadCloser
-	RequestHasBody           func(*http.Request) bool
-	ReadIdempotencyKey       func(kratoshttp.Context) (string, bool)
-	ReadRecordPage           func(kratoshttp.Context) (domain.RecordPageQuery, bool)
-	ReadRecordPageValues     func(kratoshttp.Context, url.Values, int) (domain.RecordPageQuery, bool)
-	WriteError               func(kratoshttp.Context, int, string, string) error
-	HandleError              func(kratoshttp.Context, string, error) error
+	JSONBodyLimit                       int64
+	ConfigJSONBodyLimit                 int64
+	RecordValueJSONBodyLimit            int64
+	ReadJSON                            func(kratoshttp.Context, int64, func([]byte) error, any) bool
+	ValidateObject                      func([]byte) error
+	ValidateObjectMembers               func([]byte, bool, func(string, json.RawMessage) error, ...string) error
+	ValidateObjectProperties            func([]byte, ...string) error
+	ValidateMappedViewOperationProperty func(string, json.RawMessage) error
+	ValidateRecordTreeQueryProperty     func(string, json.RawMessage) (bool, error)
+	ValidIdentifier                     func(string) bool
+	ValidIdentifiers                    func([]string) bool
+	ValidRecordPlanPreviewHash          func(string) bool
+	LimitRequestBody                    func(kratoshttp.Context, int64) io.ReadCloser
+	RequestHasBody                      func(*http.Request) bool
+	ReadIdempotencyKey                  func(kratoshttp.Context) (string, bool)
+	ReadRecordPage                      func(kratoshttp.Context) (domain.RecordPageQuery, bool)
+	ReadRecordPageValues                func(kratoshttp.Context, url.Values, int) (domain.RecordPageQuery, bool)
+	CrossSpaceAttach                    CrossSpaceAttachService
+	WriteError                          func(kratoshttp.Context, int, string, string) error
+	HandleError                         func(kratoshttp.Context, string, error) error
 }
 
-// Handler binds work-item collaboration HTTP requests to a workitem Service.
+// Handler binds work-item collaboration, link, and related-view HTTP requests
+// to a workitem Service.
 type Handler struct {
 	service Service
 	hooks   Hooks
@@ -64,6 +93,13 @@ func (h *Handler) requireService(ctx kratoshttp.Context, actor domain.Actor) (bo
 		return true, nil
 	}
 	return false, h.hooks.HandleError(ctx, actor.RequestID, errors.New("workitem service not configured"))
+}
+
+func (h *Handler) validViewSourceQuery(values url.Values) bool {
+	if !values.Has("viewId") && !values.Has("sourceId") {
+		return true
+	}
+	return h.hooks.ValidIdentifier(values.Get("viewId")) && h.hooks.ValidIdentifier(values.Get("sourceId"))
 }
 
 func readJSON[T any](h *Handler, ctx kratoshttp.Context, sizeLimit int64, validate func([]byte) error) (T, bool) {

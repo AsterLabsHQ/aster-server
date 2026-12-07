@@ -15,7 +15,7 @@ func init() {
 // WorkItemServiceForTest composes the extracted workitem domain alongside a
 // Store test fixture, attaching repo's notification and cross-space event hooks.
 func WorkItemServiceForTest(repo *Store) *workitemfixture.Service {
-	if repo.workItemWriter.AttachmentClaims == nil {
+	if repo.workItemWriter.AttachmentClaims == nil || repo.workItemWriter.Links == nil {
 		repo.workItemWriter = workitemfixture.DomainWriter()
 	}
 	return workitemfixture.New(
@@ -30,6 +30,7 @@ func WorkItemServiceForTest(repo *Store) *workitemfixture.Service {
 			}
 			return AppendWorkItemProjectEventTx(ctx, tx, repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
 		})),
+		workitemfixture.WithLinkCollaborators(WorkItemLinkCollaborators(repo)),
 	)
 }
 

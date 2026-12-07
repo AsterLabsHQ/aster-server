@@ -9,27 +9,6 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-type recordTreePageResponse struct {
-	store.RecordTreePage
-	Rows []recordTreeRowResponse `json:"rows"`
-}
-
-type recordTreeRowResponse struct {
-	store.RecordTreeRow
-	Record store.WorkItemQuerySnapshot `json:"record"`
-}
-
-func recordTreeResponse(page store.RecordTreePage) recordTreePageResponse {
-	rows := make([]recordTreeRowResponse, 0, len(page.Rows))
-	for _, row := range page.Rows {
-		item := row.Record
-		item.Parent, item.ChildCount = nil, nil
-		rows = append(rows, recordTreeRowResponse{RecordTreeRow: row,
-			Record: store.WorkItemQuerySnapshot{RecordQueryItem: item, Revision: item.WorkItemRevision}})
-	}
-	return recordTreePageResponse{RecordTreePage: page, Rows: rows}
-}
-
 func validateRecordTreeQueryProperty(name string, value json.RawMessage) (bool, error) {
 	switch name {
 	case "limit", "parentLevel", "expandDepth":

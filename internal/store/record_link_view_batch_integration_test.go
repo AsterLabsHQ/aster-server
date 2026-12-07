@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
@@ -76,7 +77,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	hidden := issue("工作项不可见", "include", false, false)
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: config.Revision,
+	guard := workitemfixture.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: config.Revision,
 		ExpectedFormID: formID, ExpectedAnchorRevision: readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)}
 	assertCounts := func(want int) {
 		t.Helper()
@@ -89,8 +90,8 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 			t.Fatalf("expected %d links and events, got %d links and %d events", want, links, events)
 		}
 	}
-	writes := func(actor store.Principal, guard store.RecordLinkViewAttachGuard, ids ...string) ([]store.Link, error) {
-		return repo.BatchCreateRecordLinksFromView(ctx, actor, project.ID, anchor.ID, guard, ids)
+	writes := func(actor store.Principal, guard workitemfixture.RecordLinkViewAttachGuard, ids ...string) ([]store.Link, error) {
+		return workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(actor), project.ID, anchor.ID, guard, ids)
 	}
 	for _, failure := range []struct {
 		name, code string
@@ -175,22 +176,22 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 			}
 			assertCounts(2)
 		}
-		previewSelection := func(ids []string) (store.RelatedViewAttachPreview, error) {
-			return repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, adjustedAnchor.ID, guard, ids)
+		previewSelection := func(ids []string) (workitemfixture.RelatedViewAttachPreview, error) {
+			return workItemServiceForTest(repo).PreviewLocalRelatedViewAttach(ctx, workItemActorForTest(editor), project.ID, adjustedAnchor.ID, guard, ids)
 		}
 		confirmSelection := func(ids []string, previewHash string) ([]store.Link, error) {
-			return repo.ConfirmLocalRelatedViewAttach(ctx, editor, project.ID, adjustedAnchor.ID, guard, ids, previewHash)
+			return workItemServiceForTest(repo).ConfirmLocalRelatedViewAttach(ctx, workItemActorForTest(editor), project.ID, adjustedAnchor.ID, guard, ids, previewHash)
 		}
 		before, alreadyMatches := read(filtered), read(third)
-		_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, adjustedAnchor.ID, guard, selection)
+		_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(editor), project.ID, adjustedAnchor.ID, guard, selection)
 		requireDomainError(t, err, http.StatusConflict, "record_link_view_filter_mismatch")
 		_, err = previewSelection([]string{filtered, unreadable})
 		requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 		limitedGuard.ExpectedAnchorRevision = guard.ExpectedAnchorRevision
-		_, err = repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, adjustedAnchor.ID, limitedGuard, selection)
+		_, err = workItemServiceForTest(repo).PreviewLocalRelatedViewAttach(ctx, workItemActorForTest(editor), project.ID, adjustedAnchor.ID, limitedGuard, selection)
 		requireDomainError(t, err, http.StatusForbidden, "record_link_capacity_forbidden")
 		adminLimitedGuard.ExpectedAnchorRevision = readRelatedViewAnchorRevision(t, repo, admin, project.ID, adjustedAnchor.ID)
-		_, err = repo.PreviewLocalRelatedViewAttach(ctx, admin, project.ID, adjustedAnchor.ID, adminLimitedGuard, []string{filtered, third, second})
+		_, err = workItemServiceForTest(repo).PreviewLocalRelatedViewAttach(ctx, workItemActorForTest(admin), project.ID, adjustedAnchor.ID, adminLimitedGuard, []string{filtered, third, second})
 		requireDomainError(t, err, http.StatusConflict, "relation_limit")
 		assertUnchanged(before)
 		updatedEvents(0)

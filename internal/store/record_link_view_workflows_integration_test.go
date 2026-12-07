@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
@@ -74,16 +75,16 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	priorLocal := issue("已关联 常规", ordinary, "include")
 	priorUrgent := issue("已关联 加急", urgent, "include")
 	for _, item := range []store.Record{priorLocal, priorUrgent} {
-		_, err := repo.CreateLink(ctx, editor, project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(editor), project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
 	local := issue("候选 常规", ordinary, "include")
 	remoteWorkflow := issue("候选 加急", urgent, "include")
 	adjustable := issue("候选 可调整", ordinary, "exclude")
 	issue("候选 不得改流程", urgent, "exclude")
-	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: 1,
+	guard := workitemfixture.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: 1,
 		ExpectedFormID: formID, ExpectedAnchorRevision: readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)}
-	options, err := repo.LocalRelatedViewCreateOptions(ctx, editor, project.ID, anchor.ID, viewID, sourceID)
+	options, err := workItemServiceForTest(repo).LocalRelatedViewCreateOptions(ctx, workItemActorForTest(editor), project.ID, anchor.ID, viewID, sourceID)
 	must(t, err)
 	expectedLink := store.CreateRecordInitialLink{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID,
 		ViewID: viewID, SourceID: sourceID, ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision}
@@ -91,13 +92,13 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 		!slices.Equal(options.Workflows, []store.RecordFormWorkflow{{ID: ordinary, Name: "常规流程"}}) {
 		t.Fatalf("source-scoped create options disclosed extra workflows or omitted the permitted default: %+v", options)
 	}
-	options, err = repo.LocalRelatedViewCreateOptions(ctx, editor, project.ID, anchor.ID, urgentViewID, sourceID)
+	options, err = workItemServiceForTest(repo).LocalRelatedViewCreateOptions(ctx, workItemActorForTest(editor), project.ID, anchor.ID, urgentViewID, sourceID)
 	must(t, err)
 	if options.InitialLink.ViewID != urgentViewID || options.DefaultWorkflowID != "" ||
 		!slices.Equal(options.Workflows, []store.RecordFormWorkflow{{ID: urgent, Name: "加急流程"}}) {
 		t.Fatalf("create options advertised an out-of-scope default: %+v", options)
 	}
-	_, err = repo.LocalRelatedViewCreateOptions(ctx, viewer, project.ID, anchor.ID, viewID, sourceID)
+	_, err = workItemServiceForTest(repo).LocalRelatedViewCreateOptions(ctx, workItemActorForTest(viewer), project.ID, anchor.ID, viewID, sourceID)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	detail, err := repo.RecordDetailForm(ctx, viewer, project.ID, anchor.ID)
 	must(t, err)
@@ -109,37 +110,37 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	if bytes.Contains(runtime, []byte(`"workflowIds"`)) {
 		t.Fatalf("unscoped detail disclosed authoring workflow IDs: %s", runtime)
 	}
-	assertSingleRead := func(items []store.RecordRelatedViewItem) {
+	assertSingleRead := func(items []workitemfixture.RecordRelatedViewItem) {
 		t.Helper()
 		if len(items) != 1 || items[0].RecordID != priorLocal.ID {
 			t.Fatalf("combined view included a record outside the source workflow: %+v", items)
 		}
 	}
-	scoped, err := repo.ListRecordLinks(ctx, editor, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID})
+	scoped, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(editor), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID})
 	must(t, err)
 	if len(scoped.Items) != 1 || scoped.Items[0].Record.ID != priorLocal.ID {
 		t.Fatalf("source-scoped links ignored the workflow: %+v", scoped)
 	}
-	merged, err := repo.ReadRecordRelatedView(ctx, editor, project.ID, anchor.ID, viewID, store.RecordPageQuery{})
+	merged, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, viewID, store.RecordPageQuery{})
 	must(t, err)
 	assertSingleRead(merged.Items)
-	queried, err := repo.QueryRecordRelatedView(ctx, editor, project.ID, anchor.ID, viewID, store.RecordRelatedViewQuery{SortColumnID: "title"})
+	queried, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, viewID, workitemfixture.RecordRelatedViewQuery{SortColumnID: "title"})
 	must(t, err)
 	assertSingleRead(queried.Items)
-	unscoped, err := repo.ListRecordLinks(ctx, editor, project.ID, anchor.ID, store.RecordLinkQueryInput{RelationID: relationID, Direction: "outbound"})
+	unscoped, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(editor), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{RelationID: relationID, Direction: "outbound"})
 	must(t, err)
 	if len(unscoped.Items) != 2 {
 		t.Fatalf("source workflow changed unscoped relationship behavior: %+v", unscoped)
 	}
 
-	query := store.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Search: "候选"}
-	page, err := repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
+	query := workitemfixture.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Search: "候选"}
+	page, err := workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, query)
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != local.ID || page.Items[0].RequiresAdjustment {
 		t.Fatalf("ordinary candidate search ignored the workflow: %+v", page)
 	}
 	query.Adjustable = true
-	page, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
+	page, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, query)
 	must(t, err)
 	if len(page.Items) != 2 || page.Items[0].ID != adjustable.ID || !page.Items[0].RequiresAdjustment ||
 		page.Items[1].ID != local.ID || page.Items[1].RequiresAdjustment {
@@ -158,9 +159,9 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 		return cells
 	}
 	before := counts()
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, anchor.ID, guard, []string{local.ID, remoteWorkflow.ID})
+	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{local.ID, remoteWorkflow.ID})
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_workflow_mismatch")
-	_, err = repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID, remoteWorkflow.ID})
+	_, err = workItemServiceForTest(repo).PreviewLocalRelatedViewAttach(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{adjustable.ID, remoteWorkflow.ID})
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_workflow_mismatch")
 	create := store.CreateRecordInput{TypeID: "issue", Title: "工作流必须在来源范围内", WorkflowID: urgent,
 		ExpectedConfigRevision: &guard.ExpectedConfigRevision,
@@ -177,9 +178,9 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	if after := counts(); after != before {
 		t.Fatalf("rejected workflow writes committed a record, link, event or receipt: %v -> %v", before, after)
 	}
-	plan, err := repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID})
+	plan, err := workItemServiceForTest(repo).PreviewLocalRelatedViewAttach(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{adjustable.ID})
 	must(t, err)
-	links, err := repo.ConfirmLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID}, plan.PreviewHash)
+	links, err := workItemServiceForTest(repo).ConfirmLocalRelatedViewAttach(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{adjustable.ID}, plan.PreviewHash)
 	must(t, err)
 	if !slices.Equal(links, []store.Link{{RelationID: relationID, SourceID: anchor.ID, TargetID: adjustable.ID}}) {
 		t.Fatalf("matching workflow did not support adjustment and attach: %+v", links)

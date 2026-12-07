@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
@@ -77,7 +78,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 			Values:          values,
 		}, "")
 		must(t, err)
-		_, err = repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: "fixes", SourceID: anchor.ID, TargetID: item.ID})
+		_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.CreateLinkInput{RelationID: "fixes", SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
 	form, err := repo.RecordDetailForm(ctx, viewer, project.ID, anchor.ID)
@@ -88,7 +89,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		len(form.DetailLayout.Tabs[0].RelatedViews[0].Columns) != 1 || bytes.Contains(runtime, []byte(`"filter"`)) {
 		t.Fatalf("related-only tab was lost or raw column or filter references escaped the form: %+v", form.DetailLayout)
 	}
-	first, err := repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Limit: 1})
+	first, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(viewer), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Limit: 1})
 	must(t, err)
 	if first.NextCursor == "" || len(first.Items) != 1 || len(first.ViewColumns) != 2 ||
 		first.ViewColumns[1].Field == nil || first.ViewColumns[1].Field.ID != "customer-summary" || first.ViewColumns[1].Field.Name != "客户摘要" ||
@@ -96,27 +97,27 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		first.Items[0].Record.Values["public-note"] != nil || first.Items[0].Record.Values["private-note"] != nil {
 		t.Fatalf("unexpected viewer page: %+v", first)
 	}
-	_, err = repo.ListRecordLinks(ctx, reviewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Cursor: first.NextCursor})
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(reviewer), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, RelationID: "fixes"})
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(viewer), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, RelationID: "fixes"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_link_query")
-	reviewed, err := repo.ListRecordLinks(ctx, reviewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID})
+	reviewed, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(reviewer), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID})
 	must(t, err)
 	if len(reviewed.Items) != 3 || len(reviewed.ViewColumns) != 3 ||
 		string(reviewed.Items[0].Record.Values["private-note"]) != `"仅复核人"` {
 		t.Fatalf("linked item role did not allow its configured field: %+v", reviewed)
 	}
-	emptyForViewer, err := repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: emptyViewID, SourceID: sourceID, Limit: 1})
+	emptyForViewer, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(viewer), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: emptyViewID, SourceID: sourceID, Limit: 1})
 	must(t, err)
 	if len(emptyForViewer.Items) != 0 || emptyForViewer.NextCursor != "" {
 		t.Fatalf("emptiness of an unreadable field affected the viewer's items or pagination: %+v", emptyForViewer)
 	}
-	emptyForReviewer, err := repo.ListRecordLinks(ctx, reviewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: emptyViewID, SourceID: sourceID})
+	emptyForReviewer, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(reviewer), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: emptyViewID, SourceID: sourceID})
 	must(t, err)
 	if len(emptyForReviewer.Items) != 1 || emptyForReviewer.Items[0].Record.Title != "无需跟踪" {
 		t.Fatalf("readable empty field did not match its filter: %+v", emptyForReviewer)
 	}
-	ordinary, err := repo.ListRecordLinks(ctx, admin, project.ID, anchor.ID, store.RecordLinkQueryInput{RelationID: "fixes"})
+	ordinary, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(admin), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{RelationID: "fixes"})
 	must(t, err)
 	if len(ordinary.Items) != 4 || len(ordinary.ViewColumns) != 0 || ordinary.Items[0].Record.Values != nil {
 		t.Fatalf("ordinary relation query changed its projection: %+v", ordinary)
@@ -127,7 +128,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 	next.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].Columns = []store.ProjectRelatedViewColumn{{Kind: "title"}, {Kind: "status"}}
 	next.Workflows[0].Statuses[0].Name = "新版待检"
 	newRelease := publishDefinitionFixture(t, repo, admin, space.ID, next)
-	stillFirst, err := repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Cursor: first.NextCursor, Limit: 1})
+	stillFirst, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(viewer), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Cursor: first.NextCursor, Limit: 1})
 	must(t, err)
 	if len(stillFirst.Items) != 1 || stillFirst.Items[0].Record.ID == first.Items[0].Record.ID || len(stillFirst.ViewColumns) != 2 ||
 		string(stillFirst.Items[0].Record.Values["customer-summary"]) != `"公开"` || stillFirst.NextCursor != "" {
@@ -135,9 +136,9 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 	}
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, first.ConfigRevision, newRelease.Revision)
 	must(t, err)
-	_, err = repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Cursor: first.NextCursor})
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(viewer), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	updated, err := repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID})
+	updated, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(viewer), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID})
 	must(t, err)
 	if len(updated.ViewColumns) != 2 || updated.ViewColumns[1].Kind != "status" ||
 		updated.Items[0].Record.Values != nil || updated.Items[0].Record.StatusLabel != "原版待检" {

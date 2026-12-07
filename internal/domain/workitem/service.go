@@ -1,7 +1,7 @@
 // Package workitem implements the workitem bounded context, owning
 // record_comments, record_comment_mentions, record_followers,
 // project_attachments, project_role_default_binding_members,
-// project_role_default_binding_revisions, and idempotency_keys.
+// project_role_default_binding_revisions, record_links, and idempotency_keys.
 package workitem
 
 import (
@@ -11,9 +11,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/searchkit"
@@ -21,9 +25,10 @@ import (
 )
 
 const (
-	MaxRecordCommentBodyBytes  = workitemkit.MaxRecordCommentBodyBytes
-	MaxRecordCommentMentions   = workitemkit.MaxRecordCommentMentions
-	MaxWorkItemAttachmentBytes = workitemkit.MaxWorkItemAttachmentBytes
+	MaxRecordCommentBodyBytes   = workitemkit.MaxRecordCommentBodyBytes
+	MaxRecordCommentMentions    = workitemkit.MaxRecordCommentMentions
+	MaxWorkItemAttachmentBytes  = workitemkit.MaxWorkItemAttachmentBytes
+	MaxRelatedViewAttachTargets = workitemkit.MaxRelatedViewAttachTargets
 )
 
 type (
@@ -47,6 +52,42 @@ type (
 	ProjectEventResource                   = workitemkit.ProjectEventResource
 	ProjectEventWriter                     = workitemkit.ProjectEventWriter
 	ProjectEventWriterFunc                 = workitemkit.ProjectEventWriterFunc
+	WorkItemRevision                       = workitemkit.WorkItemRevision
+	Link                                   = workitemkit.Link
+	CreateLinkInput                        = workitemkit.CreateLinkInput
+	CreateRecordInitialLink                = workitemkit.CreateRecordInitialLink
+	RecordFormWorkflow                     = workitemkit.RecordFormWorkflow
+	ReplaceLinkInput                       = workitemkit.ReplaceLinkInput
+	RecordLinkEndpoint                     = workitemkit.RecordLinkEndpoint
+	RecordLinkViewColumn                   = workitemkit.RecordLinkViewColumn
+	RecordLinkViewField                    = workitemkit.RecordLinkViewField
+	RecordLinkQueryInput                   = workitemkit.RecordLinkQueryInput
+	RecordLinkItem                         = workitemkit.RecordLinkItem
+	RecordLinkPage                         = workitemkit.RecordLinkPage
+	RecordLinkCandidateQuery               = workitemkit.RecordLinkCandidateQuery
+	RecordLinkCandidate                    = workitemkit.RecordLinkCandidate
+	RecordLinkCandidatePage                = workitemkit.RecordLinkCandidatePage
+	RecordLinkViewAttachGuard              = workitemkit.RecordLinkViewAttachGuard
+	CreateRecordLinkFromViewInput          = workitemkit.CreateRecordLinkFromViewInput
+	RecordLinkViewCreateOptions            = workitemkit.RecordLinkViewCreateOptions
+	RelatedViewAttachTarget                = workitemkit.RelatedViewAttachTarget
+	RelatedViewAttachPreview               = workitemkit.RelatedViewAttachPreview
+	RelatedViewAttachPreviewItem           = workitemkit.RelatedViewAttachPreviewItem
+	RelatedViewFieldAdjustment             = workitemkit.RelatedViewFieldAdjustment
+	RecordQueryFilter                      = workitemkit.RecordQueryFilter
+	RecordRelatedViewOperations            = workitemkit.RecordRelatedViewOperations
+	RecordRelatedViewSettings              = workitemkit.RecordRelatedViewSettings
+	RecordRelatedViewColumn                = workitemkit.RecordRelatedViewColumn
+	RecordRelatedViewItem                  = workitemkit.RecordRelatedViewItem
+	RecordRelatedViewPage                  = workitemkit.RecordRelatedViewPage
+	RecordRelatedViewQuery                 = workitemkit.RecordRelatedViewQuery
+	RecordTreeQuery                        = workitemkit.RecordTreeQuery
+	RecordTreePage                         = workitemkit.RecordTreePage
+	RecordTreeRow                          = workitemkit.RecordTreeRow
+	WorkItemQuerySnapshot                  = workitemkit.WorkItemQuerySnapshot
+	RecordValuesUpdateInput                = workitemkit.RecordValuesUpdateInput
+	DetailTreeQueryInput                   = workitemkit.DetailTreeQueryInput
+	LinkCollaborators                      = workitemkit.LinkCollaborators
 )
 
 var (
@@ -73,12 +114,20 @@ func WithProjectEvents(writer workitemkit.ProjectEventWriter) Option {
 	return func(s *Service) { s.projectEvents = writer }
 }
 
+// WithLinkCollaborators connects narrow transaction-bound hooks for unextracted
+// record updates, plan deliverable publication checks, and detail-tree queries.
+func WithLinkCollaborators(collaborators workitemkit.LinkCollaborators) Option {
+	return func(s *Service) { s.linkCollaborators = collaborators }
+}
+
 // Service owns work-item collaboration (comments, @-mentions, followers),
-// project attachments, and project role default bindings.
+// project attachments, project role default bindings, record links, and local
+// related views.
 type Service struct {
-	tx            *platformdb.TxManager
-	searchWriter  searchkit.Writer
-	projectEvents workitemkit.ProjectEventWriter
+	tx                *platformdb.TxManager
+	searchWriter      searchkit.Writer
+	projectEvents     workitemkit.ProjectEventWriter
+	linkCollaborators workitemkit.LinkCollaborators
 }
 
 // NewService constructs a workitem Service backed by tx and options.
@@ -98,6 +147,7 @@ func Writer() workitemkit.Writer {
 	return workitemkit.Writer{
 		AttachmentClaims:    attachmentClaimWriter{},
 		RoleDefaultBindings: roleDefaultBindingsWriter{},
+		Links:               linkWriter{},
 	}
 }
 
@@ -112,6 +162,25 @@ func (s *Service) appendProjectEvent(ctx context.Context, tx *sql.Tx, actor Acto
 		return nil
 	}
 	return s.projectEvents.AppendProjectEvent(ctx, tx, actor, projectID, eventType, resource, data)
+}
+
+func (s *Service) appendLinkEvent(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType string, link Link) error {
+	resource := ProjectEventResource{
+		Type: "record_link",
+		ID:   eventkit.RecordLinkResourceID(actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID),
+	}
+	return s.appendProjectEvent(ctx, tx, actor, projectID, eventType, resource, link)
+}
+
+func (s *Service) requireDeliverableLinkPublication(ctx context.Context, access recordAccess, revision int64, link Link) error {
+	if access.admin || s.linkCollaborators.RequireDeliverableLinkPublication == nil {
+		return nil
+	}
+	return s.linkCollaborators.RequireDeliverableLinkPublication(ctx, access.tx, access.actor, access.projectID, access.admin, revision, link)
+}
+
+func (s *Service) writeProject(ctx context.Context, actor Actor, projectID, applicationScope string, fn func(*sql.Tx, int64) error) error {
+	return s.writeProjectWithTenantGuard(ctx, actor, projectID, applicationScope, false, fn)
 }
 
 func (s *Service) syncRecordCommentSearchDocument(ctx context.Context, tx *sql.Tx, tenantID, projectID string, comment RecordComment) error {
@@ -225,4 +294,53 @@ func scanRows[T any](rows *sql.Rows, err error, scan func(scanner) (T, error)) (
 		return nil, err
 	}
 	return platformdb.ScanRows(rows, scan)
+}
+
+func indexBy[T any](items []T, key func(T) string) map[string]T {
+	result := make(map[string]T, len(items))
+	for _, item := range items {
+		result[key(item)] = item
+	}
+	return result
+}
+
+func validRecordIDs(ids []string, limit int) bool {
+	if len(ids) > limit {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !ValidWorkItemID(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+func validDefinitionIDs(ids []string, limit int) bool {
+	if len(ids) > limit {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !configIdentifier.MatchString(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+func configText(value string, max int) bool {
+	return strings.TrimSpace(value) != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= max &&
+		!strings.ContainsFunc(value, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' })
+}
+
+func validScheduleDate(value string) bool {
+	if len(value) != len("2006-01-02") {
+		return false
+	}
+	parsed, err := time.Parse("2006-01-02", value)
+	return err == nil && parsed.Format("2006-01-02") == value
 }

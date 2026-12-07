@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -51,7 +52,7 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 	world.http.request(http.MethodPost, linksPath, world.reader,
 		store.Link{RelationID: bounded, SourceID: parent.ID, TargetID: child.ID}, http.StatusCreated)
 	schema := configurationHTTPDecode[store.ProjectRecordSchema](world.http, http.MethodGet, projectPath+"/record-schema", world.reader, nil, http.StatusOK)
-	move := store.ReplaceLinkInput{Direction: "inbound", AnchorID: child.ID, PreviousID: parent.ID,
+	move := domainworkitem.ReplaceLinkInput{Direction: "inbound", AnchorID: child.ID, PreviousID: parent.ID,
 		ReplacementID: other.ID, ExpectedConfigRevision: schema.ConfigRevision}
 	world.http.expectProblem(http.MethodPost, linksPath+"/"+bounded+":replace", world.reader, move,
 		http.StatusForbidden, "record_hierarchy_write_forbidden")

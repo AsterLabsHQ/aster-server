@@ -50,7 +50,7 @@ func exerciseConfigurableProjects(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	bug, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "按钮不可用"}, "")
 	must(t, err)
-	_, err = repo.CreateLink(ctx, actor, project.ID, store.Link{"requirement-bugs", requirement.ID, bug.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, store.Link{RelationID: "requirement-bugs", SourceID: requirement.ID, TargetID: bug.ID})
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "task", Title: "独立任务"}, "")
 	must(t, err)
@@ -109,7 +109,7 @@ func exerciseConfigurableProjects(t *testing.T, db *sql.DB, repo *store.Store, a
 	config.Revision = oldRevision
 	_, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 	requireStatus(t, err, http.StatusConflict)
-	_, err = repo.CreateLink(ctx, actor, projectB.ID, store.Link{"requirement-bugs", requirement.ID, bug.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), projectB.ID, store.Link{RelationID: "requirement-bugs", SourceID: requirement.ID, TargetID: bug.ID})
 	requireStatus(t, err, http.StatusNotFound)
 }
 
@@ -125,16 +125,16 @@ func exerciseContentTemplate(t *testing.T, repo *store.Store, actor store.Princi
 	}, "")
 	must(t, err)
 	link := store.Link{RelationID: "cast", SourceID: shot.ID, TargetID: cast.ID}
-	_, err = repo.CreateLink(ctx, actor, project.ID, link)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, link)
 	must(t, err)
 	edit := store.UpdateRecordInput{Revision: cast.Revision, Values: map[string]json.RawMessage{"asset_class": json.RawMessage(`"prop"`)}}
 	_, err = repo.UpdateRecord(ctx, actor, project.ID, cast.ID, edit)
 	requireStatus(t, err, http.StatusConflict)
-	must(t, repo.DeleteLink(ctx, actor, project.ID, link))
-	must(t, repo.DeleteLink(ctx, actor, project.ID, link))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, link))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, link))
 	prop, err := repo.UpdateRecord(ctx, actor, project.ID, cast.ID, edit)
 	must(t, err)
-	_, err = repo.CreateLink(ctx, actor, project.ID, store.Link{RelationID: "props", SourceID: shot.ID, TargetID: prop.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, store.Link{RelationID: "props", SourceID: shot.ID, TargetID: prop.ID})
 	must(t, err)
 	task, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "task", Title: "制作道具", OwnerID: prop.ID, AssigneeIDs: []string{actor.MemberID},

@@ -14,6 +14,7 @@ import (
 
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -39,7 +40,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	}
 	admin := authFor(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity)}); err != nil {
+	if err := api.Register(handler, repo, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), WorkItem: newWorkItemTestService(db, repo)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -136,7 +137,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 			t.Fatalf("detail form view name = %q, want %q", view.Name, want)
 		}
 		for _, raw := range [][]byte{pageRaw, queryRaw} {
-			var page store.RecordRelatedViewPage
+			var page domainworkitem.RecordRelatedViewPage
 			if err := json.Unmarshal(raw, &page); err != nil {
 				t.Fatal(err)
 			}

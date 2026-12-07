@@ -118,7 +118,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		work, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: title + "的交付",
 			Values: map[string]json.RawMessage{"amount": json.RawMessage(amount)}}, "")
 		must(t, err)
-		_, err = repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "portfolio-work", SourceID: root.ID, TargetID: work.ID})
+		_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "portfolio-work", SourceID: root.ID, TargetID: work.ID})
 		must(t, err)
 		return root.ID
 	}
@@ -152,7 +152,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		extra, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: "另一个公开交付项",
 			Values: map[string]json.RawMessage{"amount": json.RawMessage("0")}}, "")
 		must(t, err)
-		_, err = repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "portfolio-work", SourceID: top, TargetID: extra.ID})
+		_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "portfolio-work", SourceID: top, TargetID: extra.ID})
 		must(t, err)
 
 		local, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID)

@@ -78,7 +78,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	requirement, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "requirement", Title: "已关联的来源记录",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)}}, "")
 	must(t, err)
-	_, err = repo.CreateLink(ctx, owner, source.ID, store.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), source.ID, store.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
 	must(t, err)
 
 	draft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)

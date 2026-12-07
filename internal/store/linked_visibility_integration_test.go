@@ -12,6 +12,7 @@ import (
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestLinkedVisibilityOnPostgres(t *testing.T) {
@@ -133,7 +134,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 		actor store.Principal
 		count int
 	}{{zhou, 1}, {lin, 0}} {
-		links, err := repo.ListRecordLinks(ctx, scope.actor, project.ID, first.ID, store.RecordLinkQueryInput{})
+		links, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(scope.actor), project.ID, first.ID, workitemfixture.RecordLinkQueryInput{})
 		must(t, err)
 		rollups, err := repo.RecordRollups(ctx, scope.actor, project.ID, first.ID)
 		must(t, err)
@@ -151,7 +152,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	assertRead(zhou, task.ID, true)
 	configuration, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	_, err = repo.ReplaceLink(ctx, zhou, project.ID, "request_tasks", store.ReplaceLinkInput{
+	_, err = workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(zhou), project.ID, "request_tasks", workitemfixture.ReplaceLinkInput{
 		Direction: "inbound", AnchorID: task.ID, PreviousID: first.ID, ReplacementID: second.ID,
 		ExpectedConfigRevision: configuration.Revision,
 	}, "switch-request")
@@ -170,7 +171,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	loopOne := create(admin, store.CreateRecordInput{TypeID: "loop", Title: "循环一", AssigneeIDs: []string{zhou.MemberID}}, "")
 	loopTwo := create(admin, store.CreateRecordInput{TypeID: "loop", Title: "循环二", AssigneeIDs: []string{zhou.MemberID}}, "")
 	for _, edge := range []store.Link{{RelationID: "loops", SourceID: loopOne.ID, TargetID: loopTwo.ID}, {RelationID: "loops", SourceID: loopTwo.ID, TargetID: loopOne.ID}} {
-		_, err := repo.CreateLink(ctx, admin, project.ID, edge)
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, edge)
 		must(t, err)
 	}
 	assertRead(zhou, loopOne.ID, false)

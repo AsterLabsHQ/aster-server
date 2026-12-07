@@ -75,13 +75,6 @@ type crossSpaceLinkSelection struct {
 	direction  string
 }
 
-func crossSpaceLinkReadFrom(actor Principal) string {
-	_, _, member := crossSpaceAccessibleProjects(actor)
-	return parameterizedCrossSpaceLinkReadFrom(member, crossSpaceLinkReadParameters{
-		tenant: "$1", project: "$3", anchor: "$4", workflow: "$6", relation: "$8", direction: "$9",
-	})
-}
-
 type crossSpaceLinkReadParameters struct {
 	tenant, project, anchor, workflow, relation, direction string
 	peerTable, linkTable                                   string

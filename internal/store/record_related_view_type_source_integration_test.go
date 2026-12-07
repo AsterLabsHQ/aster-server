@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
@@ -94,11 +95,11 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	must(t, repo.DeleteRecord(ctx, admin, project.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, deleted.ID)))
-	_, err = repo.CreateLink(ctx, editor, project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: linked.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(editor), project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: linked.ID})
 	must(t, err)
-	read := func(actor store.Principal, cursor string, limit int) store.RecordRelatedViewPage {
+	read := func(actor store.Principal, cursor string, limit int) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
-		page, err := repo.ReadRecordRelatedView(ctx, actor, project.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: cursor, Limit: limit})
+		page, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(actor), project.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: cursor, Limit: limit})
 		must(t, err)
 		return page
 	}
@@ -113,35 +114,35 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	if len(second.Items) != 1 || second.Items[0].RecordID != anchor.ID || second.NextCursor != "" {
 		t.Fatalf("direct type source did not include its matching anchor exactly once: %+v", second)
 	}
-	if allowed := read(admin, "", 20); len(allowed.Items) != 5 || !slices.ContainsFunc(allowed.Columns, func(column store.RecordRelatedViewColumn) bool {
+	if allowed := read(admin, "", 20); len(allowed.Items) != 5 || !slices.ContainsFunc(allowed.Columns, func(column workitemfixture.RecordRelatedViewColumn) bool {
 		return column.ID == "internal-mark"
 	}) {
 		t.Fatalf("authorized reads failed to match the private condition or project the private field: %+v", allowed)
 	}
-	query := store.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, SortColumnID: "rank", SortDirection: "desc", GroupColumnID: "status",
+	query := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, SortColumnID: "rank", SortDirection: "desc", GroupColumnID: "status",
 		Filter: &store.RecordQueryFilter{FieldID: "rank", Operator: "gte", Value: json.RawMessage(`20`)}}
-	queried, err := repo.QueryRecordRelatedView(ctx, editor, project.ID, anchor.ID, viewID, query)
+	queried, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, viewID, query)
 	must(t, err)
 	if len(queried.Items) != 1 || queried.Items[0].RecordID != anchor.ID || queried.Items[0].GroupLabel != "待处理" || queried.NextCursor == "" ||
-		slices.ContainsFunc(queried.OperationColumns, func(column store.RecordRelatedViewColumn) bool { return column.ID == "internal-mark" }) {
+		slices.ContainsFunc(queried.OperationColumns, func(column workitemfixture.RecordRelatedViewColumn) bool { return column.ID == "internal-mark" }) {
 		t.Fatalf("mapped operations did not preserve source visibility, filtering, or sorting: %+v", queried)
 	}
 	query.Cursor = queried.NextCursor
-	queried, err = repo.QueryRecordRelatedView(ctx, editor, project.ID, anchor.ID, viewID, query)
+	queried, err = workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, viewID, query)
 	must(t, err)
 	if len(queried.Items) != 1 || queried.Items[0].RecordID != unlinked.ID || queried.NextCursor != "" {
 		t.Fatalf("mapped type source cursor lost the remaining authorized row: %+v", queried)
 	}
 
-	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: direct, ExpectedConfigRevision: first.ConfigRevision,
+	guard := workitemfixture.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: direct, ExpectedConfigRevision: first.ConfigRevision,
 		ExpectedFormID: first.FormID, ExpectedAnchorRevision: first.AnchorRevision}
-	_, err = repo.ListRecordLinks(ctx, editor, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: direct})
+	_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(editor), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{ViewID: viewID, SourceID: direct})
 	requireDomainError(t, err, http.StatusNotFound, "record_link_view_not_found")
-	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: viewID, SourceID: direct})
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, workitemfixture.RecordLinkCandidateQuery{ViewID: viewID, SourceID: direct})
 	requireDomainError(t, err, http.StatusNotFound, "record_link_view_not_found")
-	_, err = repo.LocalRelatedViewCreateOptions(ctx, editor, project.ID, anchor.ID, viewID, direct)
+	_, err = workItemServiceForTest(repo).LocalRelatedViewCreateOptions(ctx, workItemActorForTest(editor), project.ID, anchor.ID, viewID, direct)
 	requireDomainError(t, err, http.StatusNotFound, "record_link_view_not_found")
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, anchor.ID, guard, []string{unlinked.ID})
+	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{unlinked.ID})
 	requireDomainError(t, err, http.StatusNotFound, "record_link_view_not_found")
 	const deniedTitle = "不得通过查询来源创建"
 	_, err = repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: kind, Title: deniedTitle,
@@ -157,7 +158,7 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("guarded creation left %d records after rejecting its type source", count)
 	}
-	links, err := repo.ListRecordLinks(ctx, editor, project.ID, anchor.ID, store.RecordLinkQueryInput{RelationID: relationID, Direction: "outbound"})
+	links, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(editor), project.ID, anchor.ID, workitemfixture.RecordLinkQueryInput{RelationID: relationID, Direction: "outbound"})
 	must(t, err)
 	if len(links.Items) != 1 || links.Items[0].Record.ID != linked.ID {
 		t.Fatalf("type query created a relationship: %+v", links)

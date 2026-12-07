@@ -17,6 +17,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
@@ -48,6 +49,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 		OpenPlatform:  newOpenPlatformTestService(db),
 		ViewsWrite:    newViewsTestService(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db),
+		WorkItem:      newWorkItemTestService(db, repo),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +119,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	}
 	shared, independent := seed(project.ID), seed(templateProject.ID)
 	const primaryView, privateView = "default-deliveries", "restricted-review"
-	type defaultsPage = store.RecordRelatedViewPage
+	type defaultsPage = domainworkitem.RecordRelatedViewPage
 	assertPage := func(page defaultsPage, applied bool, ids ...string) {
 		t.Helper()
 		actual := make([]string, 0, len(page.Items))
@@ -145,7 +147,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 		override := configurationHTTPDecode[defaultsPage](h, http.MethodPost, root+primaryView+":query", member,
 			store.RecordRelatedViewQuery{SortColumnID: "priority", SortDirection: "asc"}, http.StatusOK)
 		assertPage(override, false, fixture.low.ID, fixture.anchor.ID, fixture.high.ID, fixture.other.ID)
-		if slices.ContainsFunc(override.Items, func(item store.RecordRelatedViewItem) bool { return item.GroupKey != nil }) {
+		if slices.ContainsFunc(override.Items, func(item domainworkitem.RecordRelatedViewItem) bool { return item.GroupKey != nil }) {
 			t.Fatal("explicit sorting retained the authored default grouping")
 		}
 
@@ -233,7 +235,7 @@ func assertRelatedViewSettingsHTTP(h configurationHTTP, admin, member, collabora
 			Operations: operations, ResetToDefaults: operations == nil,
 		}, http.StatusOK)
 	}
-	assertRuntime := func(page store.RecordRelatedViewPage, settingsApplied, defaultsApplied bool, ids ...string) {
+	assertRuntime := func(page domainworkitem.RecordRelatedViewPage, settingsApplied, defaultsApplied bool, ids ...string) {
 		h.t.Helper()
 		actual := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -243,11 +245,11 @@ func assertRelatedViewSettingsHTTP(h configurationHTTP, admin, member, collabora
 			h.t.Fatalf("unexpected effective settings, defaults or item order: settings=%t defaults=%t items=%v", page.SettingsApplied, page.DefaultsApplied, actual)
 		}
 	}
-	read := func(path, auth string) store.RecordRelatedViewPage {
-		return configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, path, auth, nil, http.StatusOK)
+	read := func(path, auth string) domainworkitem.RecordRelatedViewPage {
+		return configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, path, auth, nil, http.StatusOK)
 	}
-	query := func(input store.RecordRelatedViewQuery) store.RecordRelatedViewPage {
-		return configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodPost, path+":query", member, input, http.StatusOK)
+	query := func(input store.RecordRelatedViewQuery) domainworkitem.RecordRelatedViewPage {
+		return configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodPost, path+":query", member, input, http.StatusOK)
 	}
 	initial := get(path, collaborator)
 	if initial.ViewID != "default-deliveries" || initial.FormID != "delivery-detail" || initial.ConfigRevision < 1 ||
@@ -356,11 +358,11 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	create("可调整候选（未就绪）", "waiting", "b")
 	previewTarget := create("用于确认预览的就绪候选", "ready", "a")
 	h.request(http.MethodPost, projectPath+"/links", admin, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: seed.ID}, http.StatusCreated)
-	readView := func() store.RecordRelatedViewPage {
+	readView := func() domainworkitem.RecordRelatedViewPage {
 		h.t.Helper()
-		return configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, viewPath, editor, nil, http.StatusOK)
+		return configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, editor, nil, http.StatusOK)
 	}
-	assertItems := func(page store.RecordRelatedViewPage, want ...string) {
+	assertItems := func(page domainworkitem.RecordRelatedViewPage, want ...string) {
 		h.t.Helper()
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -373,7 +375,7 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	}
 	assertLinks := func(want ...string) {
 		h.t.Helper()
-		page := configurationHTTPDecode[store.RecordLinkPage](h, http.MethodGet,
+		page := configurationHTTPDecode[domainworkitem.RecordLinkPage](h, http.MethodGet,
 			anchorPath+"/links?relationId="+relationID+"&direction=outbound", editor, nil, http.StatusOK)
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -431,11 +433,11 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 		}
 		return anchorPath + "/link-candidates?" + params.Encode()
 	}
-	readCandidates := func(auth, search string, adjustable bool, limit int, cursor string) store.RecordLinkCandidatePage {
+	readCandidates := func(auth, search string, adjustable bool, limit int, cursor string) domainworkitem.RecordLinkCandidatePage {
 		h.t.Helper()
-		return configurationHTTPDecode[store.RecordLinkCandidatePage](h, http.MethodGet, candidatePath(search, adjustable, limit, cursor), auth, nil, http.StatusOK)
+		return configurationHTTPDecode[domainworkitem.RecordLinkCandidatePage](h, http.MethodGet, candidatePath(search, adjustable, limit, cursor), auth, nil, http.StatusOK)
 	}
-	assertCandidates := func(page store.RecordLinkCandidatePage, want ...string) {
+	assertCandidates := func(page domainworkitem.RecordLinkCandidatePage, want ...string) {
 		h.t.Helper()
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -465,7 +467,7 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	h.expectProblem(http.MethodPost, sourcePath+":attach", editor, payload(good.ID, bad.ID), http.StatusConflict, mismatch)
 	assertLinks(seed.ID)
 	for _, query := range []store.RecordRelatedViewQuery{{SkipViewDefaults: true}, {Filter: operations("待处理").Filter}} {
-		configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodPost, viewPath+":query", editor, query, http.StatusOK)
+		configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodPost, viewPath+":query", editor, query, http.StatusOK)
 		assertCandidates(readCandidates(editor, "", false, 0, ""), good.ID, previewTarget.ID)
 		h.expectProblem(http.MethodPost, sourcePath+":attach", editor, payload(bad.ID), http.StatusConflict, mismatch)
 	}
@@ -473,7 +475,7 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	h.request(http.MethodPost, sourcePath+":attach", editor, payload(good.ID), http.StatusOK)
 	assertItems(readView(), seed.ID, good.ID)
 
-	options := configurationHTTPDecode[store.RecordLinkViewCreateOptions](h, http.MethodGet, sourcePath+"/create-options", editor, nil, http.StatusOK)
+	options := configurationHTTPDecode[domainworkitem.RecordLinkViewCreateOptions](h, http.MethodGet, sourcePath+"/create-options", editor, nil, http.StatusOK)
 	if options.TypeID != counterpartType {
 		h.t.Fatalf("guarded source returned an unexpected create type: %+v", options)
 	}
@@ -524,7 +526,7 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	current = set(admin, current, privateSetting)
 	assertCandidates(readCandidates(admin, privateCandidate.Title, false, 0, ""), privateCandidate.ID)
 	privateResponse := h.request(http.MethodGet, candidatePath(privateCandidate.Title, false, 0, ""), editor, nil, http.StatusOK)
-	var privatePage store.RecordLinkCandidatePage
+	var privatePage domainworkitem.RecordLinkCandidatePage
 	if err := json.Unmarshal(privateResponse, &privatePage); err != nil {
 		h.t.Fatal(err)
 	}

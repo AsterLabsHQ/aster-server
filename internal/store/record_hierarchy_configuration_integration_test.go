@@ -59,7 +59,7 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	}
 	link := func(relation, parent, child string) {
 		t.Helper()
-		_, err := repo.CreateLink(ctx, actor, project.ID, store.CreateLinkInput{RelationID: relation, SourceID: parent, TargetID: child})
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, store.CreateLinkInput{RelationID: relation, SourceID: parent, TargetID: child})
 		must(t, err)
 	}
 	currentParent, alternateParent, child := create("当前父项"), create("候选父项"), create("子项")
@@ -91,7 +91,7 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	if err == nil {
 		t.Fatal("database accepted a link flag inconsistent with its relation definition")
 	}
-	must(t, repo.DeleteLink(ctx, actor, project.ID, store.Link{RelationID: first.ID, SourceID: currentParent, TargetID: child}))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, store.Link{RelationID: first.ID, SourceID: currentParent, TargetID: child}))
 
 	root, middle, tip := create("循环一"), create("循环二"), create("循环三")
 	link(first.ID, root, middle)
@@ -100,11 +100,11 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	definition.Relations[1].Hierarchy = true
 	_, err = publishProjectDefinition(ctx, repo, actor, project.ID, definition)
 	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_cycle")
-	must(t, repo.DeleteLink(ctx, actor, project.ID, store.Link{RelationID: first.ID, SourceID: tip, TargetID: root}))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, store.Link{RelationID: first.ID, SourceID: tip, TargetID: root}))
 	link(first.ID, tip, middle)
 	_, err = publishProjectDefinition(ctx, repo, actor, project.ID, definition)
 	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_parent_exists")
-	must(t, repo.DeleteLink(ctx, actor, project.ID, store.Link{RelationID: first.ID, SourceID: tip, TargetID: middle}))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, store.Link{RelationID: first.ID, SourceID: tip, TargetID: middle}))
 
 	root = create("深度根")
 	for i := 1; i <= 11; i++ {

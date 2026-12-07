@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
@@ -27,7 +28,7 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 			{Kind: "field", ID: "secret", Name: "内部分类", FieldKind: "text",
 				Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "deliveries", FieldID: "secret"}}},
 		},
-		DefaultOperations: &store.RecordRelatedViewOperations{SortColumnID: "rank", SortDirection: "desc", GroupColumnID: "secret",
+		DefaultOperations: &workitemfixture.RecordRelatedViewOperations{SortColumnID: "rank", SortDirection: "desc", GroupColumnID: "secret",
 			Filter: &store.RecordQueryFilter{Any: []store.RecordQueryFilter{
 				{FieldID: "stage", Operator: "eq", Value: json.RawMessage(`"Ready"`)},
 				{FieldID: "secret", Operator: "eq", Value: json.RawMessage(`"` + secretToken + `"`)},
@@ -35,7 +36,7 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	}
 	hidden := view
 	hidden.ID, hidden.Name = hiddenView, "内部分类为空"
-	hidden.DefaultOperations = &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{FieldID: "secret", Operator: "is_empty"}}
+	hidden.DefaultOperations = &workitemfixture.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{FieldID: "secret", Operator: "is_empty"}}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "带默认操作的关联视图")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1,
@@ -73,13 +74,13 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	high := create("delivery", "排名最高", `{"effort":12,"stage":"ready","secret":"another-private-value"}`)
 	low := create("delivery", "排名靠后", `{"effort":5,"stage":"ready"}`)
 	pending := create("delivery", "待发布", `{"effort":2,"stage":"pending","secret":"`+secretToken+`"}`)
-	query := func(actor store.Principal, id string, input store.RecordRelatedViewQuery) store.RecordRelatedViewPage {
+	query := func(actor store.Principal, id string, input workitemfixture.RecordRelatedViewQuery) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
-		page, err := repo.QueryRecordRelatedView(ctx, actor, project.ID, anchor.ID, id, input)
+		page, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(actor), project.ID, anchor.ID, id, input)
 		must(t, err)
 		return page
 	}
-	assertPage := func(page store.RecordRelatedViewPage, defaults bool, want ...string) {
+	assertPage := func(page workitemfixture.RecordRelatedViewPage, defaults bool, want ...string) {
 		t.Helper()
 		var ids []string
 		for _, item := range page.Items {
@@ -93,38 +94,38 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 		}
 	}
 	trace.reads.Store(0)
-	head, err := repo.ReadRecordRelatedView(ctx, member, project.ID, anchor.ID, mixedView, store.RecordPageQuery{Limit: 1})
+	head, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(member), project.ID, anchor.ID, mixedView, store.RecordPageQuery{Limit: 1})
 	must(t, err)
 	assertPage(head, true, high.ID)
 	if head.NextCursor == "" || len(head.OperationColumns) != 0 || trace.reads.Load() != 0 {
 		t.Fatalf("GET omitted continuation or discovered operation capabilities: %+v", head)
 	}
-	tail := query(member, mixedView, store.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1, Cursor: head.NextCursor}})
+	tail := query(member, mixedView, workitemfixture.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1, Cursor: head.NextCursor}})
 	assertPage(tail, true, low.ID)
-	if tail.NextCursor != "" || !slices.ContainsFunc(tail.OperationColumns, func(column store.RecordRelatedViewColumn) bool { return column.ID == "rank" }) ||
-		slices.ContainsFunc(tail.OperationColumns, func(column store.RecordRelatedViewColumn) bool { return column.ID == "secret" }) {
+	if tail.NextCursor != "" || !slices.ContainsFunc(tail.OperationColumns, func(column workitemfixture.RecordRelatedViewColumn) bool { return column.ID == "rank" }) ||
+		slices.ContainsFunc(tail.OperationColumns, func(column workitemfixture.RecordRelatedViewColumn) bool { return column.ID == "secret" }) {
 		t.Fatalf("POST disclosed restricted operation capabilities or lost aggregate mapping: %+v", tail)
 	}
 	withCursor := store.RecordPageQuery{Cursor: head.NextCursor}
-	for _, request := range []store.RecordRelatedViewQuery{
+	for _, request := range []workitemfixture.RecordRelatedViewQuery{
 		{RecordPageQuery: withCursor, SortColumnID: "rank", SortDirection: "desc"},
 		{RecordPageQuery: withCursor, SkipViewDefaults: true},
 	} {
-		_, err = repo.QueryRecordRelatedView(ctx, member, project.ID, anchor.ID, mixedView, request)
+		_, err = workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(member), project.ID, anchor.ID, mixedView, request)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	}
-	assertPage(query(member, mixedView, store.RecordRelatedViewQuery{SkipViewDefaults: true}), false, pending.ID, low.ID, high.ID)
-	assertPage(query(member, mixedView, store.RecordRelatedViewQuery{SortColumnID: "rank"}), false, pending.ID, low.ID, high.ID)
-	assertPage(query(member, hiddenView, store.RecordRelatedViewQuery{}), true)
-	adminEmpty := query(admin, hiddenView, store.RecordRelatedViewQuery{})
+	assertPage(query(member, mixedView, workitemfixture.RecordRelatedViewQuery{SkipViewDefaults: true}), false, pending.ID, low.ID, high.ID)
+	assertPage(query(member, mixedView, workitemfixture.RecordRelatedViewQuery{SortColumnID: "rank"}), false, pending.ID, low.ID, high.ID)
+	assertPage(query(member, hiddenView, workitemfixture.RecordRelatedViewQuery{}), true)
+	adminEmpty := query(admin, hiddenView, workitemfixture.RecordRelatedViewQuery{})
 	if !adminEmpty.DefaultsApplied || len(adminEmpty.Items) != 1 || adminEmpty.Items[0].RecordID != low.ID {
 		t.Fatalf("an authorized empty field should satisfy its configured filter: %+v", adminEmpty)
 	}
 
 	installation := installLinkTestApplication(t, repo, admin, project, "关联视图默认查询应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
 	app := issueEventTestPrincipal(t, repo, installation, nil)
-	assertPage(query(app, mixedView, store.RecordRelatedViewQuery{}), true, high.ID, low.ID)
-	assertPage(query(app, hiddenView, store.RecordRelatedViewQuery{}), true)
+	assertPage(query(app, mixedView, workitemfixture.RecordRelatedViewQuery{}), true, high.ID, low.ID)
+	assertPage(query(app, hiddenView, workitemfixture.RecordRelatedViewQuery{}), true)
 	form, err := repo.RecordDetailForm(ctx, member, project.ID, anchor.ID)
 	must(t, err)
 	payload, err := json.Marshal([]any{form, head, tail})
@@ -139,7 +140,7 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, head.ConfigRevision, nextRelease.Revision)
 	must(t, err)
-	_, err = repo.ReadRecordRelatedView(ctx, member, project.ID, anchor.ID, mixedView, withCursor)
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(member), project.ID, anchor.ID, mixedView, withCursor)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	assertPage(query(member, mixedView, store.RecordRelatedViewQuery{}), true, low.ID, high.ID)
+	assertPage(query(member, mixedView, workitemfixture.RecordRelatedViewQuery{}), true, low.ID, high.ID)
 }

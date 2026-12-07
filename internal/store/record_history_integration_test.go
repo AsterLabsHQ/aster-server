@@ -73,9 +73,9 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
 	link := store.Link{SourceID: item.ID, TargetID: target.ID, RelationID: "requirement_bug"}
-	_, err = repo.CreateLink(ctx, admin, project.ID, link)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, link)
 	must(t, err)
-	_, err = repo.CreateLink(ctx, admin, project.ID, link)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, link)
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 	must(t, err)
@@ -85,16 +85,16 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 		!strings.Contains(string(archivePage.Items[0].Data), `"archivedAt"`) || archivePage.NextCursor == "" {
 		t.Fatalf("archived work item history is missing lifecycle details: %+v", archivePage)
 	}
-	requireDomainError(t, repo.DeleteLink(ctx, admin, project.ID, link), http.StatusConflict, "record_link_archived")
+	requireDomainError(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, link), http.StatusConflict, "record_link_archived")
 	missingTarget, err := uuid.NewV7()
 	must(t, err)
 	absent := link
 	absent.TargetID = missingTarget.String()
-	must(t, repo.DeleteLink(ctx, admin, project.ID, absent))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, absent))
 	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
 	must(t, err)
-	must(t, repo.DeleteLink(ctx, admin, project.ID, link))
-	must(t, repo.DeleteLink(ctx, admin, project.ID, link))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, link))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, link))
 
 	// Legacy audit has metadata only and can exist after an outbox event has expired.
 	_, err = db.ExecContext(ctx, `INSERT INTO audit_events

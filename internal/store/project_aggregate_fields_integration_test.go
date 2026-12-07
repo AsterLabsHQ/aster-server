@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
@@ -85,7 +86,7 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 		t.Helper()
 		anchor := create(project, "request", "需求", nil)
 		linked := create(project, "delivery", "项目内交付", map[string]json.RawMessage{"local-priority": json.RawMessage(`"local-priority-urgent"`)})
-		_, err := repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: localLink, SourceID: anchor.ID, TargetID: linked.ID})
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.CreateLinkInput{RelationID: localLink, SourceID: anchor.ID, TargetID: linked.ID})
 		must(t, err)
 		return anchor, linked
 	}
@@ -110,27 +111,27 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	linkPeer(source, "", anchor.ID)
-	query := store.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, GroupColumnID: aggregateID,
+	query := workitemfixture.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, GroupColumnID: aggregateID,
 		Filter: &store.RecordQueryFilter{FieldID: aggregateID, Operator: "eq", Value: json.RawMessage(`"加急"`)}}
-	memberPage, err := repo.QueryRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID, query)
+	memberPage, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(member), source.ID, anchor.ID, viewID, query)
 	must(t, err)
 	if len(memberPage.Items) != 1 || memberPage.Items[0].RecordID != local.ID || memberPage.Items[0].GroupLabel != "加急" || memberPage.NextCursor != "" {
 		t.Fatalf("member aggregate selected a protected peer value or missed a readable value: %+v", memberPage)
 	}
-	adminPage, err := repo.QueryRecordRelatedView(ctx, admin, source.ID, anchor.ID, viewID, query)
+	adminPage, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(admin), source.ID, anchor.ID, viewID, query)
 	must(t, err)
 	if len(adminPage.Items) != 1 || adminPage.NextCursor == "" || adminPage.Items[0].GroupLabel != "加急" {
 		t.Fatalf("presented labels under distinct mapping IDs did not share a group: %+v", adminPage)
 	}
 	continuation := query
 	continuation.Cursor = adminPage.NextCursor
-	adminSecond, err := repo.QueryRecordRelatedView(ctx, admin, source.ID, anchor.ID, viewID, continuation)
+	adminSecond, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(admin), source.ID, anchor.ID, viewID, continuation)
 	must(t, err)
 	if len(adminSecond.Items) != 1 || adminSecond.Items[0].GroupLabel != "加急" || adminSecond.Items[0].RecordID == adminPage.Items[0].RecordID {
 		t.Fatalf("aggregated peer and local counterpart did not paginate in the same group: %+v", adminSecond)
 	}
 	query.Filter = &store.RecordQueryFilter{FieldID: aggregateID, Operator: "is_empty"}
-	memberEmpty, err := repo.QueryRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID, query)
+	memberEmpty, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(member), source.ID, anchor.ID, viewID, query)
 	must(t, err)
 	if len(memberEmpty.Items) != 0 {
 		t.Fatalf("hidden mapped field matched empty: %+v", memberEmpty)
@@ -159,16 +160,16 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	updated.AggregateFields[0].Name = "新版优先级"
 	updated.AggregateFields[0].Mappings[0].FieldID = "alternate"
 	newRelease := publishDefinitionFixture(t, repo, admin, space.ID, updated)
-	pinned, err := repo.ReadRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID, store.RecordPageQuery{})
+	pinned, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(member), source.ID, anchor.ID, viewID, store.RecordPageQuery{})
 	must(t, err)
 	if len(pinned.Columns) != 2 || pinned.Columns[1].Name != "交付优先级" {
 		t.Fatalf("published space changed existing project's pinned view: %+v", pinned)
 	}
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, source.ID, pinned.ConfigRevision, newRelease.Revision)
 	must(t, err)
-	_, err = repo.QueryRecordRelatedView(ctx, admin, source.ID, anchor.ID, viewID, continuation)
+	_, err = workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(admin), source.ID, anchor.ID, viewID, continuation)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	adopted, err := repo.QueryRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID, query)
+	adopted, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(member), source.ID, anchor.ID, viewID, query)
 	must(t, err)
 	if len(adopted.Items) != 1 || adopted.Items[0].RecordID != local.ID || len(adopted.OperationColumns) != 2 || adopted.OperationColumns[1].Name != "新版优先级" {
 		t.Fatalf("adopted release did not resolve its new readable empty mapping: %+v", adopted)
@@ -185,12 +186,12 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	grantMember(templateProject)
 	templateAnchor, templateLocal := localRows(templateProject)
 	linkPeer(templateProject, template.ID, templateAnchor.ID)
-	templateResult, err := repo.ReadRecordRelatedView(ctx, member, templateProject.ID, templateAnchor.ID, viewID, store.RecordPageQuery{})
+	templateResult, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(member), templateProject.ID, templateAnchor.ID, viewID, store.RecordPageQuery{})
 	must(t, err)
 	if len(templateResult.Items) != 2 || len(templateResult.Columns) != 2 || templateResult.Columns[1].Name != "交付优先级" ||
-		!slices.ContainsFunc(templateResult.Items, func(item store.RecordRelatedViewItem) bool {
+		!slices.ContainsFunc(templateResult.Items, func(item workitemfixture.RecordRelatedViewItem) bool {
 			return item.RecordID == templateLocal.ID && item.DisplayValues[aggregateID] == "加急"
-		}) || !slices.ContainsFunc(templateResult.Items, func(item store.RecordRelatedViewItem) bool {
+		}) || !slices.ContainsFunc(templateResult.Items, func(item workitemfixture.RecordRelatedViewItem) bool {
 		return item.RecordID == remote.ID && item.Values[aggregateID] == nil
 	}) {
 		t.Fatalf("independent project did not resolve the template aggregate with row-specific ACL: %+v", templateResult)

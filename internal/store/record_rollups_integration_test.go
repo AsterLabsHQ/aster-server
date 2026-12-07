@@ -96,7 +96,7 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	}
 	link := func(relation string, from, to store.Record) {
 		t.Helper()
-		_, err := repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: relation, SourceID: from.ID, TargetID: to.ID})
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.CreateLinkInput{RelationID: relation, SourceID: from.ID, TargetID: to.ID})
 		must(t, err)
 	}
 	work := func(title, amount string, finance bool) store.Record {

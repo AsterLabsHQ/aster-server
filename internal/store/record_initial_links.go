@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"slices"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 func normalizeCreateRecordInitialLinks(links []CreateRecordInitialLink) ([]CreateRecordInitialLink, error) {
@@ -148,11 +150,11 @@ func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []
 	for _, item := range pending {
 		_, sourceNew := newRecords[item.link.SourceID]
 		_, targetNew := newRecords[item.link.TargetID]
-		capacity := recordLinkCapacity{
-			sourceKnown: sourceNew || item.link.SourceID == newParentID,
-			targetKnown: targetNew || item.link.TargetID == newParentID,
+		capacity := workitemkit.LinkCapacity{
+			SourceKnown: sourceNew || item.link.SourceID == newParentID,
+			TargetKnown: targetNew || item.link.TargetID == newParentID,
 		}
-		capacity.hierarchyKnown = allHierarchyEndpointsNew
+		capacity.HierarchyKnown = allHierarchyEndpointsNew
 		created, err := insertRecordLink(ctx, access, item.link, item.definition, capacity)
 		if err != nil {
 			return nil, err

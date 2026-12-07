@@ -114,8 +114,11 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/api", "internal/api/importexport"}:                       "HTTP composition root mounts the import adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/review"}:                      "HTTP composition root mounts the review adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/workitemquery"}:               "HTTP composition root mounts the work-item read/export adapter",
-	{httpAdapterRoot, httpAdapterRoot + "/workitem"}:                    "HTTP composition root mounts the work-item collaboration adapter",
+	{httpAdapterRoot, httpAdapterRoot + "/workitem"}:                    "HTTP composition root mounts the work-item collaboration, links, and related-views adapter",
 	{"internal/workitemkit", "internal/authz"}:                          "work-item contracts carry authenticated subjects and installation proof",
+	{"internal/workitemkit", "internal/crossspacekit"}:                  "work-item link and related-view contracts share cross-space link endpoints, view columns, and attach preview models",
+	{"internal/workitemkit", "internal/definitionkit/configmodel"}:      "work-item detail-tree collaborator carries resolved project definition and related-view settings",
+	{"internal/workitemkit", "internal/viewskit"}:                       "work-item related-view queries share portable page, filter, and operation models",
 	{"internal/query/workitem", "internal/query/views"}:                 "work-item query reuses read-only saved view lookup",
 }
 

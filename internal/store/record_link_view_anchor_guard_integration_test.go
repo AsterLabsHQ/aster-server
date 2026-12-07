@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func readRelatedViewAnchorRevision(t *testing.T, repo *store.Store, actor store.Principal, projectID, id string) store.WorkItemRevision {
@@ -65,10 +66,10 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 		_, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title, Values: severity}, "")
 		must(t, err)
 	}
-	query := store.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 1}
-	load := func() store.RecordLinkCandidatePage {
+	query := workitemfixture.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 1}
+	load := func() workitemfixture.RecordLinkCandidatePage {
 		t.Helper()
-		result, err := repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
+		result, err := workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, query)
 		must(t, err)
 		if len(result.Items) != 1 || result.NextCursor == "" {
 			t.Fatalf("expected one candidate and a cursor: %+v", result)
@@ -79,20 +80,20 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	if first.FormID != defaultForm || !first.AnchorRevision.Valid() {
 		t.Fatalf("candidate page lacked the anchor form and revision: %+v", first)
 	}
-	command := func(page store.RecordLinkCandidatePage) store.CreateRecordLinkFromViewInput {
-		return store.CreateRecordLinkFromViewInput{ViewID: viewID, SourceID: sourceID, RecordID: page.Items[0].ID,
+	command := func(page workitemfixture.RecordLinkCandidatePage) workitemfixture.CreateRecordLinkFromViewInput {
+		return workitemfixture.CreateRecordLinkFromViewInput{ViewID: viewID, SourceID: sourceID, RecordID: page.Items[0].ID,
 			ExpectedConfigRevision: page.ConfigRevision, ExpectedFormID: page.FormID, ExpectedAnchorRevision: page.AnchorRevision}
 	}
-	staleAttach := func(input store.CreateRecordLinkFromViewInput) {
+	staleAttach := func(input workitemfixture.CreateRecordLinkFromViewInput) {
 		t.Helper()
-		_, err := repo.CreateRecordLinkFromView(ctx, editor, project.ID, anchor.ID, input)
+		_, err := workItemServiceForTest(repo).CreateRecordLinkFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, input)
 		requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
 	}
 	staleCursor := func(cursor string) {
 		t.Helper()
 		next := query
 		next.Cursor = cursor
-		_, err := repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, next)
+		_, err := workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, next)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	}
 	title := "改名后的需求"
@@ -137,7 +138,7 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 		t.Fatalf("stale commands wrote new records, links or events: %d, %d, %d", created, links, events)
 	}
 
-	_, err = repo.CreateRecordLinkFromView(ctx, editor, project.ID, anchor.ID, command(current))
+	_, err = workItemServiceForTest(repo).CreateRecordLinkFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, command(current))
 	must(t, err)
 	createInput.InitialLinks[0].ExpectedAnchorRevision = current.AnchorRevision
 	_, err = repo.CreateRecord(ctx, editor, project.ID, createInput, "current-view")

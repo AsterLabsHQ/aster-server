@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
@@ -78,33 +79,33 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	issue("公开规则不符候选", "open", "exclude", "exclude", true)
 	issue("工作项不可见候选", "open", "include", "ok", false)
 	alreadyLinked := issue("已关联候选", "open", "include", "ok", true)
-	_, err = repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: "followup", SourceID: anchor.ID, TargetID: alreadyLinked.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.CreateLinkInput{RelationID: "followup", SourceID: anchor.ID, TargetID: alreadyLinked.ID})
 	must(t, err)
-	list := func(actor store.Principal, recordID string, input store.RecordLinkCandidateQuery) store.RecordLinkCandidatePage {
+	list := func(actor store.Principal, recordID string, input workitemfixture.RecordLinkCandidateQuery) workitemfixture.RecordLinkCandidatePage {
 		t.Helper()
-		page, err := repo.ListRecordLinkCandidates(ctx, actor, project.ID, recordID, input)
+		page, err := workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(actor), project.ID, recordID, input)
 		must(t, err)
 		return page
 	}
-	query := store.RecordLinkCandidateQuery{ViewID: "association", SourceID: sourceID, Search: "候选", Limit: 1}
+	query := workitemfixture.RecordLinkCandidateQuery{ViewID: "association", SourceID: sourceID, Search: "候选", Limit: 1}
 	page := list(editor, anchor.ID, query)
 	if len(page.Items) != 1 || page.Items[0].ID != second.ID || page.NextCursor == "" || page.AdjustmentSearchAvailable {
 		t.Fatalf("unexpected first candidate page: %+v", page)
 	}
 	adjustOR := query
 	adjustOR.Adjustable = true
-	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, adjustOR)
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, adjustOR)
 	requireDomainError(t, err, http.StatusConflict, "related_view_adjustment_unsupported")
 	query.Cursor = page.NextCursor
 	next := list(editor, anchor.ID, query)
 	if len(next.Items) != 1 || next.Items[0].ID != first.ID || next.NextCursor != "" {
 		t.Fatalf("filter, classification, row visibility or existing link changed paging: %+v", next)
 	}
-	_, err = repo.ListRecordLinkCandidates(ctx, admin, project.ID, anchor.ID, query)
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(admin), project.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	changedSearch := query
 	changedSearch.Search = "私密"
-	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, changedSearch)
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, changedSearch)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	changedSearch.Cursor = ""
 	if result := list(admin, anchor.ID, changedSearch); len(result.Items) != 1 || result.Items[0].ID != privateOnly.ID {
@@ -113,29 +114,29 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	if result := list(editor, anchor.ID, changedSearch); len(result.Items) != 0 {
 		t.Fatalf("an unreadable field leaked via candidates: %+v", result)
 	}
-	inbound := list(editor, alreadyLinked.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	inbound := list(editor, alreadyLinked.ID, workitemfixture.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	if len(inbound.Items) != 1 || inbound.Items[0].ID != secondAnchor.ID {
 		t.Fatalf("reverse view did not exclude the already linked source: %+v", inbound)
 	}
-	if result := list(editor, wrongCategory.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID}); len(result.Items) != 0 {
+	if result := list(editor, wrongCategory.ID, workitemfixture.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID}); len(result.Items) != 0 {
 		t.Fatalf("reverse view accepted an invalid anchor classification: %+v", result)
 	}
-	_, err = repo.ListRecordLinkCandidates(ctx, viewer, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(viewer), project.ID, anchor.ID, workitemfixture.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, admin, project, "关联候选应用", "editor", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 	writeOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
-	if result := list(app, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID}); len(result.Items) != 0 {
+	if result := list(app, anchor.ID, workitemfixture.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID}); len(result.Items) != 0 {
 		t.Fatalf("app editor accessing candidates obtained rows restricted to participants: %+v", result)
 	}
-	_, err = repo.ListRecordLinkCandidates(ctx, writeOnly, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(writeOnly), project.ID, anchor.ID, workitemfixture.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	readOnlyApp := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead})
-	_, err = repo.ListRecordLinkCandidates(ctx, readOnlyApp, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(readOnlyApp), project.ID, anchor.ID, workitemfixture.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, err = repo.ListRecordLinkCandidates(ctx, app, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(app), project.ID, anchor.ID, workitemfixture.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	changedDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
@@ -143,11 +144,11 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	updatedRelease := publishDefinitionFixture(t, repo, admin, space.ID, changedDraft)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, page.ConfigRevision, updatedRelease.Revision)
 	must(t, err)
-	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 }
 
@@ -213,15 +214,15 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	issue("候选 分类不符", "closed", "exclude", true, true)
 	issue("候选 不可见", "open", "include", false, false)
 	alreadyLinked := issue("候选 已关联", "open", "include", true, false)
-	_, err = repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: alreadyLinked.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: alreadyLinked.ID})
 	must(t, err)
 	for i := range 50 {
 		issue(fmt.Sprintf("候选 不可修改 %d", i), "open", "exclude", true, false)
 	}
-	query := store.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Search: "候选", Limit: 1}
-	list := func(input store.RecordLinkCandidateQuery) store.RecordLinkCandidatePage {
+	query := workitemfixture.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Search: "候选", Limit: 1}
+	list := func(input workitemfixture.RecordLinkCandidateQuery) workitemfixture.RecordLinkCandidatePage {
 		t.Helper()
-		page, err := repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, input)
+		page, err := workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, input)
 		must(t, err)
 		return page
 	}
@@ -232,7 +233,7 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	}
 	adjusted := query
 	adjusted.Adjustable, adjusted.Search = true, " "
-	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, adjusted)
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, adjusted)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_search")
 	adjusted.Search = query.Search
 	first := list(adjusted)
@@ -240,7 +241,7 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 		t.Fatalf("a bounded empty page must retain its raw continuation: %+v", first)
 	}
 	query.Cursor = first.NextCursor
-	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
+	_, err = workItemServiceForTest(repo).ListRecordLinkCandidates(ctx, workItemActorForTest(editor), project.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	adjusted.Cursor = first.NextCursor
 	second := list(adjusted)
@@ -252,11 +253,11 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	if len(last.Items) != 1 || last.Items[0].ID != matching.ID || last.Items[0].RequiresAdjustment || last.NextCursor != "" {
 		t.Fatalf("a matching candidate was duplicated or lost across adjusted pages: %+v", last)
 	}
-	conflict := list(store.RecordLinkCandidateQuery{ViewID: "selector-conflict", SourceID: sourceID, Search: "已匹配", Adjustable: true})
+	conflict := list(workitemfixture.RecordLinkCandidateQuery{ViewID: "selector-conflict", SourceID: sourceID, Search: "已匹配", Adjustable: true})
 	if len(conflict.Items) != 0 || conflict.NextCursor != "" {
 		t.Fatalf("candidate search proposed clearing native relation classification: %+v", conflict)
 	}
-	contains := list(store.RecordLinkCandidateQuery{ViewID: "text-contains", SourceID: sourceID, Search: "已匹配"})
+	contains := list(workitemfixture.RecordLinkCandidateQuery{ViewID: "text-contains", SourceID: sourceID, Search: "已匹配"})
 	if contains.AdjustmentSearchAvailable || len(contains.Items) != 1 || contains.Items[0].ID != matching.ID {
 		t.Fatalf("text containment falsely advertised adjustments or changed normal matching: %+v", contains)
 	}

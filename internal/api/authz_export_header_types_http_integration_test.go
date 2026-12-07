@@ -67,7 +67,7 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 		Values: map[string]json.RawMessage{selector: json.RawMessage(`"eligible"`)}})
 	hidden := create(store.CreateRecordInput{TypeID: hiddenType, Title: "不可读导出条目",
 		Values: map[string]json.RawMessage{hiddenField: json.RawMessage(`"受限字段值"`)}})
-	authzWorldResult(world.repo.CreateLink(world.ctx, world.admin, world.project.ID,
+	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID,
 		store.CreateLinkInput{RelationID: publicRelation, SourceID: anchor.ID, TargetID: peer.ID})).require(t)
 
 	project := "/open/v1/projects/" + world.project.ID

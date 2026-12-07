@@ -316,3 +316,125 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkItemDomainLinksLifecycleOnPostgres(t *testing.T) {
+	db := openWorkItemTestDB(t)
+	ctx := t.Context()
+
+	const tenantID, spaceID, projectID, typeID = "tenant-lk", "space-lk", "proj-lk", "task"
+	execWI(t, db, `INSERT INTO tenants (id, name) VALUES ($1, 'Links Tenant')`, tenantID)
+	admin := seedMember(t, db, tenantID, "admin-lk")
+	editor := seedMember(t, db, tenantID, "editor-lk")
+
+	one := 1
+	def := configmodel.ProjectDefinition{
+		Revision: 1,
+		Types: []configmodel.ProjectWorkItemType{
+			{ID: typeID, Key: typeID, Name: "Task"},
+		},
+		Relations: []configmodel.Relation{
+			{ID: "rel-plain", Name: "Relates", ReverseName: "Related by", SourceTypeID: typeID, TargetTypeID: typeID, SourceMax: &one},
+			{ID: "rel-parent", Name: "Parent", ReverseName: "Child", SourceTypeID: typeID, TargetTypeID: typeID, TargetMax: &one, Hierarchy: true},
+		},
+	}
+	defJSON, err := json.Marshal(def)
+	mustWI(t, err)
+
+	execWI(t, db, `INSERT INTO spaces (tenant_id, id, name) VALUES ($1, $2, 'Links Space')`, tenantID, spaceID)
+	execWI(t, db, `INSERT INTO projects (tenant_id, id, name, space_id) VALUES ($1, $2, 'Links Project', $3)`, tenantID, projectID, spaceID)
+	execWI(t, db, `INSERT INTO project_config_revisions (tenant_id, project_id, revision, snapshot, definition) VALUES ($1, $2, 1, '{}'::jsonb, $3::jsonb)`, tenantID, projectID, string(defJSON))
+	execWI(t, db, `UPDATE projects SET current_config_revision = 1 WHERE tenant_id = $1 AND id = $2`, tenantID, projectID)
+	execWI(t, db, `INSERT INTO project_members (tenant_id, project_id, member_id, role) VALUES ($1,$2,$3,'admin'),($1,$2,$4,'editor')`,
+		tenantID, projectID, admin.MemberID(), editor.MemberID())
+	execWI(t, db, `INSERT INTO entity_types (tenant_id, project_id, id, key, name) VALUES ($1, $2, $3, $3, 'Task')`, tenantID, projectID, typeID)
+	execWI(t, db, `INSERT INTO relation_defs (tenant_id, project_id, id, name, reverse_name, source_type_id, target_type_id, source_max, target_max, hierarchy)
+		VALUES ($1, $2, 'rel-plain', 'Relates', 'Related by', $3, $3, 1, NULL, false),
+		       ($1, $2, 'rel-parent', 'Parent', 'Child', $3, $3, NULL, 1, true)`, tenantID, projectID, typeID)
+	execWI(t, db, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot) VALUES ($1, $2, 1, $3, 'default', '{}'::jsonb)`, tenantID, projectID, typeID)
+
+	recA := uuid.Must(uuid.NewV7()).String()
+	recB := uuid.Must(uuid.NewV7()).String()
+	recC := uuid.Must(uuid.NewV7()).String()
+	recD := uuid.Must(uuid.NewV7()).String()
+	for _, r := range []struct{ id, title string }{{recA, "Item A"}, {recB, "Item B"}, {recC, "Item C"}, {recD, "Item D"}} {
+		execWI(t, db, `INSERT INTO records (tenant_id, project_id, id, type_id, title, status, config_revision, flow_key, created_by_member_id)
+			VALUES ($1, $2, $3, $4, $5, 'todo', 1, 'default', $6)`, tenantID, projectID, r.id, typeID, r.title, admin.MemberID())
+	}
+
+	var events []string
+	svc := workitem.NewService(
+		platformdb.NewTxManager(db),
+		workitem.WithProjectEvents(workitemkit.ProjectEventWriterFunc(func(
+			_ context.Context, _ *sql.Tx, _ workitemkit.Actor, _ string, eventType string, _ workitemkit.ProjectEventResource, _ any,
+		) error {
+			events = append(events, eventType)
+			return nil
+		})),
+	)
+
+	// 1. CreateLink + ListRecordLinks + ReplaceLink with idempotency replay and mismatch rejection
+	created, err := svc.CreateLink(ctx, admin, projectID, workitem.CreateLinkInput{
+		RelationID: "rel-plain", SourceID: recA, TargetID: recB,
+	})
+	mustWI(t, err)
+	if created.RelationID != "rel-plain" || created.SourceID != recA || created.TargetID != recB {
+		t.Fatalf("unexpected created link: %+v", created)
+	}
+	page, err := svc.ListRecordLinks(ctx, editor, projectID, recA, workitem.RecordLinkQueryInput{RelationID: "rel-plain", Direction: "outbound"})
+	mustWI(t, err)
+	if len(page.Items) != 1 || page.Items[0].Record.ID != recB {
+		t.Fatalf("unexpected link page: %+v", page)
+	}
+	repIn := workitem.ReplaceLinkInput{
+		Direction: "outbound", AnchorID: recA, PreviousID: recB, ReplacementID: recC, ExpectedConfigRevision: 1,
+	}
+	replaced, err := svc.ReplaceLink(ctx, admin, projectID, "rel-plain", repIn, "link-rep-1")
+	mustWI(t, err)
+	if replaced.TargetID != recC {
+		t.Fatalf("unexpected replaced link: %+v", replaced)
+	}
+	replayed, err := svc.ReplaceLink(ctx, admin, projectID, "rel-plain", repIn, "link-rep-1")
+	mustWI(t, err)
+	if replayed != replaced {
+		t.Fatalf("idempotency replay mismatch: %+v vs %+v", replayed, replaced)
+	}
+	badRep := repIn
+	badRep.PreviousID = recC
+	badRep.ReplacementID = recB
+	_, err = svc.ReplaceLink(ctx, admin, projectID, "rel-plain", badRep, "link-rep-1")
+	requireWIErr(t, err, http.StatusConflict, "idempotency_conflict")
+
+	// 2. Hierarchy cycle prevention & single-parent enforcement
+	_, err = svc.CreateLink(ctx, admin, projectID, workitem.CreateLinkInput{RelationID: "rel-parent", SourceID: recA, TargetID: recB})
+	mustWI(t, err)
+	_, err = svc.CreateLink(ctx, admin, projectID, workitem.CreateLinkInput{RelationID: "rel-parent", SourceID: recB, TargetID: recC})
+	mustWI(t, err)
+	// Cycle C -> A must be rejected with 409.
+	_, err = svc.CreateLink(ctx, admin, projectID, workitem.CreateLinkInput{RelationID: "rel-parent", SourceID: recC, TargetID: recA})
+	requireWIErr(t, err, http.StatusConflict, "record_hierarchy_cycle")
+	// Second parent for B (D -> B) must be rejected with 409.
+	_, err = svc.CreateLink(ctx, admin, projectID, workitem.CreateLinkInput{RelationID: "rel-parent", SourceID: recD, TargetID: recB})
+	requireWIErr(t, err, http.StatusConflict, "record_hierarchy_parent_exists")
+
+	// 3. DeleteLink + transactional LinkWriter insert/delete
+	mustWI(t, svc.DeleteLink(ctx, admin, projectID, workitem.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recC}))
+	tx, err := db.BeginTx(ctx, nil)
+	mustWI(t, err)
+	inserted, err := workitem.Writer().Links.InsertLink(ctx, tx, workitemkit.InsertLinkInput{
+		Actor: admin, ProjectID: projectID, Admin: true,
+		Link:         workitemkit.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recB},
+		SourceTypeID: typeID, TargetTypeID: typeID,
+	})
+	mustWI(t, err)
+	if !inserted {
+		t.Fatal("expected LinkWriter.InsertLink to report inserted=true")
+	}
+	mustWI(t, workitem.Writer().Links.DeleteLink(ctx, tx, tenantID, projectID, workitemkit.Link{RelationID: "rel-plain", SourceID: recA, TargetID: recB}))
+	mustWI(t, tx.Commit())
+
+	for _, wantEvent := range []string{"work_item.linked", "work_item.unlinked"} {
+		if !slices.Contains(events, wantEvent) {
+			t.Fatalf("missing emitted link event %q in %v", wantEvent, events)
+		}
+	}
+}

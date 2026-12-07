@@ -7,25 +7,29 @@ import (
 	"strings"
 	"testing"
 
+	workitemapi "ones.local/backend/internal/api/workitem"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type recordRelatedViewHTTPTestStore struct {
 	applicationHTTPTestStore
-	view   string
-	source string
-	query  store.RecordPageQuery
-	ops    *store.RecordRelatedViewQuery
+	workitemapi.Service
+	workItemActor domainworkitem.Actor
+	view          string
+	source        string
+	query         domainworkitem.RecordPageQuery
+	ops           *domainworkitem.RecordRelatedViewQuery
 }
 
 const resolvedRelatedViewTestName = "角色资产 · 交付清单"
 
-func (s *recordRelatedViewHTTPTestStore) LocalRelatedViewCreateOptions(_ context.Context, actor store.Principal,
-	project, record, view, source string) (store.RecordLinkViewCreateOptions, error) {
-	s.actor, s.project, s.record, s.view, s.source = actor, project, record, view, source
+func (s *recordRelatedViewHTTPTestStore) LocalRelatedViewCreateOptions(_ context.Context, actor domainworkitem.Actor,
+	project, record, view, source string) (domainworkitem.RecordLinkViewCreateOptions, error) {
+	s.workItemActor, s.project, s.record, s.view, s.source = actor, project, record, view, source
 	link := store.CreateRecordInitialLink{RelationID: "fixes", Direction: "reverse", RecordID: record,
 		ViewID: view, SourceID: source, ExpectedFormID: "details", ExpectedAnchorRevision: testRelatedViewAnchorRevision}
-	return store.RecordLinkViewCreateOptions{TypeID: "bug", Workflows: []store.RecordFormWorkflow{{ID: "triage", Name: "缺陷分诊"}},
+	return domainworkitem.RecordLinkViewCreateOptions{TypeID: "bug", Workflows: []store.RecordFormWorkflow{{ID: "triage", Name: "缺陷分诊"}},
 		ExpectedConfigRevision: 2, InitialLink: link}, nil
 }
 
@@ -44,7 +48,7 @@ func TestLocalRelatedViewCreateOptionsRoute(t *testing.T) {
 	request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
 	response = httptest.NewRecorder()
 	server.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || data.actor.InstallationID != "installation" || data.project != "project" ||
+	if response.Code != http.StatusOK || data.workItemActor.InstallationID() != "installation" || data.project != "project" ||
 		data.record != httpTestRecordID || data.view != "overview" || data.source != "local" ||
 		!strings.Contains(response.Body.String(), `"workflows":[{"id":"triage"`) ||
 		!strings.Contains(response.Body.String(), `"expectedConfigRevision":2,"initialLink":{"relationId":"fixes","direction":"reverse","recordId":"`+httpTestRecordID+`","viewId":"overview","sourceId":"local"`) {
@@ -52,19 +56,19 @@ func TestLocalRelatedViewCreateOptionsRoute(t *testing.T) {
 	}
 }
 
-func (s *recordRelatedViewHTTPTestStore) ReadRecordRelatedView(_ context.Context, actor store.Principal, project, record, view string,
-	input store.RecordPageQuery) (store.RecordRelatedViewPage, error) {
-	s.actor, s.project, s.record, s.view, s.query = actor, project, record, view, input
-	columns := []store.RecordRelatedViewColumn{{ID: "title", Kind: "title", Name: "工作项名称"}}
-	return store.RecordRelatedViewPage{Name: resolvedRelatedViewTestName, Items: []store.RecordRelatedViewItem{}, Columns: columns,
+func (s *recordRelatedViewHTTPTestStore) ReadRecordRelatedView(_ context.Context, actor domainworkitem.Actor, project, record, view string,
+	input domainworkitem.RecordPageQuery) (domainworkitem.RecordRelatedViewPage, error) {
+	s.workItemActor, s.project, s.record, s.view, s.query = actor, project, record, view, input
+	columns := []domainworkitem.RecordRelatedViewColumn{{ID: "title", Kind: "title", Name: "工作项名称"}}
+	return domainworkitem.RecordRelatedViewPage{Name: resolvedRelatedViewTestName, Items: []domainworkitem.RecordRelatedViewItem{}, Columns: columns,
 		FormID: "details", AnchorRevision: testRelatedViewAnchorRevision, ConfigRevision: 2}, nil
 }
 
-func (s *recordRelatedViewHTTPTestStore) QueryRecordRelatedView(_ context.Context, actor store.Principal, project, record, view string,
-	input store.RecordRelatedViewQuery) (store.RecordRelatedViewPage, error) {
-	s.actor, s.project, s.record, s.view, s.ops = actor, project, record, view, &input
-	return store.RecordRelatedViewPage{Name: resolvedRelatedViewTestName, Items: []store.RecordRelatedViewItem{}, Columns: []store.RecordRelatedViewColumn{},
-		OperationColumns: []store.RecordRelatedViewColumn{{ID: "priority", Kind: "field", Name: "优先级", Position: 1, FieldKind: "number"}},
+func (s *recordRelatedViewHTTPTestStore) QueryRecordRelatedView(_ context.Context, actor domainworkitem.Actor, project, record, view string,
+	input domainworkitem.RecordRelatedViewQuery) (domainworkitem.RecordRelatedViewPage, error) {
+	s.workItemActor, s.project, s.record, s.view, s.ops = actor, project, record, view, &input
+	return domainworkitem.RecordRelatedViewPage{Name: resolvedRelatedViewTestName, Items: []domainworkitem.RecordRelatedViewItem{}, Columns: []domainworkitem.RecordRelatedViewColumn{},
+		OperationColumns: []domainworkitem.RecordRelatedViewColumn{{ID: "priority", Kind: "field", Name: "优先级", Position: 1, FieldKind: "number"}},
 		FormID:           "details", AnchorRevision: testRelatedViewAnchorRevision, ConfigRevision: 2}, nil
 }
 
@@ -96,8 +100,8 @@ func TestRecordRelatedViewReadRoute(t *testing.T) {
 			t.Fatalf("related view GET did not return only the resolved name: %s", response.Body)
 		}
 	}
-	if data.actor.InstallationID != "installation" || data.project != "project" || data.record != httpTestRecordID ||
-		data.view != "overview" || data.query != (store.RecordPageQuery{Limit: 3, Cursor: "opaque"}) {
+	if data.workItemActor.InstallationID() != "installation" || data.project != "project" || data.record != httpTestRecordID ||
+		data.view != "overview" || data.query != (domainworkitem.RecordPageQuery{Limit: 3, Cursor: "opaque"}) {
 		t.Fatalf("detail related view lost scoped inputs: %+v", data)
 	}
 }
@@ -143,7 +147,7 @@ func TestRecordRelatedViewQueryRoute(t *testing.T) {
 			t.Fatalf("queried related view did not return only the resolved name: %s", response.Body)
 		}
 	}
-	if data.actor.InstallationID != "installation" || data.project != "project" || data.record != httpTestRecordID || data.view != "overview" ||
+	if data.workItemActor.InstallationID() != "installation" || data.project != "project" || data.record != httpTestRecordID || data.view != "overview" ||
 		data.ops == nil || data.ops.Limit != 3 || data.ops.Cursor != "query-page" || data.ops.SortColumnID != "priority" ||
 		data.ops.SortDirection != "desc" || data.ops.GroupColumnID != "status" || !data.ops.SkipViewDefaults || data.ops.Filter == nil || len(data.ops.Filter.All) != 1 ||
 		string(data.ops.Filter.All[0].Value) != "9007199254740993" {

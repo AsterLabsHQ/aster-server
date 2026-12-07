@@ -24,6 +24,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
@@ -223,7 +224,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	anchor := createRecord(firstPath, "feature", "发布准备", nil)
 	anchorPath := firstPath + "/records/" + anchor.ID
 	viewPath := anchorPath + "/related-views/delivery-checklist"
-	options := configurationHTTPDecode[store.RecordLinkViewCreateOptions](h, http.MethodGet, viewPath+"/sources/engineering/create-options", memberAuth, nil, http.StatusOK)
+	options := configurationHTTPDecode[domainworkitem.RecordLinkViewCreateOptions](h, http.MethodGet, viewPath+"/sources/engineering/create-options", memberAuth, nil, http.StatusOK)
 	if options.TypeID != "ticket-engineering" || options.ExpectedConfigRevision != createForm.ConfigRevision ||
 		len(options.Workflows) != 1 || options.Workflows[0].ID != "delivery-flow" || options.DefaultWorkflowID != "delivery-flow" ||
 		options.InitialLink.RecordID != anchor.ID || options.InitialLink.RelationID != "feature-deliveries" || options.InitialLink.Direction != "reverse" ||
@@ -298,7 +299,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		h.request(http.MethodPost, anchorPath+"/cross-space-links", adminAuth,
 			store.CreateCrossSpaceRecordLinkInput{RelationID: relation.ID, TargetProjectID: second.ID, TargetRecordID: ticket.ID}, http.StatusCreated)
 	}
-	page := configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, viewPath, memberAuth, nil, http.StatusOK)
+	page := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, memberAuth, nil, http.StatusOK)
 	assertWorkItemConfigurationRelatedRows(t, page, local.ID, remote.ID)
 	h.expectProblem(http.MethodGet, viewPath, outsiderAuth, nil, http.StatusNotFound, "project_not_found")
 	typedViewPath := anchorPath + "/related-views/" + workItemConfigurationTypedViewID
@@ -309,22 +310,22 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 			h.expectProblem(http.MethodGet, templateViewPath, identity, nil, http.StatusNotFound, "project_not_found")
 			return
 		}
-		templatePage := configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, templateViewPath, identity, nil, http.StatusOK)
+		templatePage := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, templateViewPath, identity, nil, http.StatusOK)
 		if len(templatePage.Items) != 1 || templatePage.Items[0].RecordID != remote.ID || templatePage.Items[0].ProjectID != second.ID ||
 			!slices.Equal(templatePage.Items[0].SourceIDs, []string{templateSourceID}) {
 			t.Fatalf("independent template type source did not return its authorized ready work item: %+v", templatePage.Items)
 		}
 	}
 	verifyTypeViews(memberAuth, true)
-	templateAdmin := configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, templateViewPath, adminAuth, nil, http.StatusOK)
-	if len(templateAdmin.Items) != 2 || !slices.ContainsFunc(templateAdmin.Items, func(item store.RecordRelatedViewItem) bool {
+	templateAdmin := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, templateViewPath, adminAuth, nil, http.StatusOK)
+	if len(templateAdmin.Items) != 2 || !slices.ContainsFunc(templateAdmin.Items, func(item domainworkitem.RecordRelatedViewItem) bool {
 		return item.RecordID == remotePrivate.ID && slices.Equal(item.SourceIDs, []string{templateSourceID})
 	}) {
 		t.Fatalf("administrator could not see the matching private template-source row: %+v", templateAdmin.Items)
 	}
 	assertWorkItemConfigurationTypedViewLayout(h, memberAuth, anchorPath)
-	typedAdmin := configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, typedViewPath, adminAuth, nil, http.StatusOK)
-	if len(typedAdmin.Items) != 3 || !slices.ContainsFunc(typedAdmin.Items, func(item store.RecordRelatedViewItem) bool {
+	typedAdmin := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, typedViewPath, adminAuth, nil, http.StatusOK)
+	if len(typedAdmin.Items) != 3 || !slices.ContainsFunc(typedAdmin.Items, func(item domainworkitem.RecordRelatedViewItem) bool {
 		return item.RecordID == private.ID && slices.Contains(item.SourceIDs, workItemConfigurationTypedSourceID)
 	}) {
 		t.Fatalf("administrator could not see the otherwise restricted type-source row: %+v", typedAdmin.Items)
@@ -444,7 +445,7 @@ func assertWorkItemConfigurationHelp(t *testing.T, form store.RecordForm, namesp
 	}
 }
 
-func assertWorkItemConfigurationRelatedRows(t *testing.T, page store.RecordRelatedViewPage, ids ...string) {
+func assertWorkItemConfigurationRelatedRows(t *testing.T, page domainworkitem.RecordRelatedViewPage, ids ...string) {
 	t.Helper()
 	if len(page.Items) != len(ids) || !slices.ContainsFunc(page.Columns, func(column store.RecordRelatedViewColumn) bool {
 		return column.ID == "delivery-status" && column.Name == "交付状态" && column.FieldKind == "select"
@@ -452,7 +453,7 @@ func assertWorkItemConfigurationRelatedRows(t *testing.T, page store.RecordRelat
 		t.Fatalf("related view returned unexpected rows or aggregate column: %+v", page)
 	}
 	for _, id := range ids {
-		if !slices.ContainsFunc(page.Items, func(item store.RecordRelatedViewItem) bool {
+		if !slices.ContainsFunc(page.Items, func(item domainworkitem.RecordRelatedViewItem) bool {
 			return item.RecordID == id && item.DisplayValues["delivery-status"] == "发布就绪"
 		}) {
 			t.Fatalf("related view missing authorized row %s or label: %+v", id, page.Items)
@@ -462,14 +463,14 @@ func assertWorkItemConfigurationRelatedRows(t *testing.T, page store.RecordRelat
 
 func assertWorkItemConfigurationTypedView(h configurationHTTP, auth, viewPath, projectID string, linked, unlinked store.WorkItemSnapshot) {
 	h.t.Helper()
-	read := configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, viewPath, auth, nil, http.StatusOK)
-	sorted := configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodPost, viewPath+":query", auth,
+	read := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, auth, nil, http.StatusOK)
+	sorted := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodPost, viewPath+":query", auth,
 		store.RecordRelatedViewQuery{SortColumnID: "title", SortDirection: "asc"}, http.StatusOK)
-	for _, page := range []store.RecordRelatedViewPage{read, sorted} {
+	for _, page := range []domainworkitem.RecordRelatedViewPage{read, sorted} {
 		if len(page.Items) != 2 || page.NextCursor != "" {
 			h.t.Fatalf("type and edge sources must yield exactly two distinct authorized rows: %+v", page.Items)
 		}
-		rows := map[string]store.RecordRelatedViewItem{page.Items[0].RecordID: page.Items[0], page.Items[1].RecordID: page.Items[1]}
+		rows := map[string]domainworkitem.RecordRelatedViewItem{page.Items[0].RecordID: page.Items[0], page.Items[1].RecordID: page.Items[1]}
 		for id, sources := range map[string][]string{
 			linked.ID:   {"engineering", workItemConfigurationTypedSourceID},
 			unlinked.ID: {workItemConfigurationTypedSourceID},
@@ -522,7 +523,7 @@ func assertWorkItemConfigurationTypedViewLayout(h configurationHTTP, auth, ancho
 }
 
 func assertWorkItemConfigurationReadOnlySource(h configurationHTTP, db *sql.DB, tenantID, projectID, projectPath, anchorPath,
-	viewPath, auth string, options store.RecordLinkViewCreateOptions, unlinked store.WorkItemSnapshot) {
+	viewPath, auth string, options domainworkitem.RecordLinkViewCreateOptions, unlinked store.WorkItemSnapshot) {
 	h.t.Helper()
 	counts := func() [3]int {
 		h.t.Helper()
@@ -546,7 +547,7 @@ func assertWorkItemConfigurationReadOnlySource(h configurationHTTP, db *sql.DB, 
 	}
 	edge := options.InitialLink
 	edge.ViewID, edge.SourceID = workItemConfigurationTypedViewID, workItemConfigurationTypedSourceID
-	h.expectProblem(http.MethodPost, anchorPath+"/links", auth, store.CreateRecordLinkFromViewInput{
+	h.expectProblem(http.MethodPost, anchorPath+"/links", auth, domainworkitem.CreateRecordLinkFromViewInput{
 		ViewID: edge.ViewID, SourceID: edge.SourceID, RecordID: unlinked.ID,
 		ExpectedConfigRevision: options.ExpectedConfigRevision, ExpectedFormID: edge.ExpectedFormID, ExpectedAnchorRevision: edge.ExpectedAnchorRevision,
 	}, http.StatusNotFound, unavailable)
@@ -964,7 +965,7 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	assertWorkItemConfigurationLocalTypePages(h, application, workItemConfigurationSortTypeQuery(appTypeQuery, "desc"), false,
 		local, releasePackage, remote, local.ID, remote.ID, releasePackage.ID)
 	assertSharedFieldPrivacy(application)
-	appView := configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, viewPath, application, nil, http.StatusOK)
+	appView := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, application, nil, http.StatusOK)
 	assertWorkItemConfigurationRelatedRows(h.t, appView, local.ID, remote.ID)
 	appAnchor, _, _ := strings.Cut(viewPath, "/related-views/")
 	linksPath := appAnchor + "/cross-space-links"
@@ -998,7 +999,7 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	appTypeAsc.Projects = appTypeAsc.Projects[:1]
 	assertWorkItemConfigurationLocalTypePages(h, application, appTypeAsc, false,
 		local, releasePackage, remote, local.ID, releasePackage.ID)
-	appView = configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, viewPath, application, nil, http.StatusOK)
+	appView = configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, application, nil, http.StatusOK)
 	assertWorkItemConfigurationRelatedRows(h.t, appView, local.ID)
 	verifyTypedViews(application, false)
 }

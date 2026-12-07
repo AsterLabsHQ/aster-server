@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
@@ -120,9 +121,9 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	link(left, reverseAllowed, right, reverseAnchor)
 	for _, viewID := range []string{scoped, unscoped, disjoint} {
 		want := map[string]int{scoped: 1, unscoped: 2, disjoint: 0}[viewID]
-		merged, err := repo.ReadRecordRelatedView(ctx, admin, left.ID, anchor.ID, viewID, store.RecordPageQuery{})
+		merged, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(admin), left.ID, anchor.ID, viewID, store.RecordPageQuery{})
 		must(t, err)
-		queried, err := repo.QueryRecordRelatedView(ctx, admin, left.ID, anchor.ID, viewID, store.RecordRelatedViewQuery{SortColumnID: "title"})
+		queried, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(admin), left.ID, anchor.ID, viewID, workitemfixture.RecordRelatedViewQuery{SortColumnID: "title"})
 		must(t, err)
 		edges, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(admin), left.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: sourceID})
 		must(t, err)
@@ -131,7 +132,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected %s workflow scope across read paths: %+v %+v %+v", viewID, merged.Items, queried.Items, edges.Items)
 		}
 	}
-	inbound, err := repo.ReadRecordRelatedView(ctx, admin, right.ID, reverseAnchor.ID, scoped, store.RecordPageQuery{})
+	inbound, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(admin), right.ID, reverseAnchor.ID, scoped, store.RecordPageQuery{})
 	must(t, err)
 	if len(inbound.Items) != 1 || inbound.Items[0].RecordID != reverseAllowed.ID {
 		t.Fatalf("inbound read filtered the anchor's workflow: %+v", inbound.Items)

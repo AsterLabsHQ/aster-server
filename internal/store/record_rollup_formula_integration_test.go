@@ -92,7 +92,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 		{RelationID: "portfolio-work", SourceID: root.ID, TargetID: shared.ID},
 		{RelationID: "portfolio-work", SourceID: root.ID, TargetID: small.ID},
 	}, twoPaths...) {
-		_, err := repo.CreateLink(ctx, admin, project.ID, edge)
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, edge)
 		must(t, err)
 	}
 	finished := "finished"
@@ -189,9 +189,9 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 		"visible-fallback": `"0"`, "hidden-branch": `"9"`})
 
 	// The result follows current edges, while the root keeps its original revision.
-	must(t, repo.DeleteLink(ctx, admin, project.ID, twoPaths[0]))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, twoPaths[0]))
 	assertValues(read(member, root.ID).Values, wantMember)
-	must(t, repo.DeleteLink(ctx, admin, project.ID, twoPaths[1]))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, twoPaths[1]))
 	assertValues(read(member, root.ID).Values, map[string]string{"related-count": `"2"`, "related-done": `"1"`, "adjusted": wantMember["adjusted"]})
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, small.ID, store.UpdateRecordInput{
 		Revision: small.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("1.2")},

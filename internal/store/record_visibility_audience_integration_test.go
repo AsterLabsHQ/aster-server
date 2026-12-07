@@ -60,7 +60,7 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 		path = append(path, item)
 	}
 	for i := range len(path) - 1 {
-		_, err := repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "parent", SourceID: path[i].ID, TargetID: path[i+1].ID})
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "parent", SourceID: path[i].ID, TargetID: path[i+1].ID})
 		must(t, err)
 	}
 	_, err = repo.Record(ctx, viewer, project.ID, path[1].ID)
@@ -73,7 +73,7 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 		Revision: last.Revision, Values: map[string]json.RawMessage{"inherits": json.RawMessage(`true`)},
 	})
 	must(t, err)
-	_, err = repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "parent", SourceID: last.ID, TargetID: path[3].ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "parent", SourceID: last.ID, TargetID: path[3].ID})
 	must(t, err)
 	for _, i := range []int{3, 4, 5} {
 		_, err := repo.Record(ctx, viewer, project.ID, path[i].ID)
@@ -85,7 +85,7 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 		TypeID: "source", Title: "受组保护的来源", AssigneeIDs: []string{viewer.MemberID},
 	}, "")
 	must(t, err)
-	_, err = repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "source-way", SourceID: path[3].ID, TargetID: terminal.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "source-way", SourceID: path[3].ID, TargetID: terminal.ID})
 	must(t, err)
 	_, err = repo.Record(ctx, viewer, project.ID, path[0].ID)
 	must(t, err)

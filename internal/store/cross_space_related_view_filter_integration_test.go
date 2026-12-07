@@ -10,6 +10,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
@@ -143,9 +144,9 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		}
 	}
 
-	read := func(actor store.Principal, cursor string, limit int) store.RecordRelatedViewPage {
+	read := func(actor store.Principal, cursor string, limit int) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
-		result, err := repo.ReadRecordRelatedView(ctx, actor, source.ID, anchor.ID, viewID, store.RecordPageQuery{Limit: limit, Cursor: cursor})
+		result, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(actor), source.ID, anchor.ID, viewID, store.RecordPageQuery{Limit: limit, Cursor: cursor})
 		must(t, err)
 		return result
 	}
@@ -231,7 +232,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		t.Fatalf("app continuation did not return the remaining granted rows: %+v", list)
 	}
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, appBinding.Installation.ID, north.ID))
-	_, err = repo.ReadRecordRelatedView(ctx, app, source.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: appPage.NextCursor})
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(app), source.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: appPage.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	if list := read(app, "", 10); len(list.Items) != 0 {
 		t.Fatalf("app still receives filtered peer rows after project revocation: %+v", list)
@@ -244,7 +245,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	optionIndex := slices.IndexFunc(peerDraft.Fields[fieldIndex].Options, func(option store.Option) bool { return option.Label == "加急" })
 	peerDraft.Fields[fieldIndex].Options[optionIndex].Label = "优先处理"
 	publishToProject(t, repo, admin, north, peerDraft)
-	_, err = repo.ReadRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: beforeLabelChange.NextCursor})
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(member), source.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: beforeLabelChange.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	_, err = crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(member), source.ID, anchor.ID,
 		store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: "urgent", Cursor: first.NextCursor})

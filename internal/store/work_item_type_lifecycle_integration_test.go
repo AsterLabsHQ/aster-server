@@ -51,7 +51,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 		return record
 	}
 	anchor := createRequirement("用于保留历史关联的需求")
-	link, err := repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{
+	link, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.CreateLinkInput{
 		RelationID: "issue_requirement", SourceID: bug.ID, TargetID: anchor.ID,
 	})
 	must(t, err)

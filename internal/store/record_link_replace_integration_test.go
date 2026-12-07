@@ -13,6 +13,7 @@ import (
 
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 const replacementSelectorRelation = "issue_requirement"
@@ -57,14 +58,14 @@ func createReplacementRecord(t *testing.T, repo *store.Store, admin store.Princi
 
 func storeReplacementTestLink(t *testing.T, repo *store.Store, admin store.Principal, projectID, relationID, sourceID, targetID string) store.Link {
 	t.Helper()
-	link, err := repo.CreateLink(t.Context(), admin, projectID, store.CreateLinkInput{RelationID: relationID, SourceID: sourceID, TargetID: targetID})
+	link, err := workItemServiceForTest(repo).CreateLink(t.Context(), workItemActorForTest(admin), projectID, store.CreateLinkInput{RelationID: relationID, SourceID: sourceID, TargetID: targetID})
 	must(t, err)
 	return link
 }
 
 func assertReplacementLinks(t *testing.T, repo *store.Store, admin store.Principal, projectID, anchorID, direction string, want ...store.Link) {
 	t.Helper()
-	page, err := repo.ListRecordLinks(t.Context(), admin, projectID, anchorID, store.RecordLinkQueryInput{Direction: direction})
+	page, err := workItemServiceForTest(repo).ListRecordLinks(t.Context(), workItemActorForTest(admin), projectID, anchorID, workitemfixture.RecordLinkQueryInput{Direction: direction})
 	must(t, err)
 	got := make([]store.Link, 0, len(page.Items))
 	for _, item := range page.Items {
@@ -92,12 +93,12 @@ func exerciseCasLinkReplacement(t *testing.T, db *sql.DB, repo *store.Store, adm
 	ineligible := makeRecord("requirement", "不满足目标筛选条件", "normal")
 	oldLink := storeReplacementTestLink(t, repo, admin, project.ID, replacementSelectorRelation, anchor.ID, old.ID)
 	unrelatedLink := storeReplacementTestLink(t, repo, admin, project.ID, replacementSelectorRelation, unrelated.ID, occupied.ID)
-	request := store.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID, ExpectedConfigRevision: revision}
+	request := workitemfixture.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID, ExpectedConfigRevision: revision}
 	request.ReplacementID = ineligible.ID
-	_, err := repo.ReplaceLink(ctx, admin, project.ID, replacementSelectorRelation, request, "wrong-category")
+	_, err := workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, replacementSelectorRelation, request, "wrong-category")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_link_category")
 	request.ReplacementID = occupied.ID
-	_, err = repo.ReplaceLink(ctx, admin, project.ID, replacementSelectorRelation, request, "occupied-target")
+	_, err = workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, replacementSelectorRelation, request, "occupied-target")
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	assertReplacementLinks(t, repo, admin, project.ID, anchor.ID, "outbound", oldLink)
 	assertReplacementLinks(t, repo, admin, project.ID, unrelated.ID, "outbound", unrelatedLink)
@@ -108,7 +109,7 @@ func exerciseCasLinkReplacement(t *testing.T, db *sql.DB, repo *store.Store, adm
 	updated, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	request.ReplacementID = first.ID
-	_, err = repo.ReplaceLink(ctx, admin, project.ID, replacementSelectorRelation, request, "stale-config")
+	_, err = workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, replacementSelectorRelation, request, "stale-config")
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 	request.ExpectedConfigRevision = updated.Revision
 	assertReplacementLinks(t, repo, admin, project.ID, anchor.ID, "outbound", oldLink)
@@ -125,7 +126,7 @@ func exerciseCasLinkReplacement(t *testing.T, db *sql.DB, repo *store.Store, adm
 		key := fmt.Sprintf("concurrent-replacement-%d", i)
 		go func() {
 			<-start
-			result, err := repo.ReplaceLink(ctx, admin, project.ID, replacementSelectorRelation, input, key)
+			result, err := workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, replacementSelectorRelation, input, key)
 			results <- replacementAttempt{result, err}
 		}()
 	}
@@ -158,20 +159,20 @@ func exerciseCasLinkReplacement(t *testing.T, db *sql.DB, repo *store.Store, adm
 	otherTarget := makeRecord("bug", "另一条关联的目标", "")
 	inboundOld := storeReplacementTestLink(t, repo, admin, project.ID, replacementInboundRelation, oldSource.ID, target.ID)
 	inboundOther := storeReplacementTestLink(t, repo, admin, project.ID, replacementInboundRelation, occupiedSource.ID, otherTarget.ID)
-	inbound := store.ReplaceLinkInput{Direction: "inbound", AnchorID: target.ID, PreviousID: oldSource.ID,
+	inbound := workitemfixture.ReplaceLinkInput{Direction: "inbound", AnchorID: target.ID, PreviousID: oldSource.ID,
 		ReplacementID: occupiedSource.ID, ExpectedConfigRevision: updated.Revision}
-	_, err = repo.ReplaceLink(ctx, admin, project.ID, replacementInboundRelation, inbound, "occupied-source")
+	_, err = workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, replacementInboundRelation, inbound, "occupied-source")
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	assertReplacementLinks(t, repo, admin, project.ID, target.ID, "inbound", inboundOld)
 	inbound.ReplacementID = newSource.ID
-	inboundNew, err := repo.ReplaceLink(ctx, admin, project.ID, replacementInboundRelation, inbound, "replace-inbound")
+	inboundNew, err := workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, replacementInboundRelation, inbound, "replace-inbound")
 	must(t, err)
 	if inboundNew != (store.Link{RelationID: replacementInboundRelation, SourceID: newSource.ID, TargetID: target.ID}) {
 		t.Fatalf("inbound replacement reversed endpoints: %+v", inboundNew)
 	}
 	assertReplacementLinks(t, repo, admin, project.ID, target.ID, "inbound", inboundNew)
 	assertReplacementLinks(t, repo, admin, project.ID, otherTarget.ID, "inbound", inboundOther)
-	_, err = repo.ReplaceLink(ctx, admin, project.ID, "many", inbound, "not-single")
+	_, err = workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, "many", inbound, "not-single")
 	requireDomainError(t, err, http.StatusBadRequest, "relation_not_single_valued")
 }
 
@@ -227,9 +228,9 @@ func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.St
 	anchor, old, replacement := seed(admin, "应用替换的缺陷", "")
 	otherAnchor, otherOld, otherReplacement := seed(member, "成员替换的缺陷", key)
 	latest := createReplacementRecord(t, repo, admin, project.ID, "requirement", "后来替换成的需求", "urgent", "")
-	input := store.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID, ReplacementID: replacement.ID, ExpectedConfigRevision: revision}
-	command := func(actor store.Principal, input store.ReplaceLinkInput, key string) (store.Link, error) {
-		return repo.ReplaceLink(ctx, actor, project.ID, replacementSelectorRelation, input, key)
+	input := workitemfixture.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID, ReplacementID: replacement.ID, ExpectedConfigRevision: revision}
+	command := func(actor store.Principal, input workitemfixture.ReplaceLinkInput, key string) (store.Link, error) {
+		return workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(actor), project.ID, replacementSelectorRelation, input, key)
 	}
 	_, err = command(app, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
@@ -344,14 +345,14 @@ func exerciseLinkReplacementRollback(t *testing.T, db *sql.DB, repo *store.Store
 	old := createReplacementRecord(t, repo, admin, project.ID, "requirement", "保留的需求", "urgent", "")
 	replacement := createReplacementRecord(t, repo, admin, project.ID, "requirement", "重试后的需求", "urgent", "")
 	oldLink := storeReplacementTestLink(t, repo, admin, project.ID, replacementSelectorRelation, anchor.ID, old.ID)
-	input := store.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID,
+	input := workitemfixture.ReplaceLinkInput{Direction: "outbound", AnchorID: anchor.ID, PreviousID: old.ID,
 		ReplacementID: replacement.ID, ExpectedConfigRevision: revision}
 	const key = "retry-after-outbox-failure"
 	// Reject only the linked half's outbox insertion after the unlink and new audit are written.
 	_, err := db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT s19_reject_replacement_link
 		CHECK (event_type <> 'work_item.linked') NOT VALID`)
 	must(t, err)
-	_, replaceErr := repo.ReplaceLink(ctx, admin, project.ID, replacementSelectorRelation, input, key)
+	_, replaceErr := workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, replacementSelectorRelation, input, key)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT s19_reject_replacement_link`)
 	must(t, err)
 	var pgError *pgconn.PgError
@@ -368,7 +369,7 @@ func exerciseLinkReplacementRollback(t *testing.T, db *sql.DB, repo *store.Store
 	if audits != 1 || receipts != 0 {
 		t.Fatalf("failed replacement leaked audit or receipt: %d events, %d receipts", audits, receipts)
 	}
-	newLink, err := repo.ReplaceLink(ctx, admin, project.ID, replacementSelectorRelation, input, key)
+	newLink, err := workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, replacementSelectorRelation, input, key)
 	must(t, err)
 	if newLink != (store.Link{RelationID: replacementSelectorRelation, SourceID: anchor.ID, TargetID: replacement.ID}) {
 		t.Fatalf("retry after transaction rollback returned unexpected edge: %+v", newLink)

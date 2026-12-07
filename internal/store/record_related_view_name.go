@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -104,28 +103,4 @@ func relatedViewNameFieldValue(field Field, raw json.RawMessage) string {
 	default:
 		return ""
 	}
-}
-
-func readRelatedViewName(ctx context.Context, anchor crossSpaceLinkReadAnchor, view configuredDetailLinkView) (string, error) {
-	var fieldIDs []string
-	for _, part := range view.definition.NameTemplate {
-		if part.FieldID != "" && !slices.Contains(fieldIDs, part.FieldID) {
-			fieldIDs = append(fieldIDs, part.FieldID)
-		}
-	}
-	var values map[string]string
-	if len(fieldIDs) != 0 {
-		visible, err := readRelatedViewAnchorFieldValues(ctx, anchor.access, anchor.ID, fieldIDs)
-		if err != nil {
-			return "", err
-		}
-		fields := projectTypeFields(view.config, view.anchorType)
-		values = make(map[string]string, len(visible))
-		for _, item := range visible {
-			if field := fields[item.id]; field.Kind == item.kind {
-				values[item.id] = relatedViewNameFieldValue(field, item.value)
-			}
-		}
-	}
-	return resolveRelatedViewName(view.definition, view.anchorTitle, func(id string) string { return values[id] }), nil
 }

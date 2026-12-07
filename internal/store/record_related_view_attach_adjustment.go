@@ -15,16 +15,8 @@ type RelatedViewAttachPreviewItem = crossspacekit.RelatedViewAttachPreviewItem
 
 type RelatedViewFieldAdjustment = crossspacekit.RelatedViewFieldAdjustment
 
-func staleRelatedViewAttachPreview() error {
-	return conflict("stale_related_view_attach_preview", "工作项、配置或字段变更预览已更新，请重新预览")
-}
-
 func unsupportedRelatedViewAdjustment() error {
 	return conflict("related_view_adjustment_unsupported", "当前条件无法自动调整，请先手动编辑工作项后再关联")
-}
-
-func relatedViewAttachPreviewHash(actor Principal, projectID, recordID string, guard any, items []RelatedViewAttachPreviewItem) string {
-	return crossspacekit.RelatedViewAttachPreviewHash(crossSpaceActor(actor), projectID, recordID, guard, items)
 }
 
 type relatedViewAdjustmentLeaf struct {

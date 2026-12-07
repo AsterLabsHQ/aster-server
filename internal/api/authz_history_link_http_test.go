@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -51,13 +52,13 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 	}
 	visible := store.Link{RelationID: publicRelation, SourceID: source.ID, TargetID: target.ID}
 	hidden := store.Link{RelationID: restrictedRelation, SourceID: source.ID, TargetID: target.ID}
-	authzWorldResult(world.repo.CreateLink(world.ctx, world.admin, world.project.ID, visible)).require(t)
+	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, visible)).require(t)
 
 	project := "/open/v1/projects/" + world.project.ID
 	path := func(recordID string) string { return project + "/records/" + recordID }
-	linkList := func(recordID, credential string) store.RecordLinkPage {
+	linkList := func(recordID, credential string) domainworkitem.RecordLinkPage {
 		t.Helper()
-		return authzImportDecode[store.RecordLinkPage](t, world.get(credential, path(recordID)+"/links"), http.StatusOK)
+		return authzImportDecode[domainworkitem.RecordLinkPage](t, world.get(credential, path(recordID)+"/links"), http.StatusOK)
 	}
 	history := func(recordID string) testworld.Query {
 		return world.query(http.MethodGet, world.reader, "nextCursor", func(cursor string) (string, any) {
@@ -92,14 +93,14 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 		}
 	}
 
-	authzWorldResult(world.repo.CreateLink(world.ctx, world.admin, world.project.ID, hidden)).require(t)
+	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, hidden)).require(t)
 	if links := linkList(source.ID, world.owner); len(links.Items) != 2 ||
-		!slices.ContainsFunc(links.Items, func(item store.RecordLinkItem) bool { return item.RelationID == restrictedRelation }) {
+		!slices.ContainsFunc(links.Items, func(item domainworkitem.RecordLinkItem) bool { return item.RelationID == restrictedRelation }) {
 		t.Fatalf("administrator could not see the added private edge: %+v", links)
 	}
 	assertSameHistory("history after adding a restricted edge")
 
-	if err := world.repo.DeleteLink(world.ctx, world.admin, world.project.ID, hidden); err != nil {
+	if err := world.workItems.DeleteLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, hidden); err != nil {
 		t.Fatal(err)
 	}
 	adminHistory := authzImportDecode[store.RecordHistoryPage](t, world.get(world.owner, path(source.ID)+"/history"), http.StatusOK)

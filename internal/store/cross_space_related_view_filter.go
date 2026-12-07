@@ -3,7 +3,6 @@ package store
 import (
 	"encoding/json"
 	"slices"
-	"strconv"
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
@@ -176,11 +175,4 @@ func crossSpaceRelatedViewReadScope(source ProjectDetailRelatedViewSource, membe
 		clause += " AND " + filter
 	}
 	return clause, nil
-}
-
-func crossSpaceRelatedViewReadClause(source ProjectDetailRelatedViewSource, member string, args *[]any) (string, error) {
-	return crossSpaceRelatedViewReadScope(source, member, func(value any) string {
-		*args = append(*args, value)
-		return "$" + strconv.Itoa(len(*args))
-	})
 }

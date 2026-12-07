@@ -71,12 +71,12 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	_, err = repo.ActOnRecordNode(ctx, outsider, project.ID, item.ID, "intake", firstNodeAction)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	link := store.Link{RelationID: "visible-delivery", SourceID: visible.ID, TargetID: item.ID}
-	_, err = repo.CreateLink(ctx, outsider, project.ID, link)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(outsider), project.ID, link)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.CreateLink(ctx, owner, project.ID, link)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, link)
 	must(t, err)
-	requireDomainError(t, repo.DeleteLink(ctx, outsider, project.ID, link), http.StatusNotFound, "record_not_found")
-	must(t, repo.DeleteLink(ctx, lead, project.ID, link))
+	requireDomainError(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(outsider), project.ID, link), http.StatusNotFound, "record_not_found")
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(lead), project.ID, link))
 
 	projected, err := repo.Record(ctx, lead, project.ID, item.ID)
 	must(t, err)

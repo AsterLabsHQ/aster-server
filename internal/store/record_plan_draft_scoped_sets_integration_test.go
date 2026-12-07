@@ -55,7 +55,7 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 		return store.Link{RelationID: port.RelationID, SourceID: root.ID, TargetID: record.ID}
 	}
 	for _, record := range []store.Record{oldLink, hiddenLink} {
-		_, err := repo.CreateLink(ctx, admin, project.ID, relation(record))
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, relation(record))
 		must(t, err)
 	}
 	editSets := func(tasks, records []store.Record) []store.RecordPlanDraftEdit {
@@ -95,8 +95,8 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 		Revision: currentTask.ActivityRevision, Set: []store.TaskDependency{{PredecessorID: liveTask.ID, Kind: finishStart}}, Remove: []string{oldTask.ID},
 	})
 	must(t, err)
-	must(t, repo.DeleteLink(ctx, admin, project.ID, relation(oldLink)))
-	_, err = repo.CreateLink(ctx, admin, project.ID, relation(liveLink))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, relation(oldLink)))
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, relation(liveLink))
 	must(t, err)
 
 	loadRawCells := func(t *testing.T) []byte {
@@ -135,8 +135,8 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 					Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+target.ID), Set: []store.TaskDependency{{PredecessorID: pendingTask.ID, Kind: finishStart}}, Remove: []string{hiddenTask.ID},
 				})
 				must(t, err)
-				must(t, repo.DeleteLink(ctx, admin, project.ID, relation(hiddenLink)))
-				_, err = repo.CreateLink(ctx, admin, project.ID, relation(pendingLink))
+				must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, relation(hiddenLink)))
+				_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, relation(pendingLink))
 				must(t, err)
 			}
 			edits := editSets([]store.Record{test.task}, []store.Record{test.link})

@@ -8,9 +8,6 @@ import (
 	"strconv"
 )
 
-// Bound the number of potentially expensive work item validations per page.
-const relatedViewAdjustableScanLimit = 50
-
 func relatedViewAdjustmentSearchAvailable(local *RecordQueryFilter, portable *CrossSpaceRelatedViewFilter, localFields map[string]Field) bool {
 	var leaves []relatedViewAdjustmentLeaf
 	if !localAdjustmentLeaves(local, &leaves) || !portableAdjustmentLeaves(portable, &leaves) {

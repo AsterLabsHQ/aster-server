@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type RecordForm struct {
@@ -50,10 +51,7 @@ type RecordBusinessLineCreateForm struct {
 	Options                             []BusinessLine        `json:"options"`
 }
 
-type RecordFormWorkflow struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
+type RecordFormWorkflow = workitemkit.RecordFormWorkflow
 
 type RecordFormField struct {
 	Field

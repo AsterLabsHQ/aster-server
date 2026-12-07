@@ -44,16 +44,16 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	private, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "参与者工作项"}, "")
 	must(t, err)
 	link := store.Link{RelationID: "issue_requirement", SourceID: public.ID, TargetID: private.ID}
-	_, err = repo.CreateLink(ctx, admin, project.ID, link)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, link)
 	must(t, err)
 
 	_, err = repo.Record(ctx, editor, project.ID, private.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = repo.RecordHistory(ctx, editor, project.ID, private.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.CreateLink(ctx, editor, project.ID, link)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(editor), project.ID, link)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	requireDomainError(t, repo.DeleteLink(ctx, editor, project.ID, link), http.StatusNotFound, "record_not_found")
+	requireDomainError(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(editor), project.ID, link), http.StatusNotFound, "record_not_found")
 	workspace, err := repo.Workspace(ctx, editor, project.ID)
 	must(t, err)
 	if len(workspace.Records) != 1 || workspace.Records[0].ID != public.ID || len(workspace.Links) != 0 {

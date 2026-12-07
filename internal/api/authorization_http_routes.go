@@ -748,19 +748,19 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		bindings = append(bindings, mountPlanning(route))
 	}
 	bindings = append(bindings,
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/links", svc.listRecordLinks, workItemsRead),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}", svc.readRecordRelatedView, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query", svc.queryRecordRelatedView, workItemsRead),
+		workItemMemberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/links", workItemHandler.ListRecordLinks, workItemsRead),
+		workItemMemberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}", workItemHandler.ReadRecordRelatedView, workItemsRead),
+		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query", workItemHandler.QueryRecordRelatedView, workItemsRead),
 		viewsMember(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings", viewsWriteHandler.GetRecordRelatedViewSettings),
 		viewsMember(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings", viewsWriteHandler.PutRecordRelatedViewSettings),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach", svc.attachRecordRelatedViewItems, workItemsReadWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:preview-attach", svc.previewRecordRelatedViewAttach, workItemsReadWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}/create-options", svc.localRelatedViewCreateOptions, workItemsReadWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/links", svc.createRecordLinkFromView, workItemsReadWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/link-candidates", svc.listRecordLinkCandidates, workItemsReadWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/links", svc.createLink, workItemsWrite),
-		memberOrInstallation(http.MethodDelete, "/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}", svc.deleteLink, workItemsWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/links/{relationId}:replace", svc.replaceLink, workItemsWrite),
+		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach", workItemHandler.AttachRecordRelatedViewItems, workItemsReadWrite),
+		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:preview-attach", workItemHandler.PreviewRecordRelatedViewAttach, workItemsReadWrite),
+		workItemMemberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}/create-options", workItemHandler.LocalRelatedViewCreateOptions, workItemsReadWrite),
+		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/links", workItemHandler.CreateRecordLinkFromView, workItemsReadWrite),
+		workItemMemberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/link-candidates", workItemHandler.ListRecordLinkCandidates, workItemsReadWrite),
+		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/links", workItemHandler.CreateLink, workItemsWrite),
+		workItemMemberOrInstallation(http.MethodDelete, "/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}", workItemHandler.DeleteLink, workItemsWrite),
+		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/links/{relationId}:replace", workItemHandler.ReplaceLink, workItemsWrite),
 	)
 	mountAutomation := func(routes ...automationapi.Route) {
 		for _, route := range routes {

@@ -98,6 +98,43 @@ func TestProjectRoleDefaultKeyLimits(t *testing.T) {
 	}
 }
 
+func TestRecordLinkCursorAndRelatedViewNameTemplate(t *testing.T) {
+	anchorID := "01961409-0ed9-720a-902a-100000000001"
+	peerID := "01961409-0ed9-720a-902a-100000000002"
+	link := Link{RelationID: "rel-a", SourceID: anchorID, TargetID: peerID}
+	cursor, err := encodeRecordLinkCursor(link, "scope-1", 4, "state-1")
+	if err != nil || cursor == "" {
+		t.Fatalf("encodeRecordLinkCursor = (%q, %v)", cursor, err)
+	}
+	got, err := decodeRecordLinkCursor(RecordLinkQueryInput{Cursor: cursor}, anchorID, "scope-1", 4, "state-1")
+	if err != nil || got != link {
+		t.Fatalf("decodeRecordLinkCursor = (%+v, %v), want %+v", got, err, link)
+	}
+	// Revision change must fail closed with stale_record_link_cursor (409).
+	_, err = decodeRecordLinkCursor(RecordLinkQueryInput{Cursor: cursor}, anchorID, "scope-1", 5, "state-1")
+	var domainErr *errs.Error
+	if !asError(err, &domainErr) || domainErr.Status != http.StatusConflict {
+		t.Fatalf("expected 409 on revision mismatch, got %v", err)
+	}
+	// Name template substitutes title and custom fields safely.
+	name := resolveRelatedViewName(configmodel.ProjectDetailRelatedView{
+		Name: "Fallback",
+		NameTemplate: []configmodel.ProjectRelatedViewNamePart{
+			{RecordTitle: true},
+			{Text: " · "},
+			{FieldID: "module"},
+		},
+	}, "Asset A", func(fieldID string) string {
+		if fieldID == "module" {
+			return "Lighting"
+		}
+		return ""
+	})
+	if name != "Asset A · Lighting" {
+		t.Fatalf("resolveRelatedViewName = %q", name)
+	}
+}
+
 func asError(err error, target **errs.Error) bool {
 	if err == nil {
 		return false

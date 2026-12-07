@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
@@ -32,7 +33,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	}
 	const sharedView, secretOperand = "shared-view", "private-saved-operand"
 	shared := newView(sharedView, &store.ProjectRelatedViewCollaborators{AnyMember: true})
-	shared.DefaultOperations = &store.RecordRelatedViewOperations{
+	shared.DefaultOperations = &workitemfixture.RecordRelatedViewOperations{
 		Filter:       &store.RecordQueryFilter{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"ready"`)},
 		SortColumnID: "title",
 	}
@@ -74,7 +75,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"` + secretOperand + `"`)},
 	}, "")
 	must(t, err)
-	get := func(actor store.Principal, viewID string) store.RecordRelatedViewSettings {
+	get := func(actor store.Principal, viewID string) workitemfixture.RecordRelatedViewSettings {
 		t.Helper()
 		state, err := viewsServiceForTest(repo).GetRecordRelatedViewSettings(ctx, viewsActorForTest(actor), project.ID, anchor.ID, viewID)
 		must(t, err)
@@ -99,7 +100,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		}
 	}
 	input := store.RecordRelatedViewSettingsInput{ExpectedConfigRevision: initial.ConfigRevision, ExpectedFormID: initial.FormID}
-	update := func(actor store.Principal, revision int64, operations *store.RecordRelatedViewOperations) store.RecordRelatedViewSettings {
+	update := func(actor store.Principal, revision int64, operations *workitemfixture.RecordRelatedViewOperations) workitemfixture.RecordRelatedViewSettings {
 		t.Helper()
 		next := input
 		next.ExpectedRevision, next.Operations, next.ResetToDefaults = revision, operations, operations == nil
@@ -108,7 +109,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		return state
 	}
 	bad := input
-	bad.Operations = &store.RecordRelatedViewOperations{}
+	bad.Operations = &workitemfixture.RecordRelatedViewOperations{}
 	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(admin), project.ID, anchor.ID, "disabled-view", bad)
 	requireDomainError(t, err, http.StatusForbidden, "related_view_settings_forbidden")
 	bad.ExpectedFormID = "wrong-form"
@@ -119,13 +120,13 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(creator), project.ID, anchor.ID, sharedView, bad)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_related_view_settings")
 
-	read := func(actor store.Principal, cursor string, limit int) store.RecordRelatedViewPage {
+	read := func(actor store.Principal, cursor string, limit int) workitemfixture.RecordRelatedViewPage {
 		t.Helper()
-		page, err := repo.ReadRecordRelatedView(ctx, actor, project.ID, anchor.ID, sharedView, store.RecordPageQuery{Cursor: cursor, Limit: limit})
+		page, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(actor), project.ID, anchor.ID, sharedView, store.RecordPageQuery{Cursor: cursor, Limit: limit})
 		must(t, err)
 		return page
 	}
-	assertIDs := func(page store.RecordRelatedViewPage, expected ...string) {
+	assertIDs := func(page workitemfixture.RecordRelatedViewPage, expected ...string) {
 		t.Helper()
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -140,11 +141,11 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	if !before.DefaultsApplied || before.SettingsApplied || before.NextCursor == "" {
 		t.Fatalf("authored defaults did not load initially: %+v", before)
 	}
-	saved := update(creator, 0, &store.RecordRelatedViewOperations{SortColumnID: "title", SortDirection: "desc"})
+	saved := update(creator, 0, &workitemfixture.RecordRelatedViewOperations{SortColumnID: "title", SortDirection: "desc"})
 	if !saved.HasOverride || saved.Revision != 1 || saved.Operations == nil || saved.Operations.SortDirection != "desc" {
 		t.Fatalf("viewer could not persist allowed operations: %+v", saved)
 	}
-	_, err = repo.ReadRecordRelatedView(ctx, creator, project.ID, anchor.ID, sharedView, store.RecordPageQuery{Cursor: before.NextCursor})
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(creator), project.ID, anchor.ID, sharedView, store.RecordPageQuery{Cursor: before.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	savedHead := read(collaborator, "", 1)
 	assertIDs(savedHead, pending.ID)
@@ -152,33 +153,33 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		t.Fatalf("saved operations did not take precedence: %+v", savedHead)
 	}
 	assertIDs(read(collaborator, savedHead.NextCursor, 20), second.ID, first.ID)
-	explicit, err := repo.QueryRecordRelatedView(ctx, creator, project.ID, anchor.ID, sharedView, store.RecordRelatedViewQuery{SortColumnID: "title"})
+	explicit, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(creator), project.ID, anchor.ID, sharedView, workitemfixture.RecordRelatedViewQuery{SortColumnID: "title"})
 	must(t, err)
 	assertIDs(explicit, first.ID, second.ID, pending.ID)
 	if explicit.DefaultsApplied || explicit.SettingsApplied || explicit.SettingsRevision != 0 {
 		t.Fatalf("explicit operations inherited settings: %+v", explicit)
 	}
-	_, err = repo.QueryRecordRelatedView(ctx, collaborator, project.ID, anchor.ID, sharedView, store.RecordRelatedViewQuery{
+	_, err = workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(collaborator), project.ID, anchor.ID, sharedView, workitemfixture.RecordRelatedViewQuery{
 		RecordPageQuery: store.RecordPageQuery{Cursor: savedHead.NextCursor}, SkipViewDefaults: true,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	skip, err := repo.QueryRecordRelatedView(ctx, creator, project.ID, anchor.ID, sharedView, store.RecordRelatedViewQuery{SkipViewDefaults: true})
+	skip, err := workItemServiceForTest(repo).QueryRecordRelatedView(ctx, workItemActorForTest(creator), project.ID, anchor.ID, sharedView, workitemfixture.RecordRelatedViewQuery{SkipViewDefaults: true})
 	must(t, err)
 	assertIDs(skip, pending.ID, second.ID, first.ID)
 
-	empty := update(collaborator, saved.Revision, &store.RecordRelatedViewOperations{})
+	empty := update(collaborator, saved.Revision, &workitemfixture.RecordRelatedViewOperations{})
 	plain := read(collaborator, "", 1)
 	assertIDs(plain, pending.ID)
 	if plain.DefaultsApplied || !plain.SettingsApplied || plain.SettingsRevision != empty.Revision || empty.Operations == nil {
 		t.Fatalf("empty override did not suppress authored defaults: %+v %+v", empty, plain)
 	}
-	_, err = repo.ReadRecordRelatedView(ctx, collaborator, project.ID, anchor.ID, sharedView, store.RecordPageQuery{Cursor: savedHead.NextCursor})
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(collaborator), project.ID, anchor.ID, sharedView, store.RecordPageQuery{Cursor: savedHead.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	reset := update(creator, empty.Revision, nil)
 	if reset.HasOverride || reset.Operations != nil || reset.Revision != 3 {
 		t.Fatalf("reset failed to persist revisioned tombstone: %+v", reset)
 	}
-	_, err = repo.ReadRecordRelatedView(ctx, collaborator, project.ID, anchor.ID, sharedView, store.RecordPageQuery{Cursor: plain.NextCursor})
+	_, err = workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(collaborator), project.ID, anchor.ID, sharedView, store.RecordPageQuery{Cursor: plain.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	resetPage := read(creator, "", 20)
 	assertIDs(resetPage, first.ID, second.ID)
@@ -186,7 +187,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		t.Fatalf("tombstone did not restore defaults: %+v", resetPage)
 	}
 
-	private := &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{FieldID: "secret", Operator: "eq", Value: json.RawMessage(`"` + secretOperand + `"`)}}
+	private := &workitemfixture.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{FieldID: "secret", Operator: "eq", Value: json.RawMessage(`"` + secretOperand + `"`)}}
 	bad = input
 	bad.ExpectedRevision, bad.Operations = reset.Revision, private
 	_, err = viewsServiceForTest(repo).PutRecordRelatedViewSettings(ctx, viewsActorForTest(creator), project.ID, anchor.ID, sharedView, bad)
@@ -205,7 +206,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	contest := input
-	contest.ExpectedRevision, contest.Operations = protected.Revision, &store.RecordRelatedViewOperations{}
+	contest.ExpectedRevision, contest.Operations = protected.Revision, &workitemfixture.RecordRelatedViewOperations{}
 	errors := make(chan error, 2)
 	for range 2 {
 		go func() {

@@ -155,7 +155,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	anchor := linked[1]
-	_, err = repo.CreateLink(ctx, owner, project.ID, store.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: anchor.ID})
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, store.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: anchor.ID})
 	must(t, err)
 	linkedPatch := store.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(dependent, anchor),
 		AssigneeIDs: []string{}, Schedule: &store.Schedule{}}
@@ -184,7 +184,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	for _, target := range []store.Record{anchor, bridge} {
-		_, err := repo.CreateLink(ctx, owner, project.ID, store.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: target.ID})
+		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, store.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: target.ID})
 		must(t, err)
 	}
 	grantingPatch := store.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(anchor, dependent), AssigneeIDs: []string{editor.MemberID}}
@@ -194,7 +194,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		t.Fatalf("the alternate anchor should make both rows visible during preview: %+v", grantingPreview)
 	}
 	grantingPatch.PreviewHash = grantingPreview.PreviewHash
-	must(t, repo.DeleteLink(ctx, owner, project.ID, store.Link{RelationID: "anchor", SourceID: dependent.ID, TargetID: bridge.ID}))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(owner), project.ID, store.Link{RelationID: "anchor", SourceID: dependent.ID, TargetID: bridge.ID}))
 	_, err = repo.Record(ctx, editor, project.ID, dependent.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	beforeGrant := getAudit()

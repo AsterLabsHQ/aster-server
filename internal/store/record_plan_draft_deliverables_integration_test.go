@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
@@ -44,13 +45,13 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	current, replacement, stagedTarget := createArtifact("原始交付件"), createArtifact("替代交付件"), createArtifact("待归档交付件")
 	old := store.Link{SourceID: root.ID, TargetID: current.ID, RelationID: port.RelationID}
 	newLink := store.Link{SourceID: root.ID, TargetID: replacement.ID, RelationID: port.RelationID}
-	_, err = repo.CreateLink(ctx, admin, project.ID, old)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, old)
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, editor, project.ID, root.ID, store.UpdateRecordInput{Revision: root.Revision,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"绕过草稿"`)}})
 	requireStatus(t, err, http.StatusForbidden)
-	requireStatus(t, repo.DeleteLink(ctx, editor, project.ID, old), http.StatusForbidden)
-	_, err = repo.CreateLink(ctx, editor, project.ID, newLink)
+	requireStatus(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(editor), project.ID, old), http.StatusForbidden)
+	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(editor), project.ID, newLink)
 	requireStatus(t, err, http.StatusForbidden)
 	publishable, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "编辑者可发布的工作项",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}}}, "")
@@ -59,13 +60,13 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	must(t, err)
 	checkReplacement := func(previous, next string) {
 		t.Helper()
-		input := store.ReplaceLinkInput{Direction: "inbound", AnchorID: current.ID, PreviousID: previous, ReplacementID: next,
+		input := workitemfixture.ReplaceLinkInput{Direction: "inbound", AnchorID: current.ID, PreviousID: previous, ReplacementID: next,
 			ExpectedConfigRevision: projectConfig.Revision}
 		key := "protected-plan-deliverable-" + next
-		_, err := repo.ReplaceLink(ctx, editor, project.ID, port.RelationID, input, key)
+		_, err := workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(editor), project.ID, port.RelationID, input, key)
 		requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 		assertReplacementLinks(t, repo, admin, project.ID, current.ID, "inbound", store.Link{RelationID: port.RelationID, SourceID: previous, TargetID: current.ID})
-		link, err := repo.ReplaceLink(ctx, admin, project.ID, port.RelationID, input, key)
+		link, err := workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, port.RelationID, input, key)
 		must(t, err)
 		assertReplacementLinks(t, repo, admin, project.ID, current.ID, "inbound", link)
 	}
@@ -119,12 +120,12 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	if len(after.Values["evidence"]) != 0 || string(after.Values["review-note"]) != `"可交付"` {
 		t.Fatalf("publish did not apply the authored changes: %+v", after.Values)
 	}
-	links, err := repo.ListRecordLinks(ctx, admin, project.ID, root.ID, store.RecordLinkQueryInput{RelationID: port.RelationID, Direction: port.Direction})
+	links, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(admin), project.ID, root.ID, workitemfixture.RecordLinkQueryInput{RelationID: port.RelationID, Direction: port.Direction})
 	must(t, err)
 	if len(links.Items) != 1 || links.Items[0].Record.ID != replacement.ID {
 		t.Fatalf("cardinality-limited replacement did not update the relationship: %+v", links.Items)
 	}
-	must(t, repo.DeleteLink(ctx, admin, project.ID, newLink))
+	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, newLink))
 	empty := getDraft(editor)
 	staged := stage(editor, store.RecordPlanDraftDeliverables{Links: []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: port, TargetIDs: []string{stagedTarget.ID}}}})
 	if len(staged.Changes) != 1 || staged.Revision == empty.Revision {

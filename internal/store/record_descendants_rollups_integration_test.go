@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func descendantsRollupDefinition() store.ProjectDefinition {
@@ -142,7 +143,7 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	read(viewer, root, "3", "15.0")
-	_, err = repo.ReplaceLink(ctx, admin, project.ID, "through-gate", store.ReplaceLinkInput{
+	_, err = workItemServiceForTest(repo).ReplaceLink(ctx, workItemActorForTest(admin), project.ID, "through-gate", workitemfixture.ReplaceLinkInput{
 		Direction: "inbound", AnchorID: gate.ID, PreviousID: root.ID, PreviousRelationID: "through-gate",
 		ReplacementID: other.ID, ExpectedConfigRevision: config.Revision,
 	}, "reparent-descendants")

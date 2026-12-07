@@ -32,18 +32,52 @@ type RoleDefaultBindingsWriter interface {
 	ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error
 }
 
+// LinkCapacity describes which link cardinality or hierarchy bounds the caller
+// has already established inside the transaction.
+type LinkCapacity struct {
+	SourceKnown    bool
+	TargetKnown    bool
+	HierarchyKnown bool
+	ExactReplay    bool
+}
+
+// InsertLinkInput carries one authorized record_links insert request executed
+// inside the caller's write transaction.
+type InsertLinkInput struct {
+	Actor             Actor
+	ProjectID         string
+	Admin             bool
+	Link              Link
+	SourceTypeID      string
+	TargetTypeID      string
+	SourceMax         *int
+	TargetMax         *int
+	Hierarchy         bool
+	Capacity          LinkCapacity
+	RequireReplayRead func(context.Context) error
+}
+
+// LinkWriter executes transaction-bound record_links mutations and hierarchy
+// cycle/depth/cardinality validation owned by the workitem domain inside the
+// caller's *sql.Tx.
+type LinkWriter interface {
+	InsertLink(ctx context.Context, tx *sql.Tx, input InsertLinkInput) (bool, error)
+	DeleteLink(ctx context.Context, tx *sql.Tx, tenantID, projectID string, link Link) error
+}
+
 // Writer bundles transaction-bound write contracts owned by the workitem
 // domain and injected into legacy Store or cross-domain collaborators.
 type Writer struct {
 	AttachmentClaims    AttachmentClaimWriter
 	RoleDefaultBindings RoleDefaultBindingsWriter
+	Links               LinkWriter
 }
 
 type writerKey struct{}
 
 // WithWriter attaches writer to ctx for transaction-bound workitem writes.
 func WithWriter(ctx context.Context, writer Writer) context.Context {
-	if writer.AttachmentClaims == nil && writer.RoleDefaultBindings == nil {
+	if writer.AttachmentClaims == nil && writer.RoleDefaultBindings == nil && writer.Links == nil {
 		return ctx
 	}
 	return context.WithValue(ctx, writerKey{}, writer)

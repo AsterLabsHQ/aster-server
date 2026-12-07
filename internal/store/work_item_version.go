@@ -8,17 +8,12 @@ import (
 	"encoding/json"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/workitemkit"
 )
 
 // WorkItemRevision compares the current work item facts the caller can read.
 // The locked database row revision remains a separate internal precondition.
-type WorkItemRevision string
-
-func (revision WorkItemRevision) Valid() bool {
-	text := string(revision)
-	decoded, err := hex.DecodeString(text)
-	return err == nil && len(decoded) == sha256.Size && hex.EncodeToString(decoded) == text
-}
+type WorkItemRevision = workitemkit.WorkItemRevision
 
 type workItemRevisionFacts struct {
 	projectID, recordID string

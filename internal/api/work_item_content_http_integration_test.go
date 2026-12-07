@@ -16,6 +16,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
@@ -263,7 +264,7 @@ func assertContentProductionRelatedView(h configurationHTTP, admin, artist strin
 	assetPath := projectPath + "/records/" + asset.ID
 	viewPath := assetPath + "/related-views/" + contentViewID
 	selector := url.Values{"viewId": {contentViewID}, "sourceId": {contentSourceID}, "search": {"制作验收"}}
-	candidates := configurationHTTPDecode[store.RecordLinkCandidatePage](h, http.MethodGet, assetPath+"/link-candidates?"+selector.Encode(), artist, nil, http.StatusOK)
+	candidates := configurationHTTPDecode[domainworkitem.RecordLinkCandidatePage](h, http.MethodGet, assetPath+"/link-candidates?"+selector.Encode(), artist, nil, http.StatusOK)
 	if len(candidates.Items) != 1 || candidates.Items[0].ID != model.ID || candidates.NextCursor != "" ||
 		candidates.FormID != "asset-detail" || !candidates.AnchorRevision.Valid() {
 		h.t.Fatalf("candidate view exposed out-of-scope tasks or omitted its guard: %+v", candidates)
@@ -286,14 +287,14 @@ func assertContentProductionRelatedView(h configurationHTTP, admin, artist strin
 			store.CreateLinkInput{RelationID: contentRelation, SourceID: asset.ID, TargetID: item.ID}, http.StatusCreated)
 	}
 	h.expectProblem(http.MethodGet, projectPath+"/records/"+confidential.ID, artist, nil, http.StatusNotFound, "record_not_found")
-	page := configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, viewPath, artist, nil, http.StatusOK)
+	page := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, artist, nil, http.StatusOK)
 	if len(page.Items) != 1 || page.Items[0].RecordID != model.ID || !page.DefaultsApplied || page.SettingsApplied ||
 		page.Items[0].DisplayValues[contentStageCol] != "建模" || page.Items[0].Values[contentNoteCol] != nil ||
 		slices.ContainsFunc(page.Columns, func(column store.RecordRelatedViewColumn) bool { return column.ID == contentNoteCol }) {
 		h.t.Fatalf("member view did not enforce authored defaults and field/record access: %+v", page)
 	}
-	adminPage := configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, viewPath, admin, nil, http.StatusOK)
-	if len(adminPage.Items) != 2 || !slices.ContainsFunc(adminPage.Items, func(item store.RecordRelatedViewItem) bool {
+	adminPage := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, admin, nil, http.StatusOK)
+	if len(adminPage.Items) != 2 || !slices.ContainsFunc(adminPage.Items, func(item domainworkitem.RecordRelatedViewItem) bool {
 		return item.RecordID == confidential.ID && string(item.Values[contentNoteCol]) == `"内部制作意见"`
 	}) {
 		h.t.Fatalf("administrator could not see the linked confidential task and protected field: %+v", adminPage)
@@ -311,7 +312,7 @@ func assertContentProductionRelatedView(h configurationHTTP, admin, artist strin
 	saved := configurationHTTPDecode[store.RecordRelatedViewSettings](h, http.MethodPut, viewPath+"/settings", artist,
 		store.RecordRelatedViewSettingsInput{ExpectedConfigRevision: settings.ConfigRevision, ExpectedFormID: settings.FormID,
 			ExpectedRevision: settings.Revision, Operations: operations}, http.StatusOK)
-	page = configurationHTTPDecode[store.RecordRelatedViewPage](h, http.MethodGet, viewPath, artist, nil, http.StatusOK)
+	page = configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, artist, nil, http.StatusOK)
 	if !saved.HasOverride || !page.SettingsApplied || page.DefaultsApplied || page.SettingsRevision != saved.Revision ||
 		len(page.Items) != 1 || page.Items[0].RecordID != paint.ID {
 		h.t.Fatalf("record instance did not use the collaborator's saved view: %+v / %+v", saved, page)
