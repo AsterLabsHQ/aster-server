@@ -149,6 +149,7 @@ func (s *Store) UpdateRecordComment(ctx context.Context, actor Principal, projec
 }
 
 func (s *Store) DeleteRecordComment(ctx context.Context, actor Principal, projectID, recordID, commentID string, revision int64) error {
+	ctx = s.withNotificationWriter(ctx)
 	return s.changeRecordComment(ctx, actor, projectID, recordID, commentID, revision, true,
 		func(access recordAccess, current RecordComment) error {
 			err := access.tx.QueryRowContext(ctx, `UPDATE record_comments
@@ -162,8 +163,7 @@ func (s *Store) DeleteRecordComment(ctx context.Context, actor Principal, projec
 			if err != nil {
 				return err
 			}
-			key := recordSearchKey(actor.TenantID, projectID, recordID, "comment", commentID)
-			if err := upsertSearchDocument(ctx, access.tx, key, "", false); err != nil {
+			if err := removeRecordCommentSearchDocument(ctx, access.tx, actor.TenantID, projectID, recordID, commentID); err != nil {
 				return err
 			}
 			return access.appendRecordCommentEvent(ctx, "work_item.comment_deleted", current)
@@ -195,6 +195,7 @@ func (s *Store) changeRecordComment(ctx context.Context, actor Principal, projec
 }
 
 func (s *Store) writeRecordComment(ctx context.Context, actor Principal, projectID, recordID string, write func(recordAccess) error) error {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return applicationOperationForbidden()
 	}

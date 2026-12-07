@@ -8,13 +8,14 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/identityfixture"
+	"ones.local/backend/internal/testworld/searchfixture"
 )
 
 func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	db.SetMaxOpenConns(8)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 
@@ -37,7 +38,7 @@ func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 				record := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
 					TypeID: "bug", Title: "最近访问撤权并发",
 				})
-				ref := store.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}
+				ref := searchfixture.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}
 				revoke := func() error { return repo.RemoveProjectMember(ctx, admin, project.ID, member.MemberID) }
 				pinRevoke := "SELECT pg_backend_pid() FROM project_members WHERE (tenant_id,project_id,member_id)=($1,$2,$3) FOR UPDATE"
 				pinArgs := []any{admin.TenantID, project.ID, member.MemberID}
@@ -66,7 +67,7 @@ func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 						},
 					})
 					must(t, err)
-					ref = store.RecentSearchItemRef{Kind: "view", ProjectID: project.ID, ID: view.ID}
+					ref = searchfixture.RecentSearchItemRef{Kind: "view", ProjectID: project.ID, ID: view.ID}
 					definitions[0].MemberIDs = []string{}
 					revoke = func() error {
 						_, err := identityServiceForTest(repo).ReplaceOrganizationDirectory(ctx, identitySubjectForTest(admin), admin.RequestID, identityfixture.OrganizationDirectoryInput{
@@ -88,7 +89,7 @@ func TestRecentSearchMarkSerializesRevocationOnPostgres(t *testing.T) {
 					must(t, db.QueryRowContext(ctx, "SELECT accessed_at"+target, args...).Scan(&stamp))
 					return stamp
 				}
-				mark := func() error { return repo.RecordRecentSearchItem(ctx, member, ref) }
+				mark := func() error { return recordRecentSearchItem(repo, ctx, member, ref) }
 				must(t, mark())
 				before := readTimestamp()
 				begin := func(operation func() error) <-chan error {
@@ -138,7 +139,7 @@ func TestRecentSearchMarkSharesSessionIssuanceLockOrderOnPostgres(t *testing.T) 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	const issuer, subject = "https://issuer.example.test", "recent-search-member"
@@ -149,7 +150,7 @@ func TestRecentSearchMarkSharesSessionIssuanceLockOrderOnPostgres(t *testing.T) 
 	record := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "并发登录下的最近访问",
 	})
-	ref := store.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}
+	ref := searchfixture.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}
 
 	pin, err := db.BeginTx(ctx, nil)
 	must(t, err)
@@ -165,7 +166,7 @@ func TestRecentSearchMarkSharesSessionIssuanceLockOrderOnPostgres(t *testing.T) 
 	}()
 	session := waitForBlockedDraftOperation(t, ctx, db, blocker, "WITH member AS MATERIALIZED", login)
 	marked := make(chan error, 1)
-	go func() { marked <- repo.RecordRecentSearchItem(ctx, member, ref) }()
+	go func() { marked <- recordRecentSearchItem(repo, ctx, member, ref) }()
 	waitForBlockedDraftOperation(t, ctx, db, session, "FOR SHARE OF member", marked)
 	must(t, pin.Commit())
 	must(t, <-login)

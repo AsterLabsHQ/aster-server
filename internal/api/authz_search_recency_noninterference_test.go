@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	domainsearch "ones.local/backend/internal/domain/search"
 	querysearch "ones.local/backend/internal/query/search"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
@@ -18,7 +19,7 @@ func TestSearchRecencyIgnoresHiddenWorkItemEditsOnPostgres(t *testing.T) {
 	first := world.ticket(queryText+" 甲", "hidden before", "1", false)
 	second := world.ticket(queryText+" 乙", "", "2", false)
 	world.http.request(http.MethodPost, "/open/v1/me/recent-items", world.reader,
-		store.RecentSearchItemRef{Kind: "work_item", ProjectID: world.project.ID, ID: first.ID}, http.StatusNoContent)
+		domainsearch.RecentSearchItemRef{Kind: "work_item", ProjectID: world.project.ID, ID: first.ID}, http.StatusNoContent)
 	var cut time.Time
 	if err := world.db.QueryRowContext(world.ctx, `SELECT max(updated_at)+interval '1 microsecond' FROM records
 		WHERE (tenant_id,project_id)=($1,$2) AND id IN ($3,$4)`,

@@ -20,6 +20,7 @@ import (
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainsearch "ones.local/backend/internal/domain/search"
 	platformdb "ones.local/backend/internal/platform/db"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	querysearch "ones.local/backend/internal/query/search"
@@ -93,7 +94,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	if err := api.Register(handler, repo, api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform: platform, Views: api.NewViewsReader(db),
-		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db),
+		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), SearchWriter: api.NewSearchWriter(db),
 		Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db), ImportExport: importer,
 	}); err != nil {
@@ -249,7 +250,7 @@ func TestAuthorizationWorkItemHTTPNoninterferenceOnPostgres(t *testing.T) {
 	})).require(t)
 	panoramaPath := "/open/v1/panorama-views/" + panorama.ID
 	world.http.request(http.MethodPost, "/open/v1/me/recent-items", world.reader,
-		store.RecentSearchItemRef{Kind: "work_item", ProjectID: world.project.ID, ID: first.ID}, http.StatusNoContent)
+		domainsearch.RecentSearchItemRef{Kind: "work_item", ProjectID: world.project.ID, ID: first.ID}, http.StatusNoContent)
 	recordList := func(auth string) testworld.Query {
 		return world.query(http.MethodPost, auth, "nextCursor", func(cursor string) (string, any) {
 			return projectPath + "/records:query", store.RecordQueryInput{FieldIDs: &[]string{"notes-world", "state-world"}, Limit: 1, Cursor: cursor, Sort: "title_asc"}

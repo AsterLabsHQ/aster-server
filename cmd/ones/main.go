@@ -27,6 +27,7 @@ import (
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
+	domainsearch "ones.local/backend/internal/domain/search"
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -181,9 +182,17 @@ func run(args []string) (runErr error) {
 		defer cancelMigration()
 		return store.Migrate(migrationContext, db, planning.SeedBuiltinHolidayCalendars)
 	case "seed-demo":
-		return store.SeedDemo(ctx, db)
+		searchWriter := domainsearch.Writer()
+		return store.SeedDemo(ctx, db,
+			func(ctx context.Context, tx *sql.Tx) error {
+				return searchWriter.SeedDemoRecordDocuments(ctx, tx, store.DemoTenantID, store.DemoProjectID)
+			},
+			func(ctx context.Context, tx *sql.Tx) error {
+				return searchWriter.SeedDemoCatalogDocuments(ctx, tx, store.DemoTenantID, store.DemoProjectID)
+			},
+		)
 	case "search-reindex":
-		indexed, err := newStore(db, crossSpace.Hooks()).ReindexSearch(processContext, reindexProject)
+		indexed, err := domainsearch.NewService(txManager).ReindexSearch(processContext, reindexProject)
 		if err != nil {
 			return err
 		}
@@ -244,10 +253,11 @@ func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 }
 
 func newStore(db *sql.DB, hooks crossspacekit.Hooks, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+4)
+	all := make([]store.StoreOption, 0, len(opts)+5)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
 		store.WithNotificationWriter(notification.Writer()), store.WithCrossSpaceHooks(hooks),
-		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx))
+		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
+		store.WithSearchWriter(domainsearch.Writer()))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -354,6 +364,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	viewsReader := queryviews.NewService(txManager)
 	scheduleReader := queryschedule.NewService(txManager)
 	searchReader := querysearch.NewService(txManager)
+	searchWriter := domainsearch.NewService(txManager)
 	panoramaReader := querypanorama.NewService(txManager)
 	metricsReader := querymetrics.NewService(txManager)
 	workItemQueryReader := queryworkitem.NewService(txManager)
@@ -370,6 +381,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		Views:             viewsReader,
 		Schedule:          scheduleReader,
 		Search:            searchReader,
+		SearchWriter:      searchWriter,
 		Panorama:          panoramaReader,
 		Metrics:           metricsReader,
 		WorkItemQuery:     workItemQueryReader,

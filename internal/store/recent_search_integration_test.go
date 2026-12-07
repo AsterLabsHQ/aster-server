@@ -68,15 +68,15 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 		must(t, err)
 		return items
 	}
-	mark := func(ref store.RecentSearchItemRef) {
+	mark := func(ref searchfixture.RecentSearchItemRef) {
 		t.Helper()
-		must(t, repo.RecordRecentSearchItem(ctx, member, ref))
+		must(t, recordRecentSearchItem(repo, ctx, member, ref))
 	}
-	recordRef := store.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}
-	privateRef := store.RecentSearchItemRef{Kind: "view", ProjectID: project.ID, ID: private.ID}
-	restrictedRef := store.RecentSearchItemRef{Kind: "view", ProjectID: project.ID, ID: restricted.ID}
-	panoramaRef := store.RecentSearchItemRef{Kind: "view", ID: panorama.ID}
-	boardRef := store.RecentSearchItemRef{Kind: "dashboard", ProjectID: project.ID, ID: board.ID}
+	recordRef := searchfixture.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}
+	privateRef := searchfixture.RecentSearchItemRef{Kind: "view", ProjectID: project.ID, ID: private.ID}
+	restrictedRef := searchfixture.RecentSearchItemRef{Kind: "view", ProjectID: project.ID, ID: restricted.ID}
+	panoramaRef := searchfixture.RecentSearchItemRef{Kind: "view", ID: panorama.ID}
+	boardRef := searchfixture.RecentSearchItemRef{Kind: "dashboard", ProjectID: project.ID, ID: board.ID}
 
 	_, err = repo.Record(ctx, member, project.ID, record.ID)
 	must(t, err)
@@ -90,27 +90,27 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 		t.Fatalf("detail reads wrote %d recent items", persisted)
 	}
 
-	requireStatus(t, repo.RecordRecentSearchItem(ctx, admin, privateRef), http.StatusNotFound)
-	for _, ref := range []store.RecentSearchItemRef{
+	requireStatus(t, recordRecentSearchItem(repo, ctx, admin, privateRef), http.StatusNotFound)
+	for _, ref := range []searchfixture.RecentSearchItemRef{
 		{Kind: "chart", ID: board.ID}, {Kind: "work_item", ID: record.ID},
 		{Kind: "view", ProjectID: project.ID, ID: " "},
 	} {
-		requireStatus(t, repo.RecordRecentSearchItem(ctx, member, ref), http.StatusBadRequest)
+		requireStatus(t, recordRecentSearchItem(repo, ctx, member, ref), http.StatusBadRequest)
 	}
-	requireStatus(t, repo.RecordRecentSearchItem(ctx, member, store.RecentSearchItemRef{
+	requireStatus(t, recordRecentSearchItem(repo, ctx, member, searchfixture.RecentSearchItemRef{
 		Kind: "work_item", ProjectID: project.ID, ID: "019b76da-a800-7000-8001-000000089999",
 	}), http.StatusNotFound)
 
 	mark(recordRef)
 	first := recent(member)
 	assertRecentSearchIDs(t, first, record.ID)
-	for _, ref := range []store.RecentSearchItemRef{privateRef, restrictedRef, panoramaRef, boardRef} {
+	for _, ref := range []searchfixture.RecentSearchItemRef{privateRef, restrictedRef, panoramaRef, boardRef} {
 		mark(ref)
 	}
 	assertRecentSearchIDs(t, recent(member), board.ID, panorama.ID, restricted.ID, private.ID, record.ID)
 	mark(panoramaRef)
 	assertRecentSearchIDs(t, recent(member), panorama.ID, board.ID, restricted.ID, private.ID, record.ID)
-	mark(store.RecentSearchItemRef{Kind: "dashboard", ID: board.ID})
+	mark(searchfixture.RecentSearchItemRef{Kind: "dashboard", ID: board.ID})
 	assertRecentSearchIDs(t, recent(member), board.ID, panorama.ID, restricted.ID, private.ID, record.ID)
 	mark(recordRef)
 	items := recent(member)
@@ -140,12 +140,12 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	mixed := app
 	mixed.MemberID = member.MemberID
 	for _, actor := range []store.Principal{app, mixed} {
-		requireDomainError(t, repo.RecordRecentSearchItem(ctx, actor, recordRef), http.StatusForbidden, "application_operation_forbidden")
+		requireDomainError(t, recordRecentSearchItem(repo, ctx, actor, recordRef), http.StatusForbidden, "application_operation_forbidden")
 		_, err = recentSearchItems(repo, ctx, actor)
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	}
 	missingMember := store.Principal{TenantID: member.TenantID}
-	requireDomainError(t, repo.RecordRecentSearchItem(ctx, missingMember, recordRef), http.StatusForbidden, "tenant_membership_required")
+	requireDomainError(t, recordRecentSearchItem(repo, ctx, missingMember, recordRef), http.StatusForbidden, "tenant_membership_required")
 	_, err = recentSearchItems(repo, ctx, missingMember)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
 	suggest, err = suggestSearch(repo, ctx, app, "")
@@ -156,17 +156,17 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 
 	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, member.MemberID))
 	assertRecentSearchIDs(t, recent(member), record.ID, board.ID, restricted.ID, private.ID)
-	requireStatus(t, repo.RecordRecentSearchItem(ctx, member, panoramaRef), http.StatusNotFound)
+	requireStatus(t, recordRecentSearchItem(repo, ctx, member, panoramaRef), http.StatusNotFound)
 	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(admin), admin.RequestID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: false, MemberIDs: []string{member.MemberID},
 	})
 	must(t, err)
 	assertRecentSearchIDs(t, recent(member), record.ID, board.ID, private.ID)
-	requireStatus(t, repo.RecordRecentSearchItem(ctx, member, restrictedRef), http.StatusNotFound)
+	requireStatus(t, recordRecentSearchItem(repo, ctx, member, restrictedRef), http.StatusNotFound)
 
 	must(t, repo.DeleteRecord(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID)))
 	assertRecentSearchIDs(t, recent(member), board.ID, private.ID)
-	requireStatus(t, repo.RecordRecentSearchItem(ctx, member, recordRef), http.StatusNotFound)
+	requireStatus(t, recordRecentSearchItem(repo, ctx, member, recordRef), http.StatusNotFound)
 	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, record.ID, recycleFixtureRevision(t, repo, admin, project.ID, record.ID))
 	must(t, err)
 	mark(recordRef)
@@ -194,17 +194,17 @@ func TestRecentSearchItemsConcurrencyKeepsTheLatestHundredOnPostgres(t *testing.
 	must(t, err)
 	const started = 96
 	const concurrent = 12
-	refs := make([]store.RecentSearchItemRef, started+concurrent)
+	refs := make([]searchfixture.RecentSearchItemRef, started+concurrent)
 	for index := range refs {
 		record := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
 			TypeID: "bug", Title: fmt.Sprintf("最近访问容量项目 %03d", index),
 		})
-		refs[index] = store.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}
+		refs[index] = searchfixture.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: record.ID}
 		if index < started {
-			must(t, repo.RecordRecentSearchItem(ctx, member, refs[index]))
+			must(t, recordRecentSearchItem(repo, ctx, member, refs[index]))
 		}
 	}
-	must(t, repo.RecordRecentSearchItem(ctx, admin, refs[0]))
+	must(t, recordRecentSearchItem(repo, ctx, admin, refs[0]))
 
 	begin := make(chan struct{})
 	errs := make(chan error, concurrent)
@@ -212,7 +212,7 @@ func TestRecentSearchItemsConcurrencyKeepsTheLatestHundredOnPostgres(t *testing.
 	for _, ref := range refs[started:] {
 		workers.Go(func() {
 			<-begin
-			errs <- repo.RecordRecentSearchItem(ctx, member, ref)
+			errs <- recordRecentSearchItem(repo, ctx, member, ref)
 		})
 	}
 	close(begin)

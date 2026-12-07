@@ -25,6 +25,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainsearch "ones.local/backend/internal/domain/search"
 	"ones.local/backend/internal/store"
 )
 
@@ -401,7 +402,15 @@ func nativeHTTPTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	if err := store.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SeedDemo(ctx, db); err != nil {
+	searchWriter := domainsearch.Writer()
+	if err := store.SeedDemo(ctx, db,
+		func(ctx context.Context, tx *sql.Tx) error {
+			return searchWriter.SeedDemoRecordDocuments(ctx, tx, store.DemoTenantID, store.DemoProjectID)
+		},
+		func(ctx context.Context, tx *sql.Tx) error {
+			return searchWriter.SeedDemoCatalogDocuments(ctx, tx, store.DemoTenantID, store.DemoProjectID)
+		},
+	); err != nil {
 		t.Fatal(err)
 	}
 	return db

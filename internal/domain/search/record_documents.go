@@ -1,9 +1,12 @@
-package store
+package search
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
+	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/searchkit"
 )
 
 const recordSearchTextFieldKinds = "('text','rich_text')"
@@ -17,8 +20,8 @@ func recordSearchKey(tenantID, projectID, recordID, fragmentKind, fragmentID str
 
 // Index only source text. Search queries apply the current record, field and
 // project permissions and read lifecycle state from the source row.
-func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record Record,
-	titleChanged bool, fieldIDs []string,
+func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	record searchkit.RecordTextInput, titleChanged bool, fieldIDs []string,
 ) error {
 	if !titleChanged && len(fieldIDs) == 0 {
 		return nil
@@ -30,13 +33,18 @@ func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID s
 		})
 	}
 	if len(fieldIDs) > 0 {
-		fields, err := queryRows(ctx, tx, func(row scanner) (searchDocumentWrite, error) {
+		rows, err := tx.QueryContext(ctx, `SELECT id,kind='rich_text' FROM field_defs
+			WHERE (tenant_id,project_id,type_id)=($1,$2,$3) AND id=ANY($4::text[])
+			AND kind IN `+recordSearchTextFieldKinds+` ORDER BY id COLLATE "C"`,
+			tenantID, projectID, record.TypeID, fieldIDs)
+		if err != nil {
+			return err
+		}
+		fields, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (searchDocumentWrite, error) {
 			document := searchDocumentWrite{key: recordSearchKey(tenantID, projectID, record.ID, "description", "")}
 			err := row.Scan(&document.key.fragmentID, &document.rich)
 			return document, err
-		}, `SELECT id,kind='rich_text' FROM field_defs
-			WHERE (tenant_id,project_id,type_id)=($1,$2,$3) AND id=ANY($4::text[])
-			AND kind IN `+recordSearchTextFieldKinds+` ORDER BY id COLLATE "C"`, tenantID, projectID, record.TypeID, fieldIDs)
+		})
 		if err != nil {
 			return err
 		}
@@ -53,14 +61,17 @@ func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID s
 	return upsertSearchDocuments(ctx, tx, documents)
 }
 
-func syncRecordCommentSearchDocument(ctx context.Context, tx *sql.Tx, tenantID, projectID string, comment RecordComment) error {
-	key := recordSearchKey(tenantID, projectID, comment.RecordID, "comment", comment.ID)
-	return upsertSearchDocument(ctx, tx, key, comment.Body, true)
+func syncRecordCommentSearchDocument(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	comment searchkit.RecordCommentInput,
+) error {
+	key := recordSearchKey(tenantID, projectID, comment.RecordID, "comment", comment.CommentID)
+	return upsertSearchDocument(ctx, tx, key, comment.Body, comment.Body != "")
 }
 
 func removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM search_documents
-		WHERE (tenant_id,project_id,object_kind)=($1,$2,'work_item') AND object_id=ANY($3::text[])`, tenantID, projectID, recordIDs)
+		WHERE (tenant_id,project_id,object_kind)=($1,$2,'work_item') AND object_id=ANY($3::text[])`,
+		tenantID, projectID, recordIDs)
 	return err
 }
 
@@ -78,11 +89,7 @@ func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, p
 	const fragmentBatchSize = 256
 	var after searchDocumentKey
 	for {
-		documents, err := queryRows(ctx, tx, func(row scanner) (searchDocumentWrite, error) {
-			document := searchDocumentWrite{key: recordSearchKey(tenantID, projectID, "", "", "")}
-			err := row.Scan(&document.key.objectID, &document.key.fragmentKind, &document.key.fragmentID, &document.raw, &document.rich)
-			return document, err
-		}, `WITH selected AS MATERIALIZED (
+		rows, err := tx.QueryContext(ctx, `WITH selected AS MATERIALIZED (
 			SELECT r.id,r.type_id,r.title,r.attributes FROM records r
 			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND r.deleted_at IS NULL
 		), string_values AS MATERIALIZED (
@@ -126,6 +133,14 @@ func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, p
 		if err != nil {
 			return err
 		}
+		documents, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (searchDocumentWrite, error) {
+			document := searchDocumentWrite{key: recordSearchKey(tenantID, projectID, "", "", "")}
+			err := row.Scan(&document.key.objectID, &document.key.fragmentKind, &document.key.fragmentID, &document.raw, &document.rich)
+			return document, err
+		})
+		if err != nil {
+			return err
+		}
 		if err := upsertSearchDocuments(ctx, tx, documents); err != nil {
 			return err
 		}
@@ -136,15 +151,19 @@ func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, p
 	}
 }
 
-func seedDemoRecordSearchDocuments(ctx context.Context, tx *sql.Tx) error {
-	recordIDs, err := queryRows(ctx, tx, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	}, `SELECT id FROM records
-		WHERE (tenant_id,project_id)=($1,$2) ORDER BY id`, DemoTenantID, DemoProjectID)
+func seedDemoRecordSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM records
+		WHERE (tenant_id,project_id)=($1,$2) ORDER BY id`, tenantID, projectID)
 	if err != nil {
 		return err
 	}
-	return syncRecordSearchDocumentsBatch(ctx, tx, DemoTenantID, DemoProjectID, recordIDs)
+	recordIDs, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+	if err != nil {
+		return err
+	}
+	return syncRecordSearchDocumentsBatch(ctx, tx, tenantID, projectID, recordIDs)
 }

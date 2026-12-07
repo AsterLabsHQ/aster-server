@@ -127,6 +127,7 @@ func (s *Store) UpdateMetricBoardChart(ctx context.Context, actor Principal, boa
 }
 
 func (s *Store) saveMetricBoardChart(ctx context.Context, actor Principal, boardID, chartID string, input MetricBoardChartInput) (MetricBoardChart, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return MetricBoardChart{}, applicationOperationForbidden()
 	}
@@ -187,6 +188,7 @@ func (s *Store) saveMetricBoardChart(ctx context.Context, actor Principal, board
 }
 
 func (s *Store) DeleteMetricBoardChart(ctx context.Context, actor Principal, boardID, chartID string, revision int64) error {
+	ctx = s.withSearchWriter(ctx)
 	if err := validateMetricBoardChartVersion(chartID, revision); err != nil {
 		return err
 	}
@@ -235,6 +237,7 @@ func (s *Store) MetricBoardChartRecycleBin(ctx context.Context, actor Principal,
 func (s *Store) RestoreMetricBoardChartFromRecycleBin(ctx context.Context, actor Principal, boardID, chartID string,
 	revision int64,
 ) (MetricChartRecycleBinEntry, error) {
+	ctx = s.withSearchWriter(ctx)
 	if err := validateMetricBoardChartVersion(chartID, revision); err != nil {
 		return MetricChartRecycleBinEntry{}, err
 	}

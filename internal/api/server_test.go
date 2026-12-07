@@ -238,6 +238,7 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	viewsReader, _ := data.(viewsapi.Reader)
 	scheduleReader, _ := data.(scheduleapi.Reader)
 	searchReader, _ := data.(searchapi.Reader)
+	searchWriter, _ := data.(searchapi.Writer)
 	panoramaReader, _ := data.(panoramaapi.Reader)
 	metricsReader, _ := data.(metricsapi.Reader)
 	holidays, _ := data.(planningapi.HolidayCalendarStore)
@@ -254,7 +255,7 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data),
 		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime, Planning: planningSvc,
-		Views: viewsReader, Schedule: scheduleReader, Search: searchReader, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader,
+		Views: viewsReader, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader,
 		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Definition: definition,
 	}); err != nil {
 		t.Fatal(err)

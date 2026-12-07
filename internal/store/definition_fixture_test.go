@@ -7,6 +7,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/searchfixture"
 )
 
 func definitionServiceForTest(repo *store.Store) *definitionfixture.Service {
@@ -44,5 +45,8 @@ func authorizeDefinitionProjectBusinessLinesForTest(ctx context.Context, tx *sql
 }
 
 func newDefinitionTestStore(conn *sql.DB, options ...store.StoreOption) *store.Store {
-	return store.New(conn, append(options, store.WithSpaceAuditWriter(definitionfixture.AppendSpaceEventTx))...)
+	return store.New(conn, append(options,
+		store.WithSpaceAuditWriter(definitionfixture.AppendSpaceEventTx),
+		store.WithSearchWriter(searchfixture.Writer()),
+	)...)
 }

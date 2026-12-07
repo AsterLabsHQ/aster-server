@@ -50,7 +50,7 @@ func TestGlobalSearchRoughPerformanceOnPostgres(t *testing.T) {
 	t.Logf("search_benchmark_seed_ms=%.3f", roughSearchMilliseconds(time.Since(start)))
 
 	start = time.Now()
-	indexed, err := repo.ReindexSearch(ctx, "")
+	indexed, err := reindexSearch(repo, ctx, "")
 	must(t, err)
 	if indexed.Projects != roughSearchProjectCount || indexed.Records != roughSearchRecordCount {
 		t.Fatalf("initial search index rebuilt unexpected sources: %+v", indexed)
@@ -77,7 +77,7 @@ func TestGlobalSearchRoughPerformanceOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusNotFound)
 
 	start = time.Now()
-	reindexed, err := repo.ReindexSearch(ctx, rebuild.ID)
+	reindexed, err := reindexSearch(repo, ctx, rebuild.ID)
 	reindexElapsed := time.Since(start)
 	must(t, err)
 	if reindexed.Projects != 1 || reindexed.Records != roughSearchReindexCount {
@@ -502,7 +502,7 @@ func TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres(t *testing.T) {
 		reader.TenantID, unauth148)
 	must(t, err)
 
-	_, err = repo.ReindexSearch(ctx, "")
+	_, err = reindexSearch(repo, ctx, "")
 	must(t, err)
 	_, err = db.ExecContext(ctx, `ANALYZE`)
 	must(t, err)

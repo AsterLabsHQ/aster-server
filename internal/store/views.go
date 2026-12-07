@@ -59,6 +59,7 @@ type SavedView struct {
 }
 
 func (s *Store) CreateView(ctx context.Context, actor Principal, projectID string, input ViewInput) (SavedView, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return SavedView{}, applicationOperationForbidden()
 	}
@@ -164,6 +165,7 @@ func (s *Store) CreateView(ctx context.Context, actor Principal, projectID strin
 }
 
 func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, viewID string, edit ProjectViewEditInput) (SavedView, error) {
+	ctx = s.withSearchWriter(ctx)
 	if !ValidProjectViewSettingsRevision(edit.Revision) {
 		return SavedView{}, invalid("invalid_view_revision", "请提供当前可编辑视图设置的版本")
 	}
@@ -344,6 +346,7 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 }
 
 func (s *Store) DeleteView(ctx context.Context, actor Principal, projectID, viewID string, revision ProjectViewLifecycleRevision) error {
+	ctx = s.withSearchWriter(ctx)
 	if !ValidProjectViewLifecycleRevision(revision) {
 		return invalid("invalid_view_revision", "请提供视图版本号")
 	}

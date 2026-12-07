@@ -9,6 +9,7 @@ import (
 )
 
 func (s *Store) UpdatePanoramaView(ctx context.Context, actor Principal, viewID string, input PanoramaViewEditInput) (PanoramaView, error) {
+	ctx = s.withSearchWriter(ctx)
 	if !configIdentifier.MatchString(viewID) {
 		return PanoramaView{}, invalid("invalid_panorama_view", "请选择有效的全景视图")
 	}

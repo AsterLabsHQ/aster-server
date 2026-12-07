@@ -84,7 +84,7 @@ func newE4TemplateManager(runID string, maxClones int) *e4TemplateManager {
 		runID:     runID,
 		maxClones: maxClones,
 		migrateFn: func(ctx context.Context, db *sql.DB) error { return store.Migrate(ctx, db) },
-		seedFn:    store.SeedDemo,
+		seedFn:    seedDemoForTest,
 	}
 }
 
@@ -486,7 +486,7 @@ func openProjectModelTestDBHarness(t *testing.T, ctx context.Context, tracer pgx
 	migrateFn := func(ctx context.Context, db *sql.DB) error {
 		return store.Migrate(ctx, db)
 	}
-	db, _, err := openProjectModelTestDBSchemaCore(t, ctx, baseCfg, mode == testDBModeSchemaOnce, tracer, migrateFn, store.SeedDemo)
+	db, _, err := openProjectModelTestDBSchemaCore(t, ctx, baseCfg, mode == testDBModeSchemaOnce, tracer, migrateFn, seedDemoForTest)
 	must(t, err)
 	return db
 }
@@ -720,7 +720,7 @@ func TestBaselineMigrateAndSeedIdempotencyOnPostgres(t *testing.T) {
 
 	for range 2 {
 		must(t, store.Migrate(ctx, db))
-		must(t, store.SeedDemo(ctx, db))
+		must(t, seedDemoForTest(ctx, db))
 	}
 	must(t, store.CheckRuntimeSchema(ctx, db))
 

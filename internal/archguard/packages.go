@@ -87,7 +87,7 @@ var sameLayerEdges = map[packagePair]string{
 	{"internal/api", "internal/api/openplatform"}:          "HTTP composition root mounts the OpenPlatform adapter",
 	{"internal/api", "internal/api/identity"}:              "HTTP composition root mounts the identity adapter",
 	{"internal/api", "internal/api/views"}:                 "HTTP composition root mounts the views read adapter",
-	{"internal/api", "internal/api/search"}:                "HTTP composition root mounts the search read adapter",
+	{"internal/api", "internal/api/search"}:                "HTTP composition root mounts the search adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/schedule"}:       "HTTP composition root mounts the schedule read adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/panorama"}:       "HTTP composition root mounts the panorama read adapter",
 	{httpAdapterRoot, httpAdapterRoot + "/metrics"}:        "HTTP composition root mounts the metrics read adapter",
@@ -125,7 +125,9 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/openplatformfixture", "internal/domain/openplatform"}: "integration fixtures exercise the OpenPlatform service",
 	{"internal/testworld/openplatformfixture", "internal/platform/db"}:         "integration fixtures use the domain transaction manager",
 	{"internal/testworld/openplatformfixture", "internal/webhook"}:             "integration fixtures share webhook delivery result types",
+	{"internal/testworld/searchfixture", "internal/domain/search"}:             "integration fixtures exercise the search write service",
 	{"internal/testworld/searchfixture", "internal/query/search"}:              "integration fixtures exercise the search query service",
+	{"internal/testworld/searchfixture", "internal/searchkit"}:                 "integration fixtures expose the search document writer",
 	{"internal/testworld/searchfixture", "internal/platform/db"}:               "integration fixtures use the search transaction manager",
 	{"internal/testworld/searchfixture", "internal/authz"}:                     "integration fixtures construct search query subjects",
 	{"internal/testworld/panoramafixture", "internal/query/panorama"}:          "integration fixtures exercise the panorama query service",
@@ -245,7 +247,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
 	case "internal/eventbus", "internal/kafkaevents", "internal/memberoidc", "internal/webhook":
 		return packagePolicy{layer: 1, sql: SQLForbidden}, true
-	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit", "internal/importexportkit", "internal/definitionkit":
+	case "api", "internal/notificationkit", "internal/identitycontract", "internal/automationkit", "internal/crossspacekit", "internal/importexportkit", "internal/definitionkit", "internal/searchkit":
 		return packagePolicy{layer: 2, sql: SQLForbidden}, true
 	case "cmd/ones", "internal/api", "internal/bench":
 		return packagePolicy{layer: 5, sql: SQLUnmanaged}, true

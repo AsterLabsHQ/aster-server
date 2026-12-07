@@ -19,7 +19,7 @@ import (
 func openSearchBenchmarkDB(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
 	db := openBlankSearchBenchmarkDB(t, ctx, nil)
-	must(t, store.SeedDemo(ctx, db))
+	must(t, seedDemoForTest(ctx, db))
 	return db
 }
 
@@ -67,7 +67,7 @@ func openBlankSearchBenchmarkDB(t *testing.T, ctx context.Context, tracer pgx.Qu
 func TestSearchWriteCostOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openSearchBenchmarkDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "搜索索引写入计时"})
 	must(t, err)
@@ -111,7 +111,7 @@ func TestSearchWriteCostOnPostgres(t *testing.T) {
 func TestSearchUpdateWriteCostOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openSearchBenchmarkDB(t, ctx)
-	repo := store.New(db)
+	repo := newSearchTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "搜索索引更新写入计时"})
 	must(t, err)

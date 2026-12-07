@@ -88,6 +88,7 @@ func (s *Store) MetricBoardRecycleBin(ctx context.Context, actor Principal, scop
 }
 
 func (s *Store) DeleteMetricBoard(ctx context.Context, actor Principal, id string, revision int64) error {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return applicationOperationForbidden()
 	}
@@ -129,6 +130,7 @@ func (s *Store) DeleteMetricBoard(ctx context.Context, actor Principal, id strin
 }
 
 func (s *Store) RestoreMetricBoardFromRecycleBin(ctx context.Context, actor Principal, id string, revision int64) (MetricBoardRecycleBinEntry, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return MetricBoardRecycleBinEntry{}, applicationOperationForbidden()
 	}

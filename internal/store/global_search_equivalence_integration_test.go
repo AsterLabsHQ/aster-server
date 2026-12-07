@@ -632,7 +632,7 @@ func TestGlobalSearchEquivalenceHighHitCapOnPostgres(t *testing.T) {
 	seedBulk(projHigh, revHigh, 621, 620, true)
 	seedBulk(projUnauth, revUnauth, 1241, 80, false)
 
-	_, err := repo.ReindexSearch(ctx, "")
+	_, err := reindexSearch(repo, ctx, "")
 	must(t, err)
 
 	// Application granted both projLow and projHigh.

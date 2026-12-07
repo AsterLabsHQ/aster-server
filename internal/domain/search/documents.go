@@ -1,4 +1,4 @@
-package store
+package search
 
 import (
 	"bytes"
@@ -12,6 +12,8 @@ import (
 	"github.com/yuin/goldmark"
 	"golang.org/x/net/html"
 	"golang.org/x/text/unicode/norm"
+
+	"ones.local/backend/internal/searchkit"
 )
 
 const maxSearchDocumentRunes = 4096
@@ -25,6 +27,46 @@ type searchDocumentWrite struct {
 	key  searchDocumentKey
 	raw  string
 	rich bool
+}
+
+type documentWriter struct{}
+
+var _ searchkit.Writer = documentWriter{}
+
+func (documentWriter) WriteCatalogTitle(ctx context.Context, tx *sql.Tx, tenantID, projectID, kind, id, title string) error {
+	return writeCatalogSearchTitle(ctx, tx, tenantID, projectID, kind, id, title)
+}
+
+func (documentWriter) SyncRecordText(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	record searchkit.RecordTextInput, titleChanged bool, fieldIDs []string,
+) error {
+	return syncRecordSearchText(ctx, tx, tenantID, projectID, record, titleChanged, fieldIDs)
+}
+
+func (documentWriter) SyncRecordComment(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	comment searchkit.RecordCommentInput,
+) error {
+	return syncRecordCommentSearchDocument(ctx, tx, tenantID, projectID, comment)
+}
+
+func (documentWriter) RemoveRecordDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	recordIDs []string,
+) error {
+	return removeRecordSearchDocuments(ctx, tx, tenantID, projectID, recordIDs)
+}
+
+func (documentWriter) SyncRecordDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	recordIDs []string,
+) error {
+	return syncRecordSearchDocumentsBatch(ctx, tx, tenantID, projectID, recordIDs)
+}
+
+func (documentWriter) SeedDemoRecordDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string) error {
+	return seedDemoRecordSearchDocuments(ctx, tx, tenantID, projectID)
+}
+
+func (documentWriter) SeedDemoCatalogDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string) error {
+	return seedDemoCatalogSearchDocuments(ctx, tx, tenantID, projectID)
 }
 
 func upsertSearchDocument(ctx context.Context, tx *sql.Tx, key searchDocumentKey, raw string, rich bool) error {

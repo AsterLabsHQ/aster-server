@@ -7,17 +7,18 @@ import (
 	"ones.local/backend/internal/testworld/automationfixture"
 	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/searchfixture"
 )
 
 func NewTestAutomationStore(db *sql.DB, opts ...StoreOption) *Store {
-	all := make([]StoreOption, 0, len(opts)+2)
-	all = append(all, WithNotificationWriter(notificationfixture.Writer()), WithSpaceAuditWriter(definitionfixture.AppendSpaceEventTx))
+	all := make([]StoreOption, 0, len(opts)+3)
+	all = append(all, WithNotificationWriter(notificationfixture.Writer()), WithSpaceAuditWriter(definitionfixture.AppendSpaceEventTx), WithSearchWriter(searchfixture.Writer()))
 	return New(db, append(all, opts...)...)
 }
 
 // AutomationServiceForTest composes the domain alongside an existing Store fixture.
 func AutomationServiceForTest(repo *Store) *automationfixture.Service {
-	return automationfixture.New(repo.db, AutomationCollaborators(CrossSpaceServiceForTest(repo).Hooks()), repo.notificationWriter)
+	return automationfixture.New(repo.db, AutomationCollaborators(CrossSpaceServiceForTest(repo).Hooks(), repo.searchWriter), repo.notificationWriter)
 }
 
 // AutomationActorForTest carries the fixture's authenticated actor into the automation service.

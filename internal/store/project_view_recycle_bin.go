@@ -49,6 +49,7 @@ func (s *Store) ViewRecycleBin(ctx context.Context, actor Principal, projectID s
 }
 
 func (s *Store) RestoreViewFromRecycleBin(ctx context.Context, actor Principal, projectID, viewID string, revision ProjectViewLifecycleRevision) (ViewRecycleBinEntry, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return ViewRecycleBinEntry{}, applicationOperationForbidden()
 	}

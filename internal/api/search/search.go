@@ -1,5 +1,5 @@
-// Package search implements the narrow L5 HTTP adapter for read-only global
-// search, search suggestion, and recent search item endpoints.
+// Package search implements the narrow L5 HTTP adapter for global search,
+// search suggestion, and recent search item read/write endpoints.
 package search
 
 import (
@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -18,21 +19,31 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/authz"
+	domainsearch "ones.local/backend/internal/domain/search"
 	"ones.local/backend/internal/platform/errs"
+	platformid "ones.local/backend/internal/platform/id"
 	querysearch "ones.local/backend/internal/query/search"
 )
 
 const (
-	maxSearchJSONBody  = 1 << 16
-	scopeWorkItemsRead = "work_items:read"
-	scopeProjectsRead  = "projects:read"
+	maxSearchJSONBody       = 1 << 16
+	maxRecentSearchItemBody = 4 << 10
+	scopeWorkItemsRead      = "work_items:read"
+	scopeProjectsRead       = "projects:read"
 )
+
+var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 // Reader is the narrow read-only query interface required by the search HTTP adapter.
 type Reader interface {
 	GlobalSearch(ctx context.Context, caller querysearch.Caller, input querysearch.GlobalSearchInput) (querysearch.GlobalSearchResult, error)
 	SuggestSearch(ctx context.Context, caller querysearch.Caller, query string) (querysearch.GlobalSearchResult, error)
 	RecentSearchItems(ctx context.Context, caller querysearch.Caller) ([]querysearch.RecentSearchItem, error)
+}
+
+// Writer is the narrow write interface required by the search HTTP adapter.
+type Writer interface {
+	RecordRecentSearchItem(ctx context.Context, subject authz.Subject, ref domainsearch.RecentSearchItemRef) error
 }
 
 // Route pairs one authorization boundary entry with its authenticated handler.
@@ -44,6 +55,11 @@ type Route struct {
 // Option configures optional observability hooks on Handler.
 type Option func(*Handler)
 
+// WithWriter configures the search write domain service for mutating endpoints.
+func WithWriter(writer Writer) Option {
+	return func(h *Handler) { h.writer = writer }
+}
+
 // WithErrorCodeObserver records the error code on the active access log entry.
 func WithErrorCodeObserver(observe func(context.Context, string)) Option {
 	return func(h *Handler) { h.observeErrorCode = observe }
@@ -54,9 +70,10 @@ func WithFailureLogger(logFn func(context.Context, string, string, error)) Optio
 	return func(h *Handler) { h.logFailure = logFn }
 }
 
-// Handler serves the read-only search and recent items HTTP routes.
+// Handler serves the search and recent items HTTP routes.
 type Handler struct {
 	reader           Reader
+	writer           Writer
 	observeErrorCode func(context.Context, string)
 	logFailure       func(context.Context, string, string, error)
 }
@@ -81,6 +98,18 @@ func (h *Handler) RecentSearchItemsRoute() Route {
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.recentSearchItems,
+	}
+}
+
+// RecordRecentSearchItemRoute returns the POST /open/v1/me/recent-items route.
+func (h *Handler) RecordRecentSearchItemRoute() Route {
+	return Route{
+		Entry: authz.HTTPEntry{
+			Method:      http.MethodPost,
+			Path:        "/open/v1/me/recent-items",
+			Credentials: authz.MemberCredentials,
+		},
+		Handler: h.recordRecentSearchItem,
 	}
 }
 
@@ -129,6 +158,103 @@ func (h *Handler) recentSearchItems(ctx kratoshttp.Context, caller querysearch.C
 		items = []querysearch.RecentSearchItem{}
 	}
 	return ctx.JSON(http.StatusOK, recentSearchItemsResult{Items: items})
+}
+
+func (h *Handler) recordRecentSearchItem(ctx kratoshttp.Context, caller querysearch.Caller, requestID string) error {
+	if ctx.Request().URL.RawQuery != "" {
+		return h.writeError(ctx, http.StatusBadRequest, errs.CodeInvalidQuery, "send the item reference in the JSON body", nil)
+	}
+	input, ok := h.readRecentSearchItemJSON(ctx)
+	if !ok {
+		return nil
+	}
+	if h.writer == nil {
+		return h.handleError(ctx, requestID, errors.New("search write service not configured"))
+	}
+	if err := h.writer.RecordRecentSearchItem(ctx, caller.Subject, input); err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *Handler) readRecentSearchItemJSON(ctx kratoshttp.Context) (domainsearch.RecentSearchItemRef, bool) {
+	var zero domainsearch.RecentSearchItemRef
+	contentType, _, err := mime.ParseMediaType(ctx.Request().Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		_ = h.writeError(ctx, http.StatusUnsupportedMediaType, errs.CodeUnsupportedMediaType, "send an application/json body", nil)
+		return zero, false
+	}
+	response := ctx.Response()
+	if unwrapper, ok := response.(interface{ Unwrap() http.ResponseWriter }); ok {
+		response = unwrapper.Unwrap()
+	}
+	reader := http.MaxBytesReader(response, ctx.Request().Body, maxRecentSearchItemBody)
+	defer reader.Close()
+
+	decoder := json.NewDecoder(reader)
+	var raw json.RawMessage
+	if err := decoder.Decode(&raw); err != nil {
+		h.writeJSONError(ctx, err)
+		return zero, false
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		h.writeJSONError(ctx, err)
+		return zero, false
+	}
+	if err := validateRecentSearchItemJSON(raw); err != nil {
+		h.writeJSONError(ctx, err)
+		return zero, false
+	}
+	typed := json.NewDecoder(bytes.NewReader(raw))
+	typed.DisallowUnknownFields()
+	typed.UseNumber()
+	var input domainsearch.RecentSearchItemRef
+	if err := typed.Decode(&input); err != nil {
+		h.writeJSONError(ctx, err)
+		return zero, false
+	}
+	return input, true
+}
+
+func validateRecentSearchItemJSON(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return errors.New("recent item must use valid UTF-8")
+	}
+	var ref domainsearch.RecentSearchItemRef
+	if err := validateObjectMembers(raw, func(name string, value json.RawMessage) error {
+		switch name {
+		case "kind":
+			return json.Unmarshal(value, &ref.Kind)
+		case "id":
+			return json.Unmarshal(value, &ref.ID)
+		case "projectId":
+			if json.Unmarshal(value, &ref.ProjectID) != nil || !identifierPattern.MatchString(ref.ProjectID) {
+				return errors.New("invalid recent item project identifier")
+			}
+		default:
+			return errors.New("unknown recent item property")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	switch ref.Kind {
+	case "work_item":
+		if ref.ProjectID != "" && platformid.IsValidUUIDv7(ref.ID) {
+			return nil
+		}
+	case "view":
+		if identifierPattern.MatchString(ref.ID) {
+			return nil
+		}
+	case "dashboard":
+		if platformid.IsValidUUIDv7(ref.ID) {
+			return nil
+		}
+	}
+	return errors.New("invalid recent item reference")
 }
 
 func (h *Handler) globalSearch(ctx kratoshttp.Context, caller querysearch.Caller, requestID string) error {

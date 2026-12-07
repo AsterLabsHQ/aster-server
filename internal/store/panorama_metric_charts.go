@@ -137,6 +137,7 @@ func (s *Store) UpdatePanoramaMetricChart(ctx context.Context, actor Principal, 
 func (s *Store) savePanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string,
 	input MetricChartInput,
 ) (MetricChart, error) {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return MetricChart{}, applicationOperationForbidden()
 	}
@@ -173,6 +174,7 @@ func (s *Store) savePanoramaMetricChart(ctx context.Context, actor Principal, vi
 }
 
 func (s *Store) DeletePanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string, revision int64) error {
+	ctx = s.withSearchWriter(ctx)
 	if actor.IsApplication() {
 		return applicationOperationForbidden()
 	}
