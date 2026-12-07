@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestAddReviewElementRequiresCompleteAuthorityBeforeHiddenBindingOnPostgres(t *testing.T) {
@@ -54,8 +55,8 @@ func TestAddReviewElementRequiresCompleteAuthorityBeforeHiddenBindingOnPostgres(
 	occupied, empty := create(), create()
 	add := func(actor store.Principal, recordID string, revision store.RecordNodeRevision) error {
 		t.Helper()
-		_, err := repo.AddRecordReviewElement(ctx, actor, project.ID, recordID, "review",
-			store.AddRecordReviewElementInput{Revision: revision, Attempt: 1, ElementKey: key})
+		_, err := store.ReviewForTest(repo).AddRecordReviewElement(ctx, actor, project.ID, recordID, "review",
+			reviewfixture.AddRecordReviewElementInput{Revision: revision, Attempt: 1, ElementKey: key})
 		return err
 	}
 	adminRevision := func(recordID string) store.RecordNodeRevision {

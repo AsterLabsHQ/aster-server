@@ -27,6 +27,7 @@ import (
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
@@ -253,9 +254,10 @@ func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 }
 
 func newStore(db *sql.DB, hooks crossspacekit.Hooks, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+5)
+	all := make([]store.StoreOption, 0, len(opts)+6)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
 		store.WithNotificationWriter(notification.Writer()), store.WithCrossSpaceHooks(hooks),
+		store.WithReviewWriter(review.Writer()),
 		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
 		store.WithSearchWriter(domainsearch.Writer()))
 	all = append(all, opts...)
@@ -396,6 +398,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
 	imports := api.NewImportExportService(txManager, repo)
 	apiConfig.ImportExport = imports
+	apiConfig.Review = api.NewReviewService(txManager, repo)
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}

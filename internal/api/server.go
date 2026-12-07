@@ -21,6 +21,7 @@ import (
 	openplatformapi "ones.local/backend/internal/api/openplatform"
 	panoramaapi "ones.local/backend/internal/api/panorama"
 	planningapi "ones.local/backend/internal/api/planning"
+	reviewapi "ones.local/backend/internal/api/review"
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
@@ -213,10 +214,6 @@ type Store interface {
 	EnqueueRecordNodeIntent(context.Context, store.Principal, string, string, string, string, store.RecordNodeActionInput) (store.RecordNodeIntentReceipt, error)
 	EnqueueRecordNodeNotificationIntent(context.Context, store.Principal, string, string, string, string, string, store.RecordNodeActionInput) (store.RecordNodeIntentReceipt, error)
 	WithdrawRecordNodeIntent(context.Context, store.Principal, string, string) (store.RecordNodeIntentReceipt, error)
-	TrimRecordReviewElement(context.Context, store.Principal, string, string, string, store.TrimRecordReviewElementInput) (store.RecordNodeFlow, error)
-	AddRecordReviewElement(context.Context, store.Principal, string, string, string, store.AddRecordReviewElementInput) (store.RecordNodeFlow, error)
-	RaiseRecordReviewIssue(context.Context, store.Principal, string, string, string, store.RaiseRecordReviewIssueInput) (store.RaisedRecordReviewIssue, error)
-	RecordReviewIssues(context.Context, store.Principal, string, string, string, int, store.RecordPageQuery) (store.RecordReviewIssuePage, error)
 	SetRecordNodeAssignees(context.Context, store.Principal, string, string, string, store.SetRecordNodeAssigneesInput) (store.RecordNodeFlow, error)
 	PreviewRecordWorkflowMigration(context.Context, store.Principal, string, store.RecordWorkflowMigrationInput) (store.RecordWorkflowMigrationPreview, error)
 	ApplyRecordWorkflowMigration(context.Context, store.Principal, string, store.RecordWorkflowMigrationInput, string) (store.RecordWorkflowMigrationResult, error)
@@ -260,6 +257,7 @@ type Config struct {
 	Identity     identityapi.Service
 	Definition   definitionapi.Service
 	ImportExport importexportapi.Service
+	Review       reviewapi.Service
 	// HolidayCalendars serves the regional holiday calendar routes owned by
 	// the planning bounded context.
 	HolidayCalendars planningapi.HolidayCalendarStore
@@ -350,6 +348,7 @@ type service struct {
 	memberOIDC       MemberOIDC
 	identity         identityapi.Service
 	importExport     importexportapi.Service
+	review           reviewapi.Service
 	definition       definitionapi.Service
 	webhookKey       []byte
 	openPlatform     openplatformapi.Service
@@ -381,6 +380,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		memberOIDC:       cfg.MemberOIDC,
 		identity:         cfg.Identity,
 		importExport:     cfg.ImportExport,
+		review:           cfg.Review,
 		definition:       cfg.Definition,
 		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
 		openPlatform:     cfg.OpenPlatform,

@@ -5,6 +5,7 @@ import (
 
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/testworld/crossspacefixture"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 // CrossSpaceStoreForTest composes extracted cross-space commands alongside the Store fixture.
@@ -21,7 +22,10 @@ func AttachCrossSpaceForTest(repo *Store) *Store {
 
 // CrossSpaceServiceForTest runs extracted cross-space commands with the fixture's writers.
 func CrossSpaceServiceForTest(repo *Store) *crossspacefixture.Service {
-	return crossspacefixture.New(repo.db, CrossSpaceCollaborators(repo.notificationWriter, repo.searchWriter))
+	if repo.reviewWriter.MoveReviewIssueGates == nil {
+		repo.reviewWriter = reviewfixture.DomainWriter()
+	}
+	return crossspacefixture.New(repo.db, CrossSpaceCollaborators(repo.notificationWriter, repo.reviewWriter, repo.searchWriter))
 }
 
 // CrossSpaceActorForTest retains the credential proof held by a Store fixture principal.

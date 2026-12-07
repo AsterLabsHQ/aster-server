@@ -19,6 +19,7 @@ import (
 	"ones.local/backend/internal/api/openplatform"
 	panoramaapi "ones.local/backend/internal/api/panorama"
 	planningapi "ones.local/backend/internal/api/planning"
+	reviewapi "ones.local/backend/internal/api/review"
 	scheduleapi "ones.local/backend/internal/api/schedule"
 	searchapi "ones.local/backend/internal/api/search"
 	viewsapi "ones.local/backend/internal/api/views"
@@ -251,12 +252,13 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	crossSpace, _ := data.(crossspaceapi.Service)
 	notifications, _ := data.(notificationapi.Service)
 	imports, _ := data.(importexportapi.Service)
+	reviews, _ := data.(reviewapi.Service)
 	definition, _ := data.(definitionapi.Service)
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data),
 		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime, Planning: planningSvc,
 		Views: viewsReader, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader,
-		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Definition: definition,
+		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Review: reviews, Definition: definition,
 	}); err != nil {
 		t.Fatal(err)
 	}

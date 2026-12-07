@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
@@ -77,15 +78,15 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 		if revision == "" {
 			revision = unmatchedReviewNodeRevision // The denied or inactive command still receives a well-formed token.
 		}
-		_, err := repo.TrimRecordReviewElement(ctx, actor, project.ID, parent.ID, "review",
-			store.TrimRecordReviewElementInput{Revision: revision, Attempt: 1, DeliverableID: id})
+		_, err := store.ReviewForTest(repo).TrimRecordReviewElement(ctx, actor, project.ID, parent.ID, "review",
+			reviewfixture.TrimRecordReviewElementInput{Revision: revision, Attempt: 1, DeliverableID: id})
 		return err
 	}
 	add := func(actor store.Principal, key string) error {
 		t.Helper()
 		node := reviewNodeFixture(t, repo, actor, project.ID, parent.ID, "review")
-		_, err := repo.AddRecordReviewElement(ctx, actor, project.ID, parent.ID, "review",
-			store.AddRecordReviewElementInput{Revision: node.AddReviewElementRevision, Attempt: 1, ElementKey: key})
+		_, err := store.ReviewForTest(repo).AddRecordReviewElement(ctx, actor, project.ID, parent.ID, "review",
+			reviewfixture.AddRecordReviewElementInput{Revision: node.AddReviewElementRevision, Attempt: 1, ElementKey: key})
 		return err
 	}
 	restore := func(id string) {
@@ -140,8 +141,8 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	if !wrongPurpose.Valid() {
 		t.Fatal("complete administrator has no add proof")
 	}
-	_, err = repo.TrimRecordReviewElement(ctx, admin, project.ID, parent.ID, "review",
-		store.TrimRecordReviewElementInput{Revision: wrongPurpose, Attempt: 1, DeliverableID: requiredID})
+	_, err = store.ReviewForTest(repo).TrimRecordReviewElement(ctx, admin, project.ID, parent.ID, "review",
+		reviewfixture.TrimRecordReviewElementInput{Revision: wrongPurpose, Attempt: 1, DeliverableID: requiredID})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_review_element_trim_receipt
 		CHECK (event_type <> 'work_item.review_element_trimmed') NOT VALID`)
@@ -163,8 +164,8 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	requireDomainError(t, add(admin, "required"), http.StatusConflict, "review_element_already_generated")
 	restore(requiredID)
 	readBinding("required", "attached")
-	_, err = repo.TrimRecordReviewElement(ctx, admin, project.ID, parent.ID, "review",
-		store.TrimRecordReviewElementInput{Revision: beforeTrim, Attempt: 1, DeliverableID: requiredID})
+	_, err = store.ReviewForTest(repo).TrimRecordReviewElement(ctx, admin, project.ID, parent.ID, "review",
+		reviewfixture.TrimRecordReviewElementInput{Revision: beforeTrim, Attempt: 1, DeliverableID: requiredID})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	requireDomainError(t, confirm(1), http.StatusConflict, "plan_deliverable_incomplete")
 
@@ -178,8 +179,8 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	requireDomainError(t, trim(admin, decidedID), http.StatusConflict, "node_not_active")
 
 	followup := reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "followup")
-	_, err = repo.AddRecordReviewElement(ctx, admin, project.ID, parent.ID, "followup",
-		store.AddRecordReviewElementInput{Revision: followup.AddReviewElementRevision, Attempt: 1, ElementKey: "supplement"})
+	_, err = store.ReviewForTest(repo).AddRecordReviewElement(ctx, admin, project.ID, parent.ID, "followup",
+		reviewfixture.AddRecordReviewElementInput{Revision: followup.AddReviewElementRevision, Attempt: 1, ElementKey: "supplement"})
 	must(t, err)
 	ownerFollowup := reviewNodeFixture(t, repo, owner, project.ID, parent.ID, "followup")
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, parent.ID, "followup", store.RecordNodeActionInput{
@@ -219,8 +220,8 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	if trimmerNode.TrimReviewElementRevision != "" || trimmerNode.AddReviewElementRevision != "" {
 		t.Fatalf("trim role received incorrect review capabilities: %+v", trimmerNode)
 	}
-	_, err = repo.AddRecordReviewElement(ctx, trimmer, project.ID, privateSource.ID, "review",
-		store.AddRecordReviewElementInput{Revision: unmatchedReviewNodeRevision, Attempt: 1, ElementKey: "required"})
+	_, err = store.ReviewForTest(repo).AddRecordReviewElement(ctx, trimmer, project.ID, privateSource.ID, "review",
+		reviewfixture.AddRecordReviewElementInput{Revision: unmatchedReviewNodeRevision, Attempt: 1, ElementKey: "required"})
 	requireDomainError(t, err, http.StatusForbidden, "review_element_add_authority_required")
 }
 
@@ -246,8 +247,8 @@ func TestRecordReviewElementTrimUnblocksAutomaticNodeOnPostgres(t *testing.T) {
 	must(t, db.QueryRowContext(ctx, `SELECT deliverable_id FROM record_plan_generated_deliverables
 		WHERE (tenant_id,project_id,source_id,element_key)=($1,$2,$3,'proof')`,
 		admin.TenantID, project.ID, root.ID).Scan(&childID))
-	flow, err := repo.TrimRecordReviewElement(ctx, admin, project.ID, root.ID, "review",
-		store.TrimRecordReviewElementInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, root.ID, "review").TrimReviewElementRevision, Attempt: 1, DeliverableID: childID})
+	flow, err := store.ReviewForTest(repo).TrimRecordReviewElement(ctx, admin, project.ID, root.ID, "review",
+		reviewfixture.TrimRecordReviewElementInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, root.ID, "review").TrimReviewElementRevision, Attempt: 1, DeliverableID: childID})
 	must(t, err)
 	if flow.State != "completed" {
 		t.Fatalf("trimming the last required binding left the automatic node blocked: %+v", flow)

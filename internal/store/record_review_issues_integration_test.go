@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/reviewfixture"
 )
 
 const unmatchedReviewNodeRevision store.RecordNodeRevision = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
@@ -58,11 +59,12 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 		WHERE (tenant_id,project_id,source_id,source_node_id)=($1,$2,$3,'review')`,
 		admin.TenantID, project.ID, parent.ID).Scan(&elementID))
 
-	input := store.RaiseRecordReviewIssueInput{
+	reviews := store.ReviewForTest(repo)
+	input := reviewfixture.RaiseRecordReviewIssueInput{
 		Revision: reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "review").RaiseReviewIssueRevision,
 		Attempt:  1, Title: "接口缺少错误码", AssigneeIDs: []string{viewer.MemberID}, ElementRecordID: elementID,
 	}
-	_, err = repo.RaiseRecordReviewIssue(ctx, other, project.ID, parent.ID, "review", input)
+	_, err = reviews.RaiseRecordReviewIssue(ctx, other, project.ID, parent.ID, "review", input)
 	requireDomainError(t, err, http.StatusForbidden, "review_issue_action_forbidden")
 	if deniedNode := reviewNodeFixture(t, repo, other, project.ID, parent.ID, "review"); deniedNode.RaiseReviewIssueRevision != "" {
 		t.Fatal("an editor outside node ownership received a raise-issue proof")
@@ -70,13 +72,13 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	invalidElement := input
 	invalidElement.Revision = unmatchedReviewNodeRevision
 	invalidElement.ElementRecordID = parent.ID
-	_, err = repo.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", invalidElement)
+	_, err = reviews.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", invalidElement)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_review_issue_element")
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_review_issue_event
 		CHECK (event_type <> 'work_item.review_issue_raised') NOT VALID`)
 	must(t, err)
-	if _, err := repo.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", input); err == nil {
+	if _, err := reviews.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", input); err == nil {
 		t.Fatal("expected outbox failure to abort issue creation")
 	}
 	var records, receipts, links int
@@ -96,7 +98,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_review_issue_event`)
 	must(t, err)
 
-	first, err := repo.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", input)
+	first, err := reviews.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", input)
 	must(t, err)
 	if !first.SourceNodeRevision.Valid() || first.SourceNodeRevision == input.Revision || first.Issue.RecordID == "" || first.Issue.ElementRecordID != elementID ||
 		first.Issue.Attempt != 1 || first.Issue.Closed || !slices.Equal(first.Issue.AssigneeIDs, input.AssigneeIDs) {
@@ -109,26 +111,26 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	if !persisted {
 		t.Fatal("the configured issue→review relation was not created")
 	}
-	_, err = repo.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", input)
+	_, err = reviews.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", input)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	input.Revision, input.Title = first.SourceNodeRevision, "补充错误码文档"
-	second, err := repo.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", input)
+	second, err := reviews.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", input)
 	must(t, err)
 	input.Revision, input.Title, input.AssigneeIDs = second.SourceNodeRevision, "受限问题", []string{other.MemberID}
-	_, err = repo.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", input)
+	_, err = reviews.RaiseRecordReviewIssue(ctx, admin, project.ID, parent.ID, "review", input)
 	must(t, err)
-	page, err := repo.RecordReviewIssues(ctx, viewer, project.ID, parent.ID, "review", 1, store.RecordPageQuery{Limit: 1})
+	page, err := reviews.RecordReviewIssues(ctx, viewer, project.ID, parent.ID, "review", 1, store.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].RecordID != second.Issue.RecordID || page.NextCursor == "" {
 		t.Fatalf("the inaccessible newest issue affected page one: %+v", page)
 	}
-	next, err := repo.RecordReviewIssues(ctx, viewer, project.ID, parent.ID, "review", 1,
+	next, err := reviews.RecordReviewIssues(ctx, viewer, project.ID, parent.ID, "review", 1,
 		store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
 	must(t, err)
 	if len(next.Items) != 1 || next.Items[0].RecordID != first.Issue.RecordID || next.NextCursor != "" {
 		t.Fatalf("incorrect visible second page: %+v", next)
 	}
-	_, err = repo.RecordReviewIssues(ctx, viewer, project.ID, parent.ID, "review", 2,
+	_, err = reviews.RecordReviewIssues(ctx, viewer, project.ID, parent.ID, "review", 2,
 		store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	flow, err := repo.ActOnRecordNode(ctx, admin, project.ID, parent.ID, "review", store.RecordNodeActionInput{
@@ -147,7 +149,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	if !otherNode.RaiseReviewIssueRevision.Valid() {
 		t.Fatal("the eligible editor has no raise-issue proof")
 	}
-	private, err := repo.RaiseRecordReviewIssue(ctx, admin, project.ID, paired.ID, "review", store.RaiseRecordReviewIssueInput{
+	private, err := reviews.RaiseRecordReviewIssue(ctx, admin, project.ID, paired.ID, "review", reviewfixture.RaiseRecordReviewIssueInput{
 		Revision: reviewNodeFixture(t, repo, admin, project.ID, paired.ID, "review").RaiseReviewIssueRevision,
 		Attempt:  1, Title: "Administrator-only issue",
 	})
@@ -158,7 +160,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	if currentOther.RaiseReviewIssueRevision != otherNode.RaiseReviewIssueRevision {
 		t.Fatal("a hidden sibling issue advanced the editor's operation proof")
 	}
-	raisedByEditor, err := repo.RaiseRecordReviewIssue(ctx, other, project.ID, paired.ID, "review", store.RaiseRecordReviewIssueInput{
+	raisedByEditor, err := reviews.RaiseRecordReviewIssue(ctx, other, project.ID, paired.ID, "review", reviewfixture.RaiseRecordReviewIssueInput{
 		Revision: otherNode.RaiseReviewIssueRevision, Attempt: 1, Title: "Finding from the responsible editor",
 	})
 	must(t, err)

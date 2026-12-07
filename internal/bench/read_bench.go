@@ -296,6 +296,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			Metrics:          metricsSvc,
 			WorkItemQuery:    workItemSvc,
 			Notifications:    notifications,
+			Review:           api.NewReviewService(tx, repo),
 			Automation:       api.AutomationHTTPService(api.NewAutomationService(db)),
 			CrossSpace:       api.CrossSpaceHTTPService(api.NewCrossSpaceService(db)),
 		}); err != nil {

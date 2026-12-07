@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/domain/crossspace"
 	"ones.local/backend/internal/domain/notification"
+	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
@@ -14,7 +15,7 @@ import (
 
 // NewCrossSpaceService assembles the cross-space domain with workspace policy.
 func NewCrossSpaceService(db *sql.DB) *crossspace.Service {
-	collaborators := store.CrossSpaceCollaborators(notification.Writer(), domainsearch.Writer())
+	collaborators := store.CrossSpaceCollaborators(notification.Writer(), review.Writer(), domainsearch.Writer())
 	collaborators.CaptureEventAuthorizations = func(ctx context.Context, tx *sql.Tx, tenantID, eventID string, payload json.RawMessage) error {
 		_, err := tx.ExecContext(ctx, eventkit.CaptureEventAuthorizationsSQL, tenantID, eventID, string(payload))
 		return err

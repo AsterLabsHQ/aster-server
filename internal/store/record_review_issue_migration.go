@@ -2,14 +2,11 @@ package store
 
 import (
 	"context"
-	"encoding/json"
+
+	"ones.local/backend/internal/reviewkit"
 )
 
-type recordReviewIssueGateMove struct {
-	SourceNodeID string `json:"source_node_id"`
-	TargetNodeID string `json:"target_node_id"`
-	FromAttempt  int    `json:"from_attempt"`
-}
+type recordReviewIssueGateMove = reviewkit.ReviewIssueGateMove
 
 func (scope recordWorkflowMigrationScope) planReviewIssueGateMoves(ctx context.Context, entry *recordWorkflowMigrationEntry,
 	previous recordNodeState, explicit []RecordWorkflowMigrationNodeMapping,
@@ -51,16 +48,24 @@ func (scope recordWorkflowMigrationScope) moveReviewIssueGates(ctx context.Conte
 	if len(entry.reviewIssueGateMoves) == 0 {
 		return nil
 	}
-	moves, err := json.Marshal(entry.reviewIssueGateMoves)
-	if err != nil {
-		return err
+	move := reviewkit.WriterFrom(ctx).MoveReviewIssueGates
+	if move == nil {
+		var hasRows bool
+		if err := scope.access.tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM record_review_issues WHERE (tenant_id,project_id,source_record_id)=($1,$2,$3)
+		)`, scope.access.actor.TenantID, scope.access.projectID, entry.before.ID).Scan(&hasRows); err != nil {
+			return err
+		}
+		if hasRows {
+			return errMissingReviewWriter
+		}
+		return nil
 	}
-	_, err = scope.access.tx.ExecContext(ctx, `UPDATE record_review_issues receipt
-		SET gate_node_id=move.target_node_id,gate_workflow_epoch=$4,gate_from_attempt=move.from_attempt
-		FROM jsonb_to_recordset($5::jsonb) move(source_node_id text,target_node_id text,from_attempt integer)
-		WHERE (receipt.tenant_id,receipt.project_id,receipt.source_record_id,receipt.gate_node_id)=($1,$2,$3,move.source_node_id)
-			AND receipt.gate_workflow_epoch=(SELECT COALESCE(max(record_revision),0) FROM record_workflow_migrations
-				WHERE (tenant_id,project_id,record_id)=($1,$2,$3) AND record_revision<$4)`,
-		scope.access.actor.TenantID, scope.access.projectID, entry.before.ID, entry.after.Revision, string(moves))
-	return err
+	return move(ctx, scope.access.tx, reviewkit.MoveReviewIssueGatesInput{
+		TenantID:         scope.access.actor.TenantID,
+		ProjectID:        scope.access.projectID,
+		SourceRecordID:   entry.before.ID,
+		NewWorkflowEpoch: entry.after.Revision,
+		Moves:            entry.reviewIssueGateMoves,
+	})
 }
