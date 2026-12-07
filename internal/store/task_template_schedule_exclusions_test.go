@@ -22,7 +22,7 @@ func TestTaskTemplateScheduleExclusions(t *testing.T) {
 		!slices.Equal(exclusions, []string{"second", "first"}) {
 		t.Fatalf("normalization changed predecessor ordering or input, or did not sort the exclusions: %+v, source %v", item, exclusions)
 	}
-	if item.scheduleLinksPredecessor("first") || item.scheduleLinksPredecessor("second") || !item.scheduleLinksPredecessor("third") {
+	if item.ScheduleLinksPredecessor("first") || item.ScheduleLinksPredecessor("second") || !item.ScheduleLinksPredecessor("third") {
 		t.Fatalf("incorrect schedule linkage for %+v", item)
 	}
 	item.ScheduleExcludedPredecessorIDs[1] = "third"
@@ -39,7 +39,7 @@ func TestTaskTemplateScheduleExclusions(t *testing.T) {
 	const legacyJSON = `{"id":"review","title":"Review","typeId":"task","dependsOn":["first"]}`
 	for _, value := range []TaskTemplateItem{legacy, empty} {
 		data, err := json.Marshal(value)
-		if err != nil || string(data) != legacyJSON || !value.scheduleLinksPredecessor("first") {
+		if err != nil || string(data) != legacyJSON || !value.ScheduleLinksPredecessor("first") {
 			t.Fatalf("default scheduling changed: %s, %v", data, err)
 		}
 	}
@@ -88,11 +88,11 @@ func TestTaskTemplateScheduleExclusionsPreservedByComponentRewrite(t *testing.T)
 		return id
 	})
 	if target.ID != "imported-pack" || !slices.Equal(target.Items[0].DependsOn, []string{"earlier"}) ||
-		target.Items[0].scheduleLinksPredecessor("earlier") {
+		target.Items[0].ScheduleLinksPredecessor("earlier") {
 		t.Fatalf("component rewrite changed local dependencies: %+v", target)
 	}
 	target.Items[0].ScheduleExcludedPredecessorIDs[0] = "other"
-	if source.Items[0].scheduleLinksPredecessor("earlier") {
+	if source.Items[0].ScheduleLinksPredecessor("earlier") {
 		t.Fatal("component rewrite aliased its exclusions")
 	}
 }

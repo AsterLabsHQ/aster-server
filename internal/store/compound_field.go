@@ -13,21 +13,6 @@ const (
 	maxCompoundFieldRows = 50
 )
 
-type CompoundFieldChild struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	HelpText  string          `json:"helpText,omitempty"`
-	HelpLinks []FieldHelpLink `json:"helpLinks,omitempty"`
-	Kind      string          `json:"kind"`
-	Required  bool            `json:"required,omitempty"`
-	Options   []Option        `json:"options,omitempty"`
-}
-
-func (child CompoundFieldChild) asField() Field {
-	return Field{ID: child.ID, Name: child.Name, HelpText: child.HelpText, HelpLinks: child.HelpLinks,
-		Kind: child.Kind, Required: child.Required, Options: child.Options}
-}
-
 func cloneCompoundChildren(children []CompoundFieldChild) []CompoundFieldChild {
 	cloned := slices.Clone(children)
 	for i := range cloned {
@@ -147,7 +132,7 @@ func validateCompoundFieldValue(field Field, value json.RawMessage) error {
 				continue
 			}
 			known++
-			if err := validateSnapshotFieldValue(child.asField(), cell); err != nil {
+			if err := validateSnapshotFieldValue(child.AsField(), cell); err != nil {
 				return err
 			}
 		}
@@ -174,7 +159,7 @@ func compoundFieldMemberCounts(field Field, value json.RawMessage) map[compoundM
 	var members map[compoundMemberReference]int
 	for _, row := range rows {
 		for _, child := range field.Children {
-			for _, id := range memberFieldValues(child.asField(), row[child.ID]) {
+			for _, id := range memberFieldValues(child.AsField(), row[child.ID]) {
 				if members == nil {
 					members = make(map[compoundMemberReference]int)
 				}

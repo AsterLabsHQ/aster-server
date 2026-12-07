@@ -10,30 +10,7 @@ import (
 	"slices"
 )
 
-type PreviewProjectDefinitionDraftInput struct {
-	Revision              int64 `json:"revision"`
-	BaseProjectRevision   int64 `json:"baseProjectRevision"`
-	AutoUpgradeUnfinished bool  `json:"autoUpgradeUnfinished,omitempty"`
-}
-
 type ProjectDefinitionPublishIssue = TemplatePublicationIssue
-
-type ProjectDefinitionPublishPreview struct {
-	ProjectID             string                               `json:"projectId"`
-	DraftRevision         int64                                `json:"draftRevision"`
-	BaseProjectRevision   int64                                `json:"baseProjectRevision"`
-	RestoredFromRevision  int64                                `json:"restoredFromRevision,omitempty"`
-	CanPublish            bool                                 `json:"canPublish"`
-	Changes               []ProjectDefinitionPublishChange     `json:"changes"`
-	AffectedTypes         []ProjectDefinitionPublishTypeImpact `json:"affectedTypes"`
-	Issues                []ProjectDefinitionPublishIssue      `json:"issues"`
-	IssuesTruncated       bool                                 `json:"issuesTruncated,omitempty"`
-	PreviewHash           string                               `json:"previewHash,omitempty"`
-	WorkflowUpgrade       *ProjectWorkflowUpgradeCounts        `json:"workflowUpgrade,omitempty"`
-	AutoUpgradeUnfinished bool                                 `json:"autoUpgradeUnfinished,omitempty"`
-	TemplateUpgrade       *ProjectDefinitionTemplateUpgrade    `json:"templateUpgrade,omitempty"`
-	upgradeSnapshot       json.RawMessage
-}
 
 type projectDefinitionPublication struct {
 	// invalid is the draft's own validation failure. Other issues are conflicts with the project.
@@ -93,7 +70,7 @@ func (s *Store) PreviewProjectDefinitionDraft(ctx context.Context, actor Princip
 			return ProjectDefinitionPublishPreview{}, err
 		}
 	}
-	if err := preview.finalize(actor, draft.Configuration); err != nil {
+	if err := finalizeProjectDefinitionPreview(preview, actor, draft.Configuration); err != nil {
 		return ProjectDefinitionPublishPreview{}, err
 	}
 	return *preview, tx.Commit()
@@ -138,7 +115,7 @@ func (scope configScope) requireProjectDefinitionDraft(ctx context.Context, curr
 	return draft, err
 }
 
-func (preview *ProjectDefinitionPublishPreview) finalize(actor Principal, draft ProjectDefinition) error {
+func finalizeProjectDefinitionPreview(preview *ProjectDefinitionPublishPreview, actor Principal, draft ProjectDefinition) error {
 	preview.CanPublish = len(preview.Issues) == 0
 	if !preview.CanPublish {
 		return nil
@@ -149,7 +126,7 @@ func (preview *ProjectDefinitionPublishPreview) finalize(actor Principal, draft 
 		Draft          ProjectDefinition
 		Preview        ProjectDefinitionPublishPreview
 		Upgrade        json.RawMessage `json:",omitempty"`
-	}{actor.TenantID, actor.MemberID, draft, *preview, preview.upgradeSnapshot})
+	}{actor.TenantID, actor.MemberID, draft, *preview, preview.UpgradeSnapshot})
 	if err != nil {
 		return err
 	}
@@ -170,7 +147,7 @@ func staleProjectDefinitionPreview() error {
 	return conflict("stale_project_definition_preview", "项目配置发布影响已变化，请重新预检")
 }
 
-func (preview *ProjectDefinitionPublishPreview) check(err error, location TemplatePublicationLocation) error {
+func checkProjectDefinitionPreview(preview *ProjectDefinitionPublishPreview, err error, location TemplatePublicationLocation) error {
 	if err == nil {
 		return err
 	}
@@ -213,7 +190,7 @@ func (scope configScope) planProjectDefinitionPublication(ctx context.Context, d
 func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope configScope, draft ProjectDefinitionDraft,
 	preview *ProjectDefinitionPublishPreview, upgrade *projectTemplateUpgradeDraft, projectRole string) (projectDefinitionPublication, error) {
 	var plan projectDefinitionPublication
-	if err := preview.check(scope.checkWorkItemTypeReuseClaims(ctx, draft.BaseProjectRevision, draft.Configuration),
+	if err := checkProjectDefinitionPreview(preview, scope.checkWorkItemTypeReuseClaims(ctx, draft.BaseProjectRevision, draft.Configuration),
 		TemplatePublicationLocation{}); err != nil {
 		return plan, err
 	}
@@ -231,7 +208,7 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 		var diagnosticErr error
 		if err := collectProjectTemplatePublicationIssues(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration,
 			func(err error, location TemplatePublicationLocation) {
-				if checked := preview.check(err, location); checked != nil && diagnosticErr == nil {
+				if checked := checkProjectDefinitionPreview(preview, err, location); checked != nil && diagnosticErr == nil {
 					diagnosticErr = checked
 				}
 			}); err != nil {
@@ -243,12 +220,12 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 		if !slices.ContainsFunc(preview.Issues, func(issue ProjectDefinitionPublishIssue) bool {
 			return issue.Code == primary.Code && issue.Message == primary.Message
 		}) {
-			if err := preview.check(definitionErr, TemplatePublicationLocation{}); err != nil {
+			if err := checkProjectDefinitionPreview(preview, definitionErr, TemplatePublicationLocation{}); err != nil {
 				return plan, err
 			}
 		}
 	}
-	if err := preview.check(scope.checkProjectDefinitionLinkScope(ctx, draft.Configuration), TemplatePublicationLocation{}); err != nil {
+	if err := checkProjectDefinitionPreview(preview, scope.checkProjectDefinitionLinkScope(ctx, draft.Configuration), TemplatePublicationLocation{}); err != nil {
 		return plan, err
 	}
 	previous, err := readConfig(ctx, scope.tx, scope.tenant, scope.project, draft.BaseProjectRevision)
@@ -277,10 +254,10 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 	tasks := previous.TaskTemplates
 	if upgrade != nil {
 		if draft.BaseProjectRevision != upgrade.BaseProjectRevision {
-			return plan, preview.check(staleProjectTemplateUpgradeDraft(), TemplatePublicationLocation{})
+			return plan, checkProjectDefinitionPreview(preview, staleProjectTemplateUpgradeDraft(), TemplatePublicationLocation{})
 		}
 		preview.TemplateUpgrade = projectDefinitionTemplateUpgrade(upgrade)
-		preview.upgradeSnapshot, err = upgrade.Contents.snapshot()
+		preview.UpgradeSnapshot, err = upgrade.Contents.snapshot()
 		if err != nil {
 			return plan, err
 		}
@@ -291,11 +268,11 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 	}
 	next.TaskTemplates, err = materializeTaskTemplateResources(tasks, &draft.Configuration, true)
 	if err != nil {
-		return plan, preview.check(err, TemplatePublicationLocation{})
+		return plan, checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{})
 	}
 	next, err = normalizeConfigWithCatalog(next, &draft.Configuration)
 	if err != nil {
-		return plan, preview.check(err, TemplatePublicationLocation{})
+		return plan, checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{})
 	}
 	plan = projectDefinitionPublication{previous: previous, next: next, roleDefaultLimits: projectRoleDefaultKeyLimits(&target), upgrade: upgrade}
 	if upgrade != nil {
@@ -305,11 +282,11 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 		}
 		err = checkTemplateUpgradeViewRevisions(plan.upgradePreviousViews, upgrade.ViewBaseRevisions)
 		if err != nil {
-			return plan, preview.check(err, TemplatePublicationLocation{})
+			return plan, checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{})
 		}
 	}
 	plan.crossSpaceFields, err = scope.planCrossSpaceFieldAdoption(ctx, target)
-	if err := preview.check(err, TemplatePublicationLocation{}); err != nil {
+	if err := checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{}); err != nil {
 		return plan, err
 	}
 	return plan, scope.checkProjectDefinitionPublication(ctx, plan, &prior, &target, preview)
@@ -332,7 +309,7 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 			func() error { return scope.checkDefinitionViews(ctx, previous, next, prior, target) })
 	}
 	for _, check := range checks {
-		if err := preview.check(check(), TemplatePublicationLocation{}); err != nil {
+		if err := checkProjectDefinitionPreview(preview, check(), TemplatePublicationLocation{}); err != nil {
 			return err
 		}
 	}
@@ -340,7 +317,7 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 	if err != nil {
 		return err
 	}
-	return preview.check(checkProjectRoleDefaultAdoption(bindings, plan.roleDefaultLimits), TemplatePublicationLocation{})
+	return checkProjectDefinitionPreview(preview, checkProjectRoleDefaultAdoption(bindings, plan.roleDefaultLimits), TemplatePublicationLocation{})
 }
 
 // checkDefinitionViews keeps the project's shared views valid: a definition change may not break

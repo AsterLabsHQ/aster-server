@@ -9,11 +9,6 @@ import (
 
 const MaxFieldHelpLinks = 8
 
-type FieldHelpLink struct {
-	Label string `json:"label"`
-	URL   string `json:"url"`
-}
-
 func normalizeFieldHelpLinks(links []FieldHelpLink) ([]FieldHelpLink, error) {
 	if len(links) == 0 {
 		return nil, nil

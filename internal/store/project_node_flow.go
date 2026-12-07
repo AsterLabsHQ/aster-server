@@ -1,7 +1,6 @@
 package store
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 )
@@ -16,43 +15,6 @@ const (
 	NodeScheduleModePerPerson  = "per_person"
 	NodeScheduleModeDynamic    = "dynamic"
 )
-
-type ProjectNodeFlow struct {
-	StartNodeID                 string                              `json:"startNodeId"`
-	InProgressStatusID          string                              `json:"inProgressStatusId"`
-	CompletedStatusID           string                              `json:"completedStatusId"`
-	Nodes                       []ProjectWorkflowNode               `json:"nodes"`
-	Edges                       []ProjectNodeEdge                   `json:"edges"`
-	ActivityDependencies        []ProjectNodeActivityDependency     `json:"activityDependencies,omitempty"`
-	ScheduleRules               []ProjectNodeScheduleRule           `json:"scheduleRules,omitempty"`
-	CrossProjectDateRulePresets []ProjectCrossProjectDateRulePreset `json:"crossProjectDateRulePresets,omitempty"`
-	PlanDraftPermissions        *ProjectPlanDraftPermissions        `json:"planDraftPermissions,omitempty"`
-}
-
-type ProjectWorkflowNode struct {
-	ID                         string                   `json:"id"`
-	Name                       string                   `json:"name"`
-	ResourceID                 string                   `json:"resourceId,omitempty"`
-	Completion                 string                   `json:"completion"`
-	AutoCompleteOnDeliverables bool                     `json:"autoCompleteOnDeliverables,omitempty"`
-	Restricted                 bool                     `json:"restricted,omitempty"`
-	TimeTrackingDisabled       bool                     `json:"timeTrackingDisabled,omitempty"`
-	RequireActualWorkTime      bool                     `json:"requireActualWorkTime,omitempty"`
-	TrackUnscheduled           bool                     `json:"trackUnscheduled,omitempty"`
-	ScheduleRequired           bool                     `json:"scheduleRequired,omitempty"`
-	AssigneeMode               string                   `json:"assigneeMode,omitempty"`
-	AssigneeDefaults           *NodeAssigneeDefaults    `json:"assigneeDefaults,omitempty"`
-	PlanDeliverables           *ProjectPlanDeliverables `json:"planDeliverables,omitempty"`
-	Issues                     *ProjectNodeReviewIssues `json:"issues,omitempty"`
-	DefaultScheduleMode        string                   `json:"defaultScheduleMode,omitempty"`
-	RoleIDs                    []string                 `json:"roleIds"`
-	TrimRoleIDs                []string                 `json:"trimRoleIds,omitempty"`
-	FormID                     string                   `json:"formId,omitempty"`
-	ReturnToNodeIDs            []string                 `json:"returnToNodeIds,omitempty"`
-	BaseDurationWorkdays       *int                     `json:"baseDurationWorkdays,omitempty"`
-	Milestone                  bool                     `json:"milestone,omitempty"`
-	Conclusion                 *ProjectNodeConclusion   `json:"conclusion,omitempty"`
-}
 
 func effectiveNodeAssigneeMode(node ProjectWorkflowNode) string {
 	if node.AssigneeMode == "" {
@@ -148,23 +110,6 @@ func validateProjectNodeAssigneeMode(node ProjectWorkflowNode, publishing bool) 
 	return nil
 }
 
-type ProjectNodeEdge struct {
-	From      string                `json:"from"`
-	To        string                `json:"to"`
-	Condition *ProjectNodeCondition `json:"condition,omitempty"`
-	// ConclusionIDs selects the edge when the source node completes with one of these overall
-	// conclusions, so a failed review can take a rework branch.
-	ConclusionIDs []string `json:"conclusionIds,omitempty"`
-	Otherwise     bool     `json:"otherwise,omitempty"`
-}
-
-type ProjectNodeActivityDependency struct {
-	TargetNodeID      string `json:"targetNodeId"`
-	PredecessorNodeID string `json:"predecessorNodeId"`
-	Kind              string `json:"kind"`
-	ScheduleLinked    *bool  `json:"scheduleLinked,omitempty"`
-}
-
 func normalizePresetScheduleLink(value *bool) *bool {
 	if scheduleLinkEnabled(value) {
 		return nil
@@ -179,11 +124,6 @@ func normalizeProjectNodeActivityDependencies(dependencies []ProjectNodeActivity
 		cloned[i].ScheduleLinked = normalizePresetScheduleLink(cloned[i].ScheduleLinked)
 	}
 	return cloned
-}
-
-type ProjectNodeCondition struct {
-	FieldID string          `json:"fieldId"`
-	Equals  json.RawMessage `json:"equals"`
 }
 
 func normalizeProjectNodeFlowDraft(flow *ProjectNodeFlow) error {
@@ -495,7 +435,7 @@ func validateProjectNodeConditionReference(condition *ProjectNodeCondition, fiel
 	if field.Kind != "select" && field.Kind != "boolean" {
 		return invalid("invalid_project_node_condition", "节点分支条件须引用已定义的单选或布尔字段")
 	}
-	if err := validateRecordFieldValue(field.asProjectField(true), condition.Equals); err != nil {
+	if err := validateRecordFieldValue(field.AsProjectField(true), condition.Equals); err != nil {
 		return invalid("invalid_project_node_condition", "节点分支条件须使用字段允许的值")
 	}
 	return nil

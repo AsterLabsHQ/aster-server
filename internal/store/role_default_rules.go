@@ -10,15 +10,6 @@ const (
 	roleDefaultBusinessLineUnion   = "union"
 )
 
-type RoleDefaultRule struct {
-	ID              string                 `json:"id"`
-	RoleID          string                 `json:"roleId"`
-	BindingKey      string                 `json:"bindingKey"`
-	WorkflowID      string                 `json:"workflowId,omitempty"`
-	BusinessLineKey string                 `json:"businessLineKey,omitempty"`
-	Conditions      []ProjectFormCondition `json:"conditions,omitempty"`
-}
-
 func normalizeRoleDefaultRules(rules []RoleDefaultRule) error {
 	if len(rules) > 40 {
 		return invalid("invalid_role_default_rule", "每种工作项类型最多配置 40 条角色默认人员规则")

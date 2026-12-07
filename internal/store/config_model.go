@@ -8,40 +8,6 @@ import (
 	"unicode/utf8"
 )
 
-type ProjectConfig struct {
-	Revision            int64                `json:"revision"`
-	Types               []Type               `json:"types"`
-	Modules             []Module             `json:"modules"`
-	Relations           []Relation           `json:"relations"`
-	TaskTemplates       []TaskTemplate       `json:"taskTemplates,omitempty"`
-	AutomationTemplates []AutomationTemplate `json:"automationTemplates,omitempty"`
-	RecordNumberSeries  []RecordNumberSeries `json:"recordNumberSeries,omitzero"`
-}
-
-type RecordNumberSeries struct {
-	ID      string   `json:"id"`
-	Prefix  string   `json:"prefix"`
-	TypeIDs []string `json:"typeIds"`
-}
-
-type Workflow struct {
-	InitialStatusID string               `json:"initialStatusId"`
-	Statuses        []WorkflowStatus     `json:"statuses"`
-	Transitions     []WorkflowTransition `json:"transitions"`
-}
-
-type WorkflowStatus struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Category       string `json:"category"`
-	ArchiveOnEnter bool   `json:"archiveOnEnter,omitempty"`
-}
-
-type WorkflowTransition struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-}
-
 func statusArchivesOnEnter(workflow *Workflow, statusID string) bool {
 	if workflow == nil || statusID == workflow.InitialStatusID {
 		return false
@@ -49,40 +15,6 @@ func statusArchivesOnEnter(workflow *Workflow, statusID string) bool {
 	return slices.ContainsFunc(workflow.Statuses, func(status WorkflowStatus) bool {
 		return status.ID == statusID && status.Category == "done" && status.ArchiveOnEnter
 	})
-}
-
-type Template struct {
-	ID                  string `json:"id"`
-	Name                string `json:"name"`
-	Description         string `json:"description,omitempty"`
-	SpaceID             string `json:"spaceId,omitempty"`
-	Revision            int64  `json:"revision,omitempty"`
-	LifecycleRevision   int64  `json:"lifecycleRevision,omitempty"`
-	SampleDataAvailable bool   `json:"sampleDataAvailable,omitempty"`
-}
-
-type CreateTemplateInput struct {
-	ProjectID              string `json:"projectId,omitempty"`
-	CapturePreviewHash     string `json:"capturePreviewHash,omitempty"`
-	SpaceID                string `json:"spaceId,omitempty"`
-	SourceTemplateID       string `json:"sourceTemplateId,omitempty"`
-	SourceTemplateRevision int64  `json:"sourceTemplateRevision,omitempty"`
-	Name                   string `json:"name"`
-	Description            string `json:"description,omitempty"`
-	DraftOnly              bool   `json:"draftOnly,omitempty"`
-}
-
-type CreateProjectInput struct {
-	Name                         string                               `json:"name"`
-	TemplateID                   string                               `json:"templateId,omitempty"`
-	TemplateRevision             int64                                `json:"templateRevision,omitempty"`
-	TemplateParts                *[]string                            `json:"templateParts,omitempty"`
-	SpaceID                      string                               `json:"spaceId,omitempty"`
-	GroupMappings                map[string]string                    `json:"groupMappings,omitempty"`
-	CrossProjectDateRuleBindings []ProjectCrossProjectDateRuleBinding `json:"crossProjectDateRuleBindings,omitempty"`
-	IncludeSampleData            bool                                 `json:"includeSampleData,omitempty"`
-	PreviewHash                  string                               `json:"previewHash,omitempty"`
-	IdempotencyKey               string                               `json:"-"`
 }
 
 func defaultWorkflow() *Workflow {
@@ -94,10 +26,10 @@ func defaultWorkflow() *Workflow {
 			{ID: "done", Name: "已完成", Category: "done"},
 		},
 		Transitions: []WorkflowTransition{
-			{"todo", "in_progress"},
-			{"in_progress", "todo"},
-			{"in_progress", "done"},
-			{"done", "in_progress"},
+			{From: "todo", To: "in_progress"},
+			{From: "in_progress", To: "todo"},
+			{From: "in_progress", To: "done"},
+			{From: "done", To: "in_progress"},
 		},
 	}
 }
@@ -223,7 +155,7 @@ func normalizeConfigWithCatalog(config ProjectConfig, definition *ProjectDefinit
 		if !exists || field.Kind != "select" || !optionExists {
 			return ProjectConfig{}, invalid("invalid_relation_filter", "关系分类限制须使用目标类型的单选字段及选项")
 		}
-		if field.hasReadRestrictions() {
+		if field.HasReadRestrictions() {
 			return ProjectConfig{}, invalid("restricted_relation_field", "关系分类限制不能使用读取权限受限的字段")
 		}
 	}

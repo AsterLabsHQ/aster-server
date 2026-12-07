@@ -9,16 +9,6 @@ import (
 	"regexp"
 )
 
-type ProjectTemplateCapturePreview struct {
-	ProjectID                   string                      `json:"projectId"`
-	SourceProjectConfigRevision int64                       `json:"sourceProjectConfigRevision"`
-	PreviewHash                 string                      `json:"previewHash"`
-	SpaceID                     string                      `json:"spaceId"`
-	Configuration               ProjectConfig               `json:"configuration"`
-	Definition                  *ProjectDefinition          `json:"definition,omitempty"`
-	SharedViews                 []ProjectTemplateSharedView `json:"sharedViews"`
-}
-
 func (s *Store) PreviewProjectTemplateCapture(ctx context.Context, actor Principal, projectID string) (ProjectTemplateCapturePreview, error) {
 	if !configIdentifier.MatchString(projectID) {
 		return ProjectTemplateCapturePreview{}, invalid("invalid_project", "请选择有效的来源项目")

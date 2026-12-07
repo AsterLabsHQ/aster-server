@@ -2,11 +2,6 @@ package store
 
 import "context"
 
-type RestoreProjectDefinitionDraftInput struct {
-	Revision            int64 `json:"revision"`
-	BaseProjectRevision int64 `json:"baseProjectRevision"`
-}
-
 const projectDefinitionDraftRestoredEvent = "project.definition_draft_restored"
 
 func (s *Store) RestoreProjectDefinitionDraft(ctx context.Context, actor Principal, projectID string, sourceRevision int64,

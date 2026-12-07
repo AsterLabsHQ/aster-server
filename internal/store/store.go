@@ -22,6 +22,7 @@ type Store struct {
 	notificationIntent notificationIntentReader
 	notificationWriter notificationkit.Writer
 	planningWriter     planningkit.DateRuleBindingsWriter
+	recordFlowWriter   definitionkit.ProjectRecordFlowWriter
 	regionalHolidays   RegionalHolidayReader
 	reviewWriter       reviewkit.Writer
 	searchWriter       searchkit.Writer
@@ -32,7 +33,7 @@ type Store struct {
 type StoreOption func(*Store)
 
 func New(db *sql.DB, options ...StoreOption) *Store {
-	store := &Store{db: db, viewsWriter: defaultTestViewsWriter, planningWriter: defaultTestPlanningWriter}
+	store := &Store{db: db, viewsWriter: defaultTestViewsWriter, planningWriter: defaultTestPlanningWriter, recordFlowWriter: defaultTestProjectRecordFlowWriter}
 	for _, option := range options {
 		option(store)
 	}
@@ -303,7 +304,7 @@ func redactRestrictedDefinitionData(definition *ProjectDefinition) {
 		kind.FieldBindings = slices.Clone(kind.FieldBindings)
 		for j := range kind.FieldBindings {
 			binding := &kind.FieldBindings[j]
-			if len(kind.ReadGroupIDs) != 0 || binding.hasReadRestrictions() {
+			if len(kind.ReadGroupIDs) != 0 || binding.HasReadRestrictions() {
 				binding.DefaultValue = nil
 			}
 		}

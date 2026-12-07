@@ -18,21 +18,6 @@ const (
 	maxFormulaTextBytes  = 32768
 )
 
-type FormulaDefinition struct {
-	ResultKind string            `json:"resultKind"`
-	Expression FormulaExpression `json:"expression"`
-}
-
-type FormulaExpression struct {
-	Op             string              `json:"op"`
-	FieldID        string              `json:"fieldId,omitempty"`
-	RollupID       string              `json:"rollupId,omitempty"`
-	StatusCategory string              `json:"statusCategory,omitempty"`
-	Kind           string              `json:"kind,omitempty"`
-	Value          json.RawMessage     `json:"value,omitempty"`
-	Args           []FormulaExpression `json:"args,omitempty"`
-}
-
 type formulaRollupRef struct {
 	ID             string
 	StatusCategory string
@@ -76,7 +61,7 @@ func normalizeFieldFormula(field Field) error {
 		}
 		return nil
 	}
-	if field.Required || field.hasWriteRestrictions() {
+	if field.Required || field.HasWriteRestrictions() {
 		return readOnlyFormula()
 	}
 	if field.Formula == nil || !isFormulaResultKind(field.Formula.ResultKind) {

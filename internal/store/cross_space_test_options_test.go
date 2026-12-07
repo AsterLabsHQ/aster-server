@@ -25,7 +25,7 @@ func CrossSpaceServiceForTest(repo *Store) *crossspacefixture.Service {
 	if repo.reviewWriter.MoveReviewIssueGates == nil {
 		repo.reviewWriter = reviewfixture.DomainWriter()
 	}
-	return crossspacefixture.New(repo.db, CrossSpaceCollaborators(repo.notificationWriter, repo.reviewWriter, repo.searchWriter))
+	return crossspacefixture.New(repo.db, CrossSpaceCollaborators(repo.notificationWriter, repo.reviewWriter, repo.searchWriter, repo.recordFlowWriter))
 }
 
 // CrossSpaceActorForTest retains the credential proof held by a Store fixture principal.

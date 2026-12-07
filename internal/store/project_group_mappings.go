@@ -46,7 +46,7 @@ func definitionGroupReferences(definition *ProjectDefinition) []*[]string {
 		if kind.ActionPolicy != nil {
 			policy := *kind.ActionPolicy
 			kind.ActionPolicy = &policy
-			for _, rule := range policy.ruleSlots() {
+			for _, rule := range policy.RuleSlots() {
 				if *rule != nil {
 					copied := **rule
 					*rule = &copied

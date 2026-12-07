@@ -7,19 +7,6 @@ import (
 	"slices"
 )
 
-type ProjectDefinitionPublishChange struct {
-	Kind   string `json:"kind"`
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Action string `json:"action"`
-}
-
-type ProjectDefinitionPublishTypeImpact struct {
-	TypeID              string `json:"typeId"`
-	ActiveRecordCount   int64  `json:"activeRecordCount"`
-	ArchivedRecordCount int64  `json:"archivedRecordCount"`
-}
-
 func projectDefinitionImpact(ctx context.Context, scope configScope, previous, proposed ProjectDefinition) (
 	[]ProjectDefinitionPublishChange, []ProjectDefinitionPublishTypeImpact, error,
 ) {

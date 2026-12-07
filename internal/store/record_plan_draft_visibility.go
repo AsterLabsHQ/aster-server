@@ -245,7 +245,7 @@ func (draft recordPlanDraftAccess) loadVisibleDraftValues(ctx context.Context, s
 				ports[visibleDraftPort{anchor: anchor.record.ID, ProjectPlanDeliverableRelation: port}] = true
 				for _, id := range link.TargetIDs {
 					if ValidWorkItemID(id) && id != anchor.record.ID {
-						candidates[port.link(anchor.record.ID, id)] = true
+						candidates[deliverableRelationLink(port, anchor.record.ID, id)] = true
 					}
 				}
 			}
@@ -258,7 +258,7 @@ func (draft recordPlanDraftAccess) loadVisibleDraftValues(ctx context.Context, s
 		}
 		for key, ids := range values.live {
 			for _, id := range ids {
-				candidates[key.link(key.anchor, id)] = true
+				candidates[deliverableRelationLink(key.ProjectPlanDeliverableRelation, key.anchor, id)] = true
 			}
 		}
 	}
@@ -370,7 +370,7 @@ func (values visibleDraftValues) visibleTargets(rowID string, port ProjectPlanDe
 	result := make([]string, 0, len(ids))
 	anchor := values.anchors[rowID].record.ID
 	for _, id := range ids {
-		if values.links[port.link(anchor, id)] {
+		if values.links[deliverableRelationLink(port, anchor, id)] {
 			result = append(result, id)
 		}
 	}
@@ -382,7 +382,7 @@ func (values visibleDraftValues) scopedTargets(rowID string, port ProjectPlanDel
 	result := append([]string{}, visible...)
 	anchor := values.anchors[rowID].record.ID
 	for _, id := range prior {
-		if !values.links[port.link(anchor, id)] {
+		if !values.links[deliverableRelationLink(port, anchor, id)] {
 			result = append(result, id)
 		}
 	}
@@ -670,7 +670,7 @@ func (draft recordPlanDraftAccess) prepareVisibleDraftEdits(ctx context.Context,
 						return nil, nil, invalidRecordPlanDeliverables()
 					}
 					recordsToCheck[id] = true
-					requestedLinks[link.ProjectPlanDeliverableRelation.link(row.RecordID, id)] = true
+					requestedLinks[deliverableRelationLink(link.ProjectPlanDeliverableRelation, row.RecordID, id)] = true
 				}
 			}
 		}

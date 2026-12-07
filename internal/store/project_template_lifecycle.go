@@ -54,7 +54,7 @@ func (s *Store) CreateTemplate(ctx context.Context, actor Principal, input Creat
 			}
 		} else {
 			var definition ProjectDefinition
-			definition.initializeLists()
+			definition.InitializeLists()
 			contents = projectTemplateContentsFor(definition, []Module{}, nil, nil, nil, nil)
 		}
 		template.SpaceID = input.SpaceID
@@ -124,7 +124,7 @@ func deriveProjectTemplateContents(ctx context.Context, tx *sql.Tx, tenantID str
 		return projectTemplateContents{}, err
 	}
 	contents.definition.Revision = 0
-	contents.definition.initializeLists()
+	contents.definition.InitializeLists()
 	return contents, nil
 }
 

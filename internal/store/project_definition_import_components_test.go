@@ -81,12 +81,12 @@ func TestProjectImportComponentDependenciesAndRewrite(t *testing.T) {
 		return ProjectTemplateImportReference{Kind: kind, ID: "shared"}
 	}
 	field, role, kind, form, flow, relation, rollup := key("field"), key("role"), key("type"), key("form"), key("workflow"), key("relation"), key("rollup")
-	task := ProjectTemplateImportReference{"type", "task"}
-	secondRole := ProjectTemplateImportReference{"role", "z-role"}
-	amount := ProjectTemplateImportReference{"field", "amount"}
-	transition := ProjectTemplateImportReference{"form", "transition"}
-	creation := ProjectTemplateImportReference{"form", "create"}
-	nodeFlow := ProjectTemplateImportReference{"workflow", "node-workflow"}
+	task := ProjectTemplateImportReference{Kind: "type", ID: "task"}
+	secondRole := ProjectTemplateImportReference{Kind: "role", ID: "z-role"}
+	amount := ProjectTemplateImportReference{Kind: "field", ID: "amount"}
+	transition := ProjectTemplateImportReference{Kind: "form", ID: "transition"}
+	creation := ProjectTemplateImportReference{Kind: "form", ID: "create"}
+	nodeFlow := ProjectTemplateImportReference{Kind: "workflow", ID: "node-workflow"}
 	for _, entry := range []struct {
 		ref  ProjectTemplateImportReference
 		want []ProjectTemplateImportReference
@@ -126,7 +126,7 @@ func TestProjectImportComponentDependenciesAndRewrite(t *testing.T) {
 			t.Fatalf("wrong final identity for %+v: %+v", component.Ref, next)
 		}
 		for _, dependency := range component.Dependencies {
-			if !slices.Contains(next.Dependencies, ProjectTemplateImportReference{dependency.Kind, remap[dependency]}) {
+			if !slices.Contains(next.Dependencies, ProjectTemplateImportReference{Kind: dependency.Kind, ID: remap[dependency]}) {
 				t.Fatalf("missing mapped dependency for %+v: %+v", next.Ref, dependency)
 			}
 		}
@@ -151,7 +151,7 @@ func TestProjectImportComponentDependenciesAndRewrite(t *testing.T) {
 		string(binding.DefaultValue) != `"shared"` {
 		t.Fatalf("wrong type rewrite: %+v", mappedType)
 	}
-	for _, rule := range mappedType.ActionPolicy.rules() {
+	for _, rule := range mappedType.ActionPolicy.Rules() {
 		if len(rule.RoleIDs) > 0 && rule.RoleIDs[0] != "new-role" || len(rule.GroupIDs) > 0 && rule.GroupIDs[0] != "shared" {
 			t.Fatalf("wrong action rule: %+v", rule)
 		}

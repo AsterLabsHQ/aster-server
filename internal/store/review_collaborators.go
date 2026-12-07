@@ -258,7 +258,7 @@ func bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapsh
 			if index < 0 {
 				return reviewkit.PreparedReviewElementAdd{}, missingReviewElementKey()
 			}
-			entry := definition.ReviewElements[index].generation("")
+			entry := definition.ReviewElements[index].Generation("")
 			if plan := scope.node.PlanDeliverables; plan != nil {
 				index := slices.IndexFunc(plan.Generate, func(item ProjectPlanDeliverableGeneration) bool { return item.ElementKey == elementKey })
 				if index >= 0 {
@@ -272,7 +272,7 @@ func bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapsh
 			if err := checkPlanDeliverableGenerationConditions(definition, kind, entry); err != nil {
 				return reviewkit.PreparedReviewElementAdd{}, err
 			}
-			if !entry.appliesTo(scope.source.Values) {
+			if !planDeliverableGenerationAppliesTo(entry, scope.source.Values) {
 				return reviewkit.PreparedReviewElementAdd{}, conflict("review_element_condition_unmet", "此工作项不满足评审要素的生成条件")
 			}
 			return reviewkit.PreparedReviewElementAdd{

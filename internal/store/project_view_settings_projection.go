@@ -157,7 +157,7 @@ func (projection projectViewSettingsProjection) readableFields(ctx context.Conte
 	for id, field := range fields {
 		// There is no record on which to prove a per-item role assignment.
 		if projection.access.writing {
-			readable[id] = !field.hasReadRestrictions() || matchesGroupIDs(groups, field.ReadGroupIDs)
+			readable[id] = !field.HasReadRestrictions() || matchesGroupIDs(groups, field.ReadGroupIDs)
 			continue
 		}
 		ok, err := projection.access.allowsField(ctx, Record{TypeID: typeID}, fieldDefinitionAccess(field).read, false)

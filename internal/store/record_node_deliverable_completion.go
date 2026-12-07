@@ -250,7 +250,7 @@ func (command deliverableNodeCompletion) finish(access recordAccess, before Reco
 		attempt.State != nodeActive || attempt.InvalidatedAt != nil || attempt.ArchivedByWorkflowMigration || len(attempt.Votes) != 0 {
 		return invalidDeliverableNodeCompletion()
 	}
-	attempt.finish(outgoing, before.Values, now)
+	finishRecordNodeAttempt(attempt, outgoing, before.Values, now)
 	return nil
 }
 

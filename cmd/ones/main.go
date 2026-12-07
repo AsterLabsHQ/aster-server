@@ -263,6 +263,7 @@ func newStore(db *sql.DB, hooks crossspacekit.Hooks, opts ...store.StoreOption) 
 		store.WithNotificationWriter(notification.Writer()), store.WithCrossSpaceHooks(hooks),
 		store.WithReviewWriter(review.Writer()),
 		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
+		store.WithProjectRecordFlowWriter(definition.RecordFlowWriter()),
 		store.WithSearchWriter(domainsearch.Writer()),
 		store.WithViewsWriter(domainviews.Writer()),
 		store.WithPlanningWriter(planning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))))
@@ -402,7 +403,10 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	repo := newStore(txManager.DB(), crossSpace.Hooks(),
 		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
-	apiConfig.Definition = api.NewDefinitionService(txManager, identities, api.WithDefinitionStore(repo))
+	apiConfig.Definition = api.NewDefinitionService(txManager, identities,
+		api.WithDefinitionStore(repo),
+		definition.WithCrossSpaceHooks(crossSpace.Hooks()),
+	)
 	imports := api.NewImportExportService(txManager, repo)
 	apiConfig.ImportExport = imports
 	apiConfig.Review = api.NewReviewService(txManager, repo)

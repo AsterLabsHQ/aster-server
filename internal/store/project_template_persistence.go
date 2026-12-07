@@ -268,7 +268,7 @@ func (s *Store) TemplateRelease(ctx context.Context, actor Principal, templateID
 		return ProjectTemplateRelease{}, err
 	}
 	if !includeRestricted {
-		if err := result.filterMemberVisibility(ctx, tx, actor, root.SpaceID); err != nil {
+		if err := filterProjectTemplateReleaseMemberVisibility(&result, ctx, tx, actor, root.SpaceID); err != nil {
 			return ProjectTemplateRelease{}, err
 		}
 	}
@@ -278,13 +278,13 @@ func (s *Store) TemplateRelease(ctx context.Context, actor Principal, templateID
 	return result, tx.Commit()
 }
 
-func (preview *ProjectTemplateRelease) filterMemberVisibility(ctx context.Context, tx *sql.Tx, actor Principal, spaceID string) error {
+func filterProjectTemplateReleaseMemberVisibility(preview *ProjectTemplateRelease, ctx context.Context, tx *sql.Tx, actor Principal, spaceID string) error {
 	scope := permissionGroupScope{spaceID: spaceID}
 	groups, err := activePermissionGroupIDs(ctx, tx, actor, scope)
 	if err != nil {
 		return err
 	}
-	preview.filterGroupRestrictedTypes(groups)
+	filterProjectTemplateReleaseGroupRestrictedTypes(preview, groups)
 	preview.Configuration.Modules, err = filterModuleVisibility(ctx, tx, actor, scope, preview.Configuration.Modules)
 	return err
 }

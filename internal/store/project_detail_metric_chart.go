@@ -18,24 +18,6 @@ const (
 	projectDetailMetricNodeSubtasks      = "node_subtasks"
 )
 
-type ProjectDetailMetricChart struct {
-	Key        string                    `json:"key"`
-	Name       string                    `json:"name"`
-	Source     ProjectDetailMetricSource `json:"source"`
-	Query      PanoramaMetricQueryInput  `json:"query"`
-	Display    MetricChartDisplay        `json:"display"`
-	UpdateMode string                    `json:"updateMode,omitempty"`
-}
-
-type ProjectDetailMetricSource struct {
-	Kind       string `json:"kind"`
-	TypeID     string `json:"typeId,omitempty"`
-	RelationID string `json:"relationId,omitempty"`
-	Direction  string `json:"direction,omitempty"`
-	WorkflowID string `json:"workflowId,omitempty"`
-	NodeID     string `json:"nodeId,omitempty"`
-}
-
 func normalizeProjectDetailMetricCharts(charts []ProjectDetailMetricChart) ([]ProjectDetailMetricChart, error) {
 	if len(charts) > MaxProjectDetailMetricCharts {
 		return nil, invalid("invalid_project_detail_metric_chart", "每个工作项类型最多配置 50 张详情图表")
@@ -190,7 +172,7 @@ func validatePublishedProjectDetailMetricChart(definition ProjectDefinition, anc
 			}
 			for _, binding := range kind.FieldBindings {
 				if field, ok := fields[binding.FieldID]; ok && slices.Contains(requested, binding.FieldID) {
-					kinds[field.ID] = panoramaFieldKind(binding.asProjectField(field))
+					kinds[field.ID] = panoramaFieldKind(binding.AsProjectField(field))
 				}
 			}
 			break

@@ -24,6 +24,7 @@ func newIdentityTestRepository(db *sql.DB, options ...store.StoreOption) (*store
 		domainidentity.WithProjectMemberDeactivation(api.NewDefinitionService(tx, nil).ApplyProjectMemberDeactivation))
 	repo := store.New(db, append(options,
 		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
+		store.WithProjectRecordFlowWriter(definition.RecordFlowWriter()),
 		store.WithReviewWriter(review.Writer()),
 		store.WithSearchWriter(domainsearch.Writer()),
 		store.WithViewsWriter(domainviews.Writer()),

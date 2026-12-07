@@ -16,23 +16,6 @@ import (
 
 const maxWorkflowUpgradeAttempts = 10
 
-type ProjectWorkflowUpgradeCounts struct {
-	Eligible          int64 `json:"eligible"`
-	NeedsConfirmation int64 `json:"needsConfirmation"`
-	Completed         int64 `json:"completed"`
-}
-
-type ProjectWorkflowUpgradeStatus struct {
-	DefinitionRevision int64                            `json:"definitionRevision"`
-	State              string                           `json:"state"`
-	ErrorCode          string                           `json:"errorCode,omitempty"`
-	Upgraded           int64                            `json:"upgraded"`
-	NeedsConfirmation  int64                            `json:"needsConfirmation"`
-	Completed          int64                            `json:"completed"`
-	Items              []RecordWorkflowMigrationOutcome `json:"items"`
-	NextAfter          string                           `json:"nextAfter,omitempty"`
-}
-
 type workflowUpgradeCandidate struct {
 	id, typeID, workflowID, statusID string
 	flow                             recordFlowSnapshot

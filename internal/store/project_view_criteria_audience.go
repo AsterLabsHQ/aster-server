@@ -85,7 +85,7 @@ func (catalog viewCatalog) sharedCriteriaReadability(typeID string) func(string)
 	fields := indexBy(catalog.types[typeID].Fields, func(field Field) string { return field.ID })
 	rollups := catalog.sharedCriteriaRollups(typeID)
 	return formulaReadabilityWithRollups(fields, func(id string) bool {
-		return !fields[id].hasReadRestrictions()
+		return !fields[id].HasReadRestrictions()
 	}, func(ref formulaRollupRef) bool { return rollups[ref.ID] })
 }
 
@@ -153,6 +153,6 @@ func (catalog viewCatalog) publicCriteriaField(typeID, fieldID string) bool {
 		return true
 	}
 	return slices.ContainsFunc(catalog.types[typeID].Fields, func(field Field) bool {
-		return field.ID == fieldID && !field.hasReadRestrictions()
+		return field.ID == fieldID && !field.HasReadRestrictions()
 	})
 }

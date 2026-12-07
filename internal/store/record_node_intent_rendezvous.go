@@ -138,7 +138,7 @@ func gatherNodeIntentConsents(ctx context.Context, primary admittedNodeIntent, i
 		votes = append(votes, vote)
 	}
 	confirmed := make(map[string]bool, len(eligible))
-	for _, voter := range primary.admission.state.Attempts[primary.admission.index].confirmedMembers() {
+	for _, voter := range primary.admission.state.Attempts[primary.admission.index].ConfirmedMembers() {
 		if primary.admission.eligible[voter] {
 			confirmed[voter] = true
 		}
@@ -209,7 +209,7 @@ type recordNodeConsentEvent struct {
 // a successfully completed node, never for a waiting or failed attempt.
 func materializeNodeIntentConsent(attempt *RecordNodeAttempt, vote admittedNodeIntent) recordNodeConsentEvent {
 	input, actor := vote.admission.input, vote.access.actor
-	already := slices.Contains(attempt.confirmedMembers(), actor.MemberID)
+	already := slices.Contains(attempt.ConfirmedMembers(), actor.MemberID)
 	data := map[string]any{"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": vote.admission.record.WorkflowID, "completed": false}
 	event := recordNodeConsentEvent{actor: actor, data: data}
 	if vote.admission.node.Conclusion != nil {
@@ -219,6 +219,6 @@ func materializeNodeIntentConsent(attempt *RecordNodeAttempt, vote admittedNodeI
 			data["conclusionRevised"] = true
 		}
 	}
-	attempt.confirm(actor.MemberID, already, false, input, nil, nil, nil, nodeActionTime())
+	confirmRecordNodeAttempt(attempt, actor.MemberID, already, false, input, nil, nil, nil, nodeActionTime())
 	return event
 }

@@ -6,14 +6,15 @@ import (
 
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
 )
 
-func automationWorkerCollaborators(crossSpace crossspacekit.Hooks, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer) automationkit.WorkerCollaborators {
+func automationWorkerCollaborators(crossSpace crossspacekit.Hooks, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer, recordFlowWriter definitionkit.ProjectRecordFlowWriter) automationkit.WorkerCollaborators {
 	withWriters := func(ctx context.Context) context.Context {
-		return reviewkit.WithWriter(searchkit.WithWriter(crossspacekit.WithHooks(ctx, crossSpace), searchWriter), reviewWriter)
+		return definitionkit.WithProjectRecordFlowWriter(reviewkit.WithWriter(searchkit.WithWriter(crossspacekit.WithHooks(ctx, crossSpace), searchWriter), reviewWriter), recordFlowWriter)
 	}
 	return automationkit.WorkerCollaborators{
 		LockedProjectScopeActive: lockedProjectScopeActive,

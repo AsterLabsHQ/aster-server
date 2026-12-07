@@ -241,7 +241,7 @@ func recordWorkflowMigratedNodeState(id, start string, graph recordNodeGraph, st
 }
 
 func compatibleRecordWorkflowMigrationApproval(previous, target recordFlowSnapshot, from, to ProjectWorkflowNode, origin RecordNodeAttempt) bool {
-	if hasRequiredMigrationNodeDeliverables(to) || to.Conclusion.hasElementRules() ||
+	if hasRequiredMigrationNodeDeliverables(to) || to.Conclusion.HasElementRules() ||
 		(to.RequireActualWorkTime && !from.RequireActualWorkTime) ||
 		(to.Restricted && !from.Restricted) ||
 		!sameDefinition(from.Conclusion, to.Conclusion) {

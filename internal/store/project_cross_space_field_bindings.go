@@ -72,7 +72,7 @@ func publicCrossSpaceCandidateFields(fields map[string]ProjectField, kind Projec
 	var catalog []CrossSpaceCandidateField
 	for _, binding := range kind.FieldBindings {
 		field := fields[binding.FieldID]
-		if binding.hasReadRestrictions() || (field.Kind != "text" && field.Kind != "select" && field.Kind != "multi_select") {
+		if binding.HasReadRestrictions() || (field.Kind != "text" && field.Kind != "select" && field.Kind != "multi_select") {
 			continue
 		}
 		catalog = append(catalog, CrossSpaceCandidateField{ID: field.ID, Name: field.Name, Kind: field.Kind, Options: field.Options})

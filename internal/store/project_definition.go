@@ -8,28 +8,6 @@ import (
 	"slices"
 )
 
-type ProjectDefinitionDraft struct {
-	ProjectID            string                            `json:"projectId"`
-	Revision             int64                             `json:"revision"`
-	BaseProjectRevision  int64                             `json:"baseProjectRevision"`
-	RestoredFromRevision int64                             `json:"restoredFromRevision,omitempty"`
-	Configuration        ProjectDefinition                 `json:"configuration"`
-	TemplateUpgrade      *ProjectDefinitionTemplateUpgrade `json:"templateUpgrade,omitempty"`
-}
-
-type SaveProjectDefinitionDraftInput struct {
-	Revision            int64             `json:"revision"`
-	BaseProjectRevision int64             `json:"baseProjectRevision"`
-	Configuration       ProjectDefinition `json:"configuration"`
-}
-
-type PublishProjectDefinitionDraftInput struct {
-	Revision              int64  `json:"revision"`
-	BaseProjectRevision   int64  `json:"baseProjectRevision"`
-	PreviewHash           string `json:"previewHash,omitempty"`
-	AutoUpgradeUnfinished bool   `json:"autoUpgradeUnfinished,omitempty"`
-}
-
 func (s *Store) ProjectDefinitionDraft(ctx context.Context, actor Principal, projectID string) (ProjectDefinitionDraft, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -224,7 +202,7 @@ func (scope configScope) publishProjectDefinitionDraft(ctx context.Context, acto
 			return ProjectConfig{}, err
 		}
 	}
-	if err := preview.finalize(actor, draft.Configuration); err != nil {
+	if err := finalizeProjectDefinitionPreview(preview, actor, draft.Configuration); err != nil {
 		return ProjectConfig{}, err
 	}
 	if !preview.CanPublish {

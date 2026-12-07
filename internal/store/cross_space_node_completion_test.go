@@ -38,7 +38,7 @@ func TestCrossSpaceNodeCompletionReceiptUsesTheCheckedAttemptAndSuccessors(t *te
 	after.Status, after.Revision = "closed", 6
 	state := recordNodeState{Attempts: []RecordNodeAttempt{
 		{NodeID: "build", Attempt: 3, State: nodeCompleted, SelectedSuccessorIDs: []string{"publish"}},
-		{NodeID: "publish", Attempt: 1, State: nodeActive, automationCause: automationCause{ProjectID: "earlier", RunID: "r2"}},
+		{NodeID: "publish", Attempt: 1, State: nodeActive, AutomationCause: automationCause{ProjectID: "earlier", RunID: "r2"}},
 		{NodeID: "ignored", Attempt: 1, State: "waiting"},
 	}}
 	mutation := recordNodeMutation{openedFrom: 1, automationCause: command.cause}
@@ -55,7 +55,7 @@ func TestCrossSpaceNodeCompletionReceiptUsesTheCheckedAttemptAndSuccessors(t *te
 		t.Fatal("the completion authorized a different successor")
 	}
 	activation := map[string]any{"nodeId": "publish", "workflowId": "flow", "attempt": 1}
-	activationCause := state.Attempts[1].automationCause
+	activationCause := state.Attempts[1].AutomationCause
 	if !receipt.matches(tx, actor, "project", "work_item.node_activated", receipt.record, activation, nil, activationCause) ||
 		receipt.matches(tx, actor, "project", "work_item.node_activated", receipt.record, activation, nil, command.cause) {
 		t.Fatal("the activation did not enforce its exact prerequisite cause")

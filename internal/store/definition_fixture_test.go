@@ -21,6 +21,7 @@ func definitionActorForTest(principal store.Principal) definitionfixture.Actor {
 func newDefinitionTestStore(conn *sql.DB, options ...store.StoreOption) *store.Store {
 	return store.New(conn, append(options,
 		store.WithSpaceAuditWriter(definitionfixture.AppendSpaceEventTx),
+		store.WithProjectRecordFlowWriter(definitionfixture.RecordFlowWriter()),
 		store.WithSearchWriter(searchfixture.Writer()),
 		store.WithPlanningWriter(planningfixture.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))),
 	)...)

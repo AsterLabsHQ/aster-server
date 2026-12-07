@@ -9,17 +9,6 @@ import (
 	"strings"
 )
 
-type ProjectTemplateUpgradeChange struct {
-	ID         string   `json:"id"`
-	Section    string   `json:"section"`
-	ObjectID   string   `json:"objectId"`
-	Name       string   `json:"name"`
-	Action     string   `json:"action"`
-	Resolution string   `json:"resolution,omitempty"`
-	Protected  bool     `json:"protected,omitempty"`
-	Fields     []string `json:"fields"`
-}
-
 type templateUpgradeValue struct {
 	value   any
 	present bool

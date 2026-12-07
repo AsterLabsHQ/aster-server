@@ -7,14 +7,6 @@ import (
 	"errors"
 )
 
-// ProjectDefinitionTemplateUpgrade identifies the template change awaiting
-// approval on the project's ordinary definition draft.
-type ProjectDefinitionTemplateUpgrade struct {
-	TemplateID       string                         `json:"templateId"`
-	TemplateRevision int64                          `json:"templateRevision"`
-	Conflicts        []ProjectTemplateUpgradeChange `json:"conflicts"`
-}
-
 func projectDefinitionTemplateUpgrade(upgrade *projectTemplateUpgradeDraft) *ProjectDefinitionTemplateUpgrade {
 	return &ProjectDefinitionTemplateUpgrade{
 		TemplateID: upgrade.TemplateID, TemplateRevision: upgrade.TemplateRevision,

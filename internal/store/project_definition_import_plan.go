@@ -9,25 +9,6 @@ import (
 	"github.com/google/uuid"
 )
 
-type ProjectTemplateImportRename struct {
-	ProjectTemplateImportReference
-	TargetKey  string `json:"targetKey,omitempty"`
-	TargetName string `json:"targetName"`
-}
-
-type ProjectTemplateImportItem struct {
-	ProjectTemplateImportReference
-	Key            string                           `json:"key,omitempty"`
-	Name           string                           `json:"name"`
-	TargetID       string                           `json:"targetId"`
-	TargetKey      string                           `json:"targetKey,omitempty"`
-	TargetName     string                           `json:"targetName"`
-	Selected       bool                             `json:"selected"`
-	Action         string                           `json:"action"`
-	ConflictReason string                           `json:"conflictReason,omitempty"`
-	Dependencies   []ProjectTemplateImportReference `json:"dependencies"`
-}
-
 func planTemplateImportComponents(sourceComponents, targetComponents []projectImportComponent, selections []ProjectTemplateImportReference, renames []ProjectTemplateImportRename) ([]projectImportComponent, []projectImportComponent, []ProjectTemplateImportItem, error) {
 	sourceByID := make(map[ProjectTemplateImportReference]projectImportComponent, len(sourceComponents))
 	for _, component := range sourceComponents {

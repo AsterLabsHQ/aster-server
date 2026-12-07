@@ -162,7 +162,7 @@ func createBusinessLineDefaultError(code string) error {
 }
 
 func requireCreateBusinessLine(policy *ProjectBusinessLineForm, values map[string]json.RawMessage) error {
-	if policy.required(values) {
+	if projectBusinessLineFormRequired(policy, values) {
 		return invalid("business_line_required", "请填写业务线")
 	}
 	return nil

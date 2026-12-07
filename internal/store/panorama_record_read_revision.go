@@ -66,7 +66,7 @@ func panoramaRecordReadProjection(ctx context.Context, tx *sql.Tx, actor Princip
 			fields := indexBy(source.catalogFields, func(field Field) string { return field.ID })
 			readable = formulaReadabilityWithRollups(fields, func(id string) bool {
 				field := fields[id]
-				return !field.hasReadRestrictions() || slices.ContainsFunc(field.ReadGroupIDs, func(group string) bool {
+				return !field.HasReadRestrictions() || slices.ContainsFunc(field.ReadGroupIDs, func(group string) bool {
 					return groups[[2]string{sourceID, group}]
 				})
 			}, func(formulaRollupRef) bool { return false })

@@ -7,21 +7,6 @@ import (
 	"time"
 )
 
-type TemplateRecycleBinEntry struct {
-	ID                string     `json:"id"`
-	Name              string     `json:"name"`
-	Description       string     `json:"description,omitempty"`
-	SpaceID           string     `json:"spaceId,omitempty"`
-	Revision          int64      `json:"revision"`
-	DeletedAt         *time.Time `json:"deletedAt,omitempty"`
-	DeletedByMemberID string     `json:"deletedByMemberId,omitempty"`
-}
-
-type TemplateRecycleBinPage struct {
-	Items      []TemplateRecycleBinEntry `json:"items"`
-	NextCursor string                    `json:"nextCursor,omitempty"`
-}
-
 const templateManageableToMember = `EXISTS (
 	SELECT 1 FROM space_effective_members m WHERE (m.tenant_id, m.space_id, m.member_id) = (t.tenant_id, t.space_id, $2)
 	AND m.role = 'admin')`

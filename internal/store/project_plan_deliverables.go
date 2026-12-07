@@ -14,47 +14,12 @@ const (
 	maxPlanDeliverableGenerationCriteria = 10
 )
 
-type ProjectPlanDeliverables struct {
-	FieldIDs  []string                           `json:"fieldIds,omitempty"`
-	Relations []ProjectPlanDeliverableRelation   `json:"relations,omitempty"`
-	Generate  []ProjectPlanDeliverableGeneration `json:"generate,omitempty"`
-}
-
-type ProjectPlanDeliverableRelation struct {
-	RelationID string `json:"relationId"`
-	Direction  string `json:"direction"`
-}
-
-type ProjectPlanDeliverableGeneration struct {
-	ID                string `json:"id"`
-	TargetTypeID      string `json:"targetTypeId,omitempty"`
-	WorkflowID        string `json:"workflowId,omitempty"`
-	Title             string `json:"title,omitempty"`
-	RequireCompletion bool   `json:"requireCompletion,omitempty"`
-	// Values prefill the generated work item, as a review element carries its checklist.
-	Values map[string]json.RawMessage `json:"values,omitempty"`
-	// Conditions on the source work item's values decide, when it is created, whether this
-	// deliverable is generated. Every condition must match.
-	Conditions []ProjectNodeCondition `json:"conditions,omitempty"`
-	// ConclusionNodeID names the node of the deliverable's workflow whose current overall conclusion
-	// is the deliverable's conclusion, so parallel or repeated reviews cannot make it ambiguous.
-	ConclusionNodeID string `json:"conclusionNodeId,omitempty"`
-	// RequireConclusion also gates completion on that conclusion: not_failed accepts passed or
-	// neutral, passed accepts only passed.
-	RequireConclusion string `json:"requireConclusion,omitempty"`
-	// Authored references supply only ID, ElementKey, and Overrides. Expanded entries
-	// keep ElementKey and inherit Trimmable for generation and gate history.
-	ElementKey string                         `json:"elementKey,omitempty"`
-	Overrides  *ProjectReviewElementOverrides `json:"overrides,omitempty"`
-	Trimmable  bool                           `json:"trimmable,omitempty"`
-}
-
 const (
 	PlanDeliverableConclusionNotFailed = "not_failed"
 	PlanDeliverableConclusionPassed    = "passed"
 )
 
-func (entry ProjectPlanDeliverableGeneration) appliesTo(values map[string]json.RawMessage) bool {
+func planDeliverableGenerationAppliesTo(entry ProjectPlanDeliverableGeneration, values map[string]json.RawMessage) bool {
 	for _, condition := range entry.Conditions {
 		if !nodeConditionMatches(condition, values) {
 			return false
@@ -109,7 +74,7 @@ func checkPlanDeliverableGenerationConditions(config ProjectDefinition, source P
 			return invalid("invalid_project_plan_deliverable_condition", "生成条件须引用来源工作项类型已绑定的字段及其有效取值")
 		}
 		if slices.ContainsFunc(source.FieldBindings, func(binding ProjectFieldBinding) bool {
-			return binding.FieldID == condition.FieldID && binding.hasReadRestrictions()
+			return binding.FieldID == condition.FieldID && binding.HasReadRestrictions()
 		}) {
 			return invalid("restricted_plan_deliverable_condition_field", "交付物生成条件不能使用读取权限受限的字段")
 		}
@@ -300,7 +265,7 @@ func visitProjectPlanDeliverableGenerationIssues(config ProjectDefinition, types
 				}
 			} else if (entry.ElementKey != "" || location.Section == "nodeResources") && slices.ContainsFunc(entry.Conditions, func(condition ProjectNodeCondition) bool {
 				field := fields[condition.FieldID]
-				return field.ID == "" || validateRecordFieldValue(field.asProjectField(false), condition.Equals) != nil
+				return field.ID == "" || validateRecordFieldValue(field.AsProjectField(false), condition.Equals) != nil
 			}) {
 				if visit(invalid("invalid_project_plan_deliverable_condition", "生成条件须引用已定义字段及其有效取值"), location) {
 					return true
@@ -357,7 +322,7 @@ func visitProjectPlanDeliverableGenerationIssues(config ProjectDefinition, types
 	}
 	for _, element := range config.ReviewElements {
 		location := TemplatePublicationLocation{Section: "reviewElements", ID: element.Key, Name: element.Title}
-		plan := ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{element.generation(element.Key)}}
+		plan := ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{element.Generation(element.Key)}}
 		if check("", &plan, location) {
 			return true
 		}

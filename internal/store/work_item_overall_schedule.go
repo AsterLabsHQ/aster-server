@@ -2,12 +2,6 @@ package store
 
 import "slices"
 
-type WorkItemOverallSchedule struct {
-	DateRangeFieldID string   `json:"dateRangeFieldId"`
-	EstimateFieldID  string   `json:"estimateFieldId"`
-	RoleIDs          []string `json:"roleIds"`
-}
-
 func cloneWorkItemOverallSchedule(value *WorkItemOverallSchedule) *WorkItemOverallSchedule {
 	if value == nil {
 		return nil

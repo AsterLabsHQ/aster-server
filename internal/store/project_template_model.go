@@ -7,56 +7,10 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 )
 
 // SourceID identifies a portable view within the template. Instantiation assigns a new ID.
 type ProjectTemplateSharedView = templateViewSnapshot
-
-type ProjectTemplateDraftSummary struct {
-	Template
-	DraftRevision               int64  `json:"draftRevision"`
-	ProjectID                   string `json:"projectId,omitempty"`
-	SourceProjectConfigRevision int64  `json:"sourceProjectConfigRevision,omitempty"`
-}
-
-type ProjectTemplateDraft struct {
-	ProjectTemplateDraftSummary
-	Configuration ProjectConfig               `json:"configuration"`
-	Definition    *ProjectDefinition          `json:"definition,omitempty"`
-	SharedViews   []ProjectTemplateSharedView `json:"sharedViews"`
-}
-
-type ProjectTemplateRelease struct {
-	Template
-	DraftRevision               int64                       `json:"draftRevision,omitempty"`
-	AutoUpgradeUnfinished       bool                        `json:"autoUpgradeUnfinished,omitempty"`
-	PublishedAt                 time.Time                   `json:"publishedAt,omitzero"`
-	SourceProjectID             string                      `json:"sourceProjectId,omitempty"`
-	SourceProjectConfigRevision int64                       `json:"sourceProjectConfigRevision,omitempty"`
-	Configuration               ProjectConfig               `json:"configuration"`
-	Definition                  *ProjectDefinition          `json:"definition,omitempty"`
-	SharedViews                 []ProjectTemplateSharedView `json:"sharedViews"`
-}
-
-type PublishProjectTemplateDraftInput struct {
-	DraftRevision         int64 `json:"draftRevision"`
-	AutoUpgradeUnfinished bool  `json:"autoUpgradeUnfinished,omitempty"`
-}
-
-type SaveProjectTemplateDraftInput struct {
-	DraftRevision       int64                        `json:"draftRevision"`
-	Name                string                       `json:"name"`
-	Description         string                       `json:"description,omitempty"`
-	ProjectID           string                       `json:"projectId,omitempty"`
-	CapturePreviewHash  string                       `json:"capturePreviewHash,omitempty"`
-	Definition          *ProjectDefinition           `json:"definition,omitempty"`
-	Modules             *[]Module                    `json:"modules,omitempty"`
-	TaskTemplates       *[]TaskTemplate              `json:"taskTemplates,omitempty"`
-	SharedViews         *[]ProjectTemplateSharedView `json:"sharedViews,omitempty"`
-	AutomationTemplates *[]AutomationTemplate        `json:"automationTemplates,omitempty"`
-	RecordNumberSeries  *[]RecordNumberSeries        `json:"recordNumberSeries,omitempty"`
-}
 
 func normalizeProjectTemplateTitle(name, description *string) error {
 	*name, *description = strings.TrimSpace(*name), strings.TrimSpace(*description)
@@ -321,7 +275,7 @@ func (contents projectTemplateContents) preview(includeRestricted bool) (Project
 	return contents.config, &definition, contents.views
 }
 
-func (preview *ProjectTemplateRelease) filterGroupRestrictedTypes(groups []string) {
+func filterProjectTemplateReleaseGroupRestrictedTypes(preview *ProjectTemplateRelease, groups []string) {
 	config := &preview.Configuration
 	visibleTypes := filterReleaseItems(config.Types, func(kind Type) bool {
 		return len(kind.ReadGroupIDs) == 0 || matchesGroupIDs(groups, kind.ReadGroupIDs)

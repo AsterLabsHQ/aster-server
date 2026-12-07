@@ -21,91 +21,6 @@ type RecordNodeActionInput struct {
 	OverallConclusionID string `json:"overallConclusionId,omitempty"`
 }
 
-type RecordNodeFlow struct {
-	SubmissionProfile string                           `json:"submissionProfile,omitempty"`
-	RecordID          string                           `json:"recordId"`
-	Revision          int64                            `json:"-"`
-	WorkflowID        string                           `json:"workflowId"`
-	Status            string                           `json:"status"`
-	State             string                           `json:"state"`
-	NodeFlow          ProjectNodeFlow                  `json:"nodeFlow"`
-	Forms             map[string]*RecordTransitionForm `json:"forms"`
-	Nodes             []RecordNode                     `json:"nodes"`
-	Attempts          []RecordNodeAttempt              `json:"attempts"`
-	HasOlderAttempts  bool                             `json:"hasOlderAttempts"`
-}
-
-type RecordNode struct {
-	CanSubmit                 bool                          `json:"canSubmit,omitempty"`
-	CanSubmitOverride         bool                          `json:"canSubmitOverride,omitempty"`
-	SubmissionRevision        RecordNodeRevision            `json:"submissionRevision,omitempty"`
-	SubmitFieldIDs            []string                      `json:"submitFieldIds,omitempty"`
-	TrimReviewElementRevision RecordNodeRevision            `json:"trimReviewElementRevision,omitempty"`
-	AddReviewElementRevision  RecordNodeRevision            `json:"addReviewElementRevision,omitempty"`
-	RaiseReviewIssueRevision  RecordNodeRevision            `json:"raiseReviewIssueRevision,omitempty"`
-	ActionRevision            RecordNodeRevision            `json:"-"`
-	AssigneeRevision          RecordNodeRevision            `json:"assigneeRevision,omitempty"`
-	LinkedRoleRevisions       map[string]RecordNodeRevision `json:"linkedRoleRevisions,omitempty"`
-	NodeID                    string                        `json:"nodeId"`
-	Milestone                 bool                          `json:"milestone,omitempty"`
-	Attempt                   int                           `json:"attempt"`
-	State                     string                        `json:"state"`
-	AssigneeMode              string                        `json:"assigneeMode,omitempty"`
-	AssigneeIDs               []string                      `json:"assigneeIds,omitempty"`
-	AssignableMemberIDs       []string                      `json:"assignableMemberIds,omitempty"`
-	EditableAssigneeRoleIDs   []string                      `json:"editableAssigneeRoleIds,omitempty"`
-	CanEditAssignees          bool                          `json:"canEditAssignees,omitempty"`
-	CanReadPersonalPlan       bool                          `json:"canReadPersonalPlan,omitempty"`
-	CanReadNodeTasks          bool                          `json:"canReadNodeTasks,omitempty"`
-	FinishedLate              bool                          `json:"finishedLate,omitempty"`
-	ConfirmedMemberIDs        []string                      `json:"confirmedMemberIds"`
-	CanConfirm                bool                          `json:"-"`
-	ConfirmationCompletes     bool                          `json:"-"`
-	CanOverrideConfirmation   bool                          `json:"-"`
-	OverrideWritableFieldIDs  []string                      `json:"-"`
-	ReturnTargetNodeIDs       []string                      `json:"returnTargetNodeIds,omitempty"`
-	WritableFieldIDs          []string                      `json:"-"`
-	BlockingReason            string                        `json:"blockingReason,omitempty"`
-	// Conclusion is the overall conclusion of the current attempt, including one that keeps it open.
-	Conclusion                *RecordNodeConclusion `json:"conclusion,omitempty"`
-	ConclusionRequired        bool                  `json:"conclusionRequired,omitempty"`
-	CompletingConclusionIDs   []string              `json:"-"`
-	OverallConclusionRequired bool                  `json:"-"`
-}
-
-type RecordNodeAttempt struct {
-	NodeID                      string                     `json:"nodeId"`
-	Attempt                     int                        `json:"attempt"`
-	State                       string                     `json:"state"`
-	Votes                       []RecordNodeVote           `json:"votes"`
-	SelectedSuccessorIDs        []string                   `json:"selectedSuccessorIds"`
-	OpenedAt                    time.Time                  `json:"openedAt"`
-	ClosedAt                    *time.Time                 `json:"closedAt,omitempty"`
-	InvalidatedAt               *time.Time                 `json:"invalidatedAt,omitempty"`
-	ReturningMemberID           string                     `json:"returningMemberId,omitempty"`
-	ReturnTargetNodeID          string                     `json:"returnTargetNodeId,omitempty"`
-	ReturnReason                string                     `json:"returnReason,omitempty"`
-	ArchivedByWorkflowMigration bool                       `json:"archivedByWorkflowMigration,omitempty"`
-	MigratedFrom                *RecordNodeMigrationOrigin `json:"migratedFrom,omitempty"`
-	MigrationDisposition        string                     `json:"migrationDisposition,omitempty"`
-	Conclusion                  *RecordNodeConclusion      `json:"conclusion,omitempty"`
-	automationCause             automationCause
-}
-
-type RecordNodeMigrationOrigin struct {
-	NodeID  string `json:"nodeId"`
-	Attempt int    `json:"attempt"`
-}
-
-type RecordNodeVote struct {
-	MemberID    string     `json:"memberId"`
-	ConfirmedAt time.Time  `json:"confirmedAt"`
-	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
-	// ConclusionID and Comment hold the owner's personal conclusion on a review node.
-	ConclusionID string `json:"conclusionId,omitempty"`
-	Comment      string `json:"comment,omitempty"`
-}
-
 type recordNodeState struct {
 	Attempts []RecordNodeAttempt `json:"attempts"`
 }
@@ -159,19 +74,9 @@ func (state recordNodeState) currentAttempts() map[string]int {
 	return current
 }
 
-func (attempt RecordNodeAttempt) confirmedMembers() []string {
-	confirmed := make([]string, 0, len(attempt.Votes))
-	for _, vote := range attempt.Votes {
-		if vote.RevokedAt == nil {
-			confirmed = append(confirmed, vote.MemberID)
-		}
-	}
-	return confirmed
-}
-
 // confirm records the vote and its personal conclusion. A decided overall conclusion is kept even
 // when it leaves the attempt open, so a failed review stays visible until it is revised or returned.
-func (attempt *RecordNodeAttempt) confirm(memberID string, alreadyConfirmed, complete bool, input RecordNodeActionInput,
+func confirmRecordNodeAttempt(attempt *RecordNodeAttempt, memberID string, alreadyConfirmed, complete bool, input RecordNodeActionInput,
 	conclusion *RecordNodeConclusion, edges []ProjectNodeEdge, values map[string]json.RawMessage, now time.Time) {
 	if !alreadyConfirmed {
 		attempt.Votes = append(attempt.Votes, RecordNodeVote{MemberID: memberID, ConfirmedAt: now})
@@ -185,11 +90,11 @@ func (attempt *RecordNodeAttempt) confirm(memberID string, alreadyConfirmed, com
 	}
 	attempt.Conclusion = conclusion
 	if complete {
-		attempt.finish(edges, values, now)
+		finishRecordNodeAttempt(attempt, edges, values, now)
 	}
 }
 
-func (attempt *RecordNodeAttempt) finish(edges []ProjectNodeEdge, values map[string]json.RawMessage, now time.Time) {
+func finishRecordNodeAttempt(attempt *RecordNodeAttempt, edges []ProjectNodeEdge, values map[string]json.RawMessage, now time.Time) {
 	attempt.State = nodeCompleted
 	attempt.ClosedAt = &now
 	attempt.SelectedSuccessorIDs = selectRecordNodeSuccessors(edges, values, attempt.Conclusion)
@@ -435,7 +340,7 @@ func projectRecordNodeFlow(record Record, flow recordFlowSnapshot, state recordN
 			attempt := state.Attempts[index]
 			node.Attempt = attempt.Attempt
 			node.State = attempt.State
-			node.ConfirmedMemberIDs = attempt.confirmedMembers()
+			node.ConfirmedMemberIDs = attempt.ConfirmedMembers()
 			node.Conclusion = attempt.Conclusion
 		} else if waiting[node.NodeID] {
 			node.State = nodeWaiting

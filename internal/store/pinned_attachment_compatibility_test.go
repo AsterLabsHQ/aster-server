@@ -66,7 +66,7 @@ func TestPinnedAttachmentReachabilityAfterParallelReturn(t *testing.T) {
 			confirm := func(id string, route json.RawMessage) {
 				t.Helper()
 				index := requireState(id, nodeActive)
-				state.Attempts[index].finish(graph.outgoing[id], map[string]json.RawMessage{"route": route}, now)
+				finishRecordNodeAttempt(&state.Attempts[index], graph.outgoing[id], map[string]json.RawMessage{"route": route}, now)
 				graph.advanceWithStartGate(&state, current, now, nil)
 			}
 			tryReturn := func(from, target string) error {

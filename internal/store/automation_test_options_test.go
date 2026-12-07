@@ -15,8 +15,9 @@ import (
 )
 
 func NewTestAutomationStore(db *sql.DB, opts ...StoreOption) *Store {
-	all := make([]StoreOption, 0, len(opts)+6)
+	all := make([]StoreOption, 0, len(opts)+7)
 	all = append(all, WithNotificationWriter(notificationfixture.Writer()), WithSpaceAuditWriter(definitionfixture.AppendSpaceEventTx),
+		WithProjectRecordFlowWriter(definitionfixture.RecordFlowWriter()),
 		WithReviewWriter(reviewfixture.DomainWriter()), WithSearchWriter(searchfixture.Writer()), WithViewsWriter(viewsfixture.Writer()),
 		WithPlanningWriter(planningfixture.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx))))
 	return New(db, append(all, opts...)...)
@@ -27,7 +28,7 @@ func AutomationServiceForTest(repo *Store) *automationfixture.Service {
 	if repo.reviewWriter.MoveReviewIssueGates == nil {
 		repo.reviewWriter = reviewfixture.DomainWriter()
 	}
-	return automationfixture.New(repo.db, AutomationCollaborators(CrossSpaceServiceForTest(repo).Hooks(), repo.reviewWriter, repo.searchWriter), repo.notificationWriter)
+	return automationfixture.New(repo.db, AutomationCollaborators(CrossSpaceServiceForTest(repo).Hooks(), repo.reviewWriter, repo.searchWriter, repo.recordFlowWriter), repo.notificationWriter)
 }
 
 // AutomationActorForTest carries the fixture's authenticated actor into the automation service.

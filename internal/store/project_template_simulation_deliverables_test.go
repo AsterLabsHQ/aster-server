@@ -364,7 +364,7 @@ func TestTemplateSimulationRescansAfterAutomaticCompletion(t *testing.T) {
 	state := newRecordNodeState(definition)
 	current := state.currentAttempts()
 	now := nodeActionTime()
-	state.Attempts[0].finish(graph.outgoing["prepare"], nil, now)
+	finishRecordNodeAttempt(&state.Attempts[0], graph.outgoing["prepare"], nil, now)
 	graph.advanceWithStartGate(&state, current, now, nil)
 	record := Record{Workflow: defaultWorkflow(), Status: "in_progress"}
 	advanceTemplateSimulationDeliverableNodes(&record, flow, &state, templateSimulationDeliverables{taskBlock: planDeliverableIncomplete(), nodesCompleted: completed})

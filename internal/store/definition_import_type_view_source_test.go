@@ -52,7 +52,7 @@ func TestTemplateTypeViewSourcePortability(t *testing.T) {
 	mustPlan(t, normalizeProjectDefinition(&source))
 	mustPlan(t, validateProjectPublication(source))
 	view := form.DetailLayout.Tabs[0].RelatedViews[0]
-	if cloned := form.DetailLayout.clone(); !reflect.DeepEqual(cloned.Tabs[0].RelatedViews[0], view) {
+	if cloned := cloneProjectDetailLayout(form.DetailLayout); !reflect.DeepEqual(cloned.Tabs[0].RelatedViews[0], view) {
 		t.Fatal("configuration clone dropped the type-only source or its portable counterpart")
 	}
 

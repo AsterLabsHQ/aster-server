@@ -51,6 +51,6 @@ func (template builtinProjectTemplate) contents() (projectTemplateContents, erro
 	if err != nil {
 		return projectTemplateContents{}, err
 	}
-	contents.definition.initializeLists()
+	contents.definition.InitializeLists()
 	return contents, nil
 }

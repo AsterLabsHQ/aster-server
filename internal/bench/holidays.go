@@ -33,6 +33,7 @@ func newBenchStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
 		store.WithCrossSpaceHooks(crossSpace.Hooks()),
 		store.WithReviewWriter(review.Writer()),
 		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
+		store.WithProjectRecordFlowWriter(definition.RecordFlowWriter()),
 		store.WithSearchWriter(domainsearch.Writer()),
 		store.WithViewsWriter(domainviews.Writer()),
 		store.WithPlanningWriter(planning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))))

@@ -11,17 +11,6 @@ const (
 	roleAppearanceConditional = "conditional"
 )
 
-type RoleAppearancePolicy struct {
-	Mode          string                `json:"mode"`
-	AllowOverride bool                  `json:"allowOverride,omitempty"`
-	Groups        []RoleAppearanceGroup `json:"groups,omitempty"`
-}
-
-type RoleAppearanceGroup struct {
-	BusinessLineKey string                 `json:"businessLineKey,omitempty"`
-	Conditions      []ProjectFormCondition `json:"conditions,omitempty"`
-}
-
 func normalizeRoleAppearancePolicies(policies map[string]RoleAppearancePolicy) error {
 	if len(policies) > 80 {
 		return invalid("invalid_role_appearance_policy", "每种工作项类型最多配置 80 个角色出现策略")

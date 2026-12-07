@@ -6,20 +6,6 @@ import (
 	"maps"
 )
 
-type ProjectDefinitionSimulationInput struct {
-	TemplateSimulationInput
-	BaseProjectRevision int64               `json:"baseProjectRevision"`
-	RoleDefaultBindings map[string][]string `json:"roleDefaultBindings,omitempty"`
-}
-
-type ProjectDefinitionSimulationResult struct {
-	TemplateSimulationResult
-	ProjectID            string `json:"projectId"`
-	BaseProjectRevision  int64  `json:"baseProjectRevision"`
-	RoleDefaultsRevision int64  `json:"roleDefaultsRevision"`
-	RestoredFromRevision int64  `json:"restoredFromRevision,omitempty"`
-}
-
 func (s *Store) SimulateProjectDefinitionDraft(ctx context.Context, actor Principal, projectID string,
 	input ProjectDefinitionSimulationInput) (ProjectDefinitionSimulationResult, error) {
 	if input.BaseProjectRevision < 1 {

@@ -14,46 +14,6 @@ import (
 
 const MaxProjectTemplateUpgradeProjects = 100
 
-type ProjectTemplateUpgradeProject struct {
-	ProjectID       string `json:"projectId"`
-	Name            string `json:"name"`
-	SourceRevision  int64  `json:"sourceRevision"`
-	ProjectRevision int64  `json:"projectRevision"`
-}
-
-type ProjectTemplateUpgradeSelection struct {
-	ProjectID   string            `json:"projectId"`
-	Resolutions map[string]string `json:"resolutions,omitempty"`
-}
-
-type ProjectTemplateUpgradeInput struct {
-	TemplateRevision int64                             `json:"templateRevision"`
-	Projects         []ProjectTemplateUpgradeSelection `json:"projects"`
-}
-
-type ApplyProjectTemplateUpgradeInput struct {
-	ProjectTemplateUpgradeInput
-	PreviewHash         string `json:"previewHash"`
-	PublishConflictFree bool   `json:"publishConflictFree,omitempty"`
-}
-
-type ProjectTemplateUpgradeResult struct {
-	TemplateID       string                        `json:"templateId"`
-	TemplateRevision int64                         `json:"templateRevision"`
-	Projects         []ProjectTemplateUpgradeEntry `json:"projects"`
-	PreviewHash      string                        `json:"previewHash,omitempty"`
-}
-
-type ProjectTemplateUpgradeEntry struct {
-	ProjectID       string                         `json:"projectId"`
-	SourceRevision  int64                          `json:"sourceRevision,omitempty"`
-	ProjectRevision int64                          `json:"projectRevision,omitempty"`
-	DraftRevision   int64                          `json:"draftRevision,omitempty"`
-	Status          string                         `json:"status"`
-	Changes         []ProjectTemplateUpgradeChange `json:"changes"`
-	Issues          []ConfigurationIssue           `json:"issues"`
-}
-
 type projectTemplateUpgradeDraft struct {
 	TemplateID          string
 	TemplateRevision    int64
@@ -126,7 +86,7 @@ func (s *Store) ApplyTemplateUpgrade(ctx context.Context, actor Principal, templ
 		item, err := s.stageTemplateUpgrade(ctx, actor, templateID, result.TemplateRevision, input.Projects[i], planned.digest, input.PublishConflictFree)
 		if err != nil {
 			item = planned.entry
-			if !item.block(err) {
+			if !blockTemplateUpgradeEntry(&item, err) {
 				return ProjectTemplateUpgradeResult{}, err
 			}
 		}
@@ -155,7 +115,7 @@ func (s *Store) planTemplateUpgradeBatch(ctx context.Context, actor Principal, t
 	digests := make([]string, 0, len(input.Projects))
 	for _, selected := range input.Projects {
 		plan, err := planProjectTemplateUpgrade(ctx, tx, actor, template, target, incoming, selected, false)
-		if err != nil && !plan.entry.block(err) {
+		if err != nil && !blockTemplateUpgradeEntry(&plan.entry, err) {
 			return ProjectTemplateUpgradeResult{}, nil, err
 		}
 		plans = append(plans, plan)
@@ -219,7 +179,7 @@ func validateProjectTemplateUpgradeInput(input ProjectTemplateUpgradeInput) erro
 	return nil
 }
 
-func (entry *ProjectTemplateUpgradeEntry) block(err error) bool {
+func blockTemplateUpgradeEntry(entry *ProjectTemplateUpgradeEntry, err error) bool {
 	var issue *Error
 	if !errors.As(err, &issue) {
 		return false

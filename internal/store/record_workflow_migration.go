@@ -678,7 +678,7 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 
 func (scope recordWorkflowMigrationScope) migrationDeliverableSource(entry recordWorkflowMigrationEntry) (recordCreation, bool) {
 	if entry.flow.NodeFlow == nil || !slices.ContainsFunc(entry.flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
-		return hasRequiredMigrationNodeDeliverables(node) || node.Conclusion.hasElementRules()
+		return hasRequiredMigrationNodeDeliverables(node) || node.Conclusion.HasElementRules()
 	}) {
 		return recordCreation{}, false
 	}

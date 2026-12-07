@@ -17,11 +17,6 @@ const (
 	projectDefinitionReviewElement  = "reviewElement"
 )
 
-type ProjectTemplateImportReference struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
-}
-
 type projectImportComponent struct {
 	Ref          ProjectTemplateImportReference
 	Key          string
@@ -176,7 +171,7 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 		}
 		if value.ActionPolicy != nil {
 			policy := *value.ActionPolicy
-			for _, rule := range policy.ruleSlots() {
+			for _, rule := range policy.RuleSlots() {
 				if *rule != nil {
 					next := **rule
 					next.RoleIDs = roles(next.RoleIDs)
@@ -259,7 +254,7 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 				field.RequiredWhen = &condition
 			}
 		}
-		if layout := value.DetailLayout.clone(); layout != nil {
+		if layout := cloneProjectDetailLayout(value.DetailLayout); layout != nil {
 			for i := range layout.Tabs {
 				tab := &layout.Tabs[i]
 				for j := range tab.Groups {

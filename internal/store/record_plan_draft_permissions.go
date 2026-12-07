@@ -6,13 +6,6 @@ import (
 	"slices"
 )
 
-// A nil policy retains the ordinary plan permissions. An empty configured
-// policy intentionally reserves editing and publishing for project admins.
-type ProjectPlanDraftPermissions struct {
-	EditRoleIDs    []string `json:"editRoleIds,omitempty"`
-	PublishRoleIDs []string `json:"publishRoleIds,omitempty"`
-}
-
 func normalizeProjectPlanDraftPermissions(flow *ProjectNodeFlow) error {
 	policy := flow.PlanDraftPermissions
 	if policy == nil {

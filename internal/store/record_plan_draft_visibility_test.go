@@ -12,7 +12,7 @@ func TestDraftVisibleDeliverableEditsAreIndependent(t *testing.T) {
 	values := visibleDraftValues{
 		anchors: map[string]planDeliverableAnchor{row: {record: Record{ID: "anchor"}}},
 		fields:  map[string]map[string]bool{row: {"public": true}},
-		links:   map[Link]bool{port.link("anchor", "public-old"): true, port.link("anchor", "public-new"): true},
+		links:   map[Link]bool{deliverableRelationLink(port, "anchor", "public-old"): true, deliverableRelationLink(port, "anchor", "public-new"): true},
 	}
 	base := &RecordPlanDraftDeliverables{
 		Fields: map[string]json.RawMessage{"public": json.RawMessage(`"old"`), "secret": json.RawMessage(`"private"`)},
@@ -67,7 +67,7 @@ func TestDraftScopedRevertRebasesOnlyVisibleBase(t *testing.T) {
 	scope := visibleRecordPlanDraftScope{endpoints: map[string]RecordPlanRow{"visible-predecessor": {Kind: "task"}}}
 	values := visibleDraftValues{
 		anchors: map[string]planDeliverableAnchor{rowID: {record: Record{ID: "anchor"}}},
-		links:   map[Link]bool{port.link("anchor", "visible-old"): true, port.link("anchor", "visible-live"): true},
+		links:   map[Link]bool{deliverableRelationLink(port, "anchor", "visible-old"): true, deliverableRelationLink(port, "anchor", "visible-live"): true},
 	}
 	edgesBefore := []PlanActivityDependency{hiddenLive, visibleOld}
 	edgesLive := []PlanActivityDependency{hiddenLive, visibleLive}
@@ -118,7 +118,7 @@ func TestDraftHiddenOnlySetBaseDoesNotChangeScopedReplacement(t *testing.T) {
 	scope := visibleRecordPlanDraftScope{endpoints: map[string]RecordPlanRow{"visible-predecessor": {Kind: "task"}}}
 	values := visibleDraftValues{
 		anchors: map[string]planDeliverableAnchor{rowID: {record: Record{ID: "anchor"}}},
-		links:   map[Link]bool{port.link("anchor", "visible-old"): true, port.link("anchor", "visible-live"): true},
+		links:   map[Link]bool{deliverableRelationLink(port, "anchor", "visible-old"): true, deliverableRelationLink(port, "anchor", "visible-live"): true},
 	}
 	makeEdit := func(edges []PlanActivityDependency, targets []string) RecordPlanDraftEdit {
 		return RecordPlanDraftEdit{RowID: rowID, Dependencies: &edges,

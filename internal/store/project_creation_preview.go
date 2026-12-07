@@ -11,67 +11,6 @@ import (
 	"strings"
 )
 
-type TemplateConfigurationSummary struct {
-	WorkItemTypes       int `json:"workItemTypes"`
-	Fields              int `json:"fields"`
-	AggregateFields     int `json:"aggregateFields,omitempty"`
-	Relationships       int `json:"relationships"`
-	Rollups             int `json:"rollups,omitempty"`
-	Workflows           int `json:"workflows"`
-	NodeResources       int `json:"nodeResources,omitempty"`
-	TaskResources       int `json:"taskResources,omitempty"`
-	ReviewElements      int `json:"reviewElements,omitempty"`
-	Forms               int `json:"forms"`
-	Roles               int `json:"roles"`
-	Modules             int `json:"modules"`
-	TaskTemplates       int `json:"taskTemplates"`
-	SharedViews         int `json:"sharedViews"`
-	AutomationTemplates int `json:"automationTemplates,omitempty"`
-}
-
-type ProjectCreationPreview struct {
-	SpaceID          string                       `json:"spaceId,omitempty"`
-	TemplateID       string                       `json:"templateId,omitempty"`
-	TemplateRevision int64                        `json:"templateRevision,omitempty"`
-	TemplateParts    *[]string                    `json:"templateParts,omitempty"`
-	Summary          TemplateConfigurationSummary `json:"summary"`
-	Dependencies     ProjectCreationDependencies  `json:"dependencies"`
-	Issues           []ConfigurationIssue         `json:"issues"`
-	CanCreate        bool                         `json:"canCreate"`
-	PreviewHash      string                       `json:"previewHash,omitempty"`
-}
-
-type ProjectCreationDependencies struct {
-	PermissionGroups          []TenantPermissionGroupSummary      `json:"permissionGroups"`
-	PermissionGroupBindings   []ProjectCreationGroupBinding       `json:"permissionGroupBindings,omitempty"`
-	Roles                     []ProjectRoleDefinition             `json:"roles"`
-	RoleDefaultBindingKeys    []string                            `json:"roleDefaultBindingKeys,omitempty"`
-	BusinessLineRouting       *ProjectCreationBusinessLineRouting `json:"businessLineRouting,omitempty"`
-	CrossSpaceFields          []ProjectCrossSpaceField            `json:"crossSpaceFields,omitempty"`
-	CrossProjectDateRuleSlots []ProjectCrossProjectDateRuleSlot   `json:"crossProjectDateRuleSlots,omitempty"`
-}
-
-type ProjectCreationBusinessLineRouting struct {
-	DirectoryRevision int64                           `json:"directoryRevision"`
-	Bindings          []ProjectCreationRoutingBinding `json:"bindings"`
-}
-
-type ProjectCreationRoutingBinding struct {
-	Key             string   `json:"key"`
-	BusinessLineIDs []string `json:"businessLineIds"`
-}
-
-type ProjectCreationGroupBinding struct {
-	SourceGroupID   string `json:"sourceGroupId"`
-	SourceName      string `json:"sourceName"`
-	SourceActive    bool   `json:"sourceActive"`
-	SourceAvailable bool   `json:"sourceAvailable"`
-	TargetGroupID   string `json:"targetGroupId"`
-	TargetName      string `json:"targetName"`
-	TargetActive    bool   `json:"targetActive"`
-	TargetAvailable bool   `json:"targetAvailable"`
-}
-
 // projectCreationPlan is the content a new project copies from its template: its own copy of
 // the template's definition, after any permission group mappings, and the selected parts.
 type projectCreationPlan struct {
@@ -213,7 +152,7 @@ func authorizeProjectTemplateUse(ctx context.Context, tx *sql.Tx, actor Principa
 	fullConfig, fullDefinition, fullViews := contents.preview(true)
 	config, definition, views := contents.preview(false)
 	visible := ProjectTemplateRelease{Configuration: config, Definition: definition, SharedViews: views}
-	if err := visible.filterMemberVisibility(ctx, tx, actor, input.SpaceID); err != nil {
+	if err := filterProjectTemplateReleaseMemberVisibility(&visible, ctx, tx, actor, input.SpaceID); err != nil {
 		return err
 	}
 	// Selecting sections may clear module references to omitted views.
@@ -439,7 +378,7 @@ func projectCreationGroupIDs(config ProjectConfig) []string {
 			references = append(references, field.WriteGroupIDs...)
 		}
 		if kind.ActionPolicy != nil {
-			for _, rule := range kind.ActionPolicy.rules() {
+			for _, rule := range kind.ActionPolicy.Rules() {
 				if rule != nil {
 					references = append(references, rule.GroupIDs...)
 				}

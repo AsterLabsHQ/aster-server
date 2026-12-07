@@ -328,7 +328,7 @@ func (command crossSpaceNodeCompletion) complete(ctx context.Context, access rec
 		record: before, openedFrom: len(state.Attempts), collectAutomationCause: true, crossSpaceCompletion: &command,
 	}
 	now := nodeActionTime()
-	attempt.finish(graph.outgoing[command.node.NodeID], before.Values, now)
+	finishRecordNodeAttempt(attempt, graph.outgoing[command.node.NodeID], before.Values, now)
 	mutation.captureCompletion(attempt, false)
 	if err := advanceRecordNodeStartsWithCauses(ctx, tx, actor.TenantID, projectID, before.ID, graph, &state, current, now, true); err != nil {
 		return false, err
@@ -466,7 +466,7 @@ func (mutation *recordNodeMutation) captureCompletion(attempt *RecordNodeAttempt
 }
 
 func recordNodeConfirmation(attempt RecordNodeAttempt, memberID, completion string, eligible map[string]bool) (alreadyConfirmed, complete bool) {
-	confirmed := attempt.confirmedMembers()
+	confirmed := attempt.ConfirmedMembers()
 	alreadyConfirmed = slices.Contains(confirmed, memberID)
 	confirmedCount := 0
 	for _, id := range confirmed {
@@ -556,7 +556,7 @@ func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAc
 	overriding := input.Action == recordNodeOverrideAction
 	now := nodeActionTime()
 	var evidence recordNodeConclusionEvidence
-	if !overriding && node.Conclusion.hasElementRules() {
+	if !overriding && node.Conclusion.HasElementRules() {
 		if _, votesComplete := recordNodeConfirmation(*attempt, actor.MemberID, node.Completion, eligible); votesComplete {
 			var err error
 			evidence, err = access.loadRecordNodeConclusionEvidence(ctx, mutation.record.ID, node)
@@ -589,7 +589,7 @@ func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAc
 	}
 	if overriding {
 		attempt.Conclusion = conclusion
-		attempt.finish(graph.outgoing[node.ID], branchValues, now)
+		finishRecordNodeAttempt(attempt, graph.outgoing[node.ID], branchValues, now)
 		mutation.event = recordNodeConfirmationOverrideEvent
 		reason, _ := json.Marshal(input.Reason)
 		mutation.eventChanges = []RecordHistoryChange{{Field: nodeConfirmationOverrideReasonField, After: reason}}
@@ -597,7 +597,7 @@ func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAc
 		if node.Conclusion != nil {
 			mutation.eventChanges = []RecordHistoryChange{recordNodeReviewOpinionChange(*attempt, actor.MemberID, input)}
 		}
-		attempt.confirm(actor.MemberID, alreadyConfirmed, complete, input, conclusion, graph.outgoing[node.ID], branchValues, now)
+		confirmRecordNodeAttempt(attempt, actor.MemberID, alreadyConfirmed, complete, input, conclusion, graph.outgoing[node.ID], branchValues, now)
 		// A review owner may revise their conclusion while a failed overall conclusion keeps the node open.
 		if !alreadyConfirmed || node.Conclusion != nil {
 			mutation.event = recordNodeConfirmedEvent

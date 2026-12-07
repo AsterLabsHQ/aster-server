@@ -58,7 +58,7 @@ func panoramaOperationKinds(view PanoramaView, sources []panoramaQuerySource) ma
 				continue
 			}
 			if source.operationsDisallowed || !slices.ContainsFunc(source.mappings, func(entry panoramaQueryColumn) bool {
-				return entry.id == column.ID && !entry.field.hasReadRestrictions()
+				return entry.id == column.ID && !entry.field.HasReadRestrictions()
 			}) {
 				mapped = false
 				break

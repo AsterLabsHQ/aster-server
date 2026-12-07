@@ -18,11 +18,6 @@ type projectTemplateSnapshot struct {
 	Definition          ProjectDefinition      `json:"definition"`
 }
 
-type templateViewSnapshot struct {
-	ViewInput
-	SourceID string `json:"sourceId,omitempty"`
-}
-
 func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *ProjectDefinition) ([]templateViewSnapshot, error) {
 	views, err := queryRows(ctx, tx, scanView, `SELECT id, revision, settings FROM project_views
 		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND access_mode = 'project' AND deleted_at IS NULL
@@ -187,7 +182,7 @@ func redactRestrictedTemplateViews(views []templateViewSnapshot, config *Project
 func templateViewFieldsReadable(input ViewInput, definition *ProjectDefinition, fields map[string]map[string]Field, readRollup func(formulaRollupRef) bool) bool {
 	visible := func(typeID string, criteria ViewInput, columns *[]string) bool {
 		bound := fields[typeID]
-		canRead := formulaReadabilityWithRollups(bound, func(id string) bool { return !bound[id].hasReadRestrictions() }, readRollup)
+		canRead := formulaReadabilityWithRollups(bound, func(id string) bool { return !bound[id].HasReadRestrictions() }, readRollup)
 		if slices.ContainsFunc(projectViewExplicitCriteria(criteria), func(id string) bool { return !canRead(id) }) {
 			return false
 		}
@@ -235,7 +230,7 @@ func templateViewRollupReadability(definition *ProjectDefinition, types map[stri
 			}
 			for terminal := range terminals {
 				field, exists := fields[terminal][rollup.FieldID]
-				if !exists || field.hasReadRestrictions() {
+				if !exists || field.HasReadRestrictions() {
 					readable[rollup.ID] = false
 					break
 				}

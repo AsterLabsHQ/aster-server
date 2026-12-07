@@ -15,27 +15,6 @@ import (
 // MaxProjectTemplateComponents bounds selections, renames and upgrade conflict resolutions.
 const MaxProjectTemplateComponents = 1670 + maxProjectReviewElements + maxProjectHierarchyTrees
 
-type ProjectTemplateImportInput struct {
-	SourceTemplateID       string                           `json:"sourceTemplateId"`
-	SourceTemplateRevision int64                            `json:"sourceTemplateRevision"`
-	ExpectedDraftRevision  int64                            `json:"expectedDraftRevision"`
-	Selections             []ProjectTemplateImportReference `json:"selections"`
-	Renames                []ProjectTemplateImportRename    `json:"renames,omitempty"`
-}
-
-// ProjectTemplateImportPreview plans copying selected components of another template version of
-// the same space into a template draft.
-type ProjectTemplateImportPreview struct {
-	SourceSpaceID          string                      `json:"sourceSpaceId"`
-	SourceTemplateID       string                      `json:"sourceTemplateId"`
-	SourceTemplateRevision int64                       `json:"sourceTemplateRevision"`
-	ExpectedDraftRevision  int64                       `json:"expectedDraftRevision"`
-	Items                  []ProjectTemplateImportItem `json:"items"`
-	CanImport              bool                        `json:"canImport"`
-	PreviewHash            string                      `json:"previewHash,omitempty"`
-	ValidationIssue        *ConfigurationIssue         `json:"validationIssue,omitempty"`
-}
-
 const projectTemplateComponentsImported = "space.project_template_components_imported"
 
 func (s *Store) PreviewProjectTemplateImport(ctx context.Context, actor Principal, templateID string, input ProjectTemplateImportInput) (ProjectTemplateImportPreview, error) {

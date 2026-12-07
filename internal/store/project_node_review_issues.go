@@ -5,12 +5,6 @@ const (
 	ReviewIssuesBlockOpen = "open_issues"
 )
 
-type ProjectNodeReviewIssues struct {
-	TypeID          string `json:"typeId"`
-	RelationID      string `json:"relationId"`
-	BlockCompletion string `json:"blockCompletion,omitempty"`
-}
-
 func normalizeProjectNodeReviewIssues(issues *ProjectNodeReviewIssues) error {
 	if issues == nil {
 		return nil

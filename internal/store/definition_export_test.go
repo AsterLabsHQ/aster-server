@@ -6,6 +6,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
@@ -26,6 +27,13 @@ func DefinitionServiceForTest(repo *Store) *definitionfixture.Service {
 	return definitionfixture.New(
 		repo.db,
 		authorizeDefinitionProjectBusinessLinesForTest,
+		definitionfixture.WithPlanningWriter(definitionfixture.NewPlanningWriter(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx))),
+		definitionfixture.WithCrossSpaceHooks(CrossSpaceServiceForTest(repo).Hooks()),
+		definitionfixture.WithRecordNumberSeriesWriter(PersistRecordNumberSeriesTx),
+		definitionfixture.WithTemplateSampleSeeder(DefinitionTemplateSampleSeeder(repo)),
+		definitionfixture.WithProjectRoleDefaultCollaborator(DefinitionRoleDefaultCollaborator()),
+		definitionfixture.WithWorkflowUpgradeBatchExecutor(DefinitionWorkflowUpgradeExecutor(repo)),
+		definitionfixture.WithConfigRuntime(DefinitionConfigRuntime()),
 		definitionfixture.WithProjectEventAppender(definitionProjectEventAppenderForTest(repo)),
 		definitionfixture.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanupForTest{repo: repo}),
 	)

@@ -3,34 +3,13 @@ package store
 import (
 	"context"
 	"database/sql"
-	"slices"
 )
 
-func (template TaskTemplate) matchesParentWorkflow(workflowID string) bool {
-	return template.ParentWorkflowID == "" || template.ParentWorkflowID == workflowID
-}
-
-func (template TaskTemplate) targetsParentNode() bool {
-	return slices.ContainsFunc(template.NodeDependencies, func(edge TaskTemplateNodeDependency) bool {
-		return edge.Direction == taskTemplateTaskBeforeNode
-	})
-}
-
-func (template TaskTemplate) changesParentPlan() bool {
-	return len(template.NodeDependencies) != 0 || len(template.ScheduleRules) != 0
-}
-
-func (template TaskTemplate) holdsParentNodeStart(startNodeID string) bool {
-	return slices.ContainsFunc(template.NodeDependencies, func(edge TaskTemplateNodeDependency) bool {
-		return edge.Direction == taskTemplateTaskBeforeNode && edge.NodeID == startNodeID && edge.Kind == taskDependencyFinishToStart
-	})
-}
-
 func validateTaskTemplateParentWorkflow(ctx context.Context, access recordAccess, parent Record, template TaskTemplate, requireUpdate bool) error {
-	if !template.matchesParentWorkflow(parent.WorkflowID) {
+	if !template.MatchesParentWorkflow(parent.WorkflowID) {
 		return conflict("task_template_parent_workflow_mismatch", "此任务模板不适用于父工作项实际采用的流程")
 	}
-	if requireUpdate && (template.targetsParentNode() || len(template.ScheduleRules) > 0) {
+	if requireUpdate && (template.TargetsParentNode() || len(template.ScheduleRules) > 0) {
 		action, err := access.loadRecordActionAccess(ctx, parent.ID)
 		if err != nil {
 			return err

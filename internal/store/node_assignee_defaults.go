@@ -7,25 +7,6 @@ const (
 	NodeAssigneeDefaultsUnion      = "union"
 )
 
-type NodeAssigneeDefaults struct {
-	Mode     string                     `json:"mode"`
-	Rules    []NodeAssigneeDefaultRule  `json:"rules"`
-	Fallback *NodeAssigneeDefaultSource `json:"fallback,omitempty"`
-}
-
-type NodeAssigneeDefaultRule struct {
-	ID              string                 `json:"id"`
-	BusinessLineKey string                 `json:"businessLineKey,omitempty"`
-	Conditions      []ProjectFormCondition `json:"conditions,omitempty"`
-	BindingKey      string                 `json:"bindingKey,omitempty"`
-	RoleIDs         []string               `json:"roleIds,omitempty"`
-}
-
-type NodeAssigneeDefaultSource struct {
-	BindingKey string   `json:"bindingKey,omitempty"`
-	RoleIDs    []string `json:"roleIds,omitempty"`
-}
-
 func normalizeNodeAssigneeDefaults(node *ProjectWorkflowNode) error {
 	defaults := node.AssigneeDefaults
 	if defaults == nil {

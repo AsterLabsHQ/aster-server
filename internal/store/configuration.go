@@ -139,17 +139,6 @@ func (s *Store) Config(ctx context.Context, principal Principal, projectID strin
 	return result, tx.Commit()
 }
 
-// ProjectContentInput is the project content edited directly on a project: everything in its
-// configuration except the definition, which changes only through definition drafts. A nil
-// section keeps the current one.
-type ProjectContentInput struct {
-	Revision            int64                `json:"revision"`
-	Modules             []Module             `json:"modules,omitempty"`
-	TaskTemplates       []TaskTemplate       `json:"taskTemplates,omitempty"`
-	AutomationTemplates []AutomationTemplate `json:"automationTemplates,omitempty"`
-	RecordNumberSeries  []RecordNumberSeries `json:"recordNumberSeries,omitempty"`
-}
-
 func (s *Store) PublishConfig(ctx context.Context, principal Principal, projectID string, input ProjectContentInput) (ProjectConfig, error) {
 	ctx = s.withNotificationWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)

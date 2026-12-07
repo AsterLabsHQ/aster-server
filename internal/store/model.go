@@ -34,72 +34,7 @@ type Error = errs.Error
 
 type Project = definitionkit.Project
 
-type Type struct {
-	ID               string                   `json:"id"`
-	Key              string                   `json:"key"`
-	Name             string                   `json:"name"`
-	IsTask           bool                     `json:"isTask"`
-	Disabled         bool                     `json:"disabled,omitempty"`
-	WorkTimeTracking string                   `json:"workTimeTracking,omitempty"`
-	OverallSchedule  *WorkItemOverallSchedule `json:"overallSchedule,omitempty"`
-	Visibility       string                   `json:"visibility,omitempty"`
-	ReadGroupIDs     []string                 `json:"readGroupIds,omitempty"`
-	VisibilityRules  []WorkItemVisibilityRule `json:"visibilityRules,omitempty"`
-	ActionPolicy     *WorkItemActionPolicy    `json:"actionPolicy,omitempty"`
-	Fields           []Field                  `json:"fields"`
-	Workflow         *Workflow                `json:"workflow,omitempty"`
-}
-
-type Module struct {
-	ID              string   `json:"id"`
-	TypeID          string   `json:"typeId"`
-	Name            string   `json:"name"`
-	Icon            string   `json:"icon,omitempty"`
-	Hidden          bool     `json:"hidden"`
-	DefaultViewID   string   `json:"defaultViewId,omitempty"`
-	VisibleGroupIDs []string `json:"visibleGroupIds,omitempty"`
-}
-
-type Field struct {
-	ID             string               `json:"id"`
-	Key            string               `json:"key"`
-	Name           string               `json:"name"`
-	HelpText       string               `json:"helpText,omitempty"`
-	HelpLinks      []FieldHelpLink      `json:"helpLinks,omitempty"`
-	Kind           string               `json:"kind"`
-	Required       bool                 `json:"required"`
-	Options        []Option             `json:"options,omitempty"`
-	ReadRoleIDs    []string             `json:"readRoleIds,omitempty"`
-	WriteRoleIDs   []string             `json:"writeRoleIds,omitempty"`
-	ReadGroupIDs   []string             `json:"readGroupIds,omitempty"`
-	WriteGroupIDs  []string             `json:"writeGroupIds,omitempty"`
-	Children       []CompoundFieldChild `json:"children,omitempty"`
-	CompoundLayout string               `json:"compoundLayout,omitempty"`
-	Formula        *FormulaDefinition   `json:"formula,omitempty"`
-}
-
-func (field Field) hasReadRestrictions() bool {
-	return len(field.ReadRoleIDs) > 0 || len(field.ReadGroupIDs) > 0
-}
-
-func (field Field) hasWriteRestrictions() bool {
-	return len(field.WriteRoleIDs) > 0 || len(field.WriteGroupIDs) > 0
-}
-
 type Option = crossspacekit.CandidateFieldOption
-
-type Relation struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	ReverseName    string `json:"reverseName"`
-	SourceTypeID   string `json:"sourceTypeId"`
-	TargetTypeID   string `json:"targetTypeId"`
-	TargetFieldID  string `json:"targetFieldId,omitempty"`
-	TargetOptionID string `json:"targetOptionId,omitempty"`
-	SourceMax      *int   `json:"sourceMax,omitempty"`
-	TargetMax      *int   `json:"targetMax,omitempty"`
-	Hierarchy      bool   `json:"hierarchy,omitempty"`
-}
 
 type Record struct {
 	ID                      string                          `json:"id"`

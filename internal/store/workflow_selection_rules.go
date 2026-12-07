@@ -5,13 +5,6 @@ import (
 	"slices"
 )
 
-type WorkflowSelectionRule struct {
-	ID              string                 `json:"id"`
-	WorkflowID      string                 `json:"workflowId"`
-	BusinessLineKey string                 `json:"businessLineKey,omitempty"`
-	Conditions      []ProjectFormCondition `json:"conditions"`
-}
-
 func normalizeWorkflowSelectionRules(rules []WorkflowSelectionRule) error {
 	if len(rules) > 40 {
 		return invalid("invalid_workflow_selection_rule", "每种工作项类型最多配置 40 条流程选择规则")

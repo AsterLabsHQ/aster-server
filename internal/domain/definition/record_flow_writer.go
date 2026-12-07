@@ -1,0 +1,23 @@
+package definition
+
+import (
+	"context"
+	"database/sql"
+
+	"ones.local/backend/internal/definitionkit"
+)
+
+// PinRecordFlowTx inserts an immutable workflow snapshot into
+// project_record_flows inside the caller's write transaction.
+func PinRecordFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, typeID, flowKey string, snapshot []byte) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot)
+		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (tenant_id, project_id, config_revision, type_id, flow_key) DO NOTHING`,
+		tenantID, projectID, configRevision, typeID, flowKey, string(snapshot))
+	return err
+}
+
+// RecordFlowWriter returns the transaction-bound project_record_flows writer
+// owned by the definition domain.
+func RecordFlowWriter() definitionkit.ProjectRecordFlowWriter {
+	return definitionkit.ProjectRecordFlowWriterFunc(PinRecordFlowTx)
+}

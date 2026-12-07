@@ -124,7 +124,7 @@ func loadTemplateSimulationDeliverables(kind ProjectWorkItemType, flow *ProjectN
 // child. Other sample outcomes continue to describe completed deliverables.
 func validateTemplateSimulationNodeOutcomes(node ProjectWorkflowNode, completed []string, outcomes map[string]string,
 	creationValues map[string]json.RawMessage) (int, error) {
-	if !node.Conclusion.hasElementRules() || len(outcomes) == 0 {
+	if !node.Conclusion.HasElementRules() || len(outcomes) == 0 {
 		if !validTemplateSimulationDeliverableOutcomes(outcomes, completed) {
 			return 0, invalidTemplateSimulationDeliverables()
 		}
@@ -137,7 +137,7 @@ func validateTemplateSimulationNodeOutcomes(node ProjectWorkflowNode, completed 
 	unfinished := 0
 	for id, outcome := range outcomes {
 		entry := entries[id]
-		if entry.ConclusionNodeID == "" || !entry.appliesTo(creationValues) || !validNodeConclusionOutcome(outcome) {
+		if entry.ConclusionNodeID == "" || !planDeliverableGenerationAppliesTo(entry, creationValues) || !validNodeConclusionOutcome(outcome) {
 			return 0, invalidTemplateSimulationDeliverables()
 		}
 		if !slices.Contains(completed, id) {
@@ -165,7 +165,7 @@ func validateTemplateSimulationTrimmedElements(plan *ProjectPlanDeliverables, ke
 		if !entry.Trimmable {
 			return 0, invalid("invalid_template_simulation_review_element_trim", "所选评审要素未开启裁剪")
 		}
-		if !entry.appliesTo(creationValues) {
+		if !planDeliverableGenerationAppliesTo(entry, creationValues) {
 			return 0, invalid("invalid_template_simulation_review_element_trim", "样例创建值未满足所选评审要素的生成条件")
 		}
 		if _, hasConclusion := outcomes[entry.ID]; hasConclusion {
@@ -191,11 +191,11 @@ func validTemplateSimulationDeliverableOutcomes(outcomes map[string]string, comp
 
 func (deliverables templateSimulationDeliverables) nodeConclusionEvidence(node ProjectWorkflowNode) recordNodeConclusionEvidence {
 	var evidence recordNodeConclusionEvidence
-	if !node.Conclusion.hasElementRules() || node.PlanDeliverables == nil {
+	if !node.Conclusion.HasElementRules() || node.PlanDeliverables == nil {
 		return evidence
 	}
 	for _, entry := range node.PlanDeliverables.Generate {
-		if entry.ConclusionNodeID == "" || slices.Contains(deliverables.trimmed[node.ID], entry.ElementKey) || !entry.appliesTo(deliverables.creationValues) {
+		if entry.ConclusionNodeID == "" || slices.Contains(deliverables.trimmed[node.ID], entry.ElementKey) || !planDeliverableGenerationAppliesTo(entry, deliverables.creationValues) {
 			continue
 		}
 		evidence.addElementOutcome(deliverables.nodeOutcomes[node.ID][entry.ID], entry.RequireCompletion)
@@ -226,7 +226,7 @@ func templateSimulationDeliverablesBlock(plan *ProjectPlanDeliverables, complete
 	}
 	concluded := true
 	for _, binding := range plan.Generate {
-		if !binding.RequireCompletion || slices.Contains(trimmed, binding.ElementKey) || !binding.appliesTo(creationValues) {
+		if !binding.RequireCompletion || slices.Contains(trimmed, binding.ElementKey) || !planDeliverableGenerationAppliesTo(binding, creationValues) {
 			continue
 		}
 		if !slices.Contains(completed, binding.ID) {

@@ -8,30 +8,6 @@ import (
 	"strings"
 )
 
-type ProjectTemplatePublicationPreview struct {
-	DraftRevision   int64                        `json:"draftRevision"`
-	CanPublish      bool                         `json:"canPublish"`
-	Issues          []TemplatePublicationIssue   `json:"issues"`
-	IssuesTruncated bool                         `json:"issuesTruncated,omitempty"`
-	Summary         TemplateConfigurationSummary `json:"summary"`
-}
-
-type TemplatePublicationIssue struct {
-	Code     string                       `json:"code"`
-	Message  string                       `json:"message"`
-	Location *TemplatePublicationLocation `json:"location,omitempty"`
-}
-
-type TemplatePublicationLocation struct {
-	Section          string `json:"section"`
-	ID               string `json:"id"`
-	Name             string `json:"name,omitempty"`
-	ItemID           string `json:"itemId,omitempty"`
-	ItemName         string `json:"itemName,omitempty"`
-	WorkItemTypeID   string `json:"workItemTypeId,omitempty"`
-	WorkItemTypeName string `json:"workItemTypeName,omitempty"`
-}
-
 const maxTemplatePublicationIssues = 50
 
 func (s *Store) ValidateTemplateDraftPublication(ctx context.Context, actor Principal, templateID string, draftRevision int64) (ProjectTemplatePublicationPreview, error) {

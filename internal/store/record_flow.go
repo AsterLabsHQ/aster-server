@@ -8,19 +8,6 @@ import (
 	"slices"
 )
 
-type RecordFlowTransition struct {
-	From    string                `json:"from"`
-	To      string                `json:"to"`
-	RoleIDs []string              `json:"roleIds,omitempty"`
-	Form    *RecordTransitionForm `json:"form,omitempty"`
-}
-
-type RecordTransitionForm struct {
-	ID     string  `json:"id"`
-	Name   string  `json:"name"`
-	Fields []Field `json:"fields"`
-}
-
 // A type and selected workflow share one snapshot per project revision.
 type recordFlowSnapshot struct {
 	InitialStatusID string                           `json:"initialStatusId"`
@@ -91,7 +78,7 @@ func buildRecordFlow(config ProjectDefinition, kind ProjectWorkItemType, workflo
 		definition := forms[id]
 		form := &RecordTransitionForm{ID: definition.ID, Name: definition.Name, Fields: make([]Field, 0, len(definition.Fields))}
 		for _, field := range definition.Fields {
-			configured := bindings[field.FieldID].asProjectField(fields[field.FieldID])
+			configured := bindings[field.FieldID].AsProjectField(fields[field.FieldID])
 			configured.Required = field.Required
 			form.Fields = append(form.Fields, configured)
 		}
@@ -113,10 +100,11 @@ func pinRecordFlow(ctx context.Context, tx *sql.Tx, tenantID, projectID string, 
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot)
-		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (tenant_id, project_id, config_revision, type_id, flow_key) DO NOTHING`,
-		tenantID, projectID, configRevision, record.TypeID, record.WorkflowID, string(encoded))
-	return err
+	writer, err := projectRecordFlowWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	return writer.PinRecordFlow(ctx, tx, tenantID, projectID, configRevision, record.TypeID, record.WorkflowID, encoded)
 }
 
 func normalizeRecordRoles(input map[string][]string) (map[string][]string, error) {

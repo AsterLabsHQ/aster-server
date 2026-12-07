@@ -5,40 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"time"
 )
-
-type ProjectDefinitionReleaseSummary struct {
-	Revision             int64     `json:"revision"`
-	DraftRevision        int64     `json:"draftRevision,omitempty"`
-	BaseProjectRevision  int64     `json:"baseProjectRevision,omitempty"`
-	RestoredFromRevision int64     `json:"restoredFromRevision,omitempty"`
-	PublishedAt          time.Time `json:"publishedAt"`
-	IsCurrent            bool      `json:"isCurrent"`
-	WorkflowUpgradeState string    `json:"workflowUpgradeState,omitempty"`
-}
-
-type ProjectDefinitionReleasePage struct {
-	Items              []ProjectDefinitionReleaseSummary `json:"items"`
-	NextBeforeRevision int64                             `json:"nextBeforeRevision,omitempty"`
-}
-
-type ProjectDefinitionRelease struct {
-	ProjectDefinitionReleaseSummary
-	Configuration ProjectDefinition `json:"configuration"`
-}
-
-type ProjectDefinitionReleaseChange struct {
-	ProjectDefinitionPublishChange
-	Before json.RawMessage `json:"before,omitempty"`
-	After  json.RawMessage `json:"after,omitempty"`
-}
-
-type ProjectDefinitionReleaseComparison struct {
-	FromRevision int64                            `json:"fromRevision"`
-	ToRevision   int64                            `json:"toRevision"`
-	Changes      []ProjectDefinitionReleaseChange `json:"changes"`
-}
 
 // A definition version is a configuration revision that changed the definition: the project's
 // first revision, copied from its template, and every publication of a definition draft.

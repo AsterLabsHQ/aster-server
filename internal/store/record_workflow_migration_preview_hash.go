@@ -8,12 +8,6 @@ import (
 	"strings"
 )
 
-type RecordWorkflowMigrationOutcome struct {
-	RecordID string               `json:"recordId"`
-	Status   string               `json:"status"`
-	Issues   []ConfigurationIssue `json:"issues"`
-}
-
 const workflowMigrationDigestLength = sha256.Size * 2
 
 // The first digest binds the selection and the ordered item digests to its
