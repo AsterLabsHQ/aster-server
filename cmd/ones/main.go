@@ -29,6 +29,7 @@ import (
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
@@ -262,12 +263,13 @@ func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 }
 
 func newStore(db *sql.DB, hooks crossspacekit.Hooks, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+6)
+	all := make([]store.StoreOption, 0, len(opts)+7)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
 		store.WithNotificationWriter(notification.Writer()), store.WithCrossSpaceHooks(hooks),
 		store.WithReviewWriter(review.Writer()),
 		store.WithProjectRecordFlowWriter(definition.RecordFlowWriter()),
-		store.WithSearchWriter(domainsearch.Writer()))
+		store.WithSearchWriter(domainsearch.Writer()),
+		store.WithWorkItemWriter(domainworkitem.Writer()))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -412,6 +414,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	imports := api.NewImportExportService(txManager, repo)
 	apiConfig.ImportExport = imports
 	apiConfig.Review = api.NewReviewService(txManager, repo)
+	apiConfig.WorkItem = api.NewWorkItemService(txManager, repo)
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}

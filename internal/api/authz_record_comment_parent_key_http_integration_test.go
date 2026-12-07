@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
 
 func TestAuthorizationRecordCommentIdempotencyIsParentScopedOnPostgres(t *testing.T) {
 	const key = "same-comment-key"
-	observe := func(t *testing.T, previousReceipt bool) store.RecordComment {
+	observe := func(t *testing.T, previousReceipt bool) domainworkitem.RecordComment {
 		t.Helper()
 		world := newAuthzWorkItemWorld(t)
 		oldParent := world.ticket("后来限制的工作项", "旧记录说明", "1", false)
@@ -21,12 +22,12 @@ func TestAuthorizationRecordCommentIdempotencyIsParentScopedOnPostgres(t *testin
 		path := "/open/v1/projects/" + world.project.ID + "/records/"
 		comment := func(parentID, body string) testworld.Query {
 			t.Helper()
-			request := authzImportJSON(t, http.MethodPost, path+parentID+"/comments", key, store.CreateRecordCommentInput{Body: body})
+			request := authzImportJSON(t, http.MethodPost, path+parentID+"/comments", key, domainworkitem.CreateRecordCommentInput{Body: body})
 			return request.query(world.http, world.reader)
 		}
 		const body = "相同的评论提交"
 		if previousReceipt {
-			original := authzImportDecode[store.RecordComment](t, comment(oldParent.ID, body), http.StatusCreated)
+			original := authzImportDecode[domainworkitem.RecordComment](t, comment(oldParent.ID, body), http.StatusCreated)
 			if original.RecordID != oldParent.ID {
 				t.Fatalf("the historical receipt is on the wrong work item: %+v", original)
 			}
@@ -44,11 +45,11 @@ func TestAuthorizationRecordCommentIdempotencyIsParentScopedOnPostgres(t *testin
 		}
 		authzImportProblem(t, comment(visibleParent.ID, "同一目标上的不同请求"), http.StatusConflict, "idempotency_conflict")
 
-		var created store.RecordComment
+		var created domainworkitem.RecordComment
 		if err := json.Unmarshal(first[0].Body, &created); err != nil {
 			t.Fatal(err)
 		}
-		page := authzImportDecode[store.RecordCommentPage](t, world.get(world.reader, path+visibleParent.ID+"/comments"), http.StatusOK)
+		page := authzImportDecode[domainworkitem.RecordCommentPage](t, world.get(world.reader, path+visibleParent.ID+"/comments"), http.StatusOK)
 		if created.ID == "" || created.RecordID != visibleParent.ID || created.AuthorMemberID != world.editor.MemberID ||
 			created.Body != body || created.CreatedAt.IsZero() || created.UpdatedAt.IsZero() ||
 			len(page.Items) != 1 || page.Items[0].ID != created.ID {

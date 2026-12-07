@@ -12,6 +12,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/searchfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 type equivalenceDecodedCursor struct {
@@ -375,7 +376,7 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 		},
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	}, 15, 140)
-	_, err = repo.CreateRecordComment(ctx, admin, projHigh.ID, multi.ID, store.CreateRecordCommentInput{Body: "评论提及 **共用词** 确认"}, "")
+	_, err = workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), projHigh.ID, multi.ID, workitemfixture.CreateRecordCommentInput{Body: "评论提及 **共用词** 确认"}, "")
 	must(t, err)
 	searchFixtureTimes(t, db, admin, projHigh.ID, multi.ID, base.Add(15*time.Minute), base.Add(140*time.Minute))
 
@@ -394,11 +395,11 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	}, 18, 160)
 
 	commentRec := addRec("REC_COMMENT_ONLY", admin, projLow, store.CreateRecordInput{TypeID: "bug", Title: "评论独立载体"}, 19, 165)
-	_, err = repo.CreateRecordComment(ctx, admin, projLow.ID, commentRec.ID, store.CreateRecordCommentInput{Body: "仅评论里出现 **共用词** 与独立评论词"}, "")
+	_, err = workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), projLow.ID, commentRec.ID, workitemfixture.CreateRecordCommentInput{Body: "仅评论里出现 **共用词** 与独立评论词"}, "")
 	must(t, err)
-	deletedComment, err := repo.CreateRecordComment(ctx, admin, projLow.ID, commentRec.ID, store.CreateRecordCommentInput{Body: "已删评论专用词"}, "")
+	deletedComment, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), projLow.ID, commentRec.ID, workitemfixture.CreateRecordCommentInput{Body: "已删评论专用词"}, "")
 	must(t, err)
-	must(t, repo.DeleteRecordComment(ctx, admin, projLow.ID, commentRec.ID, deletedComment.ID, deletedComment.Revision))
+	must(t, workItemServiceForTest(repo).DeleteRecordComment(ctx, workItemActorForTest(admin), projLow.ID, commentRec.ID, deletedComment.ID, deletedComment.Revision))
 	searchFixtureTimes(t, db, admin, projLow.ID, commentRec.ID, base.Add(19*time.Minute), base.Add(165*time.Minute))
 
 	// Visibility rules, participants, group-only, completed, archived, deleted, unauthorized project.

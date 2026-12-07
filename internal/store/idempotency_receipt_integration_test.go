@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testing.T) {
@@ -72,16 +73,16 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 
 	comment := func(actor store.Principal, recordID string) string {
 		t.Helper()
-		input := store.CreateRecordCommentInput{Body: "同键评论"}
-		result, err := repo.CreateRecordComment(ctx, actor, project.ID, recordID, input, key)
+		input := workitemfixture.CreateRecordCommentInput{Body: "同键评论"}
+		result, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(actor), project.ID, recordID, input, key)
 		must(t, err)
-		replay, err := repo.CreateRecordComment(ctx, actor, project.ID, recordID, input, key)
+		replay, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(actor), project.ID, recordID, input, key)
 		must(t, err)
 		if replay.ID != result.ID || replay.Body != result.Body {
 			t.Fatalf("comment replay changed the receipt: original=%+v replay=%+v", result, replay)
 		}
 		input.Body = "不同的评论内容"
-		_, err = repo.CreateRecordComment(ctx, actor, project.ID, recordID, input, key)
+		_, err = workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(actor), project.ID, recordID, input, key)
 		requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 		return result.ID
 	}

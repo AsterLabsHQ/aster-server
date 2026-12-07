@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
@@ -65,9 +66,9 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	must(t, err)
 	updateBindings := func(revision int64, urgentMember string) int64 {
 		t.Helper()
-		result, err := repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
+		result, err := workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), project.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{
 			ExpectedRevision: revision,
-			Bindings: []store.ProjectRoleDefaultBinding{
+			Bindings: []workitemfixture.ProjectRoleDefaultBinding{
 				{Key: "urgent-team", MemberIDs: []string{urgentMember}},
 				{Key: "quality-team", MemberIDs: []string{owner.MemberID}},
 				{Key: "delivery-team", MemberIDs: []string{editor.MemberID, owner.MemberID}},

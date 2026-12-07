@@ -297,6 +297,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 			Panorama:         panoramaSvc,
 			Metrics:          metricsSvc,
 			WorkItemQuery:    workItemSvc,
+			WorkItem:         api.NewWorkItemService(tx, repo),
 			Notifications:    notifications,
 			Review:           api.NewReviewService(tx, repo),
 			Automation:       api.AutomationHTTPService(api.NewAutomationService(db)),

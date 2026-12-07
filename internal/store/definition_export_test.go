@@ -8,6 +8,7 @@ import (
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func DefinitionDBForTest(s *Store) *sql.DB { return s.db }
@@ -22,7 +23,7 @@ func DefinitionServiceForTest(repo *Store) *definitionfixture.Service {
 		definitionfixture.WithCrossSpaceHooks(CrossSpaceServiceForTest(repo).Hooks()),
 		definitionfixture.WithRecordNumberSeriesWriter(PersistRecordNumberSeriesTx),
 		definitionfixture.WithTemplateSampleSeeder(DefinitionTemplateSampleSeeder(repo)),
-		definitionfixture.WithProjectRoleDefaultCollaborator(DefinitionRoleDefaultCollaborator()),
+		definitionfixture.WithProjectRoleDefaultCollaborator(workitemfixture.ProjectRoleDefaultCollaborator()),
 		definitionfixture.WithWorkflowUpgradeBatchExecutor(DefinitionWorkflowUpgradeExecutor(repo)),
 		definitionfixture.WithConfigRuntime(DefinitionConfigRuntime()),
 		definitionfixture.WithProjectEventAppender(definitionProjectEventAppenderForTest(repo)),
@@ -107,5 +108,5 @@ func (c definitionProjectMemberCleanupForTest) InvalidateMemberNodeVotes(ctx con
 }
 
 func (c definitionProjectMemberCleanupForTest) ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error {
-	return ClearProjectRoleDefaultMemberTx(ctx, tx, tenantID, projectID, memberID)
+	return workitemfixture.ClearProjectRoleDefaultMemberTx(ctx, tx, tenantID, projectID, memberID)
 }

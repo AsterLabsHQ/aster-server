@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.T) {
@@ -24,13 +25,13 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "提及测试需求"}, "")
 	must(t, err)
 	const body = "需仔细检查的测试评论正文"
-	input := store.CreateRecordCommentInput{
+	input := workitemfixture.CreateRecordCommentInput{
 		Body: body, MentionMemberIDs: []string{recipient.MemberID},
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_comment_mention_notifications
 		ADD CONSTRAINT reject_comment_mention_detail_for_test CHECK (kind <> 'comment_mention') NOT VALID`)
 	must(t, err)
-	if _, err := repo.CreateRecordComment(ctx, owner, project.ID, item.ID, input, "comment-transaction"); err == nil {
+	if _, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(owner), project.ID, item.ID, input, "comment-transaction"); err == nil {
 		t.Fatal("comment committed after mention inbox detail insert failed")
 	}
 	var alerts, mentions, audits int
@@ -39,14 +40,14 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 		(SELECT count(*) FROM record_comment_mentions WHERE (tenant_id,project_id,record_id)=($1,$2,$3::uuid)),
 		(SELECT count(*) FROM audit_events WHERE (tenant_id,project_id,resource_id,event_type)=($1,$2,$3::text,'work_item.comment_mentioned'))`,
 		owner.TenantID, project.ID, item.ID, recipient.MemberID).Scan(&alerts, &mentions, &audits))
-	comments, err := repo.RecordComments(ctx, owner, project.ID, item.ID, store.RecordPageQuery{})
+	comments, err := workItemServiceForTest(repo).RecordComments(ctx, workItemActorForTest(owner), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	must(t, err)
 	if alerts != 0 || mentions != 0 || audits != 0 || len(comments.Items) != 0 {
 		t.Fatalf("failed mention delivery retained comment data: alerts=%d mentions=%d audits=%d comments=%+v", alerts, mentions, audits, comments)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_comment_mention_notifications DROP CONSTRAINT reject_comment_mention_detail_for_test`)
 	must(t, err)
-	comment, err := repo.CreateRecordComment(ctx, owner, project.ID, item.ID, input, "comment-transaction")
+	comment, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(owner), project.ID, item.ID, input, "comment-transaction")
 	must(t, err)
 	notice := func() notificationfixture.MemberNotification {
 		t.Helper()

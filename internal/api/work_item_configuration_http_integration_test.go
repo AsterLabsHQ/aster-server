@@ -62,6 +62,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		CrossSpace:    api.CrossSpaceHTTPService(crossSpace),
 		ViewsWrite:    newViewsTestService(db),
 		WorkItemQuery: api.NewWorkItemQueryReader(db),
+		WorkItem:      newWorkItemTestService(db, repo),
 	}); err != nil {
 		t.Fatal(err)
 	}

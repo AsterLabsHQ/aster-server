@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
@@ -109,7 +110,7 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 	}
 	for _, row := range []struct {
 		item store.Record
-		file store.WorkItemAttachment
+		file workitemfixture.WorkItemAttachment
 		body []byte
 	}{{left, leftFile, leftBody}, {right, validRight, rightBody}} {
 		current, err := repo.Record(ctx, qa, project.ID, row.item.ID)

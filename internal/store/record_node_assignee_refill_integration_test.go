@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
@@ -70,8 +71,8 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, memberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
-		Bindings: []store.ProjectRoleDefaultBinding{
+	_, err = workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), project.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{
+		Bindings: []workitemfixture.ProjectRoleDefaultBinding{
 			{Key: "extended", MemberIDs: []string{matched, viewer}}, {Key: "routine", MemberIDs: []string{fallback}},
 		},
 	})
@@ -304,12 +305,12 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO project_members (tenant_id,project_id,member_id,role)
 		SELECT tenant_id,$2,id,'editor' FROM tenant_members WHERE tenant_id=$1 AND id LIKE 'refill-member-%'`, owner.TenantID, project.ID)
 	must(t, err)
-	bindings := store.ReplaceProjectRoleDefaultBindingsInput{Bindings: []store.ProjectRoleDefaultBinding{{Key: "first"}, {Key: "second"}}}
+	bindings := workitemfixture.ReplaceProjectRoleDefaultBindingsInput{Bindings: []workitemfixture.ProjectRoleDefaultBinding{{Key: "first"}, {Key: "second"}}}
 	for i := 1; i <= 52; i++ {
 		binding := &bindings.Bindings[(i-1)/26]
 		binding.MemberIDs = append(binding.MemberIDs, fmt.Sprintf("refill-member-%d", i))
 	}
-	saved, err := repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, bindings)
+	saved, err := workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), project.ID, bindings)
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "待补填"}, "")
 	must(t, err)
@@ -333,7 +334,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 
 	bindings.ExpectedRevision = saved.Revision
 	bindings.Bindings[1].MemberIDs = bindings.Bindings[1].MemberIDs[:24]
-	_, err = repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, bindings)
+	_, err = workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), project.ID, bindings)
 	must(t, err)
 	preview, err = repo.PreviewRecordBatchUpdate(ctx, owner, project.ID, batch)
 	must(t, err)
@@ -382,8 +383,8 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 	retained, unused := createProject("已有节点默认规则的实例"), createProject("无历史实例")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), retained.ID, editor.MemberID, "editor")
 	must(t, err)
-	_, err = repo.ReplaceProjectRoleDefaultBindings(ctx, owner, retained.ID, store.ReplaceProjectRoleDefaultBindingsInput{
-		Bindings: []store.ProjectRoleDefaultBinding{{Key: "review", MemberIDs: []string{editor.MemberID}}},
+	_, err = workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), retained.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{
+		Bindings: []workitemfixture.ProjectRoleDefaultBinding{{Key: "review", MemberIDs: []string{editor.MemberID}}},
 	})
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, owner, retained.ID, store.CreateRecordInput{TypeID: "delivery", Title: "历史固定流程实例"}, "")

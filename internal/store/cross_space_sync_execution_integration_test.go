@@ -14,6 +14,7 @@ import (
 
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func publishCrossSpaceTestModule(t *testing.T, repo *store.Store, actor store.Principal, project store.Project, typeID string) int64 {
@@ -57,8 +58,8 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		}
 	}
 	target := newProject("接收验证条件", targetConfig)
-	_, err := repo.ReplaceProjectRoleDefaultBindings(ctx, owner, target.ID, store.ReplaceProjectRoleDefaultBindingsInput{
-		Bindings: []store.ProjectRoleDefaultBinding{{Key: "verification-owners", MemberIDs: []string{owner.MemberID}}},
+	_, err := workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), target.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{
+		Bindings: []workitemfixture.ProjectRoleDefaultBinding{{Key: "verification-owners", MemberIDs: []string{owner.MemberID}}},
 	})
 	must(t, err)
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), source.SpaceID, store.CreateCrossSpaceRelationInput{

@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
@@ -41,15 +42,15 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	}
 	item := makeItem("delivery", "交付讨论")
 	hidden := makeItem("private", "不可读工作项")
-	must(t, repo.SetRecordFollower(ctx, first, project.ID, item.ID, "", true))
-	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(first), project.ID, item.ID, "", true))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, item.ID, "", true))
 
 	const body, key = "请检查交付事项", "comment-with-mentions"
-	create := func(recordID string, ids []string) (store.RecordComment, error) {
+	create := func(recordID string, ids []string) (workitemfixture.RecordComment, error) {
 		t.Helper()
-		return repo.CreateRecordComment(ctx, admin, project.ID, recordID, store.CreateRecordCommentInput{Body: body, MentionMemberIDs: ids}, key)
+		return workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), project.ID, recordID, workitemfixture.CreateRecordCommentInput{Body: body, MentionMemberIDs: ids}, key)
 	}
-	tooMany := make([]string, store.MaxRecordCommentMentions+1)
+	tooMany := make([]string, workitemfixture.MaxRecordCommentMentions+1)
 	for i := range tooMany {
 		tooMany[i] = "member-" + strconv.Itoa(i)
 	}
@@ -72,7 +73,7 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_comment_mentions")
 	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(admin), admin.RequestID, later.MemberID, true)
 	must(t, err)
-	empty, err := repo.RecordComments(ctx, first, project.ID, item.ID, store.RecordPageQuery{})
+	empty, err := workItemServiceForTest(repo).RecordComments(ctx, workItemActorForTest(first), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	must(t, err)
 	if len(empty.Items) != 0 {
 		t.Fatalf("invalid mention targets created a comment: %+v", empty)
@@ -80,7 +81,7 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 
 	comment, err := create(item.ID, []string{second.MemberID, first.MemberID})
 	must(t, err)
-	assertMentions := func(item store.RecordComment, revision int64, expected ...string) {
+	assertMentions := func(item workitemfixture.RecordComment, revision int64, expected ...string) {
 		t.Helper()
 		if item.Revision != revision || item.MentionMemberIDs == nil || !slices.Equal(item.MentionMemberIDs, expected) {
 			t.Fatalf("unexpected mention selection or revision: %+v, expected=%v revision=%d", item, expected, revision)
@@ -110,9 +111,9 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	notice(follower, "followed_work_item", 1)
 	notice(later, "", 0)
 
-	update := func(body string, revision int64, ids []string) store.RecordComment {
+	update := func(body string, revision int64, ids []string) workitemfixture.RecordComment {
 		t.Helper()
-		result, err := repo.UpdateRecordComment(ctx, admin, project.ID, item.ID, comment.ID, store.UpdateRecordCommentInput{
+		result, err := workItemServiceForTest(repo).UpdateRecordComment(ctx, workItemActorForTest(admin), project.ID, item.ID, comment.ID, workitemfixture.UpdateRecordCommentInput{
 			Body: body, Revision: revision, MentionMemberIDs: ids,
 		})
 		must(t, err)
@@ -121,11 +122,11 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	assertMentions(update(body, 1, []string{second.MemberID, first.MemberID}), 1, first.MemberID, second.MemberID)
 	const updatedBody = "检查交付事项和描述"
 	assertMentions(update(updatedBody, 1, nil), 2, first.MemberID, second.MemberID)
-	_, err = repo.UpdateRecordComment(ctx, admin, project.ID, item.ID, comment.ID, store.UpdateRecordCommentInput{
+	_, err = workItemServiceForTest(repo).UpdateRecordComment(ctx, workItemActorForTest(admin), project.ID, item.ID, comment.ID, workitemfixture.UpdateRecordCommentInput{
 		Body: "不应写入", Revision: 2, MentionMemberIDs: []string{first.MemberID, "not-project-member"},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_comment_mentions")
-	unchanged, err := repo.RecordComment(ctx, first, project.ID, item.ID, comment.ID)
+	unchanged, err := workItemServiceForTest(repo).RecordComment(ctx, workItemActorForTest(first), project.ID, item.ID, comment.ID)
 	must(t, err)
 	assertMentions(unchanged, 2, first.MemberID, second.MemberID)
 	if unchanged.Body != updatedBody {
@@ -153,7 +154,7 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	notice(second, "comment_mention", 1)
 	notice(later, "comment_mention", 2)
 	notice(follower, "followed_work_item", 1)
-	listed, err := repo.RecordComments(ctx, follower, project.ID, item.ID, store.RecordPageQuery{})
+	listed, err := workItemServiceForTest(repo).RecordComments(ctx, workItemActorForTest(follower), project.ID, item.ID, workitemfixture.RecordPageQuery{})
 	must(t, err)
 	if len(listed.Items) != 1 {
 		t.Fatalf("expected one comment: %+v", listed)
@@ -168,11 +169,11 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	if firstRevision != 1 || laterRevision != 3 {
 		t.Fatalf("mention reactivation rewrote first revisions: first=%d later=%d", firstRevision, laterRevision)
 	}
-	_, err = repo.UpdateRecordComment(ctx, admin, project.ID, item.ID, comment.ID, store.UpdateRecordCommentInput{
+	_, err = workItemServiceForTest(repo).UpdateRecordComment(ctx, workItemActorForTest(admin), project.ID, item.ID, comment.ID, workitemfixture.UpdateRecordCommentInput{
 		Body: updatedBody, Revision: 4, MentionMemberIDs: []string{},
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	must(t, repo.DeleteRecordComment(ctx, admin, project.ID, item.ID, comment.ID, 5))
+	must(t, workItemServiceForTest(repo).DeleteRecordComment(ctx, workItemActorForTest(admin), project.ID, item.ID, comment.ID, 5))
 	for _, member := range []store.Principal{first, second, later} {
 		notice(member, "", 0)
 	}

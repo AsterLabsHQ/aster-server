@@ -6,16 +6,17 @@ import (
 	"errors"
 
 	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func appendCommentMentionNotificationsForEvent(ctx context.Context, tx *sql.Tx, event eventEnvelope) error {
 	if event.Type != recordCommentMentionedEvent {
 		return nil
 	}
-	data, ok := event.Data.(recordCommentMentionEventData)
+	data, ok := event.Data.(workitemkit.RecordCommentMentionEventData)
 	if !ok || event.Resource.Type != "work_item" || !ValidWorkItemID(event.Resource.ID) ||
-		!validRecordCommentID(data.CommentID) || data.CommentRevision < 1 || len(data.MentionMemberIDs) == 0 ||
-		ValidateRecordCommentMentionIDs(event.Actor.MemberID, data.MentionMemberIDs) != nil {
+		!workitemkit.ValidRecordCommentID(data.CommentID) || data.CommentRevision < 1 || len(data.MentionMemberIDs) == 0 ||
+		workitemkit.ValidateRecordCommentMentionIDs(event.Actor.MemberID, data.MentionMemberIDs) != nil {
 		return errors.New("invalid comment mention notification event")
 	}
 	writer := notificationWriterFrom(ctx).AppendCommentMention

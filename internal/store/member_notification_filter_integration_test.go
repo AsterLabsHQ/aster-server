@@ -6,6 +6,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
@@ -30,14 +31,14 @@ func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 			TypeID: "delivery", Title: name,
 		}, "")
 		must(t, err)
-		must(t, repo.SetRecordFollower(ctx, recipient, project.ID, item.ID, "", true))
-		_, err = repo.CreateRecordComment(ctx, owner, project.ID, item.ID, store.CreateRecordCommentInput{Body: "需要核对"}, "")
+		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(recipient), project.ID, item.ID, "", true))
+		_, err = workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(owner), project.ID, item.ID, workitemfixture.CreateRecordCommentInput{Body: "需要核对"}, "")
 		must(t, err)
 		return project.ID, item.ID
 	}
 	firstProject, firstItem := createFollowedItem("一期")
 	secondProject, _ := createFollowedItem("二期")
-	_, err = repo.CreateRecordComment(ctx, owner, firstProject, firstItem, store.CreateRecordCommentInput{
+	_, err = workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(owner), firstProject, firstItem, workitemfixture.CreateRecordCommentInput{
 		Body: "请你核对", MentionMemberIDs: []string{recipient.MemberID},
 	}, "")
 	must(t, err)

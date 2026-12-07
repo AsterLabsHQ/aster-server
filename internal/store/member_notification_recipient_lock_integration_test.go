@@ -11,6 +11,7 @@ import (
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestMemberNotificationWritersAndReadMarksShareRecipientLocksOnPostgres(t *testing.T) {
@@ -153,7 +154,7 @@ func newNotificationLockFixture(t *testing.T, db *sql.DB, repo *store.Store, not
 	// Seed real audit/outbox events before invoking the follower writer on
 	// independently controlled transactions. No public business command owns an exclusive project lock here.
 	for i, body := range []string{"来源一", "来源二"} {
-		comment, err := repo.CreateRecordComment(ctx, f.admin, f.projectID, f.recordID, store.CreateRecordCommentInput{Body: body}, "")
+		comment, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(f.admin), f.projectID, f.recordID, workitemfixture.CreateRecordCommentInput{Body: body}, "")
 		must(t, err)
 		f.sources[i].commentID = comment.ID
 		must(t, db.QueryRowContext(ctx, `SELECT event_id, occurred_at FROM event_outbox

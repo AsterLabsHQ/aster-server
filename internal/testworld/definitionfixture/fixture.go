@@ -10,6 +10,7 @@ import (
 	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainviews "ones.local/backend/internal/domain/views"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 )
@@ -67,12 +68,13 @@ type (
 
 func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Service {
 	tx := platformdb.NewTxManager(conn)
-	all := make([]Option, 0, len(options)+4)
+	all := make([]Option, 0, len(options)+5)
 	all = append(all,
 		definition.WithSpacePermissionGroupMutations(identity.NewService(tx)),
 		definition.WithProjectBusinessLineAccess(access),
 		definition.WithSearchWriter(domainsearch.Writer()),
 		definition.WithViewsWriter(domainviews.Writer()),
+		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),
 	)
 	all = append(all, options...)
 	return definition.NewService(tx, all...)

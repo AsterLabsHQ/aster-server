@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
@@ -72,8 +73,8 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	}}
 	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(projectConfig))
 	must(t, err)
-	bindings, err := repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
-		Bindings: []store.ProjectRoleDefaultBinding{
+	bindings, err := workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), project.ID, workitemfixture.ReplaceProjectRoleDefaultBindingsInput{
+		Bindings: []workitemfixture.ProjectRoleDefaultBinding{
 			{Key: "normal", MemberIDs: []string{owner.MemberID}}, {Key: "extended", MemberIDs: []string{"chen"}},
 			{Key: "shipping", MemberIDs: []string{"chen", "zhou"}}, {Key: "qa", MemberIDs: []string{"zhou"}},
 		},

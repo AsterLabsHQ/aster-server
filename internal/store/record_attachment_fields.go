@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"maps"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 const attachmentFieldKind = "attachment"
@@ -80,17 +82,17 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return err
 	}
-	if len(fields) > 0 && automationExecutionForActor(ctx, actor) != nil {
+	if len(fields) == 0 {
+		return nil
+	}
+	if automationExecutionForActor(ctx, actor) != nil {
 		return invalidAttachmentReference()
 	}
 	memberID, installationID := actor.MemberID, ""
 	if actor.IsApplication() {
 		memberID, installationID = "", actor.InstallationID
 	}
-	statement := claimRecordAttachmentsSQL
-	if preview {
-		statement = previewRecordAttachmentsSQL
-	}
+	var claimWriter workitemkit.AttachmentClaimWriter
 	var rowClaims map[string]string
 	if batchClaims != nil {
 		rowClaims = make(map[string]string)
@@ -119,14 +121,33 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Princip
 				rowClaims[id] = slot
 			}
 		}
-		var valid int
-		err = tx.QueryRowContext(ctx, statement,
-			actor.TenantID, projectID, record.ID, fieldID, ids, memberID, installationID).Scan(&valid)
-		if err != nil {
-			return err
-		}
-		if valid != len(ids) {
-			return invalidAttachmentReference()
+		if preview {
+			var valid int
+			if err := tx.QueryRowContext(ctx, previewRecordAttachmentsSQL,
+				actor.TenantID, projectID, record.ID, fieldID, ids, memberID, installationID).Scan(&valid); err != nil {
+				return err
+			}
+			if valid != len(ids) {
+				return invalidAttachmentReference()
+			}
+		} else {
+			if claimWriter == nil {
+				claimWriter, err = attachmentClaimWriterFrom(ctx)
+				if err != nil {
+					return err
+				}
+			}
+			if err := claimWriter.ClaimRecordAttachments(ctx, tx, workitemkit.AttachmentClaimInput{
+				TenantID:       actor.TenantID,
+				ProjectID:      projectID,
+				RecordID:       record.ID,
+				FieldID:        fieldID,
+				AttachmentIDs:  ids,
+				MemberID:       memberID,
+				InstallationID: installationID,
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	// Publish the reservations only after the entire row has passed preview.
@@ -136,14 +157,6 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Princip
 
 const stagedRecordAttachmentClaimableSQL = `record_id IS NULL AND expires_at > clock_timestamp()
 	AND (uploader_member_id = NULLIF($6, '') OR uploader_installation_id = NULLIF($7, ''))`
-
-const claimRecordAttachmentsSQL = `WITH newly_claimed AS (
-	UPDATE project_attachments SET record_id = $3, field_id = $4
-	WHERE (tenant_id, project_id) = ($1, $2) AND id = ANY($5::text[]) AND ` + stagedRecordAttachmentClaimableSQL + `
-	RETURNING id
-)
-SELECT (SELECT count(*) FROM newly_claimed) + (SELECT count(*) FROM project_attachments
-	WHERE (tenant_id, project_id, record_id, field_id) = ($1, $2, $3, $4) AND id = ANY($5::text[]))`
 
 const previewRecordAttachmentsSQL = `SELECT count(*) FROM project_attachments
 WHERE (tenant_id, project_id) = ($1, $2) AND id = ANY($5::text[])

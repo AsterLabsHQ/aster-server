@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/authz"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -19,13 +21,14 @@ const (
 
 type recordFollowerHTTPStore struct {
 	testStore
-	actor                         store.Principal
+	workitemapi.Service
+	actor                         domainworkitem.Actor
 	projectID, recordID, memberID string
 	following                     bool
-	query                         store.RecordPageQuery
+	query                         domainworkitem.RecordPageQuery
 	calls                         int
-	followerPage                  store.RecordFollowerPage
-	followedPage                  store.FollowedRecordPage
+	followerPage                  domainworkitem.RecordFollowerPage
+	followedPage                  domainworkitem.FollowedRecordPage
 	writeError                    error
 }
 
@@ -33,15 +36,15 @@ func (s *recordFollowerHTTPStore) ResolveApplicationToken(ctx context.Context, t
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *recordFollowerHTTPStore) RecordFollowers(_ context.Context, actor store.Principal, projectID, recordID string,
-	query store.RecordPageQuery,
-) (store.RecordFollowerPage, error) {
+func (s *recordFollowerHTTPStore) RecordFollowers(_ context.Context, actor domainworkitem.Actor, projectID, recordID string,
+	query domainworkitem.RecordPageQuery,
+) (domainworkitem.RecordFollowerPage, error) {
 	s.actor, s.projectID, s.recordID, s.query = actor, projectID, recordID, query
 	s.calls++
 	return s.followerPage, nil
 }
 
-func (s *recordFollowerHTTPStore) SetRecordFollower(_ context.Context, actor store.Principal, projectID, recordID, memberID string,
+func (s *recordFollowerHTTPStore) SetRecordFollower(_ context.Context, actor domainworkitem.Actor, projectID, recordID, memberID string,
 	following bool,
 ) error {
 	s.actor, s.projectID, s.recordID, s.memberID, s.following = actor, projectID, recordID, memberID, following
@@ -49,9 +52,9 @@ func (s *recordFollowerHTTPStore) SetRecordFollower(_ context.Context, actor sto
 	return s.writeError
 }
 
-func (s *recordFollowerHTTPStore) FollowedRecords(_ context.Context, actor store.Principal,
-	query store.FollowedRecordQuery,
-) (store.FollowedRecordPage, error) {
+func (s *recordFollowerHTTPStore) FollowedRecords(_ context.Context, actor domainworkitem.Actor,
+	query domainworkitem.FollowedRecordQuery,
+) (domainworkitem.FollowedRecordPage, error) {
 	s.actor, s.projectID, s.query = actor, query.ProjectID, query.RecordPageQuery
 	s.calls++
 	return s.followedPage, nil
@@ -75,26 +78,26 @@ func TestRecordFollowerRoutes(t *testing.T) {
 		t.Fatalf("missing empty page or default query: %s %+v", empty.Body, data.query)
 	}
 	now := time.Date(2026, time.December, 2, 8, 0, 0, 0, time.UTC)
-	follower := store.RecordFollower{MemberID: "peer", Name: "同事", FollowedAt: now}
-	data.followerPage = store.RecordFollowerPage{Items: []store.RecordFollower{follower}, NextCursor: "next"}
+	follower := domainworkitem.RecordFollower{MemberID: "peer", Name: "同事", FollowedAt: now}
+	data.followerPage = domainworkitem.RecordFollowerPage{Items: []domainworkitem.RecordFollower{follower}, NextCursor: "next"}
 	list := sendPanoramaMetricRequest(t, server, http.MethodGet, recordFollowersPath+"?limit=5&cursor=previous", "", testToken, http.StatusOK)
-	var page store.RecordFollowerPage
+	var page domainworkitem.RecordFollowerPage
 	if err := json.Unmarshal(list.Body.Bytes(), &page); err != nil || len(page.Items) != 1 || page.Items[0] != follower || page.NextCursor != "next" ||
 		data.projectID != "delivery" || data.recordID != httpTestRecordID || data.query.Limit != 5 || data.query.Cursor != "previous" {
 		t.Fatalf("follower list lost its scope or contents: %v %s", err, list.Body)
 	}
-	item := store.FollowedRecord{ProjectID: "delivery", ProjectName: "交付", RecordID: httpTestRecordID, Title: "需求", TypeID: "task", TypeName: "任务",
+	item := domainworkitem.FollowedRecord{ProjectID: "delivery", ProjectName: "交付", RecordID: httpTestRecordID, Title: "需求", TypeID: "task", TypeName: "任务",
 		Status: "todo", FollowedAt: now}
-	data.followedPage = store.FollowedRecordPage{Items: []store.FollowedRecord{item}, NextCursor: "more"}
+	data.followedPage = domainworkitem.FollowedRecordPage{Items: []domainworkitem.FollowedRecord{item}, NextCursor: "more"}
 	list = sendPanoramaMetricRequest(t, server, http.MethodGet, followedRecordsPath+"?projectId=delivery&limit=3&cursor=opaque", "", testToken, http.StatusOK)
-	var followed store.FollowedRecordPage
+	var followed domainworkitem.FollowedRecordPage
 	if err := json.Unmarshal(list.Body.Bytes(), &followed); err != nil || len(followed.Items) != 1 || followed.Items[0] != item ||
 		followed.NextCursor != "more" || data.projectID != "delivery" || data.query.Limit != 3 || data.query.Cursor != "opaque" {
 		t.Fatalf("followed work item list lost its filter or contents: %v %s", err, list.Body)
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPut, recordFollowersPath+"/me", "", testToken, http.StatusNoContent)
 	if !data.following || data.projectID != "delivery" || data.recordID != httpTestRecordID || data.memberID != "member" ||
-		data.actor.MemberID != "member" || data.actor.TenantID != "tenant" {
+		data.actor.MemberID() != "member" || data.actor.TenantID() != "tenant" {
 		t.Fatalf("self follow lost its member scope: %+v", data)
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodDelete, recordFollowersPath+"/peer", "", testToken, http.StatusNoContent)

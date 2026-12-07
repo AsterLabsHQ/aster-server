@@ -105,8 +105,8 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	}
 	input.GroupMappings = []store.RecordWorkflowMigrationGroupMapping{{GroupID: grouped.Groups[statusGroupIndex].ID, TargetID: "validation"}}
 	withPeer.GroupMappings = input.GroupMappings
-	must(t, repo.SetRecordFollower(ctx, editor, project.ID, statusRecord.ID, "", true))
-	must(t, repo.SetRecordFollower(ctx, editor, project.ID, nodeRecord.ID, "", true))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(editor), project.ID, statusRecord.ID, "", true))
+	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(editor), project.ID, nodeRecord.ID, "", true))
 	grouped, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, withPeer)
 	must(t, err)
 	if !grouped.CanApply || grouped.Items[1].TargetStatusID != "validation" || grouped.Items[2].TargetStatusID != "validation" {
