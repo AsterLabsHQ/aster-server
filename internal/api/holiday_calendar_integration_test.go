@@ -346,7 +346,9 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 		t.Fatal(err)
 	}
 
-	space, err := newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, admin), "节假日排期空间")
+	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
+	adminActor := definitionActorForAPITest(t, admin)
+	space, err := definitions.CreateSpace(ctx, adminActor, "节假日排期空间")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +402,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 			{ID: "verification-form", Key: "verification-form", Name: "提交验证记录", TypeID: "delivery", Context: "transition", Fields: []store.ProjectFormField{{FieldID: "evidence", Required: true}}},
 		},
 	}
-	project, err := createDefinedProject(ctx, repo, admin, store.CreateProjectInput{
+	project, err := createDefinedProject(ctx, definitions, adminActor, store.CreateProjectInput{
 		Name: "节假日排期项目", SpaceID: space.ID,
 	}, def)
 	if err != nil {

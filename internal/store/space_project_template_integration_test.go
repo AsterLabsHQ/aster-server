@@ -41,15 +41,15 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), source.ID, projectOnly.MemberID, "editor")
 	must(t, err)
-	_, err = repo.CreateTemplate(ctx, editor, store.CreateTemplateInput{ProjectID: source.ID, Name: "仅项目管理员"})
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(editor), store.CreateTemplateInput{ProjectID: source.ID, Name: "仅项目管理员"})
 	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.CreateTemplate(ctx, cloner, store.CreateTemplateInput{ProjectID: source.ID, Name: "仅空间管理员"})
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(cloner), store.CreateTemplateInput{ProjectID: source.ID, Name: "仅空间管理员"})
 	requireSpaceError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.CreateTemplate(ctx, projectOnly, store.CreateTemplateInput{ProjectID: source.ID, Name: "项目编辑员"})
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(projectOnly), store.CreateTemplateInput{ProjectID: source.ID, Name: "项目编辑员"})
 	requireSpaceError(t, err, http.StatusForbidden, "project_admin_required")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), source.ID, projectOnly.MemberID, "admin")
 	must(t, err)
-	_, err = repo.CreateTemplate(ctx, projectOnly, store.CreateTemplateInput{ProjectID: source.ID, Name: "无空间成员权限"})
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(projectOnly), store.CreateTemplateInput{ProjectID: source.ID, Name: "无空间成员权限"})
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
 
 	columns := []string{"evidence", "__status"}
@@ -61,7 +61,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	must(t, err)
 	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), source.ID, store.ViewInput{Name: "个人工作", Visibility: "private", Mode: "list"})
 	must(t, err)
-	sourceConfig, err := repo.Config(ctx, owner, source.ID)
+	sourceConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), source.ID)
 	must(t, err)
 	sourceConfig.Modules = []store.Module{
 		{ID: "hotfix-board", TypeID: "bug", Name: "紧急修复", Icon: "board", DefaultViewID: portable.ID},
@@ -70,7 +70,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	sourceConfig.TaskTemplates = []store.TaskTemplate{{ID: "triage-pack", Name: "问题复核", ParentTypeID: "bug", Items: []store.TaskTemplateItem{
 		{ID: "inspect", Title: "核对", TypeID: "task"}, {ID: "report", Title: "反馈", TypeID: "task", DependsOn: []string{"inspect"}},
 	}}}
-	sourceConfig, err = repo.PublishConfig(ctx, owner, source.ID, projectContent(sourceConfig))
+	sourceConfig, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), source.ID, projectContent(sourceConfig))
 	must(t, err)
 	bug, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "不可复制的项目数据", WorkflowID: "hotfix",
 		AssigneeIDs: []string{editor.MemberID}, RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}, "")
@@ -87,7 +87,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	draft.Types[0].FieldBindings[0].DefaultValue = json.RawMessage(`"normal"`)
 	draft.Forms[0].Name = "新版验证表单"
 	second := publish(draft)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{ProjectID: source.ID, Name: "空间模板", Description: "使用首个发布版本"})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{ProjectID: source.ID, Name: "空间模板", Description: "使用首个发布版本"})
 	must(t, err)
 	if template.SpaceID != space.ID {
 		t.Fatalf("template lost pinned space metadata: %+v", template)
@@ -106,44 +106,44 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	}{
 		{owner, true}, {editor, true}, {cloner, true}, {projectOnly, false}, {foreign, false},
 	} {
-		templates, err := repo.Templates(ctx, tc.actor)
+		templates, err := definitionServiceForTest(repo).Templates(ctx, definitionActorForTest(tc.actor))
 		must(t, err)
 		if slices.Contains(templates, template) != tc.visible {
 			t.Fatalf("wrong template visibility for %+v: %+v", tc.actor, templates)
 		}
 	}
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "缺少目标空间", TemplateID: template.ID})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "缺少目标空间", TemplateID: template.ID})
 	requireSpaceError(t, err, http.StatusBadRequest, "project_space_required")
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "跨空间模板", TemplateID: template.ID, SpaceID: destination.ID})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "跨空间模板", TemplateID: template.ID, SpaceID: destination.ID})
 	requireSpaceError(t, err, http.StatusBadRequest, "space_template_scope_mismatch")
 	// Space members create projects in their space from its templates.
-	memberProject, err := repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "空间成员建项", TemplateID: template.ID, SpaceID: space.ID})
+	memberProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(editor), store.CreateProjectInput{Name: "空间成员建项", TemplateID: template.ID, SpaceID: space.ID})
 	must(t, err)
 	if memberProject.SpaceID != space.ID || memberProject.TemplateID != template.ID {
 		t.Fatalf("space member project lost its space or template: %+v", memberProject)
 	}
 	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID))
-	afterRevocation, err := repo.Templates(ctx, editor)
+	afterRevocation, err := definitionServiceForTest(repo).Templates(ctx, definitionActorForTest(editor))
 	must(t, err)
 	if slices.Contains(afterRevocation, template) {
 		t.Fatalf("space revocation changed the wrong template access: %+v", afterRevocation)
 	}
-	_, err = repo.CreateProject(ctx, projectOnly, store.CreateProjectInput{Name: "无来源空间权限", TemplateID: template.ID, SpaceID: projectOnlySpace.ID})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(projectOnly), store.CreateProjectInput{Name: "无来源空间权限", TemplateID: template.ID, SpaceID: projectOnlySpace.ID})
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.CreateProject(ctx, foreign, store.CreateProjectInput{Name: "跨租户模板", TemplateID: template.ID, SpaceID: foreignSpace.ID})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(foreign), store.CreateProjectInput{Name: "跨租户模板", TemplateID: template.ID, SpaceID: foreignSpace.ID})
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
 
 	sourceNow, err := publishDefinitionFixtureToProject(ctx, repo, owner, source.ID, sourceConfig.Revision, second.Revision)
 	must(t, err)
 	sourceNow.Modules[0].Name = "修改后的来源模块"
 	sourceNow.TaskTemplates[0].Name = "修改后的来源任务模板"
-	_, err = repo.PublishConfig(ctx, owner, source.ID, projectContent(sourceNow))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), source.ID, projectContent(sourceNow))
 	must(t, err)
 
 	assertProjectTemplateRollback(t, db, repo, owner, space.ID, template.ID)
-	clone, err := repo.CreateProject(ctx, cloner, store.CreateProjectInput{Name: "复制固定版本", TemplateID: template.ID, SpaceID: space.ID})
+	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(cloner), store.CreateProjectInput{Name: "复制固定版本", TemplateID: template.ID, SpaceID: space.ID})
 	must(t, err)
-	cloneConfig, err := repo.Config(ctx, cloner, clone.ID)
+	cloneConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(cloner), clone.ID)
 	must(t, err)
 	if clone.SpaceID != space.ID || cloneConfig.Revision != 1 || len(cloneConfig.Types) != 3 ||
 		cloneConfig.Types[0].Name != first.Configuration.Types[0].Name || len(cloneConfig.Modules) != 2 ||
@@ -192,7 +192,7 @@ func assertProjectTemplateRollback(t *testing.T, db *sql.DB, repo *store.Store, 
 	_, err := db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_managed_template_event
 		CHECK (event_type <> 'project.created') NOT VALID`)
 	must(t, err)
-	_, createErr := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "必须随事件回滚的项目", SpaceID: spaceID, TemplateID: templateID})
+	_, createErr := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "必须随事件回滚的项目", SpaceID: spaceID, TemplateID: templateID})
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_managed_template_event`)
 	must(t, err)
 	if createErr == nil {

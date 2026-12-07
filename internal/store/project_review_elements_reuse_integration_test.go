@@ -15,9 +15,9 @@ func TestReviewElementTypeReuseOnPostgres(t *testing.T) {
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "reuse-review-elements"}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "Review element reuse")
 	must(t, err)
-	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Review source", SpaceID: space.ID})
+	source, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "Review source", SpaceID: space.ID})
 	must(t, err)
-	target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Review target", SpaceID: space.ID})
+	target, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "Review target", SpaceID: space.ID})
 	must(t, err)
 
 	definition := reviewElementConfiguration()
@@ -42,7 +42,7 @@ func TestReviewElementTypeReuseOnPostgres(t *testing.T) {
 	_, err = publishProjectDefinition(ctx, repo, actor, target.ID, localDefinition)
 	must(t, err)
 
-	link, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, store.CreateWorkItemTypeReuseInput{
+	link, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, store.CreateWorkItemTypeReuseInput{
 		SourceProjectID: source.ID, SourceTypeID: "requirement",
 	})
 	must(t, err)
@@ -52,7 +52,7 @@ func TestReviewElementTypeReuseOnPostgres(t *testing.T) {
 	}
 	readTarget := func() store.ProjectDefinitionDraft {
 		t.Helper()
-		draft, err := repo.ProjectDefinitionDraft(ctx, actor, target.ID)
+		draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID)
 		must(t, err)
 		return draft
 	}
@@ -113,18 +113,18 @@ func TestReviewElementTypeReuseOnPostgres(t *testing.T) {
 			draft.Configuration.ReviewElements[i].Title = "Invalid local edit"
 		}
 	}
-	_, err = repo.SaveProjectDefinitionDraft(ctx, actor, target.ID, store.SaveProjectDefinitionDraftInput{
+	_, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	requireWorkItemTypeReuseError(t, err, "work_item_type_reuse_read_only")
 
 	// Secondary copies participate in the same lineage checks as the primary type.
-	_, err = repo.CreateWorkItemTypeReuse(ctx, actor, source.ID, store.CreateWorkItemTypeReuseInput{
+	_, err = definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), source.ID, store.CreateWorkItemTypeReuseInput{
 		SourceProjectID: target.ID, SourceTypeID: copied.TargetTypeID,
 	})
 	requireWorkItemTypeReuseError(t, err, "work_item_type_reuse_cycle")
 
-	otherLink, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, store.CreateWorkItemTypeReuseInput{
+	otherLink, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, store.CreateWorkItemTypeReuseInput{
 		SourceProjectID: source.ID, SourceTypeID: entry.TargetTypeID,
 	})
 	must(t, err)
@@ -148,7 +148,7 @@ func TestReviewElementTypeReuseOnPostgres(t *testing.T) {
 		})
 	})
 	must(t, err)
-	_, err = repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, store.CreateWorkItemTypeReuseInput{
+	_, err = definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, store.CreateWorkItemTypeReuseInput{
 		SourceProjectID: source.ID, SourceTypeID: "requirement",
 	})
 	requireWorkItemTypeReuseError(t, err, "work_item_type_reuse_requires_type_mapping")
@@ -161,9 +161,9 @@ func TestReviewElementTypeReuseRetainsGeneratedRecordsOnPostgres(t *testing.T) {
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "Review element reuse history")
 	must(t, err)
-	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Review configuration", SpaceID: space.ID})
+	source, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "Review configuration", SpaceID: space.ID})
 	must(t, err)
-	target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Review operations", SpaceID: space.ID})
+	target, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "Review operations", SpaceID: space.ID})
 	must(t, err)
 
 	definition := reviewElementConfiguration()
@@ -176,7 +176,7 @@ func TestReviewElementTypeReuseRetainsGeneratedRecordsOnPostgres(t *testing.T) {
 	}
 	_, err = publishProjectDefinition(ctx, repo, actor, source.ID, definition)
 	must(t, err)
-	link, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, store.CreateWorkItemTypeReuseInput{
+	link, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, store.CreateWorkItemTypeReuseInput{
 		SourceProjectID: source.ID, SourceTypeID: "requirement",
 	})
 	must(t, err)
@@ -191,7 +191,7 @@ func TestReviewElementTypeReuseRetainsGeneratedRecordsOnPostgres(t *testing.T) {
 	link = sync()
 	readDefinition := func() store.ProjectDefinition {
 		t.Helper()
-		draft, err := repo.ProjectDefinitionDraft(ctx, actor, target.ID)
+		draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID)
 		must(t, err)
 		return draft.Configuration
 	}
@@ -294,9 +294,9 @@ func TestReviewElementTypeReuseRetainsElementReferencedByLocalWorkflowOnPostgres
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "Review element local references")
 	must(t, err)
-	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Shared review", SpaceID: space.ID})
+	source, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "Shared review", SpaceID: space.ID})
 	must(t, err)
-	target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Review with local workflow", SpaceID: space.ID})
+	target, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "Review with local workflow", SpaceID: space.ID})
 	must(t, err)
 
 	definition := reviewElementConfiguration()
@@ -309,7 +309,7 @@ func TestReviewElementTypeReuseRetainsElementReferencedByLocalWorkflowOnPostgres
 	}
 	_, err = publishProjectDefinition(ctx, repo, actor, source.ID, definition)
 	must(t, err)
-	link, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, store.CreateWorkItemTypeReuseInput{
+	link, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, store.CreateWorkItemTypeReuseInput{
 		SourceProjectID: source.ID, SourceTypeID: "requirement",
 	})
 	must(t, err)
@@ -317,7 +317,7 @@ func TestReviewElementTypeReuseRetainsElementReferencedByLocalWorkflowOnPostgres
 	if link.State != "active" || link.TargetTypeID == "" {
 		t.Fatalf("initial sync failed: %+v", link)
 	}
-	draft, err := repo.ProjectDefinitionDraft(ctx, actor, target.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID)
 	must(t, err)
 	var first, second store.ProjectReviewElementDefinition
 	for _, element := range draft.Configuration.ReviewElements {
@@ -371,7 +371,7 @@ func TestReviewElementTypeReuseRetainsElementReferencedByLocalWorkflowOnPostgres
 	if link.State != "active" || link.SourceRevision != removed.Revision {
 		t.Fatalf("local reference prevented synchronization: %+v", link)
 	}
-	draft, err = repo.ProjectDefinitionDraft(ctx, actor, target.ID)
+	draft, err = definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID)
 	must(t, err)
 	if !slices.ContainsFunc(draft.Configuration.ReviewElements, func(element store.ProjectReviewElementDefinition) bool {
 		return element.Key == second.Key && element.TargetTypeID == second.TargetTypeID

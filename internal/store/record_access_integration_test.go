@@ -178,7 +178,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	must(t, err)
 	second, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, updated.Revision)
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)

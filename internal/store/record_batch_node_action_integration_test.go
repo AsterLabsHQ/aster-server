@@ -302,7 +302,7 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "批量提交附件", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	create := func(title string) store.Record {
 		t.Helper()
@@ -392,7 +392,7 @@ func TestRecordBatchNodeActionPersistsReconciledStatesOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "同一批次的节点唤醒", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	create := func(title string) store.Record {
 		t.Helper()

@@ -17,7 +17,7 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "verify-template-diagnostics"}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "测试多项模板依赖")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "产品交付模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -41,13 +41,13 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 	views := []store.ProjectTemplateSharedView{{SourceID: "release-view", ViewInput: store.ViewInput{
 		TypeID: "missing-view-type", Name: "待评审列表", Mode: "list", Visibility: "shared",
 	}}}
-	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definitions, Modules: &modules, SharedViews: &views,
 	})
 	must(t, err)
-	before, err := repo.TemplateDraft(ctx, owner, template.ID)
+	before, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), template.ID)
 	must(t, err)
-	preview, err := repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, draft.DraftRevision)
+	preview, err := definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(owner), template.ID, draft.DraftRevision)
 	must(t, err)
 	if preview.CanPublish || preview.IssuesTruncated || preview.DraftRevision != draft.DraftRevision ||
 		len(preview.Issues) < 6 || preview.Issues[0].Code != "invalid_project_field_binding" {
@@ -70,17 +70,17 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 			t.Errorf("missing located issue for %+v", target)
 		}
 	}
-	repeat, err := repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, draft.DraftRevision)
+	repeat, err := definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(owner), template.ID, draft.DraftRevision)
 	must(t, err)
 	if !reflect.DeepEqual(preview, repeat) {
 		t.Fatal("diagnostics changed for an identical saved draft")
 	}
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	requireDomainError(t, err, http.StatusBadRequest, preview.Issues[0].Code)
 	if err.Error() != preview.Issues[0].Message {
 		t.Fatalf("publication error %v differs from the first diagnostic %+v", err, preview.Issues[0])
 	}
-	after, err := repo.TemplateDraft(ctx, owner, template.ID)
+	after, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), template.ID)
 	must(t, err)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("validation or rejected publication mutated the draft")
@@ -101,18 +101,18 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 	definitions.Types[1].RoleIDs = append(definitions.Types[1].RoleIDs, "qa")
 	modules[0].TypeID, modules[1].TypeID = "bug", "requirement"
 	views[0].TypeID = "bug"
-	fixed, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	fixed, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: draft.Name, Definition: &definitions, Modules: &modules, SharedViews: &views,
 	})
 	must(t, err)
-	_, err = repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, draft.DraftRevision)
+	_, err = definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(owner), template.ID, draft.DraftRevision)
 	requireDomainError(t, err, http.StatusConflict, "stale_template_draft")
-	preview, err = repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, fixed.DraftRevision)
+	preview, err = definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(owner), template.ID, fixed.DraftRevision)
 	must(t, err)
 	if !preview.CanPublish || len(preview.Issues) != 0 || preview.IssuesTruncated {
 		t.Fatalf("fixed draft failed preflight: %+v", preview)
 	}
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: fixed.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: fixed.DraftRevision})
 	must(t, err)
 
 	t.Run("bounded response", func(t *testing.T) {
@@ -121,11 +121,11 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 		for i := range many {
 			many[i] = store.Module{ID: fmt.Sprintf("invalid-module-%02d", i), TypeID: "unknown-type", Name: "尚未选类型"}
 		}
-		saved, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+		saved, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: fixed.DraftRevision, Name: fixed.Name, Modules: &many,
 		})
 		must(t, err)
-		result, err := repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, saved.DraftRevision)
+		result, err := definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(owner), template.ID, saved.DraftRevision)
 		must(t, err)
 		if result.CanPublish || !result.IssuesTruncated || len(result.Issues) != expectedLimit ||
 			result.Issues[0].Location == nil || result.Issues[0].Location.ID != many[0].ID {

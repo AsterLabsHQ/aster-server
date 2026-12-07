@@ -372,7 +372,7 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	}
 
 	returned := start("退回后重新评审")
-	projectConfig, err := repo.Config(ctx, owner, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	preview, err := repo.PreviewNativeRecordBatchNodeActions(ctx, lin, project.ID, store.RecordBatchNodeActionInput{
 		ExpectedConfigRevision: projectConfig.Revision, Items: []store.RecordBatchNodeActionItem{{ID: returned.RecordID, NodeID: "review",

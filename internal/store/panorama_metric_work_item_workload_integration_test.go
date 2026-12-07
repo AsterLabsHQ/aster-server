@@ -72,11 +72,11 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	template, err := createTemplateFromDefinition(ctx, repo, admin, store.CreateTemplateInput{Name: "带整体排期的项目模板", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "按模板创建", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: template.Revision,
 	})
 	must(t, err)
-	preserved, err := repo.Config(ctx, admin, project.ID)
+	preserved, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	statusIndex := slices.IndexFunc(preserved.Types, func(kind store.Type) bool { return kind.ID == statusType.ID })
 	if statusIndex < 0 || preserved.Types[statusIndex].OverallSchedule == nil {

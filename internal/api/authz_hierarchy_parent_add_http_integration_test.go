@@ -12,7 +12,7 @@ func TestAuthorizationHierarchyParentAddHTTPNoninterferenceOnPostgres(t *testing
 	world := newAuthzWorkItemWorld(t)
 	one := 1
 	const proposedRelation, concealedRelation = "hierarchy-proposed-parent", "hierarchy-concealed-parent"
-	draft := authzWorldResult(world.repo.ProjectDefinitionDraft(world.ctx, world.admin, world.project.ID)).require(t)
+	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Relations = append(definition.Relations,
 		store.Relation{ID: proposedRelation, Name: "公开父子关系", ReverseName: "公开父项",
@@ -20,9 +20,9 @@ func TestAuthorizationHierarchyParentAddHTTPNoninterferenceOnPostgres(t *testing
 		store.Relation{ID: concealedRelation, Name: "内部父子关系", ReverseName: "内部父项",
 			SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", TargetMax: &one, Hierarchy: true},
 	)
-	draft = authzWorldResult(world.repo.SaveProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
-	authzWorldResult(world.repo.PublishProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 
 	parent := world.ticket("可见候选父项", "", "1", false)

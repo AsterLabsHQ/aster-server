@@ -22,18 +22,18 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	source := createLinkTestProject(t, repo, admin, "跨空间来源")
 	target := createLinkTestProject(t, repo, admin, "跨空间目标")
-	copyTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	copyTemplate, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "独立同名类型", SpaceID: target.SpaceID, DraftOnly: true,
 	})
 	must(t, err)
 	definitions := sampleProjectDefinition()
-	draft, err := repo.SaveTemplateDraft(ctx, admin, copyTemplate.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), copyTemplate.ID, store.SaveProjectTemplateDraftInput{
 		Name: copyTemplate.Name, DraftRevision: 1, Definition: &definitions,
 	})
 	must(t, err)
-	released, err := repo.PublishTemplateDraft(ctx, admin, copyTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	released, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), copyTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	copyProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	copyProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "同时存在的独立模板项目", SpaceID: target.SpaceID, TemplateID: copyTemplate.ID, TemplateRevision: released.Revision,
 	})
 	must(t, err)

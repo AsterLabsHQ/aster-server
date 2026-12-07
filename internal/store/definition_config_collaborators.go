@@ -406,13 +406,7 @@ func (definitionConfigRuntime) CheckTemplateUpgradeViews(ctx context.Context, tx
 	previousViews []viewskit.SavedView, nextViews []configmodel.TemplateViewSnapshot,
 ) error {
 	scope := configScope{tx: tx, tenant: tenantID, project: projectID}
-	plan := projectDefinitionPublication{
-		previous:             previousConfig,
-		next:                 nextConfig,
-		upgrade:              &projectTemplateUpgradeDraft{Contents: projectTemplateContents{views: nextViews}},
-		upgradePreviousViews: previousViews,
-	}
-	return scope.checkTemplateUpgradeViews(ctx, plan, prior, target)
+	return scope.checkTemplateUpgradeViews(ctx, previousConfig, nextConfig, prior, target, previousViews, nextViews)
 }
 
 func (definitionConfigRuntime) PreviewCrossProjectDateRuleBindings(ctx context.Context, tx *sql.Tx, actor configmodel.Actor,

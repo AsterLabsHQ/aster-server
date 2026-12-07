@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/definitionfixture"
 )
 
 func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
@@ -22,16 +23,16 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, member.MemberID, "member")
 	must(t, err)
-	tpl, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	tpl, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "Lifecycle template", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	definition := sampleProjectDefinition()
-	draft, err := repo.SaveTemplateDraft(ctx, owner, tpl.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), tpl.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: tpl.Name, Definition: &definition,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, owner, tpl.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), tpl.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	creation := store.CreateProjectInput{Name: "Adopted template", SpaceID: space.ID, TemplateID: tpl.ID, TemplateRevision: release.Revision}
 	project, err := createProjectInOwnSpace(repo, ctx, owner, creation)
@@ -39,11 +40,11 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	if tpl.LifecycleRevision != 1 || draft.LifecycleRevision != 1 || release.LifecycleRevision != 1 {
 		t.Fatalf("authoring changed lifecycle revision: %+v / %+v / %+v", tpl, draft.Template, release.Template)
 	}
-	_, err = repo.DeleteTemplate(ctx, member, tpl.ID, 1)
+	_, err = definitionServiceForTest(repo).DeleteTemplate(ctx, definitionActorForTest(member), tpl.ID, 1)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.DeleteTemplate(ctx, foreign, tpl.ID, 1)
+	_, err = definitionServiceForTest(repo).DeleteTemplate(ctx, definitionActorForTest(foreign), tpl.ID, 1)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.DeleteTemplate(ctx, owner, tpl.ID, 2)
+	_, err = definitionServiceForTest(repo).DeleteTemplate(ctx, definitionActorForTest(owner), tpl.ID, 2)
 	requireDomainError(t, err, http.StatusConflict, "stale_template_lifecycle_revision")
 
 	otherSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "Linked template scope")
@@ -54,26 +55,26 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	_, err = publishDefinitionFixtureDraft(ctx, repo, owner, otherSpace.ID, otherDraft.Revision)
 	must(t, err)
 
-	deleted, err := repo.DeleteTemplate(ctx, owner, tpl.ID, tpl.LifecycleRevision)
+	deleted, err := definitionServiceForTest(repo).DeleteTemplate(ctx, definitionActorForTest(owner), tpl.ID, tpl.LifecycleRevision)
 	must(t, err)
 	if deleted.ID != tpl.ID || deleted.Revision != 2 || deleted.DeletedAt == nil || deleted.DeletedByMemberID != owner.MemberID {
 		t.Fatalf("bad tombstone: %+v", deleted)
 	}
-	items, err := repo.Templates(ctx, member)
+	items, err := definitionServiceForTest(repo).Templates(ctx, definitionActorForTest(member))
 	must(t, err)
-	drafts, err := repo.TemplateDrafts(ctx, owner)
+	drafts, err := definitionServiceForTest(repo).TemplateDrafts(ctx, definitionActorForTest(owner))
 	must(t, err)
 	if slices.ContainsFunc(items, func(item store.Template) bool { return item.ID == tpl.ID }) ||
 		slices.ContainsFunc(drafts, func(item store.ProjectTemplateDraftSummary) bool { return item.ID == tpl.ID }) {
 		t.Fatal("active listings exposed a deleted template")
 	}
-	_, err = repo.TemplateDraft(ctx, owner, tpl.ID)
+	_, err = definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), tpl.ID)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.TemplateRelease(ctx, owner, tpl.ID, release.Revision)
+	_, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), tpl.ID, release.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 	_, err = createProjectInOwnSpace(repo, ctx, owner, creation)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "Rejected derivation", SpaceID: space.ID, DraftOnly: true, SourceTemplateID: tpl.ID, SourceTemplateRevision: release.Revision,
 	})
 	requireDomainError(t, err, http.StatusNotFound, "template_release_not_found")
@@ -83,39 +84,39 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 		t.Fatalf("existing project lost its pinned definitions: %+v", workspace.Types)
 	}
 
-	second, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "Second template", SpaceID: space.ID, DraftOnly: true})
+	second, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{Name: "Second template", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
-	_, err = repo.DeleteTemplate(ctx, member, second.ID, second.LifecycleRevision)
+	_, err = definitionServiceForTest(repo).DeleteTemplate(ctx, definitionActorForTest(member), second.ID, second.LifecycleRevision)
 	if err == nil {
 		t.Fatal("a member without template management deleted a template")
 	}
-	_, err = repo.DeleteTemplate(ctx, owner, second.ID, second.LifecycleRevision)
+	_, err = definitionServiceForTest(repo).DeleteTemplate(ctx, definitionActorForTest(owner), second.ID, second.LifecycleRevision)
 	must(t, err)
-	bin, err := repo.TemplateRecycleBin(ctx, owner, store.RecordPageQuery{Limit: 1})
+	bin, err := definitionServiceForTest(repo).TemplateRecycleBin(ctx, definitionActorForTest(owner), definitionfixture.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(bin.Items) != 1 || bin.Items[0].ID != second.ID || bin.NextCursor == "" {
 		t.Fatalf("bad first bin page: %+v", bin)
 	}
-	bin, err = repo.TemplateRecycleBin(ctx, owner, store.RecordPageQuery{Limit: 1, Cursor: bin.NextCursor})
+	bin, err = definitionServiceForTest(repo).TemplateRecycleBin(ctx, definitionActorForTest(owner), definitionfixture.RecordPageQuery{Limit: 1, Cursor: bin.NextCursor})
 	must(t, err)
 	if len(bin.Items) != 1 || bin.Items[0].ID != tpl.ID || bin.NextCursor != "" {
 		t.Fatalf("bad second bin page: %+v", bin)
 	}
 	for _, actor := range []store.Principal{member, foreign} {
-		bin, err := repo.TemplateRecycleBin(ctx, actor, store.RecordPageQuery{})
+		bin, err := definitionServiceForTest(repo).TemplateRecycleBin(ctx, definitionActorForTest(actor), definitionfixture.RecordPageQuery{})
 		must(t, err)
 		if len(bin.Items) != 0 {
 			t.Fatalf("recycle bin leaked across access boundary: %+v", bin)
 		}
 	}
-	_, err = repo.RestoreTemplateFromRecycleBin(ctx, owner, tpl.ID, 1)
+	_, err = definitionServiceForTest(repo).RestoreTemplateFromRecycleBin(ctx, definitionActorForTest(owner), tpl.ID, 1)
 	requireDomainError(t, err, http.StatusConflict, "stale_template_lifecycle_revision")
-	restored, err := repo.RestoreTemplateFromRecycleBin(ctx, owner, tpl.ID, deleted.Revision)
+	restored, err := definitionServiceForTest(repo).RestoreTemplateFromRecycleBin(ctx, definitionActorForTest(owner), tpl.ID, deleted.Revision)
 	must(t, err)
 	if restored.Revision != 3 || restored.DeletedAt != nil || restored.DeletedByMemberID != "" {
 		t.Fatalf("bad restored template: %+v", restored)
 	}
-	again, err := repo.TemplateRelease(ctx, owner, tpl.ID, release.Revision)
+	again, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), tpl.ID, release.Revision)
 	must(t, err)
 	if again.Revision != release.Revision || again.LifecycleRevision != 3 || again.Name != release.Name {
 		t.Fatalf("restore changed published release: %+v", again)

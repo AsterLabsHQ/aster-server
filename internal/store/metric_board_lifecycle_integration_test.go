@@ -29,7 +29,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, member.MemberID, "member")
 		must(t, err)
 	}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "度量看板项目", SpaceID: space.ID})
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "度量看板项目", SpaceID: space.ID})
 	must(t, err)
 	for _, member := range []store.Principal{collaborator, reader} {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")

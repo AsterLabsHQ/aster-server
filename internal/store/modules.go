@@ -84,17 +84,6 @@ func moduleVisibilityGroupIDs(modules []Module) []string {
 	return slices.Compact(groups)
 }
 
-func validateModuleVisibilityGroups(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, modules []Module) error {
-	exists, err := validatePermissionGroupReferences(ctx, tx, tenantID, spaceID, moduleVisibilityGroupIDs(modules))
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return moduleVisibilityGroupOwnershipError()
-	}
-	return nil
-}
-
 func moduleVisibilityGroupOwnershipError() error {
 	return invalid("invalid_module_visibility", "模块可见权限组须为当前租户的全局组或当前空间的自定义组")
 }
@@ -149,35 +138,6 @@ func filterModuleVisibility(ctx context.Context, tx *sql.Tx, actor Principal, sc
 		}
 	}
 	return visible, nil
-}
-
-func (scope configScope) persistModules(ctx context.Context, modules []Module) error {
-	if groups := moduleVisibilityGroupIDs(modules); len(groups) > 0 {
-		var spaceID string
-		if err := scope.tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE tenant_id = $1 AND id = $2`, scope.args()...).Scan(&spaceID); err != nil {
-			return err
-		}
-		valid, err := validatePermissionGroupReferences(ctx, scope.tx, scope.tenant, spaceID, groups)
-		if err != nil {
-			return err
-		}
-		if !valid {
-			return moduleVisibilityGroupOwnershipError()
-		}
-	}
-	ids := make([]string, 0, len(modules))
-	for position, module := range modules {
-		ids = append(ids, module.ID)
-		if err := scope.exec(ctx, `INSERT INTO module_defs (tenant_id, project_id, id, type_id, name, position, icon, hidden, default_view_id, visible_group_ids)
-			VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, NULLIF($9, ''), COALESCE($10::text[], '{}'::text[]))
-			ON CONFLICT (tenant_id, project_id, id) DO UPDATE SET type_id = excluded.type_id, name = excluded.name,
-			position = excluded.position, icon = excluded.icon, hidden = excluded.hidden, default_view_id = excluded.default_view_id,
-			visible_group_ids = excluded.visible_group_ids`,
-			module.ID, module.TypeID, module.Name, position, module.Icon, module.Hidden, module.DefaultViewID, module.VisibleGroupIDs); err != nil {
-			return err
-		}
-	}
-	return scope.exec(ctx, `DELETE FROM module_defs WHERE tenant_id = $1 AND project_id = $2 AND NOT (id = ANY($3::text[]))`, ids)
 }
 
 func moduleDefaultViewIDs(modules []Module) []string {

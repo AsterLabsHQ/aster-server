@@ -141,7 +141,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
 	// Group references are checked against the project's space when the definition is published.
-	invalidTarget, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "拒绝未知权限组", SpaceID: space.ID})
+	invalidTarget, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "拒绝未知权限组", SpaceID: space.ID})
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, invalidTarget.ID, draft)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_permission_group_references")
@@ -257,29 +257,29 @@ func exerciseAuthorizedTemplatePreview(t *testing.T, repo *store.Store, admin, a
 		ID: "shot-prep", Name: "内部镜头工序", ParentTypeID: "shot",
 		Items: []store.TaskTemplateItem{{ID: "prep", Title: "内部工序预填标题", TypeID: "asset"}},
 	}}
-	_, err := repo.PublishConfig(ctx, admin, projectID, projectContent(config))
+	_, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), projectID, projectContent(config))
 	must(t, err)
-	saved, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: projectID, Name: "按组预览的发布模板"})
+	saved, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{ProjectID: projectID, Name: "按组预览的发布模板"})
 	must(t, err)
-	preview, err := repo.TemplateRelease(ctx, denied, saved.ID, saved.Revision)
+	preview, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(denied), saved.ID, saved.Revision)
 	must(t, err)
 	containsShot := func(kind store.Type) bool { return kind.ID == "shot" }
 	if slices.ContainsFunc(preview.Configuration.Types, containsShot) || len(preview.Configuration.TaskTemplates) != 0 {
 		t.Fatal("template preview exposed a restricted type or its task presets")
 	}
 	create := store.CreateProjectInput{Name: "从受限模板建项", SpaceID: spaceID, TemplateID: saved.ID, TemplateRevision: saved.Revision}
-	_, err = repo.PreviewProjectCreation(ctx, denied, create)
+	_, err = definitionServiceForTest(repo).PreviewProjectCreation(ctx, definitionActorForTest(denied), create)
 	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
-	_, err = repo.CreateProject(ctx, denied, create)
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(denied), create)
 	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
-	clone, err := repo.CreateProject(ctx, admin, create)
+	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), create)
 	must(t, err)
-	cloneConfig, err := repo.Config(ctx, admin, clone.ID)
+	cloneConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), clone.ID)
 	must(t, err)
 	if !slices.ContainsFunc(cloneConfig.Types, containsShot) || len(cloneConfig.TaskTemplates) != 1 {
 		t.Fatal("authorized template creation lost restricted type or task presets")
 	}
-	preview, err = repo.TemplateRelease(ctx, allowed, saved.ID, saved.Revision)
+	preview, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(allowed), saved.ID, saved.Revision)
 	must(t, err)
 	if !slices.ContainsFunc(preview.Configuration.Types, containsShot) || len(preview.Configuration.TaskTemplates) != 1 {
 		t.Fatal("template preview lost definitions visible to the group")

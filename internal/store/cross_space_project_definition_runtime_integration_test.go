@@ -20,15 +20,15 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	must(t, err)
 	localProject := func(spaceID, name string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: spaceID})
+		project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: name, SpaceID: spaceID})
 		must(t, err)
-		draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+		draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID)
 		must(t, err)
-		draft, err = repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
+		draft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.SaveProjectDefinitionDraftInput{
 			Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: sampleProjectDefinition(),
 		})
 		must(t, err)
-		_, err = repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{
+		_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.PublishProjectDefinitionDraftInput{
 			Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 		})
 		must(t, err)

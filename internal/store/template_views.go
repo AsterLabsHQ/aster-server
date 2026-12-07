@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"slices"
-
-	"github.com/google/uuid"
 )
 
 // projectTemplateSnapshot is a stored template version: its own definition plus project content.
@@ -238,40 +236,4 @@ func templateViewRollupReadability(definition *ProjectDefinition, types map[stri
 		}
 	}
 	return func(ref formulaRollupRef) bool { return readable[ref.ID] }
-}
-
-func restoreSharedViews(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, views []templateViewSnapshot, definition *ProjectDefinition) (map[string]string, error) {
-	ids := make(map[string]string, len(views))
-	for _, view := range views {
-		input := view.ViewInput
-		if input.Visibility != "shared" {
-			continue
-		}
-		if err := normalizeTemplateViewScope(&input); err != nil {
-			return nil, err
-		}
-		binding, err := bindProjectTreeView(definition, input)
-		if err != nil {
-			return nil, err
-		}
-		body, err := marshalProjectViewSettings(input, binding)
-		if err != nil {
-			return nil, err
-		}
-		id := uuid.NewString()
-		writer, err := viewsWriterFrom(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if err := writer.InsertSharedProjectView(ctx, tx, actor.TenantID, projectID, id, actor.MemberID, string(body)); err != nil {
-			return nil, err
-		}
-		if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", id, input.Name); err != nil {
-			return nil, err
-		}
-		if view.SourceID != "" {
-			ids[view.SourceID] = id
-		}
-	}
-	return ids, nil
 }

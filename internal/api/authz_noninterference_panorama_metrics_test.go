@@ -19,7 +19,7 @@ func TestAuthorizationPanoramaMetricsHiddenDonorNoninterferenceOnPostgres(t *tes
 
 	hiddenWorld := world
 	hiddenSpace := authzWorldResult(newDefinitionTestService(world.db, world.identity).CreateSpace(world.ctx, definitionActorForAPITest(t, world.admin), "Private metric donor")).require(t)
-	hiddenWorld.project = authzWorldResult(createDefinedProject(world.ctx, world.repo, world.admin,
+	hiddenWorld.project = authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor,
 		store.CreateProjectInput{Name: "Private metric project", SpaceID: hiddenSpace.ID},
 		workItemDeliveryDefinition("world", "Private metric item", "Private metric help"))).require(t)
 	hidden := hiddenWorld.ticket("B private metric row", "", "2", false)

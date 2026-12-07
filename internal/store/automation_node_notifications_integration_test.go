@@ -223,7 +223,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].Name = "新版受理"
 	newRelease := publishDefinitionFixture(t, repo, owner, space.ID, draft)
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	config, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, config.Revision, newRelease.Revision)
 	must(t, err)

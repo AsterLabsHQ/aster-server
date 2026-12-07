@@ -45,12 +45,12 @@ func TestReviewElementSimulationReturnsAuthoredBindings(t *testing.T) {
 		Values:          map[string]json.RawMessage{"urgent": json.RawMessage(`true`)},
 		Steps:           []TemplateSimulationStep{{ActorID: "alice", Action: "confirm", NodeID: "review"}},
 	}
-	blocked, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
+	blocked, err := replayDefinitionSimulation(t.Context(), nil, "tenant", "space", contents, input, definitionSimulationOptions{})
 	if err != nil || len(blocked.Steps) != 1 || blocked.Steps[0].Issue == nil || blocked.Steps[0].Issue.Code != "plan_deliverable_incomplete" {
 		t.Fatalf("simulation did not enforce the inherited completion gate: %+v, %v", blocked, err)
 	}
 	input.CompletedNodeDeliverableIDs = map[string][]string{"review": {"required-binding"}}
-	result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
+	result, err := replayDefinitionSimulation(t.Context(), nil, "tenant", "space", contents, input, definitionSimulationOptions{})
 	if err != nil || result.Status != "done" || result.NodeFlow == nil {
 		t.Fatalf("simulation did not honor the explicit completion override: %+v, %v", result, err)
 	}
@@ -93,7 +93,7 @@ func TestReviewElementSimulationReturnsAuthoredBindings(t *testing.T) {
 			if test.values != nil {
 				sample.Values = test.values
 			}
-			result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, sample)
+			result, err := replayDefinitionSimulation(t.Context(), nil, "tenant", "space", contents, sample, definitionSimulationOptions{})
 			if test.wantProblem != "" {
 				var problem *Error
 				if !errors.As(err, &problem) || problem.Code != test.wantProblem {
@@ -159,7 +159,7 @@ func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
 	contents := projectTemplateContents{config: ProjectConfig{Types: []Type{{ID: "task"}}}, definition: definition}
 	run := func(input TemplateSimulationInput) TemplateSimulationResult {
 		t.Helper()
-		result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
+		result, err := replayDefinitionSimulation(t.Context(), nil, "tenant", "space", contents, input, definitionSimulationOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,7 +189,7 @@ func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
 
 	invalid := input
 	invalid.CompletedNodeDeliverableIDs = map[string][]string{"review": {"task-evidence"}}
-	_, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, invalid)
+	_, err := replayDefinitionSimulation(t.Context(), nil, "tenant", "space", contents, invalid, definitionSimulationOptions{})
 	if issue := templateSimulationIssue(err); issue == nil || issue.Code != "invalid_template_simulation_deliverables" {
 		t.Fatalf("simulated bindings must belong to the selected activity: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestTemplateSimulationAutomaticallyCompletesDeliverableNodes(t *testing.T) 
 		CompletedNodeDeliverableIDs: map[string][]string{"proof": {"proof-evidence"}, "handoff": {"handoff-evidence"}}}
 	run := func() TemplateSimulationResult {
 		t.Helper()
-		result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
+		result, err := replayDefinitionSimulation(t.Context(), nil, "tenant", "space", contents, input, definitionSimulationOptions{})
 		if err != nil || result.CreationIssue != nil {
 			t.Fatalf("replay failed: %+v %v", result.CreationIssue, err)
 		}
@@ -334,7 +334,7 @@ func TestTemplateSimulationAutomaticallyCompletesDeliverableNodes(t *testing.T) 
 				input.Values = map[string]json.RawMessage{"needs-proof": scenario.creationValue}
 			}
 			input.CompletedNodeDeliverableIDs = scenario.completed
-			result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
+			result, err := replayDefinitionSimulation(t.Context(), nil, "tenant", "space", contents, input, definitionSimulationOptions{})
 			if err != nil || result.CreationIssue != nil || result.NodeFlow == nil || len(result.NodeFlow.Nodes) != 1 {
 				t.Fatalf("could not create the sample: %+v %v", result, err)
 			}

@@ -14,7 +14,7 @@ func TestTemplatePublicationSpaceGroupLocationsOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "template-group-diagnostics"}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "权限组诊断")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "权限组模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -29,11 +29,11 @@ func TestTemplatePublicationSpaceGroupLocationsOnPostgres(t *testing.T) {
 		}},
 		Fields: []store.ProjectField{{ID: "effort", Key: "effort", Name: "制作工时", Kind: "number"}},
 	}
-	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definition,
 	})
 	must(t, err)
-	valid, err := repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, draft.DraftRevision)
+	valid, err := definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(owner), template.ID, draft.DraftRevision)
 	must(t, err)
 	if !valid.CanPublish {
 		t.Fatalf("groups in current tenant blocked publication: %+v", valid)
@@ -43,7 +43,7 @@ func TestTemplatePublicationSpaceGroupLocationsOnPostgres(t *testing.T) {
 		SET snapshot = replace(snapshot::text, to_jsonb($3::text)::text, to_jsonb($4::text)::text)::jsonb
 		WHERE tenant_id = $1 AND template_id = $2`, owner.TenantID, template.ID, replaced.ID, "missing-permission-group")
 	must(t, err)
-	preview, err := repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, draft.DraftRevision)
+	preview, err := definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(owner), template.ID, draft.DraftRevision)
 	must(t, err)
 	if preview.CanPublish || len(preview.Issues) != 2 {
 		t.Fatalf("expected exactly two located group issues: %+v", preview)
@@ -57,6 +57,6 @@ func TestTemplatePublicationSpaceGroupLocationsOnPostgres(t *testing.T) {
 		*binding.Location != (store.TemplatePublicationLocation{Section: "types", ID: "asset", Name: "资产", ItemID: "effort", ItemName: "制作工时"}) {
 		t.Fatalf("field group issue = %+v, location = %+v", binding, binding.Location)
 	}
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	requireDomainError(t, err, http.StatusBadRequest, action.Code)
 }

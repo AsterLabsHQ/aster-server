@@ -8,10 +8,6 @@ import (
 	"ones.local/backend/internal/testworld/planningfixture"
 )
 
-func init() {
-	defaultTestPlanningWriter = planningfixture.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx))
-}
-
 // PlanningServiceForTest composes the extracted planning domain alongside a Store test fixture.
 func PlanningServiceForTest(repo *Store) *planningfixture.Service {
 	return planningfixture.New(repo.db, planningfixture.WorkTimeCollaborators{

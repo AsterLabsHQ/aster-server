@@ -114,7 +114,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	}})
 	template, err := createTemplateFromDefinition(ctx, repo, admin, store.CreateTemplateInput{SpaceID: space.ID, Name: "部门空间模板"}, release.Revision)
 	must(t, err)
-	_, err = repo.TemplateRelease(ctx, member, template.ID, template.Revision)
+	_, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(member), template.ID, template.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "部门授权与项目边界", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -144,7 +144,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	}
 	_, err = spaces.SpaceAudit(ctx, definitionActorForTest(admin), space.ID, definitionfixture.SpaceAuditQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.TemplateRelease(ctx, member, template.ID, template.Revision)
+	_, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(member), template.ID, template.Revision)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = viewsServiceForTest(repo).PanoramaView(ctx, viewsActorForTest(member), view.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 
 	definitionapi "ones.local/backend/internal/api/definition"
 	identityapi "ones.local/backend/internal/api/identity"
+	planningapi "ones.local/backend/internal/api/planning"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit"
@@ -127,15 +129,28 @@ func (c definitionProjectMemberCleanup) ClearProjectRoleDefaultMember(ctx contex
 
 func (svc service) definitionHandler() *definitionapi.Handler {
 	return definitionapi.NewHandler(svc.definition, definitionapi.Hooks{
-		JSONBodyLimit:            maxJSONBody,
-		ReadJSON:                 readJSONInto,
-		ValidateObject:           validateObject,
-		ValidateObjectMembers:    validateObjectMembers,
-		ValidateObjectProperties: validateObjectProperties,
-		NonnegativeJSONRevision:  nonnegativeJSONRevision,
-		ValidIdentifier:          validIdentifier,
-		ValidIdentifiers:         validIdentifiers,
-		ReadIdempotencyKey:       readIdempotencyKey,
+		JSONBodyLimit:                            maxJSONBody,
+		ConfigJSONBodyLimit:                      maxConfigJSONBody,
+		ReadJSON:                                 readJSONInto,
+		ValidateObject:                           validateObject,
+		ValidateObjectMembers:                    validateObjectMembers,
+		ValidateObjectProperties:                 validateObjectProperties,
+		ValidateConfigurationJSON:                validateConfigurationJSON,
+		ReadConfigurationValue:                   readConfigurationValue,
+		ValidateDefinitionProperties:             validateDefinitionProperties,
+		ValidateCrossProjectDateRuleBindingArray: planningapi.ValidateCrossProjectDateRuleBindingArray,
+		ValidateAutomationTemplates:              automationAuthoringValidation().Templates,
+		ValidateTemplateSavedViewJSON: func(raw json.RawMessage) error {
+			return viewsValidationOnlyHooks().ValidateTemplateSavedViewJSON(raw)
+		},
+		ValidateRoleAppearanceOverrides: validateRoleAppearanceOverridesJSON,
+		NonnegativeJSONRevision:         nonnegativeJSONRevision,
+		ValidIdentifier:                 validIdentifier,
+		ValidIdentifiers:                validIdentifiers,
+		ValidUniqueIdentifiers:          validUniqueIdentifiers,
+		ValidRecordPlanPreviewHash:      validRecordPlanPreviewHash,
+		ValidNodeConclusionComment:      validNodeConclusionComment,
+		ReadIdempotencyKey:              readIdempotencyKey,
 		ReadRecordPageValues: func(ctx kratoshttp.Context, values url.Values, cursorLimit int) (definition.RecordPageQuery, bool) {
 			page, ok := readRecordPageValues(ctx, values, cursorLimit)
 			return definition.RecordPageQuery(page), ok

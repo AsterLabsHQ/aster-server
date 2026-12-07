@@ -25,7 +25,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	must(t, err)
 	otherSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "另外一个空间")
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "仍由项目成员授权", SpaceID: space.ID})
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "仍由项目成员授权", SpaceID: space.ID})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, reviewer.MemberID, "member")
 	must(t, err)

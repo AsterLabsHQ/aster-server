@@ -97,18 +97,18 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 
 	// An independent template owns its field definitions and can publish a new
 	// revision without changing an existing project that adopted its prior one.
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		SpaceID: space.ID, Name: "说明模板", DraftOnly: true,
 	})
 	must(t, err)
 	publishTemplate := func(draftRevision int64, helpText string) int64 {
 		t.Helper()
 		definition.Fields[0].HelpText = helpText
-		draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: draftRevision, Name: template.Name, Definition: &definition,
 		})
 		must(t, err)
-		release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+		release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		return release.Revision
 	}
@@ -119,7 +119,7 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 	input.PreviewHash = preview.PreviewHash
 	templated, err := createProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), template.ID)
 	must(t, err)
 	publishTemplate(draft.DraftRevision, currentHelp)
 	form, err := repo.CreateRecordForm(ctx, admin, templated.ID, "bug")

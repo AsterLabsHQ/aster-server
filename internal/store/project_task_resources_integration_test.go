@@ -19,7 +19,7 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, editor.MemberID, "member")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "交付工序资源", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -49,7 +49,7 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 	}
 	save := func(revision int64, resources *store.ProjectDefinition, tasks *[]store.TaskTemplate) store.ProjectTemplateDraft {
 		t.Helper()
-		draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: revision, Name: template.Name, Definition: resources, TaskTemplates: tasks,
 		})
 		must(t, err)
@@ -57,13 +57,13 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 	}
 	publish := func(draft store.ProjectTemplateDraft) store.ProjectTemplateRelease {
 		t.Helper()
-		release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+		release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		return release
 	}
 	createProject := func(name string, release store.ProjectTemplateRelease) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
+		project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
 		})
 		must(t, err)
@@ -99,7 +99,7 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 	first := publish(draft)
 	project := createProject("正在执行的项目", first)
 	_ = createProject("保留旧资源版本", first)
-	preview, err := repo.TemplateRelease(ctx, editor, template.ID, first.Revision)
+	preview, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(editor), template.ID, first.Revision)
 	must(t, err)
 	if preview.Definition == nil || len(preview.Definition.TaskResources) != 0 || preview.Configuration.TaskTemplates[0].Items[0].ResourceID != "" {
 		t.Fatalf("member preview exposes task library references: %+v", preview)
@@ -148,12 +148,12 @@ func TestPublishedProjectTaskResourcesOnPostgres(t *testing.T) {
 	first := publish(definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "采用空间资源", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{{ID: "pack", Name: "项目工序", ParentTypeID: "deliverable", Items: []store.TaskTemplateItem{
 		{ID: "local-check", Title: "阶段验收", ResourceID: "check", TypeID: "invalid-value"},
 	}}}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	item := config.TaskTemplates[0].Items[0]
 	if item.TypeID != "task" || item.EstimateMinutes == nil || *item.EstimateMinutes != 15 {

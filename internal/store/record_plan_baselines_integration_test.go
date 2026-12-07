@@ -35,15 +35,15 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	badTypes := append([]store.ProjectWorkItemType(nil), config.Types...)
 	badTypes[0].Baseline = &store.ProjectWorkItemBaselinePolicy{Enabled: true, EditorRoleIDs: []string{"nonexistent-role"}}
 	badConfig.Types = badTypes
-	badProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "校验失败项目", SpaceID: space.ID})
+	badProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "校验失败项目", SpaceID: space.ID})
 	must(t, err)
-	badProjCfg, err := repo.Config(ctx, admin, badProject.ID)
+	badProjCfg, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), badProject.ID)
 	must(t, err)
-	badDraft, err := repo.SaveProjectDefinitionDraft(ctx, admin, badProject.ID, store.SaveProjectDefinitionDraftInput{
+	badDraft, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(admin), badProject.ID, store.SaveProjectDefinitionDraftInput{
 		BaseProjectRevision: badProjCfg.Revision, Revision: 0, Configuration: badConfig,
 	})
 	must(t, err)
-	_, err = repo.PublishProjectDefinitionDraft(ctx, admin, badProject.ID, store.PublishProjectDefinitionDraftInput{
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(admin), badProject.ID, store.PublishProjectDefinitionDraftInput{
 		BaseProjectRevision: badProjCfg.Revision, Revision: badDraft.Revision,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_baseline_policy_roles")
@@ -59,11 +59,11 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Verify template import rewrites baseline.editorRoleIds when role is renamed.
-	captured, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	captured, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		ProjectID: project.ID, Name: "基线模板",
 	})
 	must(t, err)
-	targetDraft, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	targetDraft, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		SpaceID: space.ID, Name: "导入目标模板", DraftOnly: true,
 	})
 	must(t, err)
@@ -82,7 +82,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 			},
 		},
 	}
-	previewImport, err := repo.PreviewProjectTemplateImport(ctx, admin, targetDraft.ID, importInput)
+	previewImport, err := definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(admin), targetDraft.ID, importInput)
 	must(t, err)
 	var remappedRoleID string
 	for _, item := range previewImport.Items {
@@ -90,7 +90,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 			remappedRoleID = item.TargetID
 		}
 	}
-	imported, err := repo.ImportProjectTemplate(ctx, admin, targetDraft.ID, importInput, previewImport.PreviewHash)
+	imported, err := definitionServiceForTest(repo).ImportProjectTemplate(ctx, definitionActorForTest(admin), targetDraft.ID, importInput, previewImport.PreviewHash)
 	must(t, err)
 	var importedDelivery *store.ProjectWorkItemType
 	for i := range imported.Definition.Types {

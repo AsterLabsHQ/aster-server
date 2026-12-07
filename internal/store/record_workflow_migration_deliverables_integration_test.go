@@ -45,7 +45,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 		return store.RecordPlanGeneratedDeliverable{}
 	}
 	originalDeliverable := readIntakeDeliverable()
-	before, err := repo.Config(ctx, admin, project.ID)
+	before, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)

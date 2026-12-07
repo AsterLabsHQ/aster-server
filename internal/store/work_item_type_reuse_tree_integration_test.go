@@ -14,9 +14,9 @@ func TestWorkItemTypeReuseRewritesDetailTreeDependencyOnPostgres(t *testing.T) {
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "Reusable detail trees")
 	must(t, err)
-	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Source", SpaceID: space.ID})
+	source, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "Source", SpaceID: space.ID})
 	must(t, err)
-	target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Target", SpaceID: space.ID})
+	target, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "Target", SpaceID: space.ID})
 	must(t, err)
 	definition := hierarchyTreeDefinition()
 	definition.HierarchyTrees[0].Levels = definition.HierarchyTrees[0].Levels[:1]
@@ -32,14 +32,14 @@ func TestWorkItemTypeReuseRewritesDetailTreeDependencyOnPostgres(t *testing.T) {
 	}}
 	published, err := publishProjectDefinition(ctx, repo, actor, source.ID, definition)
 	must(t, err)
-	sourceRelease, err := repo.ProjectDefinitionRelease(ctx, actor, source.ID, published.Revision)
+	sourceRelease, err := definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(actor), source.ID, published.Revision)
 	must(t, err)
 	if !slices.ContainsFunc(sourceRelease.Configuration.Types, func(kind store.ProjectWorkItemType) bool {
 		return kind.ID == "issue" && kind.DetailFormID == "detail"
 	}) || len(sourceRelease.Configuration.Forms) != 1 || sourceRelease.Configuration.Forms[0].ID != "detail" {
 		t.Fatalf("source publication did not bind the detail form: %+v", sourceRelease.Configuration)
 	}
-	link, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, store.CreateWorkItemTypeReuseInput{
+	link, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, store.CreateWorkItemTypeReuseInput{
 		SourceProjectID: source.ID, SourceTypeID: "issue",
 	})
 	must(t, err)
@@ -47,7 +47,7 @@ func TestWorkItemTypeReuseRewritesDetailTreeDependencyOnPostgres(t *testing.T) {
 	if link.State != "active" || link.SourceRevision != published.Revision || link.TargetTypeID == "" {
 		t.Fatalf("detail tree type reuse failed: %+v", link)
 	}
-	draft, err := repo.ProjectDefinitionDraft(ctx, actor, target.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID)
 	must(t, err)
 	configuration := draft.Configuration
 	if len(configuration.HierarchyTrees) != 1 || len(configuration.Forms) != 1 || len(configuration.Relations) != 1 || len(configuration.Types) != 1 {

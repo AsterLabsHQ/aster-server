@@ -24,9 +24,9 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	must(t, err)
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "跨项目日期可见性")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "发布与交付", SpaceID: space.ID, DraftOnly: true})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{Name: "发布与交付", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), template.ID)
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	const windowWorkflow = "release-window-flow"
@@ -51,11 +51,11 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 		{ID: "arrival", PeerKey: "prerequisite", NodeID: "intake", Direction: "peer_to_local", SourceDate: "finish", TargetDate: "start"},
 		{ID: "start-ship", PeerKey: "release-window", NodeID: "ship", Direction: "peer_to_local", SourceDate: "finish", TargetDate: "start"},
 	}
-	draft, err = repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: draft.Name, Definition: &definition,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	projectInput := store.CreateProjectInput{Name: "上游项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
 	upstreamProject, err := createProjectInOwnSpace(repo, ctx, admin, projectInput)

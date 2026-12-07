@@ -53,7 +53,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.ID, "viewer")
 	must(t, err)
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	config.Modules = []store.Module{
 		{ID: "triage", TypeID: "bug", Name: "缺陷分流"},
@@ -61,7 +61,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 		{ID: "hidden", TypeID: "bug", Name: "已隐藏模块", Hidden: true},
 		{ID: "other", TypeID: "requirement", Name: "其他类型"},
 	}
-	config, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 	must(t, err)
 	const confidentialValue = "confidential-preview-evidence"
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{

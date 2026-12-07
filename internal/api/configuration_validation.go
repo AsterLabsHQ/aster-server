@@ -83,3 +83,51 @@ func readConfigurationValue(decoder *json.Decoder, depth int) error {
 	_, err = decoder.Token()
 	return err
 }
+
+// Field assignments use null to clear optional fields.
+func validateFieldAssignmentsJSON(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return errors.New("expected a field assignment object")
+	}
+	seen := make(map[string]bool)
+	for decoder.More() {
+		token, err := decoder.Token()
+		id, ok := token.(string)
+		if err != nil || !ok || !validIdentifier(id) || seen[id] {
+			return errors.New("invalid or duplicate field assignment identifier")
+		}
+		seen[id] = true
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		if bytes.Equal(value, []byte("null")) {
+			continue
+		}
+		valueDecoder := json.NewDecoder(bytes.NewReader(value))
+		valueDecoder.UseNumber()
+		if err := readConfigurationValue(valueDecoder, 5); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateRoleAppearanceOverridesJSON(raw []byte, requireChange bool) error {
+	count := 0
+	err := validateObjectMembers(raw, false, func(roleID string, value json.RawMessage) error {
+		count++
+		if count > 80 || !validIdentifier(roleID) {
+			return errors.New("invalid role appearance identifiers")
+		}
+		if string(value) != "true" && string(value) != "false" {
+			return errors.New("role appearance overrides must be boolean")
+		}
+		return nil
+	})
+	if err == nil && requireChange && count == 0 {
+		return errors.New("at least one role appearance change is required")
+	}
+	return err
+}

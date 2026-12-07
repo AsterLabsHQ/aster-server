@@ -115,7 +115,7 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	if oldReceipt.ID != first.ID || oldReceipt.NodeAttempt != first.NodeAttempt {
 		t.Fatalf("retry rebound an earlier log to the new attempt: %+v", oldReceipt)
 	}
-	projectConfig, err := repo.Config(ctx, admin, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	batch := store.RecordBatchNodeActionInput{ExpectedConfigRevision: projectConfig.Revision,
 		Items: []store.RecordBatchNodeActionItem{{ID: item.ID, NodeID: "intake", RecordNodeActionInput: second}}}
@@ -183,7 +183,7 @@ func TestRequiredNodeWorkTimeMigrationGuardOnPostgres(t *testing.T) {
 	draft.Types[0].WorkflowIDs = append(draft.Types[0].WorkflowIDs, newFlow.ID)
 	draft.Workflows = append(draft.Workflows, newFlow)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 	must(t, err)

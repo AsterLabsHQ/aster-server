@@ -165,9 +165,9 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 		}
 	}
 
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "交付通知模板", ProjectID: project.ID})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{Name: "交付通知模板", ProjectID: project.ID})
 	must(t, err)
-	captured, err := repo.TemplateRelease(ctx, admin, template.ID, template.Revision)
+	captured, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(admin), template.ID, template.Revision)
 	must(t, err)
 	presets := captured.Configuration.AutomationTemplates
 	if len(presets) != 1 || presets[0].ID != ruleID || presets[0].Action.NotificationTemplate == nil ||
@@ -176,11 +176,11 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 		t.Fatalf("template capture lost the portable notification action: %+v", presets)
 	}
 	parts := []string{"automationTemplates"}
-	reused, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	reused, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "重新采用通知模板", SpaceID: template.SpaceID, TemplateID: template.ID, TemplateRevision: template.Revision, TemplateParts: &parts,
 	})
 	must(t, err)
-	reusedConfig, err := repo.Config(ctx, admin, reused.ID)
+	reusedConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), reused.ID)
 	must(t, err)
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, installation.Installation.ID, reused.ID, "editor")
 	must(t, err)
@@ -206,7 +206,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	draft.Types[0].ReadGroupIDs = []string{group.ID}
 	restricted := publishDefinitionFixture(t, repo, admin, space.ID, draft)
-	currentConfig, err := repo.Config(ctx, admin, project.ID)
+	currentConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, restricted.Revision)
 	must(t, err)

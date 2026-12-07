@@ -215,7 +215,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		t.Fatalf("archived node task remained visible: %+v", got)
 	}
 
-	projectConfig, err := repo.Config(ctx, admin, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	for _, workflowID := range []string{alternate.ID, config.Workflows[0].ID} {
 		currentParent, err := repo.Record(ctx, admin, project.ID, parent.ID)

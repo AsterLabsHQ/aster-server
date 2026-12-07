@@ -75,24 +75,6 @@ func requireScopedSpaceAdmin(ctx context.Context, tx *sql.Tx, actor Principal, s
 	return space, nil
 }
 
-// Cross-space commands lock in ID order even when the source and target are reversed.
-func requireSpaceAdminPair(ctx context.Context, tx *sql.Tx, actor Principal, sourceID, targetID string, write bool) (Space, error) {
-	if write && targetID < sourceID {
-		target, err := requireSpaceAdmin(ctx, tx, actor, targetID, true)
-		if err != nil {
-			return Space{}, err
-		}
-		if _, err := requireSpaceAdmin(ctx, tx, actor, sourceID, true); err != nil {
-			return Space{}, err
-		}
-		return target, nil
-	}
-	if _, err := requireSpaceAdmin(ctx, tx, actor, sourceID, write); err != nil {
-		return Space{}, err
-	}
-	return requireSpaceAdmin(ctx, tx, actor, targetID, write)
-}
-
 func lockSpacePair(ctx context.Context, tx *sql.Tx, tenantID, sourceID, targetID string, activeOnly bool) error {
 	ids, err := queryRows(ctx, tx, func(row scanner) (string, error) {
 		var id string

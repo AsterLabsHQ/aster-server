@@ -35,34 +35,6 @@ func validateDefinitionSimulationInput(input TemplateSimulationInput) error {
 	return validateTemplateSimulationDeliverableInput(input)
 }
 
-func (s *Store) SimulateTemplateDraft(ctx context.Context, actor Principal, templateID string, input TemplateSimulationInput) (TemplateSimulationResult, error) {
-	if err := validateDefinitionSimulationInput(input); err != nil {
-		return TemplateSimulationResult{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return TemplateSimulationResult{}, err
-	}
-	defer tx.Rollback()
-	root, err := loadProjectTemplateRoot(ctx, tx, actor, templateID, true, false)
-	if err != nil {
-		return TemplateSimulationResult{}, err
-	}
-	_, contents, err := loadProjectTemplatePublicationDraft(ctx, tx, actor.TenantID, root, input.DraftRevision)
-	if err != nil {
-		return TemplateSimulationResult{}, err
-	}
-	result, err := replayTemplateSimulation(ctx, tx, actor.TenantID, root.SpaceID, contents, input)
-	if err != nil {
-		return TemplateSimulationResult{}, err
-	}
-	return result, tx.Commit()
-}
-
-func replayTemplateSimulation(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, contents projectTemplateContents, input TemplateSimulationInput) (TemplateSimulationResult, error) {
-	return replayDefinitionSimulation(ctx, tx, tenantID, spaceID, contents, input, definitionSimulationOptions{})
-}
-
 type definitionSimulationOptions struct {
 	// A project supplies its effective defaults, including an empty map. A
 	// template has no project-level default people to apply.

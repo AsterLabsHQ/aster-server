@@ -126,8 +126,8 @@ func TestTemplateAggregateFieldPortability(t *testing.T) {
 	decoded, err := decodeProjectTemplateSnapshot(snapshot)
 	mustPlan(t, err)
 	assertAggregate(decoded.definition, want)
-	if summary := summarizeTemplateConfiguration(decoded.config, &decoded.definition, 0); summary.AggregateFields != 1 {
-		t.Fatalf("preview omitted aggregate fields: %+v", summary)
+	if len(decoded.definition.AggregateFields) != 1 {
+		t.Fatalf("decoded snapshot omitted aggregate fields: %+v", decoded.definition.AggregateFields)
 	}
 
 	next := merged

@@ -179,7 +179,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
 	// Group references are checked against the project's space when the definition is published.
-	invalidTarget, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "拒绝其他空间的授权组", SpaceID: space.ID})
+	invalidTarget, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "拒绝其他空间的授权组", SpaceID: space.ID})
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, invalidTarget.ID, saved)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_action_policy")
@@ -294,7 +294,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	must(t, err)
 	later.Types[1].Name = "停用权限组的稳定引用"
 	_ = publishDefinitionFixture(t, repo, admin, space.ID, later)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	if config.Revision != 1 {
 		t.Fatalf("changing members or group activity unexpectedly adopted a project configuration: %+v", config)

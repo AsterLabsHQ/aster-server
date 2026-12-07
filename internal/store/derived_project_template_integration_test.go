@@ -30,7 +30,7 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 	input := store.CreateTemplateInput{Name: "紧急处理模板", SpaceID: space.ID, DraftOnly: true,
 		SourceTemplateID: source.ID, SourceTemplateRevision: 1}
-	_, err = repo.CreateTemplate(ctx, owner, input)
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), input)
 	requireDomainError(t, err, http.StatusNotFound, "template_release_not_found")
 	modules := []store.Module{{ID: "bugs", TypeID: "bug", Name: "缺陷导航", DefaultViewID: "bug-view"}}
 	views := []store.ProjectTemplateSharedView{{SourceID: "bug-view", ViewInput: store.ViewInput{
@@ -43,33 +43,33 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
 		Action:  store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
 	}}
-	sourceDraft, err := repo.SaveTemplateDraft(ctx, owner, source.ID, store.SaveProjectTemplateDraftInput{
+	sourceDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), source.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: templateDraftRevision(t, repo, owner, source.ID), Name: source.Name, Modules: &modules, TaskTemplates: &tasks, SharedViews: &views, AutomationTemplates: &automation,
 	})
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, owner, source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
+	first, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
 	must(t, err)
 	modules[0].Name = "新版缺陷导航"
-	sourceDraft, err = repo.SaveTemplateDraft(ctx, owner, source.ID, store.SaveProjectTemplateDraftInput{
+	sourceDraft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), source.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: sourceDraft.DraftRevision, Name: source.Name, Modules: &modules,
 	})
 	must(t, err)
-	second, err := repo.PublishTemplateDraft(ctx, owner, source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
+	second, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
 	must(t, err)
 	if first.Revision != 1 || second.Revision != 2 || second.Configuration.Modules[0].Name != "新版缺陷导航" {
 		t.Fatalf("incorrect source release fixture: first=%+v second=%+v", first.Template, second)
 	}
-	_, err = repo.CreateTemplate(ctx, member, input)
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(member), input)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 	wrongSpace := input
 	wrongSpace.SpaceID = otherSpace.ID
-	_, err = repo.CreateTemplate(ctx, owner, wrongSpace)
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), wrongSpace)
 	requireDomainError(t, err, http.StatusNotFound, "template_release_not_found")
 	unknownRelease := input
 	unknownRelease.SourceTemplateRevision = 99
-	_, err = repo.CreateTemplate(ctx, owner, unknownRelease)
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), unknownRelease)
 	requireDomainError(t, err, http.StatusNotFound, "template_release_not_found")
-	_, err = repo.CreateTemplate(ctx, member, unknownRelease)
+	_, err = definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(member), unknownRelease)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 	for _, change := range []func(*store.CreateTemplateInput){
 		func(input *store.CreateTemplateInput) { input.SourceTemplateID = "" },
@@ -79,18 +79,18 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	} {
 		invalid := input
 		change(&invalid)
-		_, err := repo.CreateTemplate(ctx, owner, invalid)
+		_, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), invalid)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_template_source")
 	}
 
-	variant, err := repo.CreateTemplate(ctx, owner, input)
+	variant, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), input)
 	must(t, err)
 	if variant.ID == source.ID || variant.Name != input.Name || variant.Revision != 0 {
 		t.Fatalf("expected a new independent draft: %+v", variant)
 	}
-	_, err = repo.TemplateRelease(ctx, owner, variant.ID, 1)
+	_, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), variant.ID, 1)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	draft, err := repo.TemplateDraft(ctx, owner, variant.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), variant.ID)
 	must(t, err)
 	// A template's definition has no revision of its own; the draft revision tracks edits.
 	if draft.DraftRevision != 1 || draft.Definition == nil || draft.Definition.Revision != 0 {
@@ -116,45 +116,45 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	}
 
 	modules[0].Name = "基准草稿中未发布的导航"
-	_, err = repo.SaveTemplateDraft(ctx, owner, source.ID, store.SaveProjectTemplateDraftInput{
+	_, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), source.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: sourceDraft.DraftRevision, Name: source.Name, Modules: &modules,
 	})
 	must(t, err)
-	currentVariant, err := repo.TemplateDraft(ctx, owner, variant.ID)
+	currentVariant, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), variant.ID)
 	must(t, err)
 	if !reflect.DeepEqual(currentVariant, draft) {
 		t.Fatal("source draft edit changed the derivative draft")
 	}
 	draft.Definition.Types[0].Name = "紧急缺陷"
-	draft, err = repo.SaveTemplateDraft(ctx, owner, variant.ID, store.SaveProjectTemplateDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), variant.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: draft.Name, Definition: draft.Definition,
 	})
 	must(t, err)
-	preview, err := repo.ValidateTemplateDraftPublication(ctx, owner, variant.ID, draft.DraftRevision)
+	preview, err := definitionServiceForTest(repo).ValidateTemplateDraftPublication(ctx, definitionActorForTest(owner), variant.ID, draft.DraftRevision)
 	must(t, err)
 	if !preview.CanPublish {
 		t.Fatalf("edited derivative could not be published: %+v", preview.Issues)
 	}
-	variantRelease, err := repo.PublishTemplateDraft(ctx, owner, variant.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	variantRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), variant.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	original, err := repo.TemplateRelease(ctx, owner, source.ID, first.Revision)
+	original, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), source.ID, first.Revision)
 	must(t, err)
 	if !reflect.DeepEqual(original, first) {
 		t.Fatal("derivative edit or publication changed its source release")
 	}
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{
 		Name: "按派生版本建项", SpaceID: space.ID, TemplateID: variant.ID, TemplateRevision: variantRelease.Revision,
 	})
 	must(t, err)
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	if config.Types[0].Name != "紧急缺陷" {
 		t.Fatalf("project failed to adopt the derivative's own definitions: %+v", config)
 	}
 	input.SourceTemplateID, input.SourceTemplateRevision = variant.ID, variantRelease.Revision
-	copy, err := repo.CreateTemplate(ctx, owner, input)
+	copy, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), input)
 	must(t, err)
-	copyDraft, err := repo.TemplateDraft(ctx, owner, copy.ID)
+	copyDraft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), copy.ID)
 	must(t, err)
 	if copyDraft.Definition == nil || copyDraft.Definition.Types[0].Name != "紧急缺陷" ||
 		!reflect.DeepEqual(copyDraft.Configuration.AutomationTemplates, variantRelease.Configuration.AutomationTemplates) {
@@ -164,7 +164,7 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 		CHECK (event_type <> 'space.project_template_draft_derived') NOT VALID`)
 	must(t, err)
 	input.Name = "待回滚模板"
-	if _, err := repo.CreateTemplate(ctx, owner, input); err == nil {
+	if _, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), input); err == nil {
 		t.Fatal("expected outbox failure to reject template derivation")
 	}
 	var roots, drafts, events int

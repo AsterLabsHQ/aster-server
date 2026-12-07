@@ -19,13 +19,13 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "自动化模板启用", TemplateID: "software"})
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	preset := store.AutomationTemplate{ID: "collect-bugs", Name: "收集缺陷",
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "缺陷跟进需求"}}
 	config.AutomationTemplates = []store.AutomationTemplate{preset}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	catalog, err := store.AutomationServiceForTest(repo).ListProjectAutomationTemplates(ctx, store.AutomationActorForTest(admin), project.ID)
 	must(t, err)

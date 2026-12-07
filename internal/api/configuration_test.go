@@ -7,11 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type configurationTestStore struct {
 	Store
+	definitionTestService
 	published   store.ProjectContentInput
 	newProject  store.CreateProjectInput
 	preview     store.CreateProjectInput
@@ -20,38 +22,38 @@ type configurationTestStore struct {
 	updated     store.UpdateWorkItemInput
 }
 
-func (s *configurationTestStore) Config(_ context.Context, _ store.Principal, projectID string) (store.ProjectConfig, error) {
+func (s *configurationTestStore) Config(_ context.Context, _ definition.Actor, projectID string) (definition.ProjectConfig, error) {
 	if projectID == "member-only" {
-		return store.ProjectConfig{}, &store.Error{Status: http.StatusForbidden, Code: "project_admin_required", Message: "administrator only"}
+		return definition.ProjectConfig{}, &store.Error{Status: http.StatusForbidden, Code: "project_admin_required", Message: "administrator only"}
 	}
-	return store.ProjectConfig{Revision: 2, Types: []store.Type{}, Relations: []store.Relation{}}, nil
+	return definition.ProjectConfig{Revision: 2, Types: []store.Type{}, Relations: []store.Relation{}}, nil
 }
 
-func (s *configurationTestStore) PublishConfig(_ context.Context, _ store.Principal, _ string, input store.ProjectContentInput) (store.ProjectConfig, error) {
+func (s *configurationTestStore) PublishConfig(_ context.Context, _ definition.Actor, _ string, input definition.ProjectContentInput) (definition.ProjectConfig, error) {
 	s.published = input
 	if input.Revision != 2 {
-		return store.ProjectConfig{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "reload configuration"}
+		return definition.ProjectConfig{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "reload configuration"}
 	}
-	return store.ProjectConfig{Revision: input.Revision + 1, Modules: input.Modules, AutomationTemplates: input.AutomationTemplates}, nil
+	return definition.ProjectConfig{Revision: input.Revision + 1, Modules: input.Modules, AutomationTemplates: input.AutomationTemplates}, nil
 }
 
-func (s *configurationTestStore) Templates(context.Context, store.Principal) ([]store.Template, error) {
-	return []store.Template{{ID: "software", Name: "软件研发"}}, nil
+func (s *configurationTestStore) Templates(context.Context, definition.Actor) ([]definition.Template, error) {
+	return []definition.Template{{ID: "software", Name: "软件研发"}}, nil
 }
 
-func (s *configurationTestStore) CreateTemplate(_ context.Context, _ store.Principal, input store.CreateTemplateInput) (store.Template, error) {
+func (s *configurationTestStore) CreateTemplate(_ context.Context, _ definition.Actor, input definition.CreateTemplateInput) (definition.Template, error) {
 	s.newTemplate = input
-	return store.Template{ID: "local-template", Name: input.Name}, nil
+	return definition.Template{ID: "local-template", Name: input.Name}, nil
 }
 
-func (s *configurationTestStore) CreateProject(_ context.Context, _ store.Principal, input store.CreateProjectInput) (store.Project, error) {
+func (s *configurationTestStore) CreateProject(_ context.Context, _ definition.Actor, input definition.CreateProjectInput) (definition.Project, error) {
 	s.newProject = input
-	return store.Project{ID: "new-project", Name: input.Name}, nil
+	return definition.Project{ID: "new-project", Name: input.Name}, nil
 }
 
-func (s *configurationTestStore) PreviewProjectCreation(_ context.Context, _ store.Principal, input store.CreateProjectInput) (store.ProjectCreationPreview, error) {
+func (s *configurationTestStore) PreviewProjectCreation(_ context.Context, _ definition.Actor, input definition.CreateProjectInput) (definition.ProjectCreationPreview, error) {
 	s.preview = input
-	return store.ProjectCreationPreview{TemplateID: input.TemplateID, TemplateRevision: 2, CanCreate: true,
+	return definition.ProjectCreationPreview{TemplateID: input.TemplateID, TemplateRevision: 2, CanCreate: true,
 		PreviewHash: strings.Repeat("a", 64)}, nil
 }
 

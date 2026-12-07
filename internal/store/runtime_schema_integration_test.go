@@ -267,25 +267,25 @@ func assertRuntimeRolePublishes(t *testing.T, db *sql.DB) {
 	if !visible {
 		t.Fatal("runtime role could not read a newly created active project")
 	}
-	draft, err := repo.ProjectDefinitionDraft(ctx, principal, project.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(principal), project.ID)
 	must(t, err)
 	draft.Configuration.Types[0].Name = "项目独立定义"
-	draft, err = repo.SaveProjectDefinitionDraft(ctx, principal, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(principal), project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	must(t, err)
-	published, err := repo.PublishProjectDefinitionDraft(ctx, principal, project.ID, store.PublishProjectDefinitionDraftInput{
+	published, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(principal), project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	must(t, err)
 	if published.Revision <= draft.BaseProjectRevision {
 		t.Fatal("runtime role did not advance the project's published revision")
 	}
-	template, err := repo.CreateTemplate(ctx, principal, store.CreateTemplateInput{ProjectID: project.ID, Name: "运行账号发布模板", DraftOnly: true})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(principal), store.CreateTemplateInput{ProjectID: project.ID, Name: "运行账号发布模板", DraftOnly: true})
 	must(t, err)
-	templateDraft, err := repo.TemplateDraft(ctx, principal, template.ID)
+	templateDraft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(principal), template.ID)
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, principal, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(principal), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
 	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, principal, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4}})
 	must(t, err)

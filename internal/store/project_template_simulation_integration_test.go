@@ -20,11 +20,11 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Sto
 	must(t, err)
 	save := func(name string, definitions store.ProjectDefinition) store.ProjectTemplateDraft {
 		t.Helper()
-		template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+		template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 			Name: name, SpaceID: space.ID, DraftOnly: true,
 		})
 		must(t, err)
-		draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: 1, Name: name, Definition: &definitions,
 		})
 		must(t, err)
@@ -46,22 +46,22 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Sto
 	before := snapshotTemplateSimulationEffects(t, db, owner.TenantID)
 
 	input := store.TemplateSimulationInput{DraftRevision: statusDraft.DraftRevision, TypeID: "bug", WorkflowID: "hotfix"}
-	_, err = repo.SimulateTemplateDraft(ctx, editor, statusDraft.ID, input)
+	_, err = definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(editor), statusDraft.ID, input)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.SimulateTemplateDraft(ctx, foreign, statusDraft.ID, input)
+	_, err = definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(foreign), statusDraft.ID, input)
 	requireStatus(t, err, http.StatusNotFound)
 	stale := input
 	stale.DraftRevision--
-	_, err = repo.SimulateTemplateDraft(ctx, owner, statusDraft.ID, stale)
+	_, err = definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), statusDraft.ID, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_template_draft")
-	missingRole, err := repo.SimulateTemplateDraft(ctx, owner, statusDraft.ID, input)
+	missingRole, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), statusDraft.ID, input)
 	must(t, err)
 	if missingRole.CreationIssue == nil || missingRole.CreationIssue.Code != "create_form_required_role" || len(missingRole.Steps) != 0 {
 		t.Fatalf("creation ignored its required role: %+v", missingRole)
 	}
 	input.RoleAssignments = map[string][]string{"qa": {"simulated-qa"}, "developer": {"simulated-dev"}}
 	input.Values = map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)}
-	conditionalFailure, err := repo.SimulateTemplateDraft(ctx, owner, statusDraft.ID, input)
+	conditionalFailure, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), statusDraft.ID, input)
 	must(t, err)
 	if conditionalFailure.CreationIssue == nil || conditionalFailure.CreationIssue.Code != "create_form_required_field" {
 		t.Fatalf("creation ignored its conditional field: %+v", conditionalFailure)
@@ -72,25 +72,25 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Sto
 	wrongRole := passStatus
 	wrongRole.ActorID = "simulated-dev"
 	input.Steps = []store.TemplateSimulationStep{wrongRole, passStatus}
-	denied, err := repo.SimulateTemplateDraft(ctx, owner, statusDraft.ID, input)
+	denied, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), statusDraft.ID, input)
 	must(t, err)
 	requireSimulationRejection(t, denied, 0, "open", "transition_role_required")
 	if _, exists := denied.Values["evidence"]; exists {
 		t.Fatalf("rejected step changed sample values: %+v", denied)
 	}
 	input.Steps = []store.TemplateSimulationStep{passStatus}
-	fieldDenied, err := repo.SimulateTemplateDraft(ctx, owner, statusDraft.ID, input)
+	fieldDenied, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), statusDraft.ID, input)
 	must(t, err)
 	requireSimulationRejection(t, fieldDenied, 0, "open", "field_write_forbidden")
 	input.RoleAssignments["developer"] = []string{"simulated-dev", "simulated-qa"}
 	missingEvidence := passStatus
 	missingEvidence.Values = nil
 	input.Steps = []store.TemplateSimulationStep{missingEvidence, passStatus}
-	missing, err := repo.SimulateTemplateDraft(ctx, owner, statusDraft.ID, input)
+	missing, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), statusDraft.ID, input)
 	must(t, err)
 	requireSimulationRejection(t, missing, 0, "open", "transition_required_field")
 	input.Steps = []store.TemplateSimulationStep{passStatus}
-	status, err := repo.SimulateTemplateDraft(ctx, owner, statusDraft.ID, input)
+	status, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), statusDraft.ID, input)
 	must(t, err)
 	if status.DraftRevision != statusDraft.DraftRevision || status.Mode != "status" || status.WorkflowID != "hotfix" ||
 		status.Status != "closed" || string(status.Values["priority"]) != `"urgent"` || string(status.Values["evidence"]) != `"回归通过"` ||
@@ -99,7 +99,7 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Sto
 		t.Fatalf("status replay lost its pinned workflow, default, role, or form: %+v", status)
 	}
 	checkSimulatedNodeTimeline(t, repo, owner, nodeDraft)
-	unchanged, err := repo.TemplateDraft(ctx, owner, statusDraft.ID)
+	unchanged, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), statusDraft.ID)
 	must(t, err)
 	if !reflect.DeepEqual(unchanged, statusDraft) {
 		t.Fatalf("simulation modified the editable draft: %+v", unchanged)
@@ -109,9 +109,9 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Sto
 	}
 
 	// The same template and inputs agree with an actual member's runtime after publication.
-	release, err := repo.PublishTemplateDraft(ctx, owner, statusDraft.ID, store.PublishProjectTemplateDraftInput{DraftRevision: statusDraft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), statusDraft.ID, store.PublishProjectTemplateDraftInput{DraftRevision: statusDraft.DraftRevision})
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "流程模拟对照", SpaceID: space.ID, TemplateID: release.ID})
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "流程模拟对照", SpaceID: space.ID, TemplateID: release.ID})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -145,7 +145,7 @@ func checkSimulatedNodeTimeline(t *testing.T, repo *store.Store, owner store.Pri
 	premature := vote
 	premature.Values = finishVerification.Values
 	input.Steps = []store.TemplateSimulationStep{intake, premature, finishVerification}
-	partial, err := repo.SimulateTemplateDraft(ctx, owner, draft.ID, input)
+	partial, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), draft.ID, input)
 	must(t, err)
 	requireSimulationRejection(t, partial, 1, "building", "node_values_requires_completion")
 	if partial.NodeFlow == nil || len(requireNodeState(t, *partial.NodeFlow, "verify", "active").ConfirmedMemberIDs) != 0 {
@@ -157,7 +157,7 @@ func checkSimulatedNodeTimeline(t *testing.T, repo *store.Store, owner store.Pri
 
 	invalidReturn := store.TemplateSimulationStep{Action: "return", ActorID: "sim-lead", NodeID: "ship", TargetNodeID: "quick", Reason: "重新选择检查路径"}
 	input.Steps = []store.TemplateSimulationStep{intake, build, vote, finishVerification, invalidReturn, ship}
-	blocked, err := repo.SimulateTemplateDraft(ctx, owner, draft.ID, input)
+	blocked, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), draft.ID, input)
 	must(t, err)
 	requireSimulationRejection(t, blocked, 4, "building", "invalid_node_return")
 	requireNodeState(t, *blocked.NodeFlow, "ship", "active")
@@ -171,7 +171,7 @@ func checkSimulatedNodeTimeline(t *testing.T, repo *store.Store, owner store.Pri
 	reopenedIntake.Values = map[string]json.RawMessage{"extended": json.RawMessage(`false`)}
 	input.Steps = []store.TemplateSimulationStep{intake, build, vote, finishVerification, validReturn, reopenedIntake,
 		step("quick", "sim-qa-one", nil), build, ship}
-	completed, err := repo.SimulateTemplateDraft(ctx, owner, draft.ID, input)
+	completed, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(owner), draft.ID, input)
 	must(t, err)
 	if completed.Mode != "node" || completed.WorkflowID != "delivery-flow" || completed.Status != "released" || completed.NodeFlow == nil ||
 		completed.NodeFlow.State != "completed" ||

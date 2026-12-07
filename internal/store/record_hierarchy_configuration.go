@@ -62,20 +62,3 @@ func (scope configScope) checkRecordHierarchyPublication(ctx context.Context, pr
 	}
 	return nil
 }
-
-func (scope configScope) demoteRecordHierarchyRelations(ctx context.Context, previous, next []Relation) error {
-	retained := indexBy(next, func(relation Relation) string { return relation.ID })
-	var demoted []string
-	for _, relation := range previous {
-		if relation.Hierarchy && !retained[relation.ID].Hierarchy {
-			demoted = append(demoted, relation.ID)
-		}
-	}
-	if len(demoted) == 0 {
-		return nil
-	}
-	// A demoted edge must release its single-parent slot before a promoted
-	// relation claims it, regardless of the order of definitions in the draft.
-	return scope.exec(ctx, `UPDATE relation_defs SET hierarchy=false
-		WHERE (tenant_id, project_id)=($1,$2) AND id=ANY($3::text[])`, demoted)
-}

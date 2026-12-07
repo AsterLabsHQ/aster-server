@@ -20,7 +20,7 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, member.MemberID, "member")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "任务标准", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -31,18 +31,18 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 	}
 	release := func(base int64, definition store.ProjectDefinition) store.ProjectTemplateRelease {
 		t.Helper()
-		saved, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+		saved, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: base, Name: template.Name, Definition: &definition,
 		})
 		must(t, err)
-		release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: saved.DraftRevision})
+		release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: saved.DraftRevision})
 		must(t, err)
 		return release
 	}
 	first := release(1, definition)
 	newProject := func(name string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 		})
 		must(t, err)
@@ -51,19 +51,19 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 	local, clean, unselected := newProject("有本地修改"), newProject("直接升级"), newProject("明确不选")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), clean.ID, member.MemberID, "admin")
 	must(t, err)
-	candidates, err := repo.TemplateUpgradeProjects(ctx, member, template.ID)
+	candidates, err := definitionServiceForTest(repo).TemplateUpgradeProjects(ctx, definitionActorForTest(member), template.ID)
 	must(t, err)
 	if len(candidates) != 1 || candidates[0].ProjectID != clean.ID {
 		t.Fatalf("project administrator candidate scope: %+v", candidates)
 	}
-	current, err := repo.ProjectDefinitionDraft(ctx, admin, local.ID)
+	current, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(admin), local.ID)
 	must(t, err)
 	current.Configuration.Types[0].Name = "项目自己定义的名称"
-	saved, err := repo.SaveProjectDefinitionDraft(ctx, admin, local.ID, store.SaveProjectDefinitionDraftInput{
+	saved, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(admin), local.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: current.Revision, BaseProjectRevision: current.BaseProjectRevision, Configuration: current.Configuration,
 	})
 	must(t, err)
-	_, err = repo.PublishProjectDefinitionDraft(ctx, admin, local.ID, store.PublishProjectDefinitionDraftInput{
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(admin), local.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision,
 	})
 	must(t, err)
@@ -78,12 +78,12 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 	target := release(first.DraftRevision, definition)
 	input := store.ProjectTemplateUpgradeInput{TemplateRevision: target.Revision,
 		Projects: []store.ProjectTemplateUpgradeSelection{{ProjectID: local.ID}, {ProjectID: clean.ID}}}
-	unauthorized, err := repo.PreviewTemplateUpgrade(ctx, member, template.ID, input)
+	unauthorized, err := definitionServiceForTest(repo).PreviewTemplateUpgrade(ctx, definitionActorForTest(member), template.ID, input)
 	must(t, err)
 	if unauthorized.Projects[0].Status != "blocked" || unauthorized.Projects[1].Status != "ready" {
 		t.Fatalf("preview did not enforce per-project authorization: %+v", unauthorized)
 	}
-	preview, err := repo.PreviewTemplateUpgrade(ctx, admin, template.ID, input)
+	preview, err := definitionServiceForTest(repo).PreviewTemplateUpgrade(ctx, definitionActorForTest(admin), template.ID, input)
 	must(t, err)
 	if preview.Projects[0].Status != "conflicts" || preview.Projects[1].Status != "ready" ||
 		!slices.ContainsFunc(preview.Projects[0].Changes, func(change store.ProjectTemplateUpgradeChange) bool {
@@ -91,20 +91,20 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 		}) {
 		t.Fatalf("wrong upgrade preview: %+v", preview)
 	}
-	config, err := repo.Config(ctx, admin, clean.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), clean.ID)
 	must(t, err)
-	_, err = repo.PublishConfig(ctx, admin, clean.ID, store.ProjectContentInput{
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), clean.ID, store.ProjectContentInput{
 		Revision: config.Revision, Modules: []store.Module{{ID: "local-issue", TypeID: "issue", Name: "项目导航"}},
 	})
 	must(t, err)
-	_, err = repo.ApplyTemplateUpgrade(ctx, admin, template.ID, store.ApplyProjectTemplateUpgradeInput{
+	_, err = definitionServiceForTest(repo).ApplyTemplateUpgrade(ctx, definitionActorForTest(admin), template.ID, store.ApplyProjectTemplateUpgradeInput{
 		ProjectTemplateUpgradeInput: input, PreviewHash: preview.PreviewHash, PublishConflictFree: true,
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_template_upgrade_preview")
 
-	preview, err = repo.PreviewTemplateUpgrade(ctx, admin, template.ID, input)
+	preview, err = definitionServiceForTest(repo).PreviewTemplateUpgrade(ctx, definitionActorForTest(admin), template.ID, input)
 	must(t, err)
-	applied, err := repo.ApplyTemplateUpgrade(ctx, admin, template.ID, store.ApplyProjectTemplateUpgradeInput{
+	applied, err := definitionServiceForTest(repo).ApplyTemplateUpgrade(ctx, definitionActorForTest(admin), template.ID, store.ApplyProjectTemplateUpgradeInput{
 		ProjectTemplateUpgradeInput: input, PreviewHash: preview.PreviewHash, PublishConflictFree: true,
 	})
 	must(t, err)
@@ -123,7 +123,7 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 	checkVersion(local, first.Revision)
 	checkVersion(clean, target.Revision)
 	checkVersion(unselected, first.Revision)
-	localDraft, err := repo.ProjectDefinitionDraft(ctx, admin, local.ID)
+	localDraft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(admin), local.ID)
 	must(t, err)
 	if localDraft.Configuration.Types[0].Name != "项目自己定义的名称" || len(localDraft.Configuration.Fields) != 1 {
 		t.Fatalf("draft lost local values or the protected field: %+v", localDraft)
@@ -141,9 +141,9 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 	}
 	input.Projects = []store.ProjectTemplateUpgradeSelection{{ProjectID: local.ID,
 		Resolutions: map[string]string{preview.Projects[0].Changes[conflict].ID: "template"}}}
-	preview, err = repo.PreviewTemplateUpgrade(ctx, admin, template.ID, input)
+	preview, err = definitionServiceForTest(repo).PreviewTemplateUpgrade(ctx, definitionActorForTest(admin), template.ID, input)
 	must(t, err)
-	applied, err = repo.ApplyTemplateUpgrade(ctx, admin, template.ID, store.ApplyProjectTemplateUpgradeInput{
+	applied, err = definitionServiceForTest(repo).ApplyTemplateUpgrade(ctx, definitionActorForTest(admin), template.ID, store.ApplyProjectTemplateUpgradeInput{
 		ProjectTemplateUpgradeInput: input, PreviewHash: preview.PreviewHash, PublishConflictFree: true,
 	})
 	must(t, err)
@@ -161,7 +161,7 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "模板视图升级空间")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "共享视图模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -173,16 +173,16 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	}
 	publishTemplate := func(base int64, views []store.ProjectTemplateSharedView) store.ProjectTemplateRelease {
 		t.Helper()
-		draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: base, Name: template.Name, Definition: &definition, SharedViews: &views,
 		})
 		must(t, err)
-		release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+		release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		return release
 	}
 	first := publishTemplate(1, firstViews)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{
 		Name: "有自定义共享视图的项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
@@ -217,7 +217,7 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	target := publishTemplate(first.DraftRevision, []store.ProjectTemplateSharedView{addition, replacement})
 	input := store.ProjectTemplateUpgradeInput{TemplateRevision: target.Revision,
 		Projects: []store.ProjectTemplateUpgradeSelection{{ProjectID: project.ID}}}
-	preview, err := repo.PreviewTemplateUpgrade(ctx, owner, template.ID, input)
+	preview, err := definitionServiceForTest(repo).PreviewTemplateUpgrade(ctx, definitionActorForTest(owner), template.ID, input)
 	must(t, err)
 	if len(preview.Projects) != 1 || preview.Projects[0].Status != "conflicts" {
 		t.Fatalf("deleting a customized inherited view must conflict: %+v", preview)
@@ -231,23 +231,23 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	if !hasChange(obsolete.ID, "remove") || !hasChange(customized.ID, "conflict") {
 		t.Fatalf("preview did not distinguish the unchanged and customized inherited views: %+v", changes)
 	}
-	applied, err := repo.ApplyTemplateUpgrade(ctx, owner, template.ID, store.ApplyProjectTemplateUpgradeInput{
+	applied, err := definitionServiceForTest(repo).ApplyTemplateUpgrade(ctx, definitionActorForTest(owner), template.ID, store.ApplyProjectTemplateUpgradeInput{
 		ProjectTemplateUpgradeInput: input, PreviewHash: preview.PreviewHash, PublishConflictFree: true,
 	})
 	must(t, err)
 	if len(applied.Projects) != 1 || applied.Projects[0].Status != "drafted" {
 		t.Fatalf("view conflict should leave a draft for confirmation: %+v", applied)
 	}
-	draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
-	confirmation, err := repo.PreviewProjectDefinitionDraft(ctx, owner, project.ID, store.PreviewProjectDefinitionDraftInput{
+	confirmation, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.PreviewProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	must(t, err)
 	if !confirmation.CanPublish {
 		t.Fatalf("upgrade could not publish after accepting default conflict resolution: %+v", confirmation)
 	}
-	_, err = repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, PreviewHash: confirmation.PreviewHash,
 	})
 	must(t, err)

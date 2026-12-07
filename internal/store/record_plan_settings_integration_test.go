@@ -67,7 +67,7 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	must(t, err)
 	nextDraft.Workflows[0].NodeFlow.Nodes[1].Name = "新版本会签"
 	v2 := publishDefinitionFixture(t, repo, admin, space.ID, nextDraft)
-	before, err := repo.Config(ctx, admin, project.ID)
+	before, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, before.Revision, v2.Revision)
 	must(t, err)

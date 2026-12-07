@@ -102,7 +102,7 @@ func TestTrimmedReviewElementConfigurationTransport(t *testing.T) {
 		{`{"trimmedNodeElementKeys":{"invalid/node":["checklist"]}}`, false},
 	} {
 		for _, project := range []bool{false, true} {
-			if err := validateDefinitionSimulationJSON([]byte(test.input), project); (err == nil) != test.valid {
+			if err := (service{}).definitionHandler().ValidateDefinitionSimulationJSON([]byte(test.input), project); (err == nil) != test.valid {
 				t.Fatalf("project=%t: %s got %v, want accepted=%t", project, test.input, err, test.valid)
 			}
 		}

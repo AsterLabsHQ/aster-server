@@ -69,7 +69,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		}
 		return result
 	}
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	expectBlocked := func(actor store.Principal, input store.RecordBatchUpdateInput, code string) {
 		t.Helper()

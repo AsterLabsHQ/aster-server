@@ -46,7 +46,7 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, observer.MemberID, "viewer")
 	must(t, err)
-	projectConfig, err := repo.Config(ctx, admin, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 
 	assertCreationCounts := func(wantRecords, wantArtifacts int) {

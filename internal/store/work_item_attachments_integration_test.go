@@ -25,7 +25,7 @@ func makeLegacyAttachmentProject(t *testing.T, repo *store.Store, actor store.Pr
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: name})
 	must(t, err)
-	config, err := repo.Config(ctx, actor, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
 	config.Types = []store.Type{{ID: attachmentTypeID, Key: attachmentTypeID, Name: "带附件的工作项", Fields: []store.Field{
 		{ID: requiredAttachmentField, Key: requiredAttachmentField, Name: "文档", Kind: "attachment", Required: true},
@@ -338,7 +338,7 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 		func(binding store.ProjectFieldBinding) bool { return binding.FieldID == optionalAttachmentField })
 	draft.Types[0].Visibility = "participants"
 	release := publishDefinitionFixture(t, repo, admin, project.SpaceID, draft)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 	must(t, err)
@@ -488,7 +488,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				}
 				_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 				requireDomainError(t, err, http.StatusConflict, blockedCode)
-				current, err := repo.Config(ctx, admin, project.ID)
+				current, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 				must(t, err)
 				if current.Revision != preview.ProjectRevision {
 					t.Fatalf("blocked adoption replaced the project revision: %+v", current)

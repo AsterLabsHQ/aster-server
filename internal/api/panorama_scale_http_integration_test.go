@@ -56,14 +56,16 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		return "Bearer " + token.Token
 	}
 	adminAuth, editorAuth := auth(owner.MemberID), auth(member.ID)
-	home, err := newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, owner), "发布协调空间")
+	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
+	ownerActor := definitionActorForAPITest(t, owner)
+	home, err := definitions.CreateSpace(ctx, ownerActor, "发布协调空间")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newDefinitionTestService(db, identity).SetSpaceMember(ctx, definitionActorForAPITest(t, owner), home.ID, member.ID, "admin"); err != nil {
+	if _, err := definitions.SetSpaceMember(ctx, ownerActor, home.ID, member.ID, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err := newDefinitionTestService(db, identity).CreateSpace(ctx, definitionActorForAPITest(t, owner), "交付项目空间")
+	delivery, err := definitions.CreateSpace(ctx, ownerActor, "交付项目空间")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +93,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		return record
 	}
 	for i := range sourceCount + 1 {
-		project, err := createDefinedProject(ctx, repo, owner, store.CreateProjectInput{
+		project, err := createDefinedProject(ctx, definitions, ownerActor, store.CreateProjectInput{
 			Name: fmt.Sprintf("发布项目 %03d", i+1), SpaceID: delivery.ID,
 		}, definition)
 		if err != nil {

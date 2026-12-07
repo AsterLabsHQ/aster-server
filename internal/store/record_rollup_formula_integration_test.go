@@ -40,17 +40,17 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	formula("hidden-branch", store.FormulaExpression{Op: "if", Args: []store.FormulaExpression{
 		{Op: "literal", Kind: "boolean", Value: json.RawMessage("false")}, rollup("visible-amount"), number("9"),
 	}})
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "关联公式模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definition,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "跨工作项实时公式", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
 	})
 	must(t, err)

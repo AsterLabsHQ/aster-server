@@ -14,7 +14,7 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	const rootType, leafType = "hierarchy-root", "hierarchy-leaf"
 	const bounded, recursive = "hierarchy-bounded", "hierarchy-recursive"
-	draft := authzWorldResult(world.repo.ProjectDefinitionDraft(world.ctx, world.admin, world.project.ID)).require(t)
+	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Types = append(definition.Types,
 		store.ProjectWorkItemType{ID: rootType, Key: rootType, Name: "层级根类型"},
@@ -24,9 +24,9 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 		store.Relation{ID: bounded, Name: "层级叶子", ReverseName: "有限父项", SourceTypeID: rootType, TargetTypeID: leafType, Hierarchy: true},
 		store.Relation{ID: recursive, Name: "递归子项", ReverseName: "递归父项", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", Hierarchy: true},
 	)
-	draft = authzWorldResult(world.repo.SaveProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
-	authzWorldResult(world.repo.PublishProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 
 	projectPath := "/open/v1/projects/" + world.project.ID

@@ -90,10 +90,10 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	}
 	view, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, input)
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.Modules = append(config.Modules, store.Module{ID: "team-review", TypeID: "gate", Name: "团队评审入口", DefaultViewID: view.ID})
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	assertModule := func(actor store.Principal, want bool) {
 		t.Helper()

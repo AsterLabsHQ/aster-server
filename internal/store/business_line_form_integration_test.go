@@ -47,7 +47,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	config.Types[1].BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "hidden", DefaultRoutingKey: "incident"}
 	config.Types[2].BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "required"}
 	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "legacy", Key: "legacy", Name: "普通旧类型"})
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "可复用业务线表单", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -56,27 +56,27 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	}, {ID: "auto-pack", Name: "默认生成工作", ParentTypeID: "legacy", DefaultOnCreate: true,
 		Items: []store.TaskTemplateItem{{ID: "build", Title: "自动执行", TypeID: "task"}},
 	}}
-	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 		Name: template.Name, DraftRevision: 1, Definition: &config, TaskTemplates: &taskTemplates,
 	})
 	must(t, err)
-	preview, err := repo.SimulateTemplateDraft(ctx, admin, template.ID, store.TemplateSimulationInput{
+	preview, err := definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.TemplateSimulationInput{
 		DraftRevision: draft.DraftRevision, TypeID: "issue",
 	})
 	must(t, err)
 	if preview.CreationIssue != nil || preview.BusinessLineID != "on-call" || preview.WorkflowID != "hotfix" {
 		t.Fatalf("simulation did not apply the configured business line: %+v", preview)
 	}
-	preview, err = repo.SimulateTemplateDraft(ctx, admin, template.ID, store.TemplateSimulationInput{
+	preview, err = definitionServiceForTest(repo).SimulateTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.TemplateSimulationInput{
 		DraftRevision: draft.DraftRevision, TypeID: "issue", SkipBusinessLineDefault: true,
 	})
 	must(t, err)
 	if preview.CreationIssue == nil || preview.CreationIssue.Code != "business_line_required" {
 		t.Fatalf("simulation did not surface the conditional requirement: %+v", preview)
 	}
-	published, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	published, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "启用业务线表单", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: published.Revision,
 	})
 	must(t, err)

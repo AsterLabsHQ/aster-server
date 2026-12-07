@@ -46,16 +46,16 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		Name: "个人审批视图", Visibility: "private", TypeID: "issue", Mode: "list", BusinessLineFilter: portable,
 	})
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "复用共享审批视图", ProjectID: project.ID})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{Name: "复用共享审批视图", ProjectID: project.ID})
 	must(t, err)
-	published, err := repo.TemplateRelease(ctx, admin, template.ID, template.Revision)
+	published, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(admin), template.ID, template.Revision)
 	must(t, err)
 	if len(published.SharedViews) != 1 || published.SharedViews[0].SourceID != shared.ID ||
 		!reflect.DeepEqual(published.SharedViews[0].BusinessLineFilter, portable) {
 		t.Fatalf("project snapshot did not preserve just the portable shared filter: %+v", published.SharedViews)
 	}
 
-	destination, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	destination, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "目标空间的审批模板", SpaceID: target.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -63,16 +63,16 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		SourceTemplateID: template.ID, SourceTemplateRevision: template.Revision, ExpectedDraftRevision: 1,
 		Selections: []store.ProjectTemplateImportReference{{Kind: "sharedView", ID: shared.ID}},
 	}
-	preflight, err := repo.PreviewProjectTemplateImport(ctx, admin, destination.ID, selection)
+	preflight, err := definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(admin), destination.ID, selection)
 	must(t, err)
 	if !preflight.CanImport {
 		t.Fatalf("portable project view was not importable in another space: %+v", preflight)
 	}
-	draft, err := repo.ImportProjectTemplate(ctx, admin, destination.ID, selection, preflight.PreviewHash)
+	draft, err := definitionServiceForTest(repo).ImportProjectTemplate(ctx, definitionActorForTest(admin), destination.ID, selection, preflight.PreviewHash)
 	must(t, err)
-	compiled, err := repo.PublishTemplateDraft(ctx, admin, destination.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	compiled, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), destination.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	newProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	newProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "目标审批项目", SpaceID: target.ID, TemplateID: destination.ID, TemplateRevision: compiled.Revision,
 	})
 	must(t, err)

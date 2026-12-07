@@ -29,9 +29,7 @@ import (
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
-	domainviews "ones.local/backend/internal/domain/views"
 	"ones.local/backend/internal/kafkaevents"
-	"ones.local/backend/internal/planningkit"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/telemetry"
@@ -240,8 +238,12 @@ func run(args []string) (runErr error) {
 		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":
 		repo := newStore(db, crossSpace.Hooks())
+		definitions := api.NewDefinitionService(txManager, identities,
+			api.WithDefinitionStore(repo),
+			definition.WithCrossSpaceHooks(crossSpace.Hooks()),
+		)
 		imports := api.NewImportExportService(txManager, repo)
-		stopWorkers := startWorkflowJobs(processContext, repo, crossSpace, imports)
+		stopWorkers := startWorkflowJobs(processContext, repo, crossSpace, definitions, imports)
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -258,15 +260,12 @@ func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 }
 
 func newStore(db *sql.DB, hooks crossspacekit.Hooks, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+8)
+	all := make([]store.StoreOption, 0, len(opts)+6)
 	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
 		store.WithNotificationWriter(notification.Writer()), store.WithCrossSpaceHooks(hooks),
 		store.WithReviewWriter(review.Writer()),
-		store.WithSpaceAuditWriter(definition.AppendSpaceEventTx),
 		store.WithProjectRecordFlowWriter(definition.RecordFlowWriter()),
-		store.WithSearchWriter(domainsearch.Writer()),
-		store.WithViewsWriter(domainviews.Writer()),
-		store.WithPlanningWriter(planning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))))
+		store.WithSearchWriter(domainsearch.Writer()))
 	all = append(all, opts...)
 	return store.New(db, all...)
 }
@@ -403,10 +402,11 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	repo := newStore(txManager.DB(), crossSpace.Hooks(),
 		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
-	apiConfig.Definition = api.NewDefinitionService(txManager, identities,
+	definitions := api.NewDefinitionService(txManager, identities,
 		api.WithDefinitionStore(repo),
 		definition.WithCrossSpaceHooks(crossSpace.Hooks()),
 	)
+	apiConfig.Definition = definitions
 	imports := api.NewImportExportService(txManager, repo)
 	apiConfig.ImportExport = imports
 	apiConfig.Review = api.NewReviewService(txManager, repo)
@@ -414,7 +414,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		return processFailure{operation: "register_api", cause: err}
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopWorkers := startWorkflowJobs(context.Background(), repo, crossSpace, imports)
+		stopWorkers := startWorkflowJobs(context.Background(), repo, crossSpace, definitions, imports)
 		defer stopWorkers()
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "process configured", cfg.LogAttrs()...)

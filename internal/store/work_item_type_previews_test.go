@@ -39,7 +39,7 @@ func TestTemplateSimulationRejectsDisabledTypeAndAutomaticTaskTarget(t *testing.
 		if option != "" {
 			input.Values = map[string]json.RawMessage{"path": json.RawMessage(`"` + option + `"`)}
 		}
-		result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
+		result, err := replayDefinitionSimulation(t.Context(), nil, "tenant", "space", contents, input, definitionSimulationOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

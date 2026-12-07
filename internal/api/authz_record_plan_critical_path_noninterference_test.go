@@ -17,7 +17,7 @@ func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testin
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{
 		ID: "public-plan-task", Key: "public-plan-task", Name: "公开工序", IsTask: true,
 	})
-	donor := authzWorldResult(createDefinedProject(world.ctx, world.repo, world.admin,
+	donor := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor,
 		store.CreateProjectInput{Name: "外部依赖项目", SpaceID: world.project.SpaceID}, definition)).require(t)
 	root := world.ticket("本地关键路径", "", "1", false)
 	donorRoot := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, donor.ID, store.CreateRecordInput{

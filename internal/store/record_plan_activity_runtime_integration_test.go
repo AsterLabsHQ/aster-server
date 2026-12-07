@@ -114,7 +114,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	_, err = move(finishTask, "closed")
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
 
-	beforeConfig, err := repo.Config(ctx, owner, project.ID)
+	beforeConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	config = first.Configuration
 	config.Workflows[0].Name = "新版交付流程"

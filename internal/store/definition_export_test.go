@@ -12,18 +12,9 @@ import (
 
 func DefinitionDBForTest(s *Store) *sql.DB { return s.db }
 
-// AttachSpaceAuditWriterForTest completes a pre-existing Store fixture before
-// it starts using Definition. Some suites supply their own Store options.
-func AttachSpaceAuditWriterForTest(s *Store, writer definitionkit.SpaceAuditWriter) {
-	if s.spaceAuditWriter == nil {
-		s.spaceAuditWriter = writer
-	}
-}
-
 // DefinitionServiceForTest composes the production Definition domain service
 // wired to repo's database pool and event/work-item collaborators for store tests.
 func DefinitionServiceForTest(repo *Store) *definitionfixture.Service {
-	AttachSpaceAuditWriterForTest(repo, definitionfixture.AppendSpaceEventTx)
 	return definitionfixture.New(
 		repo.db,
 		authorizeDefinitionProjectBusinessLinesForTest,

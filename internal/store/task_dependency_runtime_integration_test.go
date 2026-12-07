@@ -119,7 +119,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	independentMigration := createStatusTask("不依赖其他任务的迁移")
 	addFinishDependency(migrationDependent, migrationPredecessor)
 	addFinishDependency(migrationSuccessor, migrationDependent)
-	beforeAdoption, err := repo.Config(ctx, actor, project.ID)
+	beforeAdoption, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
 	v2Config := v1.Configuration
 	v2Config.Workflows[1].Name = "新版缺陷流程"

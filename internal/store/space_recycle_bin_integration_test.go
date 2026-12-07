@@ -48,7 +48,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	if before.ID != spaceID || before.Revision != 1 || before.DeletedAt != nil {
 		t.Fatalf("incorrect active lifecycle metadata: %+v", before)
 	}
-	child, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "单独回收的子项目", SpaceID: spaceID})
+	child, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "单独回收的子项目", SpaceID: spaceID})
 	must(t, err)
 	parked, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), child.ID, child.LifecycleRevision)
 	must(t, err)

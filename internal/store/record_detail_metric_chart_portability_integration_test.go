@@ -54,9 +54,9 @@ func TestDetailMetricChartIDsStayLocalToTemplateAndTypeReuseTargetsOnPostgres(t 
 	if released.ID != first.ID || released.Revision <= first.Revision || released.Name != "当前直接子项" {
 		t.Fatalf("publication changed chart identity or ignored new settings: %+v / %+v", first, released)
 	}
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: source.ID, Name: "可复制详情图表模板"})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{ProjectID: source.ID, Name: "可复制详情图表模板"})
 	must(t, err)
-	templateProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模板实例", SpaceID: source.SpaceID,
+	templateProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "模板实例", SpaceID: source.SpaceID,
 		TemplateID: template.ID, TemplateRevision: template.Revision})
 	must(t, err)
 	templateAnchor := createAnchor(templateProject.ID, "bug")
@@ -67,9 +67,9 @@ func TestDetailMetricChartIDsStayLocalToTemplateAndTypeReuseTargetsOnPostgres(t 
 	_, err = queryRecordDetailMetricChart(repo, ctx, admin, templateProject.ID, templateAnchor.ID, first.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
 
-	newTarget, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "复用实例", SpaceID: source.SpaceID})
+	newTarget, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "复用实例", SpaceID: source.SpaceID})
 	must(t, err)
-	link, err := repo.CreateWorkItemTypeReuse(ctx, admin, newTarget.ID, store.CreateWorkItemTypeReuseInput{SourceProjectID: source.ID, SourceTypeID: "bug"})
+	link, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(admin), newTarget.ID, store.CreateWorkItemTypeReuseInput{SourceProjectID: source.ID, SourceTypeID: "bug"})
 	must(t, err)
 	link = runWorkItemTypeReuse(t, ctx, db, repo, admin, newTarget.ID, link.ID)
 	if link.State != "active" || link.SourceRevision == 0 || link.TargetTypeID == "" {

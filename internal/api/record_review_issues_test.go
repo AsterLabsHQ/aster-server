@@ -111,7 +111,7 @@ func TestReviewIssueConfigurationTransport(t *testing.T) {
 		if err := validateConfigurationJSON(json); (err == nil) != test.valid {
 			t.Fatalf("project %s got %v, want accepted=%t", test.property, err, test.valid)
 		}
-		if err := validateTemplateDraftJSON([]byte(`{"definition":` + string(json) + `}`)); (err == nil) != test.valid {
+		if err := (service{}).definitionHandler().ValidateTemplateDraftJSON([]byte(`{"definition":` + string(json) + `}`)); (err == nil) != test.valid {
 			t.Fatalf("template %s got %v, want accepted=%t", test.property, err, test.valid)
 		}
 	}

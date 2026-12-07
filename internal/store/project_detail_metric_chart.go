@@ -6,8 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-
-	"ones.local/backend/internal/viewskit"
 )
 
 const MaxProjectDetailMetricCharts = 50
@@ -182,29 +180,6 @@ func validatePublishedProjectDetailMetricChart(definition ProjectDefinition, anc
 		return invalid("invalid_project_detail_metric_field", "详情图表的分组、统计和筛选须引用来源类型支持的已绑定字段")
 	}
 	return nil
-}
-
-// The project lock and definition publication transaction serialize allocation.
-// Unused keys stay reserved as long as the owning type exists.
-func (scope configScope) persistProjectDetailMetricChartIDs(ctx context.Context, definition ProjectDefinition) error {
-	var entries []viewskit.DetailMetricChartIDEntry
-	for _, kind := range definition.Types {
-		for _, chart := range kind.DetailMetricCharts {
-			id, err := newSystemID()
-			if err != nil {
-				return err
-			}
-			entries = append(entries, viewskit.DetailMetricChartIDEntry{TypeID: kind.ID, ChartKey: chart.Key, ID: id})
-		}
-	}
-	if len(entries) == 0 {
-		return nil
-	}
-	writer, err := viewsWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	return writer.PersistProjectDetailMetricChartIDs(ctx, scope.tx, scope.tenant, scope.project, entries)
 }
 
 func loadProjectDetailMetricChartIDs(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string) (map[string]string, error) {

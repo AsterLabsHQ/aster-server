@@ -19,7 +19,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "默认任务模板工作区"})
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.Types = []store.Type{
 		{ID: "delivery", Key: "delivery", Name: "交付项"},
@@ -188,11 +188,11 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	_, err = repo.ApplyTaskTemplate(ctx, admin, project.ID, skipped.ID, "with-evidence", apply)
 	requireDomainError(t, err, http.StatusConflict, "task_template_already_applied")
 
-	projectTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: project.ID, Name: "交付与复核蓝本"})
+	projectTemplate, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{ProjectID: project.ID, Name: "交付与复核蓝本"})
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模板化交付", SpaceID: project.SpaceID, TemplateID: projectTemplate.ID, TemplateRevision: projectTemplate.Revision})
+	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "模板化交付", SpaceID: project.SpaceID, TemplateID: projectTemplate.ID, TemplateRevision: projectTemplate.Revision})
 	must(t, err)
-	clonedConfig, err := repo.Config(ctx, admin, clone.ID)
+	clonedConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), clone.ID)
 	must(t, err)
 	clonedPacks := make(map[string]store.TaskTemplate, len(clonedConfig.TaskTemplates))
 	for _, pack := range clonedConfig.TaskTemplates {
@@ -276,7 +276,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	}})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "任务模板可见性应用", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{{ID: "child-pack", Name: "子任务模板", ParentTypeID: "parent", DefaultOnCreate: true,
 		Items: []store.TaskTemplateItem{{ID: "child", TypeID: "child", Title: "当前可见子任务"}},

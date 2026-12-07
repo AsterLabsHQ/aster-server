@@ -8,10 +8,9 @@ import (
 )
 
 type configScope struct {
-	tx           *sql.Tx
-	tenant       string
-	project      string
-	reuseWriteID string
+	tx      *sql.Tx
+	tenant  string
+	project string
 }
 
 func (scope configScope) checkCompatibility(ctx context.Context, previous, next ProjectConfig) error {

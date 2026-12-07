@@ -297,7 +297,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	must(t, err)
 	check(bucket(query(byMember), contributor.MemberID), map[string]string{"actual": "40", "entries": "2", "pairs": "1"})
 
-	config, err := repo.Config(ctx, admin, first.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), first.ID)
 	must(t, err)
 	current, err := repo.Record(ctx, admin, first.ID, additional.ID)
 	must(t, err)

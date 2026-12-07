@@ -95,7 +95,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 		}
 	}
 	updatedRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
-	projectConfig, err := repo.Config(ctx, admin, first.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), first.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, first.ID, projectConfig.Revision, updatedRelease.Revision)
 	must(t, err)

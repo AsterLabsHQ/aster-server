@@ -175,7 +175,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	must(t, err)
 	draft.Fields[0].Options[0].Label = "等待复核"
 	release := publishDefinitionFixture(t, repo, admin, second.SpaceID, draft)
-	secondConfig, err := repo.Config(ctx, admin, second.ID)
+	secondConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), second.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, second.ID, secondConfig.Revision, release.Revision)
 	must(t, err)

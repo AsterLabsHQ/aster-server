@@ -85,7 +85,7 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	owned := createProject("可管理的本地定义项目", nil)
 	hidden := createProject("hidden-project-name-marker", nil)
 	mapped := createProject("已映射权限组的项目", map[string]string{group.ID: alternate.ID})
-	empty, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "空白项目", SpaceID: space.ID})
+	empty, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "空白项目", SpaceID: space.ID})
 	must(t, err)
 	for _, project := range []store.Project{owned, mapped, empty} {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, spaceAdmin.MemberID, "admin")
@@ -94,42 +94,42 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), owned.ID, projectAdmin.MemberID, "admin")
 	must(t, err)
 
-	projectDraft, err := repo.ProjectDefinitionDraft(ctx, owner, owned.ID)
+	projectDraft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), owned.ID)
 	must(t, err)
-	projectDraft, err = repo.SaveProjectDefinitionDraft(ctx, owner, owned.ID, store.SaveProjectDefinitionDraftInput{
+	projectDraft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), owned.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: projectDraft.Revision, BaseProjectRevision: projectDraft.BaseProjectRevision,
 		Configuration: makeDefinition("项目现用的自有订单定义"),
 	})
 	must(t, err)
-	projectCurrent, err := repo.PublishProjectDefinitionDraft(ctx, owner, owned.ID, store.PublishProjectDefinitionDraftInput{
+	projectCurrent, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), owned.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: projectDraft.Revision, BaseProjectRevision: projectDraft.BaseProjectRevision,
 	})
 	must(t, err)
 	projectCurrent.Modules = []store.Module{{ID: "orders", TypeID: "order", Name: "订单入口", VisibleGroupIDs: []string{group.ID}}}
-	projectCurrent, err = repo.PublishConfig(ctx, owner, owned.ID, projectContent(projectCurrent))
+	projectCurrent, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), owned.ID, projectContent(projectCurrent))
 	must(t, err)
-	projectDraft, err = repo.ProjectDefinitionDraft(ctx, owner, owned.ID)
+	projectDraft, err = definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), owned.ID)
 	must(t, err)
-	projectDraft, err = repo.SaveProjectDefinitionDraft(ctx, owner, owned.ID, store.SaveProjectDefinitionDraftInput{
+	projectDraft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), owned.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: projectDraft.Revision, BaseProjectRevision: projectCurrent.Revision,
 		Configuration: makeDefinition("项目草稿中的订单定义"),
 	})
 	must(t, err)
 
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "空间模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	templateDefinition := makeDefinition("模板发布的订单")
 	modules := []store.Module{{ID: "template-orders", TypeID: "order", Name: "模板订单入口", VisibleGroupIDs: []string{group.ID}}}
-	templateDraft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	templateDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &templateDefinition, Modules: &modules,
 	})
 	must(t, err)
-	templateRelease, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
+	templateRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
 	templateDefinition.Types[0].Name = "模板草稿中的订单"
-	templateDraft, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	templateDraft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: templateDraft.DraftRevision, Name: "待发布模板名称", Definition: &templateDefinition,
 	})
 	must(t, err)

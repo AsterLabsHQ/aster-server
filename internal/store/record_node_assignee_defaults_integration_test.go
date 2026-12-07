@@ -65,12 +65,12 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, memberID, "editor")
 		must(t, err)
 	}
-	projectConfig, err := repo.Config(ctx, owner, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	projectConfig.TaskTemplates = []store.TaskTemplate{{ID: "delivery-pack", Name: "交付工序", ParentTypeID: "delivery",
 		Items: []store.TaskTemplateItem{{ID: "delivery-task", TypeID: "delivery", Title: "工序交付"}},
 	}}
-	_, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(projectConfig))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(projectConfig))
 	must(t, err)
 	bindings, err := repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
 		Bindings: []store.ProjectRoleDefaultBinding{

@@ -15,7 +15,7 @@ func TestWorkItemTypeReuseIndependentTypeLineagesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(name string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: name, SpaceID: space.ID})
+		project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: name, SpaceID: space.ID})
 		must(t, err)
 		_, err = publishProjectDefinition(ctx, repo, actor, project.ID, sampleProjectDefinition())
 		must(t, err)
@@ -24,7 +24,7 @@ func TestWorkItemTypeReuseIndependentTypeLineagesOnPostgres(t *testing.T) {
 	first, second, third := create("A"), create("B"), create("C")
 	reuse := func(target, source store.Project, typeID string) store.WorkItemTypeReuse {
 		t.Helper()
-		link, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, store.CreateWorkItemTypeReuseInput{
+		link, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, store.CreateWorkItemTypeReuseInput{
 			SourceProjectID: source.ID, SourceTypeID: typeID,
 		})
 		must(t, err)
@@ -48,13 +48,13 @@ func TestWorkItemTypeReuseIndependentTypeLineagesOnPostgres(t *testing.T) {
 		t.Fatal("independently reused types shared an identity")
 	}
 	toThird := reuse(third, second, firstToSecond.TargetTypeID)
-	_, err = repo.CreateWorkItemTypeReuse(ctx, actor, first.ID, store.CreateWorkItemTypeReuseInput{
+	_, err = definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), first.ID, store.CreateWorkItemTypeReuseInput{
 		SourceProjectID: third.ID, SourceTypeID: toThird.TargetTypeID,
 	})
 	requireWorkItemTypeReuseError(t, err, "work_item_type_reuse_cycle")
 
 	// Detachment ends the source lineage and makes the retained definition local.
-	_, err = repo.DetachWorkItemTypeReuse(ctx, actor, second.ID, firstToSecond.ID)
+	_, err = definitionServiceForTest(repo).DetachWorkItemTypeReuse(ctx, definitionActorForTest(actor), second.ID, firstToSecond.ID)
 	must(t, err)
 	returned := reuse(first, third, toThird.TargetTypeID)
 	if returned.TargetTypeID == firstToSecond.TargetTypeID {

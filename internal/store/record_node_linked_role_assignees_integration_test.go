@@ -195,7 +195,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].RoleIDs = []string{"qa", "developer"}
 	newRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
-	currentConfig, err := repo.Config(ctx, admin, project.ID)
+	currentConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, newRelease.Revision)
 	must(t, err)

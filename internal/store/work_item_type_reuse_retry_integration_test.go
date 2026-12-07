@@ -13,13 +13,13 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(actor), "类型复用重试限制")
 	must(t, err)
-	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "源项目", SpaceID: space.ID})
+	source, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "源项目", SpaceID: space.ID})
 	must(t, err)
-	target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "目标项目", SpaceID: space.ID})
+	target, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "目标项目", SpaceID: space.ID})
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, actor, source.ID, sampleProjectDefinition())
 	must(t, err)
-	link, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, store.CreateWorkItemTypeReuseInput{
+	link, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, store.CreateWorkItemTypeReuseInput{
 		SourceProjectID: source.ID, SourceTypeID: "bug",
 	})
 	must(t, err)
@@ -36,7 +36,7 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 	}
 	readLink := func() store.WorkItemTypeReuse {
 		t.Helper()
-		links, err := repo.WorkItemTypeReuses(ctx, actor, target.ID)
+		links, err := definitionServiceForTest(repo).WorkItemTypeReuses(ctx, definitionActorForTest(actor), target.ID)
 		must(t, err)
 		if len(links) != 1 || links[0].ID != link.ID {
 			t.Fatalf("unexpected reuse links: %+v", links)
@@ -45,7 +45,7 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 	}
 	runScheduled := func() store.WorkItemTypeReuse {
 		t.Helper()
-		ran, err := repo.RunNextWorkItemTypeReuse(ctx)
+		ran, err := definitionServiceForTest(repo).RunNextWorkItemTypeReuse(ctx)
 		must(t, err)
 		if !ran {
 			t.Fatal("publication did not schedule reuse")
@@ -64,9 +64,9 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 		must(t, err)
 	}
 
-	draft, err := repo.ProjectDefinitionDraft(ctx, actor, target.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID)
 	must(t, err)
-	draft, err = repo.SaveProjectDefinitionDraft(ctx, actor, target.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	must(t, err)
@@ -78,7 +78,7 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 		}
 		assertSchedule(0, true)
 	}
-	_, err = repo.PublishProjectDefinitionDraft(ctx, actor, target.ID, store.PublishProjectDefinitionDraftInput{
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	must(t, err)
@@ -96,7 +96,7 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 		_, err := db.ExecContext(ctx, `UPDATE work_item_type_reuses SET next_attempt_at=clock_timestamp()
 			WHERE (tenant_id,target_project_id,id)=($1,$2,$3)`, actor.TenantID, target.ID, link.ID)
 		must(t, err)
-		ran, err := repo.RunNextWorkItemTypeReuse(ctx)
+		ran, err := definitionServiceForTest(repo).RunNextWorkItemTypeReuse(ctx)
 		if !ran || err == nil {
 			t.Fatalf("attempt %d did not report the audit failure: ran=%t, err=%v", attempt, ran, err)
 		}
@@ -107,7 +107,7 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 		stopped.SourceRevision != synced.SourceRevision || stopped.TargetProjectRevision != synced.TargetProjectRevision {
 		t.Fatalf("exhausted synchronization lost the last successful state: %+v", stopped)
 	}
-	targetConfig, err := repo.Config(ctx, actor, target.ID)
+	targetConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), target.ID)
 	must(t, err)
 	if targetConfig.Revision != synced.TargetProjectRevision {
 		t.Fatalf("failed sync left a partially committed project revision: %+v", targetConfig)
@@ -115,7 +115,7 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT refuse_type_reuse_audit`)
 	must(t, err)
-	ran, err := repo.RunNextWorkItemTypeReuse(ctx)
+	ran, err := definitionServiceForTest(repo).RunNextWorkItemTypeReuse(ctx)
 	must(t, err)
 	if ran {
 		t.Fatal("worker retried an exhausted link without a new release")
@@ -162,11 +162,11 @@ func TestWorkItemTypeReuseSourceTemplatePublicationResumesStoppedSyncOnPostgres(
 	template := publishDefinitionFixture(t, repo, actor, space.ID, definition)
 	custom, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "模板来源项目", SpaceID: space.ID}, template.Revision)
 	must(t, err)
-	source, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: custom.ID, Name: "可复用模板"})
+	source, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{ProjectID: custom.ID, Name: "可复用模板"})
 	must(t, err)
-	target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "模板复用目标", SpaceID: space.ID})
+	target, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "模板复用目标", SpaceID: space.ID})
 	must(t, err)
-	link, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, store.CreateWorkItemTypeReuseInput{
+	link, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, store.CreateWorkItemTypeReuseInput{
 		SourceTemplateID: source.ID, SourceTypeID: "bug",
 	})
 	must(t, err)
@@ -175,14 +175,14 @@ func TestWorkItemTypeReuseSourceTemplatePublicationResumesStoppedSyncOnPostgres(
 		consecutive_failures=10,last_issue_code='work_item_type_reuse_retry_exhausted'
 		WHERE (tenant_id,target_project_id,id)=($1,$2,$3)`, actor.TenantID, target.ID, link.ID)
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, actor, source.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(actor), source.ID)
 	must(t, err)
 	definition.Types[0].Name = "新版缺陷"
-	saved, err := repo.SaveTemplateDraft(ctx, actor, source.ID, store.SaveProjectTemplateDraftInput{
+	saved, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(actor), source.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: source.Name, Definition: &definition,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, actor, source.ID, store.PublishProjectTemplateDraftInput{
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(actor), source.ID, store.PublishProjectTemplateDraftInput{
 		DraftRevision: saved.DraftRevision,
 	})
 	must(t, err)
@@ -194,12 +194,12 @@ func TestWorkItemTypeReuseSourceTemplatePublicationResumesStoppedSyncOnPostgres(
 	if attempts != 0 || !scheduled {
 		t.Fatalf("template publication left failures=%d and due=%t", attempts, scheduled)
 	}
-	ran, err := repo.RunNextWorkItemTypeReuse(ctx)
+	ran, err := definitionServiceForTest(repo).RunNextWorkItemTypeReuse(ctx)
 	must(t, err)
 	if !ran {
 		t.Fatal("worker did not resume the stopped template reuse")
 	}
-	links, err := repo.WorkItemTypeReuses(ctx, actor, target.ID)
+	links, err := definitionServiceForTest(repo).WorkItemTypeReuses(ctx, definitionActorForTest(actor), target.ID)
 	must(t, err)
 	if len(links) != 1 || links[0].SourceRevision != release.Revision || links[0].TargetTypeID != link.TargetTypeID ||
 		links[0].State != "active" || links[0].SyncStopped {

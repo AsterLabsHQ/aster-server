@@ -40,19 +40,19 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	must(t, err)
 	sourceProject, err := createProjectFromDefinition(ctx, repo, sourceAdmin, store.CreateProjectInput{Name: "需求项目", SpaceID: source.ID}, sourceRelease.Revision)
 	must(t, err)
-	identity, err := repo.CreateTemplate(ctx, targetAdmin, store.CreateTemplateInput{
+	identity, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(targetAdmin), store.CreateTemplateInput{
 		Name: "独立交付模板", SpaceID: target.ID, DraftOnly: true,
 	})
 	must(t, err)
 	independent := sampleProjectDefinition()
 	independent.Types[0].ReadGroupIDs = []string{group.ID}
-	templateDraft, err := repo.SaveTemplateDraft(ctx, targetAdmin, identity.ID, store.SaveProjectTemplateDraftInput{
+	templateDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(targetAdmin), identity.ID, store.SaveProjectTemplateDraftInput{
 		Name: identity.Name, DraftRevision: 1, Definition: &independent,
 	})
 	must(t, err)
-	identityRelease, err := repo.PublishTemplateDraft(ctx, targetAdmin, identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
+	identityRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(targetAdmin), identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
-	targetProject, err := repo.CreateProject(ctx, targetAdmin, store.CreateProjectInput{Name: "交付项目", SpaceID: target.ID,
+	targetProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(targetAdmin), store.CreateProjectInput{Name: "交付项目", SpaceID: target.ID,
 		TemplateID: identity.ID, TemplateRevision: identityRelease.Revision})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(targetAdmin), targetProject.ID, sourceAdmin.MemberID, "viewer")

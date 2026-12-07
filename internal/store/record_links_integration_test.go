@@ -187,10 +187,10 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	foreign := otherTenantAdmin(t, db)
 	_, err = repo.ListRecordLinks(ctx, foreign, project.ID, anchor.ID, store.RecordLinkQueryInput{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.Modules = []store.Module{{ID: "links", TypeID: "bug", Name: "新版导航"}}
-	published, err := repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	published, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	_, err = repo.ListRecordLinks(ctx, app, project.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
@@ -385,7 +385,7 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 		}
 	}
 	release := publishDefinitionFixture(t, repo, admin, project.SpaceID, draft)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 	must(t, err)

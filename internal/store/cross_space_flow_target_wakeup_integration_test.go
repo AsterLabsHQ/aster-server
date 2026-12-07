@@ -194,7 +194,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	receiver = create(target.ID, flowID, "迁移重开轮次")
 	link(source1.ID, first.ID, receiver.ID)
 	act(receiver.ID, "prepare", "confirm", "")
-	before, err := repo.Config(ctx, owner, target.ID)
+	before, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), target.ID)
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, owner, target.SpaceID)
 	must(t, err)

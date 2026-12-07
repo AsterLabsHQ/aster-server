@@ -22,17 +22,17 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 	foreign := permissionGroupFixture(t, db, repo, owner)
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "项目配置历史"})
 	must(t, err)
-	other, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "同一空间的其他项目", SpaceID: project.SpaceID})
+	other, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "同一空间的其他项目", SpaceID: project.SpaceID})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, admin.MemberID, "admin")
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	draft, err := repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.SaveProjectDefinitionDraftInput{
 		BaseProjectRevision: 1, Configuration: nodeFlowConfiguration(),
 	})
 	must(t, err)
-	config, err := repo.PublishProjectDefinitionDraft(ctx, admin, project.ID, store.PublishProjectDefinitionDraftInput{
+	config, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	must(t, err)
@@ -45,7 +45,7 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 	must(t, err)
 	shared, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), project.ID, store.ViewInput{Name: "共享视图", Visibility: "shared", Mode: "list"})
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{ProjectID: project.ID, Name: "从项目另存"})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{ProjectID: project.ID, Name: "从项目另存"})
 	must(t, err)
 
 	read := func(actor store.Principal, projectID string, query definitionfixture.ProjectConfigurationAuditQuery) definitionfixture.ProjectConfigurationAuditPage {

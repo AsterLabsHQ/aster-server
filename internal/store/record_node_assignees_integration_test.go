@@ -189,7 +189,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 		t.Fatalf("project write eligibility restoration resurfaced revoked vote: %v", got)
 	}
 
-	adopted, err := repo.Config(ctx, owner, project.ID)
+	adopted, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	for _, targetWorkflow := range []string{alt.ID, "delivery-flow"} {
 		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,

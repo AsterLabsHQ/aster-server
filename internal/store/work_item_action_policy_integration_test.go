@@ -114,7 +114,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		RoleAssignments: map[string][]string{"lead": {creator.MemberID}, "qa": {reviewer.MemberID}},
 	})
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{{ID: "partially-guarded", Name: "包含限权子任务", ParentTypeID: "issue", Items: []store.TaskTemplateItem{
 		{ID: "first", TypeID: "ordinary-task", Title: "先创建普通子任务"},
@@ -158,7 +158,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	draft.Types[3].ActionPolicy = &store.WorkItemActionPolicy{Create: &store.WorkItemActionRule{}}
 	draft.Types[4].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{ProjectEditors: true}}
 	restricted := publishDefinitionFixture(t, repo, admin, space.ID, draft)
-	beforeAdoption, err := repo.Config(ctx, admin, project.ID)
+	beforeAdoption, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	var priorPolicy *store.WorkItemActionPolicy
 	for _, kind := range beforeAdoption.Types {
@@ -176,7 +176,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		t.Fatalf("adopted project lost the current action policy: %+v", config.Types)
 	}
 	config.Modules = []store.Module{{ID: "issue-module", TypeID: "issue", Name: "只更新项目导航"}}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	if config.Types[issueType].ActionPolicy == nil || !config.Types[issueType].ActionPolicy.Update.Creator {
 		t.Fatalf("publishing project content changed the definition's action policy: %+v", config.Types)

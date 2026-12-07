@@ -28,7 +28,7 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	projectConfig, err := repo.Config(ctx, owner, project.ID)
+	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 
 	const fs = "finish_to_start"

@@ -124,15 +124,15 @@ func TestProjectReviewElementLibraryPinsGeneratedElementsOnPostgres(t *testing.T
 		t.Fatalf("expected an authored release and a compiled workflow pin, got authored=%t pinned=%t", authored, pinned)
 	}
 
-	draft, err := repo.ProjectDefinitionDraft(ctx, admin, project.ID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	draft.Configuration.ReviewElements = slices.DeleteFunc(draft.Configuration.ReviewElements,
 		func(item store.ProjectReviewElementDefinition) bool { return item.Key == "api-design" })
-	draft, err = repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	must(t, err)
-	preview, err := repo.PreviewProjectDefinitionDraft(ctx, admin, project.ID, store.PreviewProjectDefinitionDraftInput{
+	preview, err := definitionServiceForTest(repo).PreviewProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.PreviewProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	must(t, err)
@@ -142,7 +142,7 @@ func TestProjectReviewElementLibraryPinsGeneratedElementsOnPostgres(t *testing.T
 	}) {
 		t.Fatalf("missing referencing node in publication preview: %+v", preview.Issues)
 	}
-	_, err = repo.PublishProjectDefinitionDraft(ctx, admin, project.ID, store.PublishProjectDefinitionDraftInput{
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "review_element_referenced")

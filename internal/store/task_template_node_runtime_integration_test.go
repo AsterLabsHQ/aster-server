@@ -74,17 +74,17 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 				{TaskItemID: "bridge", NodeID: "finance", Direction: "task_before_node", Kind: fs},
 			}},
 	}
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{SpaceID: space.ID, Name: "工序项目模板", DraftOnly: true})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{SpaceID: space.ID, Name: "工序项目模板", DraftOnly: true})
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, owner, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), template.ID)
 	must(t, err)
-	draft, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		Name: draft.Name, DraftRevision: draft.DraftRevision, Definition: &config, TaskTemplates: &templates,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "工序节点依赖项目", SpaceID: space.ID,
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "工序节点依赖项目", SpaceID: space.ID,
 		TemplateID: template.ID, TemplateRevision: release.Revision})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")

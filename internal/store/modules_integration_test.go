@@ -32,7 +32,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	kind := config.Types[0].ID
 	config.Modules = []store.Module{
@@ -62,19 +62,19 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	checkWorkspace(admin, 2)
 	checkWorkspace(grouped, 2)
 	checkWorkspace(ungrouped, 1)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "模块权限模板", ProjectID: project.ID})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{Name: "模块权限模板", ProjectID: project.ID})
 	must(t, err)
 	// Templates belong to the space, so its members can read them.
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, ungrouped.MemberID, "member")
 	must(t, err)
-	preview, err := repo.TemplateRelease(ctx, ungrouped, template.ID, template.Revision)
+	preview, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(ungrouped), template.ID, template.Revision)
 	must(t, err)
 	if len(preview.Configuration.Modules) != 1 || preview.Configuration.Modules[0].ID != "public-entry" {
 		t.Fatalf("tenant template preview exposed a restricted module: %+v", preview.Configuration.Modules)
 	}
-	clone, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模块权限模板实例", SpaceID: project.SpaceID, TemplateID: template.ID})
+	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "模块权限模板实例", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
-	cloned, err := repo.Config(ctx, admin, clone.ID)
+	cloned, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), clone.ID)
 	must(t, err)
 	if !reflect.DeepEqual(cloned.Modules, config.Modules) {
 		t.Fatalf("template instantiation did not retain group visibility: %+v", cloned.Modules)
@@ -85,7 +85,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	must(t, err)
 	checkWorkspace(grouped, 1)
 	checkWorkspace(admin, 2)
-	current, err := repo.Config(ctx, admin, project.ID)
+	current, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	if current.Revision != config.Revision {
 		t.Fatalf("group deactivation created a project configuration revision: %+v", current)
@@ -102,7 +102,7 @@ func exerciseModuleTemplateCompatibility(t *testing.T, repo *store.Store, actor 
 	}
 	blank, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "空白模块项目"})
 	must(t, err)
-	blankConfig, err := repo.Config(ctx, actor, blank.ID)
+	blankConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), blank.ID)
 	must(t, err)
 	blankWorkspace, err := repo.Workspace(ctx, actor, blank.ID)
 	must(t, err)
@@ -112,7 +112,7 @@ func exerciseModuleTemplateCompatibility(t *testing.T, repo *store.Store, actor 
 
 	builtIn, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "研发模块项目", TemplateID: "software"})
 	must(t, err)
-	config, err := repo.Config(ctx, actor, builtIn.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), builtIn.ID)
 	must(t, err)
 	if len(config.Modules) == 0 || len(config.Modules) != len(config.Types) {
 		t.Fatalf("built-in preset should provide one module per type: %+v", config.Modules)
@@ -123,11 +123,11 @@ func exerciseModuleTemplateCompatibility(t *testing.T, repo *store.Store, actor 
 	if config.Modules == nil || len(config.Modules) != 0 {
 		t.Fatalf("explicit empty module array did not clear existing modules: %+v", config.Modules)
 	}
-	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{Name: "有类型无模块", ProjectID: builtIn.ID})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{Name: "有类型无模块", ProjectID: builtIn.ID})
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "无模块副本", SpaceID: builtIn.SpaceID, TemplateID: template.ID})
+	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "无模块副本", SpaceID: builtIn.SpaceID, TemplateID: template.ID})
 	must(t, err)
-	cloneConfig, err := repo.Config(ctx, actor, clone.ID)
+	cloneConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), clone.ID)
 	must(t, err)
 	if len(cloneConfig.Types) != len(config.Types) || cloneConfig.Modules == nil || len(cloneConfig.Modules) != 0 {
 		t.Fatalf("explicit empty template modules were replaced with defaults: %+v", cloneConfig)
@@ -139,7 +139,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "自定义导航项目"})
 	must(t, err)
-	config, err := repo.Config(ctx, actor, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
 	config.Modules = nil
 	config.Types = []store.Type{
@@ -173,7 +173,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	must(t, err)
 	foreignProject, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "另一项目"})
 	must(t, err)
-	foreignConfig, err := repo.Config(ctx, actor, foreignProject.ID)
+	foreignConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), foreignProject.ID)
 	must(t, err)
 	foreignConfig.Types = config.Types
 	_, err = publishRuntimeTypeFixture(ctx, repo, actor, foreignProject.ID, foreignConfig)
@@ -206,7 +206,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 		{ID: "priority-board", TypeID: "ticket", Name: "优先级看板", Icon: "board", DefaultViewID: board.ID},
 		{ID: "defects", TypeID: "bug", Name: "缺陷区", Icon: "box"},
 	}
-	_, err = repo.PublishConfig(ctx, store.Principal{TenantID: actor.TenantID, MemberID: "zhou"}, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(store.Principal{TenantID: actor.TenantID, MemberID: "zhou"}), project.ID, projectContent(config))
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	config, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 	must(t, err)
@@ -234,13 +234,13 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 		t.Fatalf("database did not prevent deleting a referenced view: %v", err)
 	}
 
-	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{Name: "克隆模块视图", ProjectID: project.ID})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{Name: "克隆模块视图", ProjectID: project.ID})
 	must(t, err)
 	renamed := board.ViewInput
 	renamed.Name = "已经改名的源视图"
 	board, err = viewsServiceForTest(repo).UpdateView(ctx, viewsActorForTest(actor), project.ID, board.ID, store.ProjectViewEditInput{ViewInput: renamed, Revision: board.SettingsRevision})
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "导航副本", SpaceID: project.SpaceID, TemplateID: template.ID})
+	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "导航副本", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
 	cloned, err := repo.Workspace(ctx, actor, clone.ID)
 	must(t, err)
@@ -282,7 +282,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	_, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 	requireDomainError(t, err, http.StatusConflict, "invalid_module")
 	// Remove the type's navigation entry before removing the type from the definition.
-	withoutDefects, err := repo.PublishConfig(ctx, actor, project.ID, store.ProjectContentInput{Revision: config.Revision, Modules: reordered[:2]})
+	withoutDefects, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, store.ProjectContentInput{Revision: config.Revision, Modules: reordered[:2]})
 	must(t, err)
 	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(actor), project.ID, wrongType.ID, wrongType.LifecycleRevision))
 	config.Revision, config.Modules = withoutDefects.Revision, nil

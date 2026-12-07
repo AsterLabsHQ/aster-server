@@ -20,14 +20,6 @@ func (s *Store) withSearchWriter(ctx context.Context) context.Context {
 	return searchkit.WithWriter(ctx, s.searchWriter)
 }
 
-func writeCatalogSearchTitle(ctx context.Context, tx *sql.Tx, tenantID, projectID, kind, id, title string) error {
-	writer := searchkit.WriterFrom(ctx)
-	if writer == nil {
-		return nil
-	}
-	return writer.WriteCatalogTitle(ctx, tx, tenantID, projectID, kind, id, title)
-}
-
 func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record Record,
 	titleChanged bool, fieldIDs []string,
 ) error {

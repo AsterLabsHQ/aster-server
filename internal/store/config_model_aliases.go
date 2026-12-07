@@ -32,6 +32,7 @@ type (
 	ProjectDefinition                  = configmodel.ProjectDefinition
 	ProjectDefinitionDraft             = configmodel.ProjectDefinitionDraft
 	ProjectDefinitionPublishChange     = configmodel.ProjectDefinitionPublishChange
+	ProjectDefinitionPublishIssue      = configmodel.ProjectDefinitionPublishIssue
 	ProjectDefinitionPublishPreview    = configmodel.ProjectDefinitionPublishPreview
 	ProjectDefinitionPublishTypeImpact = configmodel.ProjectDefinitionPublishTypeImpact
 	ProjectDefinitionRelease           = configmodel.ProjectDefinitionRelease
@@ -154,4 +155,9 @@ type (
 	WorkflowSelectionRule              = configmodel.WorkflowSelectionRule
 	WorkflowStatus                     = configmodel.WorkflowStatus
 	WorkflowTransition                 = configmodel.WorkflowTransition
+)
+
+const (
+	MaxProjectTemplateComponents      = configmodel.MaxProjectTemplateComponents
+	MaxProjectTemplateUpgradeProjects = configmodel.MaxProjectTemplateUpgradeProjects
 )

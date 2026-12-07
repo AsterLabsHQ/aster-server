@@ -13,7 +13,7 @@ import (
 func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	definition := authzPlanDeliverableRelationDefinition()
-	project := authzWorldResult(createDefinedProject(world.ctx, world.repo, world.admin,
+	project := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor,
 		store.CreateProjectInput{Name: "Plan relation observation", SpaceID: world.project.SpaceID}, definition)).require(t)
 	authzWorldResult(newDefinitionTestService(world.db, world.identity).SetProjectMember(world.ctx, definitionActorForAPITest(t, world.admin), project.ID, world.editor.MemberID, "editor")).require(t)
 	projectPath := "/open/v1/projects/" + project.ID

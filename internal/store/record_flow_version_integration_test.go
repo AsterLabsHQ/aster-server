@@ -55,9 +55,9 @@ func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 	assertDetail(regular.ID, false)
 	assertFilter(false, regular.ID, hotfix.ID, fallback.ID)
 
-	config, err := repo.Config(ctx, actor, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
-	_, err = repo.PublishConfig(ctx, actor, project.ID, store.ProjectContentInput{Revision: config.Revision,
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, store.ProjectContentInput{Revision: config.Revision,
 		Modules: []store.Module{{ID: "bugs", Name: "缺陷", TypeID: "bug"}}})
 	must(t, err)
 	newerRegular := create("bug", "regular", "模块更新之后的常规工作项")

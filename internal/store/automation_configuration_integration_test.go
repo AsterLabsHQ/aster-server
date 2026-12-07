@@ -117,9 +117,9 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	if initial.Revision != 1 || initial.Enabled || initial.ProjectID != project.ID || initial.UpdatedAt.IsZero() {
 		t.Fatalf("unexpected initial disabled definition: %+v", initial)
 	}
-	current, err := repo.Config(ctx, admin, project.ID)
+	current, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	_, err = repo.PublishConfig(ctx, admin, project.ID, store.ProjectContentInput{Revision: current.Revision, Modules: current.Modules})
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, store.ProjectContentInput{Revision: current.Revision, Modules: current.Modules})
 	must(t, err)
 	var configurationEventID string
 	must(t, db.QueryRowContext(ctx, `SELECT event_id FROM event_outbox
@@ -203,9 +203,9 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 		t.Fatalf("latest rule did not keep configured node selector: %+v", stored)
 	}
 
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "采集自动化配置", ProjectID: project.ID})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{Name: "采集自动化配置", ProjectID: project.ID})
 	must(t, err)
-	published, err := repo.TemplateRelease(ctx, admin, template.ID, template.Revision)
+	published, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(admin), template.ID, template.Revision)
 	must(t, err)
 	presets := published.Configuration.AutomationTemplates
 	if len(presets) != 1 || presets[0].ID != ruleID || !reflect.DeepEqual(presets[0].Trigger, input.Trigger) ||

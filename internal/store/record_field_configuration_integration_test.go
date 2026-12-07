@@ -66,7 +66,7 @@ func exerciseTypedFieldConfiguration(t *testing.T, ctx context.Context, repo *st
 	_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "work", Title: "显式空数组",
 		Values: map[string]json.RawMessage{"tags": json.RawMessage(`[]`)}}, "")
 	must(t, err)
-	config, err := repo.Config(ctx, actor, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{{ID: "pack", Name: "类型化任务", ParentTypeID: "work", Items: []store.TaskTemplateItem{
 		{ID: "child", TypeID: "task", Title: "执行", Values: map[string]json.RawMessage{"tags": json.RawMessage(`["keep"]`), "reviewer": memberValue}},

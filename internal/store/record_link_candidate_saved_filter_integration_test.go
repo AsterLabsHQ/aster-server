@@ -72,7 +72,7 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	for i := range 50 {
 		issue(fmt.Sprintf("padding %d", i), "include", "include")
 	}
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	operations := &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
 		{FieldID: "decision", Operator: "eq", Value: json.RawMessage(`"include"`)},

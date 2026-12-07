@@ -19,7 +19,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "space-visibility"}
 	active, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "Space scope project", TemplateID: "software"})
 	must(t, err)
-	parked, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Individually recycled project", SpaceID: active.SpaceID})
+	parked, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "Individually recycled project", SpaceID: active.SpaceID})
 	must(t, err)
 	deleted, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), parked.ID, parked.LifecycleRevision)
 	must(t, err)
@@ -107,7 +107,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 		ExpectedRevision: settings.Revision, Name: "Blocked rename", BaseTimeZone: "UTC",
 	})
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Blocked child", SpaceID: active.SpaceID})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "Blocked child", SpaceID: active.SpaceID})
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	for _, actor := range []store.Principal{owner, app} {
 		assertProject(actor, active.ID, 0)

@@ -27,7 +27,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	}
 	createDraft := func(spaceID, name string) store.Template {
 		t.Helper()
-		result, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+		result, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 			SpaceID: spaceID, Name: name, DraftOnly: true,
 		})
 		must(t, err)
@@ -53,20 +53,20 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		Action:  store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
 	}}
 	source := createDraft(sourceSpace.ID, "研发模板")
-	sourceDraft, err := repo.SaveTemplateDraft(ctx, owner, source.ID, store.SaveProjectTemplateDraftInput{
+	sourceDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), source.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: source.Name, Definition: &definition, Modules: &modules,
 		TaskTemplates: &tasks, SharedViews: &views, AutomationTemplates: &automations,
 	})
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, owner, source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
+	first, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
 	must(t, err)
 	modules[0].Name = "新版本导航"
 	tasks[0].ID, tasks[0].Name = "alternate-repair-pack", "另一套修复工序"
-	sourceDraft, err = repo.SaveTemplateDraft(ctx, owner, source.ID, store.SaveProjectTemplateDraftInput{
+	sourceDraft, err = definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), source.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: sourceDraft.DraftRevision, Name: source.Name, Modules: &modules, TaskTemplates: &tasks,
 	})
 	must(t, err)
-	updated, err := repo.PublishTemplateDraft(ctx, owner, source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
+	updated, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
 	must(t, err)
 
 	priority := definition.Fields[0]
@@ -75,7 +75,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		{ID: "evidence", Key: "evidence", Name: "本地评分", Kind: "number"}}}
 	target := createDraft(targetSpace.ID, "组合草稿")
 	unfinished := []store.Module{{ID: "future", TypeID: "future-type", Name: "待定义模块"}}
-	before, err := repo.SaveTemplateDraft(ctx, owner, target.ID, store.SaveProjectTemplateDraftInput{
+	before, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), target.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: target.Name, Definition: &localDefinition, Modules: &unfinished,
 	})
 	must(t, err)
@@ -86,7 +86,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		Selections: []store.ProjectTemplateImportReference{{Kind: "module", ID: "bugs"}, {Kind: "taskTemplate", ID: "repair-pack"}, {Kind: "relation", ID: "issue_requirement"},
 			{Kind: "automationTemplate", ID: "fill-evidence"}},
 	}
-	blocked, err := repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
+	blocked, err := definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(editor), target.ID, input)
 	must(t, err)
 	if blocked.CanImport || blocked.PreviewHash != "" || !slices.ContainsFunc(blocked.Items, func(item store.ProjectTemplateImportItem) bool {
 		return item.Kind == "field" && item.ID == "evidence" && item.Action == "conflict" && !item.Selected
@@ -95,51 +95,51 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	}
 	input.Renames = []store.ProjectTemplateImportRename{{ProjectTemplateImportReference: store.ProjectTemplateImportReference{Kind: "field", ID: "evidence"},
 		TargetKey: "validation-text", TargetName: "导入验证意见"}}
-	preview, err := repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
+	preview, err := definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(editor), target.ID, input)
 	must(t, err)
-	again, err := repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
+	again, err := definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(editor), target.ID, input)
 	must(t, err)
 	if !preview.CanImport || len(preview.PreviewHash) != 64 || preview.PreviewHash != again.PreviewHash ||
 		preview.SourceTemplateRevision != first.Revision {
 		t.Fatalf("expected stable, operable historic preview: %+v", preview)
 	}
-	unchanged, err := repo.TemplateDraft(ctx, owner, target.ID)
+	unchanged, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), target.ID)
 	must(t, err)
 	if !reflect.DeepEqual(unchanged, before) {
 		t.Fatal("preview changed the target draft")
 	}
-	_, err = repo.ImportProjectTemplate(ctx, editor, target.ID, input, strings.Repeat("0", 64))
+	_, err = definitionServiceForTest(repo).ImportProjectTemplate(ctx, definitionActorForTest(editor), target.ID, input, strings.Repeat("0", 64))
 	requireDomainError(t, err, http.StatusConflict, "stale_project_template_import_preview")
 	for _, id := range []string{sourceSpace.ID, targetSpace.ID} {
 		_, err := definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), id, editor.MemberID, "member")
 		must(t, err)
-		_, err = repo.ImportProjectTemplate(ctx, editor, target.ID, input, preview.PreviewHash)
+		_, err = definitionServiceForTest(repo).ImportProjectTemplate(ctx, definitionActorForTest(editor), target.ID, input, preview.PreviewHash)
 		requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 		_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), id, editor.MemberID, "admin")
 		must(t, err)
 	}
 	foreign := otherTenantAdmin(t, db)
-	_, err = repo.PreviewProjectTemplateImport(ctx, foreign, target.ID, input)
+	_, err = definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(foreign), target.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 	foreignSpace, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(foreign), "其他租户空间")
 	must(t, err)
-	foreignTemplate, err := repo.CreateTemplate(ctx, foreign, store.CreateTemplateInput{
+	foreignTemplate, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(foreign), store.CreateTemplateInput{
 		SpaceID: foreignSpace.ID, Name: "其他租户模板", DraftOnly: true,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, foreign, foreignTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: 1})
+	_, err = definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(foreign), foreignTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: 1})
 	must(t, err)
 	foreignInput := input
 	foreignInput.SourceTemplateID = foreignTemplate.ID
-	_, err = repo.PreviewProjectTemplateImport(ctx, editor, target.ID, foreignInput)
+	_, err = definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(editor), target.ID, foreignInput)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT reject_component_import
 		CHECK (event_type <> 'space.project_template_components_imported') NOT VALID`)
 	must(t, err)
-	if _, err := repo.ImportProjectTemplate(ctx, editor, target.ID, input, preview.PreviewHash); err == nil {
+	if _, err := definitionServiceForTest(repo).ImportProjectTemplate(ctx, definitionActorForTest(editor), target.ID, input, preview.PreviewHash); err == nil {
 		t.Fatal("expected outbox failure to roll back the import")
 	}
-	unchanged, err = repo.TemplateDraft(ctx, owner, target.ID)
+	unchanged, err = definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(owner), target.ID)
 	must(t, err)
 	if !reflect.DeepEqual(unchanged, before) {
 		t.Fatal("outbox failure left a changed draft")
@@ -156,7 +156,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	for range 2 {
 		go func() {
 			<-start
-			draft, err := repo.ImportProjectTemplate(ctx, editor, target.ID, input, preview.PreviewHash)
+			draft, err := definitionServiceForTest(repo).ImportProjectTemplate(ctx, definitionActorForTest(editor), target.ID, input, preview.PreviewHash)
 			attempts <- attempt{draft, err}
 		}()
 	}
@@ -191,9 +191,9 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		t.Fatalf("wrong rewritten field links: %+v", result.Definition)
 	}
 	input.ExpectedDraftRevision = result.DraftRevision
-	reuse, err := repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
+	reuse, err := definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(editor), target.ID, input)
 	must(t, err)
-	noOp, err := repo.ImportProjectTemplate(ctx, editor, target.ID, input, reuse.PreviewHash)
+	noOp, err := definitionServiceForTest(repo).ImportProjectTemplate(ctx, definitionActorForTest(editor), target.ID, input, reuse.PreviewHash)
 	must(t, err)
 	if !reflect.DeepEqual(noOp, result) {
 		t.Fatal("equivalent import advanced draft or changed configuration")
@@ -201,7 +201,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	newBlocker := input
 	newBlocker.SourceTemplateRevision = updated.Revision
 	newBlocker.Selections = []store.ProjectTemplateImportReference{{Kind: "taskTemplate", ID: "alternate-repair-pack"}}
-	blocked, err = repo.PreviewProjectTemplateImport(ctx, editor, target.ID, newBlocker)
+	blocked, err = definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(editor), target.ID, newBlocker)
 	must(t, err)
 	if blocked.CanImport || blocked.PreviewHash != "" || blocked.ValidationIssue == nil || blocked.ValidationIssue.Code != "duplicate_task_template_create_condition" {
 		t.Fatalf("existing incomplete draft hid a new publication blocker: %+v", blocked)
@@ -221,19 +221,19 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		Types:  []store.ProjectWorkItemType{{ID: "cycle", Key: "cycle", Name: "迭代", FieldBindings: []store.ProjectFieldBinding{{FieldID: "priority"}}}},
 		Fields: []store.ProjectField{definition.Fields[0]},
 	}
-	secondDraft, err := repo.SaveTemplateDraft(ctx, owner, second.ID, store.SaveProjectTemplateDraftInput{
+	secondDraft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), second.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: second.Name, Definition: &secondDefinition,
 	})
 	must(t, err)
-	secondRelease, err := repo.PublishTemplateDraft(ctx, owner, second.ID, store.PublishProjectTemplateDraftInput{DraftRevision: secondDraft.DraftRevision})
+	secondRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), second.ID, store.PublishProjectTemplateDraftInput{DraftRevision: secondDraft.DraftRevision})
 	must(t, err)
 	input = store.ProjectTemplateImportInput{
 		SourceTemplateID: second.ID, SourceTemplateRevision: secondRelease.Revision, ExpectedDraftRevision: result.DraftRevision,
 		Selections: []store.ProjectTemplateImportReference{{Kind: "type", ID: "cycle"}},
 	}
-	preview, err = repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
+	preview, err = definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(editor), target.ID, input)
 	must(t, err)
-	combined, err := repo.ImportProjectTemplate(ctx, editor, target.ID, input, preview.PreviewHash)
+	combined, err := definitionServiceForTest(repo).ImportProjectTemplate(ctx, definitionActorForTest(editor), target.ID, input, preview.PreviewHash)
 	must(t, err)
 	if len(combined.Definition.Types) != 4 || combined.Definition.Types[3].FieldBindings[0].FieldID != priority.ID {
 		t.Fatalf("second source failed to reuse the common field: %+v", combined.Definition)
@@ -243,7 +243,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(spaceAfter, spaceBefore) {
 		t.Fatal("template import modified the fixture definition draft")
 	}
-	firstAfter, err := repo.TemplateRelease(ctx, owner, source.ID, first.Revision)
+	firstAfter, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), source.ID, first.Revision)
 	must(t, err)
 	if !reflect.DeepEqual(first, firstAfter) {
 		t.Fatal("template import modified the historical release")
@@ -254,32 +254,32 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	reference, err := createTemplateFromDefinition(ctx, repo, owner, store.CreateTemplateInput{
 		SpaceID: sourceSpace.ID, Name: "从定义创建的模板", DraftOnly: true}, fixtureRelease.Revision)
 	must(t, err)
-	referenceRelease, err := repo.PublishTemplateDraft(ctx, owner, reference.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraftRevision(t, repo, owner, reference.ID)})
+	referenceRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), reference.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraftRevision(t, repo, owner, reference.ID)})
 	must(t, err)
 	input = store.ProjectTemplateImportInput{
 		SourceTemplateID: reference.ID, SourceTemplateRevision: referenceRelease.Revision, ExpectedDraftRevision: combined.DraftRevision,
 		Selections: []store.ProjectTemplateImportReference{{Kind: "field", ID: "priority"}},
 	}
-	preview, err = repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
+	preview, err = definitionServiceForTest(repo).PreviewProjectTemplateImport(ctx, definitionActorForTest(editor), target.ID, input)
 	must(t, err)
 	if !preview.CanImport ||
 		len(preview.Items) != 1 || preview.Items[0].Action != "reuse" || preview.Items[0].TargetID != priority.ID {
 		t.Fatalf("published reference template could not supply its fixed project definition: %+v", preview)
 	}
-	_, err = repo.TemplateRelease(ctx, owner, target.ID, 1)
+	_, err = definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), target.ID, 1)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 	combinedModules := combined.Configuration.Modules[1:]
-	ready, err := repo.SaveTemplateDraft(ctx, owner, target.ID, store.SaveProjectTemplateDraftInput{
+	ready, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), target.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: combined.DraftRevision, Name: target.Name, Modules: &combinedModules,
 	})
 	must(t, err)
-	published, err := repo.PublishTemplateDraft(ctx, owner, target.ID, store.PublishProjectTemplateDraftInput{DraftRevision: ready.DraftRevision})
+	published, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), target.ID, store.PublishProjectTemplateDraftInput{DraftRevision: ready.DraftRevision})
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{
 		Name: "按组合模板建项", SpaceID: targetSpace.ID, TemplateID: target.ID, TemplateRevision: published.Revision,
 	})
 	must(t, err)
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	if len(config.Types) != 4 || len(config.Modules) != 1 {
 		t.Fatalf("project did not adopt combined template: %+v", config)

@@ -29,18 +29,18 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, member.MemberID, "member")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "带权限组定义的模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	definition := sampleProjectDefinition()
 	definition.Types[0].FieldBindings[1].ReadGroupIDs = []string{source.ID}
 	modules := []store.Module{{ID: "bugs", TypeID: "bug", Name: "缺陷入口", VisibleGroupIDs: []string{moduleGroup.ID}}}
-	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definition, Modules: &modules,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	input := store.CreateProjectInput{Name: "按权限组映射建项", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
 	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, source.ID, store.UpdateTenantPermissionGroupInput{
@@ -86,9 +86,9 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 
 	input.GroupMappings = map[string]string{source.ID: target.ID, moduleGroup.ID: target.ID}
 	// A destination group mapping cannot authorize copying a hidden source definition or module.
-	_, err = repo.PreviewProjectCreation(ctx, member, input)
+	_, err = definitionServiceForTest(repo).PreviewProjectCreation(ctx, definitionActorForTest(member), input)
 	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
-	_, err = repo.CreateProject(ctx, member, input)
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(member), input)
 	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
 	_, err = createProjectInOwnSpace(repo, ctx, owner, input)
 	requireDomainError(t, err, http.StatusBadRequest, "project_creation_group_mapping_preview_required")
@@ -141,7 +141,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	request.GroupMappings = map[string]string{source.ID: target.ID}
 	_, err = createProjectInOwnSpace(repo, ctx, owner, request)
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	if !slices.Equal(config.Modules[0].VisibleGroupIDs, []string{target.ID}) ||
 		!slices.ContainsFunc(config.Types, func(kind store.Type) bool {
@@ -151,7 +151,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 		}) {
 		t.Fatalf("a confirmed plan did not persist the effective group IDs: %+v", config)
 	}
-	unchanged, err := repo.TemplateRelease(ctx, owner, template.ID, release.Revision)
+	unchanged, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), template.ID, release.Revision)
 	must(t, err)
 	if !slices.Equal(unchanged.Configuration.Modules[0].VisibleGroupIDs, []string{moduleGroup.ID}) ||
 		!slices.Equal(unchanged.Definition.Types[0].FieldBindings[1].ReadGroupIDs, []string{source.ID}) {

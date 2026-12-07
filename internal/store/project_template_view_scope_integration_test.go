@@ -32,12 +32,12 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 		Name: "普通条件视图", TypeID: "request", Mode: "list", Visibility: "shared",
 	})
 	must(t, err)
-	config, err := repo.Config(ctx, actor, source.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), source.ID)
 	must(t, err)
 	config.Modules = []store.Module{{ID: "requests", Name: "需求入口", TypeID: "request", DefaultViewID: fixed.ID}}
-	_, err = repo.PublishConfig(ctx, actor, source.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), source.ID, projectContent(config))
 	must(t, err)
-	preview, err := repo.PreviewProjectTemplateCapture(ctx, actor, source.ID)
+	preview, err := definitionServiceForTest(repo).PreviewProjectTemplateCapture(ctx, definitionActorForTest(actor), source.ID)
 	must(t, err)
 	if len(preview.SharedViews) != 1 || preview.SharedViews[0].SourceID != conditional.ID || preview.Configuration.Modules[0].DefaultViewID != "" {
 		t.Fatalf("capture retained fixed view or its module reference: %+v", preview)
@@ -49,15 +49,15 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 			t.Fatalf("preview disclosed source fixed view membership: %s", private)
 		}
 	}
-	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{
 		Name: "新项目的可复用视图", ProjectID: source.ID, DraftOnly: true, CapturePreviewHash: preview.PreviewHash,
 	})
 	must(t, err)
-	draft, err := repo.TemplateDraft(ctx, actor, template.ID)
+	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(actor), template.ID)
 	must(t, err)
-	published, err := repo.PublishTemplateDraft(ctx, actor, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	published, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(actor), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
+	target, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{
 		Name: "从可复用视图创建", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: published.Revision,
 	})
 	must(t, err)

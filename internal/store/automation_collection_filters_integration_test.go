@@ -223,7 +223,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		flow.Transitions = append(flow.Transitions, store.ProjectWorkflowTransition{From: "reviewing", To: "waived"})
 	}
 	secondRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, secondRelease.Revision)
 	must(t, err)

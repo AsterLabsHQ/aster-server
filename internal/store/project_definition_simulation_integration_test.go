@@ -25,9 +25,9 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 	}
 	save := func(configuration store.ProjectDefinition) store.ProjectDefinitionDraft {
 		t.Helper()
-		draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+		draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID)
 		must(t, err)
-		result, err := repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
+		result, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.SaveProjectDefinitionDraftInput{
 			Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: configuration,
 		})
 		must(t, err)
@@ -48,7 +48,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 	baseline := nodeFlowConfiguration()
 	configureDefaults(&baseline)
 	firstDraft := save(baseline)
-	current, err := repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{
+	current, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: firstDraft.Revision, BaseProjectRevision: firstDraft.BaseProjectRevision,
 	})
 	must(t, err)
@@ -80,7 +80,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 	configuration.Forms = append(configuration.Forms, store.ProjectForm{ID: "expedited-evidence", Key: "expedited-evidence", Name: "快速交付证明",
 		TypeID: "delivery", Context: "transition", Fields: []store.ProjectFormField{{FieldID: "approval-note", Required: true}}})
 	draft := save(configuration)
-	sibling, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "无目标项目权限的同空间项目", SpaceID: project.SpaceID})
+	sibling, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "无目标项目权限的同空间项目", SpaceID: project.SpaceID})
 	must(t, err)
 	siblingAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), sibling.ID, siblingAdmin.MemberID, "admin")
@@ -102,29 +102,29 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 	readRuntimeRows(&beforeRuntimeRows)
 	input := store.ProjectDefinitionSimulationInput{BaseProjectRevision: draft.BaseProjectRevision,
 		TemplateSimulationInput: store.TemplateSimulationInput{DraftRevision: draft.Revision, TypeID: "delivery"}}
-	_, err = repo.SimulateProjectDefinitionDraft(ctx, developer, project.ID, input)
+	_, err = definitionServiceForTest(repo).SimulateProjectDefinitionDraft(ctx, definitionActorForTest(developer), project.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.SimulateProjectDefinitionDraft(ctx, store.Principal{TenantID: "foreign-tenant", MemberID: owner.MemberID}, project.ID, input)
+	_, err = definitionServiceForTest(repo).SimulateProjectDefinitionDraft(ctx, definitionActorForTest(store.Principal{TenantID: "foreign-tenant", MemberID: owner.MemberID}), project.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.SimulateProjectDefinitionDraft(ctx, siblingAdmin, project.ID, input)
+	_, err = definitionServiceForTest(repo).SimulateProjectDefinitionDraft(ctx, definitionActorForTest(siblingAdmin), project.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	stale := input
 	stale.DraftRevision = firstDraft.Revision
-	_, err = repo.SimulateProjectDefinitionDraft(ctx, owner, project.ID, stale)
+	_, err = definitionServiceForTest(repo).SimulateProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_draft")
 	stale = input
 	stale.BaseProjectRevision = firstDraft.BaseProjectRevision
-	_, err = repo.SimulateProjectDefinitionDraft(ctx, owner, project.ID, stale)
+	_, err = definitionServiceForTest(repo).SimulateProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 	invalid := input
 	invalid.RoleDefaultBindings = map[string][]string{"invalid key!": {"sample-lead"}}
-	_, err = repo.SimulateProjectDefinitionDraft(ctx, owner, project.ID, invalid)
+	_, err = definitionServiceForTest(repo).SimulateProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_simulation_role_bindings")
 
 	run := func(sample store.ProjectDefinitionSimulationInput, steps ...store.TemplateSimulationStep) store.ProjectDefinitionSimulationResult {
 		t.Helper()
 		sample.Steps = steps
-		result, err := repo.SimulateProjectDefinitionDraft(ctx, owner, project.ID, sample)
+		result, err := definitionServiceForTest(repo).SimulateProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, sample)
 		must(t, err)
 		if result.ProjectID != project.ID || result.DraftRevision != draft.Revision || result.BaseProjectRevision != current.Revision ||
 			result.RoleDefaultsRevision != bindings.Revision || result.RestoredFromRevision != 0 || result.CreationIssue != nil {
@@ -219,12 +219,12 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 	}
 
 	firstRevision := current.Revision
-	restored, err := repo.RestoreProjectDefinitionDraft(ctx, owner, project.ID, firstRevision, store.RestoreProjectDefinitionDraftInput{
+	restored, err := definitionServiceForTest(repo).RestoreProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, firstRevision, store.RestoreProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: current.Revision,
 	})
 	must(t, err)
 	input.DraftRevision = restored.Revision
-	ancestor, err := repo.SimulateProjectDefinitionDraft(ctx, owner, project.ID, input)
+	ancestor, err := definitionServiceForTest(repo).SimulateProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, input)
 	must(t, err)
 	if ancestor.RestoredFromRevision != firstRevision || ancestor.DraftRevision != restored.Revision || ancestor.NodeFlow == nil ||
 		len(ancestor.NodeFlow.NodeFlow.Nodes) == 0 || ancestor.NodeFlow.NodeFlow.Nodes[0].FormID != "routing-form" {
@@ -241,11 +241,11 @@ func TestProjectDefinitionSimulationUsesProjectTaskTemplatesOnPostgres(t *testin
 	must(t, err)
 	configuration := sampleProjectDefinition()
 	configuration.Types = append(configuration.Types, store.ProjectWorkItemType{ID: "step", Key: "step", Name: "处理工序", IsTask: true})
-	draft, err := repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.SaveProjectDefinitionDraftInput{
 		BaseProjectRevision: 1, Configuration: configuration,
 	})
 	must(t, err)
-	active, err := repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{
+	active, err := definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	must(t, err)
@@ -253,7 +253,7 @@ func TestProjectDefinitionSimulationUsesProjectTaskTemplatesOnPostgres(t *testin
 		CreateCondition: &store.TaskTemplateCreateCondition{FieldID: "priority", OptionID: "urgent", Priority: 10},
 		Items:           []store.TaskTemplateItem{{ID: "process", TypeID: "step", Title: "处理此工作项"}},
 	}}
-	overlay, err := repo.PublishConfig(ctx, owner, project.ID, projectContent(active))
+	overlay, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(active))
 	must(t, err)
 	fixture, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "当前定义仍可创建工序"}, "")
 	must(t, err)
@@ -261,20 +261,20 @@ func TestProjectDefinitionSimulationUsesProjectTaskTemplatesOnPostgres(t *testin
 		t.Fatalf("published configuration setup is invalid: %+v", fixture)
 	}
 	configuration.Types[2].Disabled = true
-	draft, err = repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: overlay.Revision, Configuration: configuration,
 	})
 	must(t, err)
 	before := snapshotTemplateSimulationEffects(t, db, owner.TenantID)
 	input := store.ProjectDefinitionSimulationInput{BaseProjectRevision: draft.BaseProjectRevision,
 		TemplateSimulationInput: store.TemplateSimulationInput{DraftRevision: draft.Revision, TypeID: "bug"}}
-	blocked, err := repo.SimulateProjectDefinitionDraft(ctx, owner, project.ID, input)
+	blocked, err := definitionServiceForTest(repo).SimulateProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, input)
 	must(t, err)
 	if blocked.TaskTemplateID != "urgent-steps" || blocked.CreationIssue == nil || blocked.CreationIssue.Code != "work_item_type_disabled" || blocked.Status != "" {
 		t.Fatalf("simulation missed an automatic task template whose draft child type was disabled: %+v", blocked)
 	}
 	input.Values = map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)}
-	unmatched, err := repo.SimulateProjectDefinitionDraft(ctx, owner, project.ID, input)
+	unmatched, err := definitionServiceForTest(repo).SimulateProjectDefinitionDraft(ctx, definitionActorForTest(owner), project.ID, input)
 	must(t, err)
 	if unmatched.CreationIssue != nil || unmatched.TaskTemplateID != "" || unmatched.Status != "open" {
 		t.Fatalf("unmatched auto task template blocked an ordinary sample: %+v", unmatched)
@@ -294,11 +294,11 @@ type projectDefinitionSimulationEffects struct {
 func snapshotProjectDefinitionSimulationEffects(t *testing.T, repo *store.Store, actor store.Principal, projectID string) projectDefinitionSimulationEffects {
 	t.Helper()
 	ctx := t.Context()
-	config, err := repo.Config(ctx, actor, projectID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), projectID)
 	must(t, err)
-	draft, err := repo.ProjectDefinitionDraft(ctx, actor, projectID)
+	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), projectID)
 	must(t, err)
-	releases, err := repo.ProjectDefinitionReleases(ctx, actor, projectID, 0, 10)
+	releases, err := definitionServiceForTest(repo).ProjectDefinitionReleases(ctx, definitionActorForTest(actor), projectID, 0, 10)
 	must(t, err)
 	bindings, err := repo.ProjectRoleDefaultBindings(ctx, actor, projectID)
 	must(t, err)

@@ -20,6 +20,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -75,8 +79,9 @@ func TestWebhookArchiveRecoveryFixture(t *testing.T) {
 	defer cancel()
 	db, suffix := openWebhookArchiveDatabase(t, ctx, mode)
 	archiveMust(t, store.CheckRuntimeSchema(ctx, db))
-	repo := store.New(db)
-	platform := openplatform.NewService(platformdb.NewTxManager(db))
+	repo := newStore(db, crossspacekit.Hooks{})
+	txManager := platformdb.NewTxManager(db)
+	platform := openplatform.NewService(txManager)
 	var owner store.Principal
 	archiveMust(t, db.QueryRowContext(ctx, `
 		SELECT administrator.tenant_id, administrator.member_id
@@ -162,9 +167,11 @@ func openWebhookArchiveDatabase(t *testing.T, ctx context.Context, mode string) 
 
 func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store, platform *openplatform.Service, owner store.Principal, suffix string, key []byte) webhookArchiveFixture {
 	t.Helper()
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Webhook archive recovery", TemplateID: "software"})
-	archiveMust(t, err)
 	administrator, err := owner.AuthorizationSubject()
+	archiveMust(t, err)
+	txManager := platformdb.NewTxManager(db)
+	definitions := api.NewDefinitionService(txManager, identity.NewService(txManager), api.WithDefinitionStore(repo))
+	project, err := definitions.CreateProject(ctx, definition.Actor{Subject: administrator, RequestID: owner.RequestID}, definition.CreateProjectInput{Name: "Webhook archive recovery", TemplateID: "software"})
 	archiveMust(t, err)
 	actor := openplatform.EventActor{Subject: administrator}
 	scopes := []string{openplatform.ApplicationScopeEventsRead, openplatform.ApplicationScopeEventsManage}

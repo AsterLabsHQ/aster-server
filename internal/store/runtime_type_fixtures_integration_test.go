@@ -99,7 +99,7 @@ type runtimeTypeFixtureRevision struct{ from, to int64 }
 // project content.
 // config.Revision must be the project's current configuration revision.
 func publishRuntimeTypeFixture(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, config store.ProjectConfig) (store.ProjectConfig, error) {
-	current, err := repo.Config(ctx, actor, projectID)
+	current, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), projectID)
 	if err != nil {
 		return store.ProjectConfig{}, err
 	}
@@ -130,7 +130,7 @@ func publishRuntimeTypeFixture(ctx context.Context, repo *store.Store, actor sto
 		return published, nil
 	}
 	content.Revision = published.Revision
-	result, err := repo.PublishConfig(ctx, actor, projectID, content)
+	result, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), projectID, content)
 	if err != nil && published.Revision != current.Revision {
 		runtimeTypeFixtureRevisions.Store(key, runtimeTypeFixtureRevision{from: config.Revision, to: published.Revision})
 	}

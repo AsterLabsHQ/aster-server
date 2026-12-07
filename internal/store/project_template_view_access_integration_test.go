@@ -44,17 +44,17 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	draftRevision := templateDraftRevision(t, repo, admin, template.ID)
 	publish := func(views []store.ProjectTemplateSharedView, modules []store.Module) store.ProjectTemplateRelease {
 		t.Helper()
-		draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
+		draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.SaveProjectTemplateDraftInput{
 			DraftRevision: draftRevision, Name: template.Name, SharedViews: &views, Modules: &modules,
 		})
 		must(t, err)
 		draftRevision = draft.DraftRevision
-		result, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draftRevision})
+		result, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draftRevision})
 		must(t, err)
 		return result
 	}
 	first := publish(views, modules)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "来源模板已实例化", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
@@ -101,7 +101,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 		t.Fatalf("project-wide view did not apply its group-only collaboration grant: %+v", groupRights)
 	}
 
-	capture, err := repo.PreviewProjectTemplateCapture(ctx, admin, project.ID)
+	capture, err := definitionServiceForTest(repo).PreviewProjectTemplateCapture(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	raw, err := json.Marshal(capture)
 	must(t, err)
@@ -120,15 +120,15 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 			t.Fatalf("capture discarded portable settings of a project-wide view: %+v", capture.SharedViews)
 		}
 	}
-	capturedTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	capturedTemplate, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		Name: "来源权限已移除的副本", ProjectID: project.ID, DraftOnly: true, CapturePreviewHash: capture.PreviewHash,
 	})
 	must(t, err)
-	capturedDraft, err := repo.TemplateDraft(ctx, admin, capturedTemplate.ID)
+	capturedDraft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), capturedTemplate.ID)
 	must(t, err)
-	capturedRelease, err := repo.PublishTemplateDraft(ctx, admin, capturedTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: capturedDraft.DraftRevision})
+	capturedRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), capturedTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: capturedDraft.DraftRevision})
 	must(t, err)
-	copyProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	copyProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "使用可复用设置的新项目", SpaceID: space.ID, TemplateID: capturedTemplate.ID, TemplateRevision: capturedRelease.Revision,
 	})
 	must(t, err)

@@ -12,16 +12,16 @@ func TestAuthorizationBoundedLinkCreateHTTPNoninterferenceOnPostgres(t *testing.
 	world := newAuthzWorkItemWorld(t)
 	one := 1
 	const outbound, inbound, unlimited = "capacity-source", "capacity-target", "capacity-unlimited"
-	draft := authzWorldResult(world.repo.ProjectDefinitionDraft(world.ctx, world.admin, world.project.ID)).require(t)
+	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Relations = append(definition.Relations,
 		store.Relation{ID: outbound, Name: "单目标关联", ReverseName: "来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", SourceMax: &one},
 		store.Relation{ID: inbound, Name: "去向", ReverseName: "单来源关联", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", TargetMax: &one},
 		store.Relation{ID: unlimited, Name: "普通关联", ReverseName: "关联来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world"},
 	)
-	draft = authzWorldResult(world.repo.SaveProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
-	authzWorldResult(world.repo.PublishProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 
 	projectPath := "/open/v1/projects/" + world.project.ID

@@ -70,11 +70,11 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	if view.AccessMode != "restricted" || !view.CanEdit || !view.CanDelete || !view.CanManageAccess || view.Access != nil {
 		t.Fatalf("invalid admin view response: %+v", view)
 	}
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	const moduleID = "review-queue"
 	config.Modules = append(config.Modules, store.Module{ID: moduleID, TypeID: "gate", Name: "评审入口", DefaultViewID: view.ID})
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	assertModule := func(actor store.Principal, expected bool) {
 		t.Helper()

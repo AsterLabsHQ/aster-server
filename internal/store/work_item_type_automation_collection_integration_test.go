@@ -65,7 +65,7 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 		must(t, err)
 		draft.Types[1].Disabled = disabled
 		next := publishDefinitionFixture(t, repo, admin, space.ID, draft)
-		config, err := repo.Config(ctx, admin, project.ID)
+		config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 		must(t, err)
 		_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, next.Revision)
 		must(t, err)

@@ -23,7 +23,7 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, id, "editor")
 		must(t, err)
 	}
-	config, err := repo.Config(ctx, admin, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{
 		{ID: "inherited", Name: "从父项继承执行人", ParentTypeID: "deliverable", DefaultOnCreate: true, Items: []store.TaskTemplateItem{
@@ -38,16 +38,16 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	}
 	item := &config.TaskTemplates[0].Items[1]
 	item.AssigneeRoleID = "other-role"
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_assignee_role")
 	item.AssigneeRoleID, item.WorkflowID = "reviewer", "foreign-workflow"
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_workflow")
 	item.WorkflowID = "already-started"
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_dependency")
 	item.WorkflowID = "verification"
-	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 
 	initialRoles := map[string][]string{"builders": {"zhou", "lin"}, "reviewer": {"chen"}}
@@ -169,13 +169,13 @@ func assertRoleWorkflowChildren(t *testing.T, children []store.Record, parentID 
 func exerciseInheritedTaskTemplateCopy(t *testing.T, repo *store.Store, admin store.Principal, project store.Project, sourceConfig store.ProjectConfig) {
 	t.Helper()
 	ctx := t.Context()
-	projectTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: project.ID, Name: "角色化交付模板"})
+	projectTemplate, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{ProjectID: project.ID, Name: "角色化交付模板"})
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "角色化交付副本", SpaceID: project.SpaceID,
+	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "角色化交付副本", SpaceID: project.SpaceID,
 		TemplateID: projectTemplate.ID, TemplateRevision: projectTemplate.Revision,
 	})
 	must(t, err)
-	config, err := repo.Config(ctx, admin, clone.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), clone.ID)
 	must(t, err)
 	if len(config.TaskTemplates) != 2 || !config.TaskTemplates[0].DefaultOnCreate ||
 		config.TaskTemplates[0].Items[1].AssigneeRoleID != "reviewer" || config.TaskTemplates[0].Items[1].WorkflowID != "verification" {

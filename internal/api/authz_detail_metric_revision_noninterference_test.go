@@ -15,7 +15,7 @@ import (
 func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	const typeID, relationID = "ticket-world", "chart-links"
-	draft := authzWorldResult(world.repo.ProjectDefinitionDraft(world.ctx, world.admin, world.project.ID)).require(t)
+	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	draft.Configuration.Relations = append(draft.Configuration.Relations, store.Relation{
 		ID: relationID, Name: "Chart links", ReverseName: "Chart anchor", SourceTypeID: typeID, TargetTypeID: typeID,
 	})
@@ -29,10 +29,10 @@ func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T
 			}}
 		}
 	}
-	saved := authzWorldResult(world.repo.SaveProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	saved := authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 			Configuration: draft.Configuration})).require(t)
-	authzWorldResult(world.repo.PublishProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
 		store.PublishProjectDefinitionDraftInput{Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision})).require(t)
 	anchor := world.ticket("Detail chart anchor", "Private anchor note", "1", false)
 	first := world.ticket("Detail chart candidate", "Private candidate note", "2", false)

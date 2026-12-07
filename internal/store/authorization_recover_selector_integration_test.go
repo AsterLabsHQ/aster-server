@@ -76,7 +76,7 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 		_, err = repo.PreviewRecordBatchLifecycle(ctx, actor, project.ID, batchRecycleInput(t, repo, actor, project.ID, "recover", revision, groupItem))
 		requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	}
-	before, err := repo.Config(ctx, admin, project.ID)
+	before, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	unconfiguredPage, err := repo.RecordRecycleBin(ctx, editor, project.ID, store.RecordPageQuery{})
 	must(t, err)

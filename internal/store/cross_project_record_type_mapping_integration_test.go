@@ -153,7 +153,7 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	must(t, err)
 	draft.Types = append(draft.Types, store.ProjectWorkItemType{ID: "later-type", Key: "unknown-target", Name: "补充发布类型"})
 	published := publishDefinitionFixture(t, repo, admin, mapped.SpaceID, draft)
-	config, err := repo.Config(ctx, admin, mapped.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), mapped.ID)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, mapped.ID, config.Revision, published.Revision)
 	must(t, err)

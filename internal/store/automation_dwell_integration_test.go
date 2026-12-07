@@ -238,7 +238,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	nextDraft.Workflows[1].Name = "缺陷流程新版"
 	reviseWorkflow(&nextDraft.Workflows[1])
 	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, nextDraft)
-	currentConfig, err := repo.Config(ctx, admin, project.ID)
+	currentConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, nextRelease.Revision)
 	must(t, err)

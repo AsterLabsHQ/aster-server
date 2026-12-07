@@ -148,7 +148,7 @@ func seedRoughSearchBenchmark(t *testing.T, ctx context.Context, db *sql.DB, rep
 	var largest, rebuild store.Project
 	nextRecord := 1
 	for index := range roughSearchProjectCount {
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 			Name: fmt.Sprintf("搜索基准项目 %03d", index+1), SpaceID: spaces[index%len(spaces)].ID,
 		})
 		must(t, err)

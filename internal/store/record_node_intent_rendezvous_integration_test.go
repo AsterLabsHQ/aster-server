@@ -285,7 +285,7 @@ func TestRecordNodeIntentRendezvousDoesNotSplitBatchesOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	definition, err := repo.Config(ctx, admin, project.ID)
+	definition, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	var targets []store.Record
 	for _, title := range []string{"批量会签甲", "批量会签乙"} {

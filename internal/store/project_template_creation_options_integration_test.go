@@ -30,15 +30,15 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	must(t, err)
 	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(owner), source.ID, store.ViewInput{Name: "仅个人使用", Mode: "list", TypeID: "bug", Visibility: "private"})
 	must(t, err)
-	config, err := repo.Config(ctx, owner, source.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), source.ID)
 	must(t, err)
 	config.Modules = []store.Module{{ID: "bugs", TypeID: "bug", Name: "缺陷复核", DefaultViewID: view.ID}}
 	config.TaskTemplates = []store.TaskTemplate{{ID: "review-pack", Name: "复核流程包", ParentTypeID: "bug", Items: []store.TaskTemplateItem{
 		{ID: "check", TypeID: "task", Title: "复核"},
 	}}}
-	_, err = repo.PublishConfig(ctx, owner, source.ID, projectContent(config))
+	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), source.ID, projectContent(config))
 	must(t, err)
-	sourceConfig, err := repo.Config(ctx, owner, source.ID)
+	sourceConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), source.ID)
 	must(t, err)
 	bug, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源缺陷",
 		AssigneeIDs: []string{editor.MemberID}, RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}, "")
@@ -48,7 +48,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	must(t, err)
 	_, err = repo.CreateLink(ctx, owner, source.ID, store.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{ProjectID: source.ID, Name: "选择式模板"})
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{ProjectID: source.ID, Name: "选择式模板"})
 	must(t, err)
 	create := func(input store.CreateProjectInput) store.Project {
 		t.Helper()
@@ -58,7 +58,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	}
 	assertParts := func(project store.Project, modules, packs, views bool) {
 		t.Helper()
-		config, err := repo.Config(ctx, owner, project.ID)
+		config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 		must(t, err)
 		if project.TemplateID != template.ID || project.TemplateRevision != template.Revision ||
 			!reflect.DeepEqual(config.Types, sourceConfig.Types) || !reflect.DeepEqual(config.Relations, sourceConfig.Relations) {
@@ -147,13 +147,13 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	_, err = createProjectInOwnSpace(repo, ctx, owner, request)
 	requireSpaceError(t, err, http.StatusConflict, "idempotency_conflict")
 	for _, parts := range [][]string{{"modules", "modules"}, {"records"}} {
-		_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "无效模板部分", TemplateID: template.ID, SpaceID: space.ID, TemplateParts: &parts})
+		_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "无效模板部分", TemplateID: template.ID, SpaceID: space.ID, TemplateParts: &parts})
 		requireSpaceError(t, err, http.StatusBadRequest, "invalid_template_parts")
 	}
 	emptyParts := []string{}
 	_, err = createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "无模板不能选部分", TemplateParts: &emptyParts})
 	requireSpaceError(t, err, http.StatusBadRequest, "invalid_template_parts")
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "定制模板无样本", SpaceID: space.ID, TemplateID: template.ID, IncludeSampleData: true})
+	_, err = definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "定制模板无样本", SpaceID: space.ID, TemplateID: template.ID, IncludeSampleData: true})
 	requireSpaceError(t, err, http.StatusBadRequest, "sample_data_unavailable")
 	_, err = createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "项目定义无样本数据", SpaceID: space.ID, IncludeSampleData: true}, release.Revision)
 	requireSpaceError(t, err, http.StatusBadRequest, "sample_data_unavailable")
@@ -178,9 +178,9 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *store.Store, owne
 		if templateID == "" {
 			continue
 		}
-		versions, err := repo.TemplateReleases(ctx, owner, templateID)
+		versions, err := definitionServiceForTest(repo).TemplateReleases(ctx, definitionActorForTest(owner), templateID)
 		must(t, err)
-		preview, err := repo.TemplateRelease(ctx, owner, templateID, 1)
+		preview, err := definitionServiceForTest(repo).TemplateRelease(ctx, definitionActorForTest(owner), templateID, 1)
 		must(t, err)
 		if len(versions) != 1 || versions[0] != preview.Template || preview.Revision != 1 ||
 			preview.SampleDataAvailable != (templateID != "blank") || len(preview.Configuration.Types) != len(workspace.Types) ||
@@ -247,7 +247,7 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *store.Store, owne
 				t.Fatalf("sample relations did not join expected records: %+v", workspace.Links)
 			}
 			if tc.omitParts {
-				config, err := repo.Config(ctx, owner, project.ID)
+				config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 				must(t, err)
 				if len(config.Modules) != 0 || len(config.TaskTemplates) != 0 {
 					t.Fatalf("samples implicitly retained unselected template parts: %+v", config)
@@ -289,7 +289,7 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *store.Store, owne
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_reject_sample_link
 		CHECK (event_type <> 'work_item.linked') NOT VALID`)
 	must(t, err)
-	_, failed := repo.CreateProject(ctx, owner, input)
+	_, failed := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), input)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_reject_sample_link`)
 	must(t, err)
 	var pgError *pgconn.PgError

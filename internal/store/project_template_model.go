@@ -1,24 +1,13 @@
 package store
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"maps"
 	"slices"
-	"strings"
 )
 
 // SourceID identifies a portable view within the template. Instantiation assigns a new ID.
 type ProjectTemplateSharedView = templateViewSnapshot
-
-func normalizeProjectTemplateTitle(name, description *string) error {
-	*name, *description = strings.TrimSpace(*name), strings.TrimSpace(*description)
-	if !configText(*name, 120) || (*description != "" && !configText(*description, 500)) {
-		return invalid("invalid_template", "模板名称须为 1 至 120 字，说明最多 500 字")
-	}
-	return nil
-}
 
 // projectTemplateContents is a template version in memory. config is materialized from the
 // template's own definition and carries its project content.
@@ -199,19 +188,6 @@ func validateProjectTemplateDefaultView(module Module, views map[string]ViewInpu
 		return invalid("invalid_module_default_view", "模板模块的默认视图须为模板内同类型的共享视图")
 	}
 	return nil
-}
-
-func (contents *projectTemplateContents) validateForPublication(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) error {
-	if err := validateProjectPublicationInScope(ctx, tx, tenantID, spaceID, contents.definition); err != nil {
-		return err
-	}
-	if err := contents.validate(); err != nil {
-		return err
-	}
-	if err := contents.validateAutomationPresets(); err != nil {
-		return err
-	}
-	return validateModuleVisibilityGroups(ctx, tx, tenantID, spaceID, contents.config.Modules)
 }
 
 func (contents *projectTemplateContents) validateAutomationPresets() error {

@@ -196,12 +196,3 @@ func normalizeViewFieldCriteria(input *ViewInput) error {
 	input.Filter = filter
 	return normalizeRecordFormulaSort(input.FormulaSort)
 }
-
-func appendSharedViewEvent(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, view SavedView, eventType string) error {
-	if view.Visibility == "private" {
-		return nil
-	}
-	return appendEvent(ctx, tx, actor, projectID, eventType,
-		eventResource{Type: "project_view", ID: view.ID, Revision: view.Revision},
-		map[string]string{"viewId": view.ID})
-}

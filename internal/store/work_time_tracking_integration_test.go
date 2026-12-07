@@ -74,17 +74,17 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 
 	assertScope(project.ID, "delivery", store.WorkTimeTrackingNode)
 
-	capture, err := repo.PreviewProjectTemplateCapture(ctx, admin, project.ID)
+	capture, err := definitionServiceForTest(repo).PreviewProjectTemplateCapture(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{
 		ProjectID: project.ID, Name: "保留工时规则的模板", DraftOnly: true, CapturePreviewHash: capture.PreviewHash,
 	})
 	must(t, err)
-	templateDraft, err := repo.TemplateDraft(ctx, admin, template.ID)
+	templateDraft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), template.ID)
 	must(t, err)
-	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
+	templateRelease, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(admin), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
-	fromTemplate, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	fromTemplate, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{
 		Name: "模板实例", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision,
 	})
 	must(t, err)
@@ -104,7 +104,7 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	secondRelease := publishDefinitionFixture(t, repo, admin, space.ID, next)
 	_, err = logTime(project.ID, item.ID, "", "before-adoption")
 	requireDomainError(t, err, http.StatusForbidden, "work_time_tracking_disabled")
-	base, err := repo.Config(ctx, admin, project.ID)
+	base, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, base.Revision, secondRelease.Revision)
 	must(t, err)
@@ -117,18 +117,18 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	_, err = logTime(project.ID, newItem.ID, "build", "new-pin-allows")
 	must(t, err)
 
-	projectDraft, err := repo.ProjectDefinitionDraft(ctx, admin, project.ID)
+	projectDraft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	for i := range projectDraft.Configuration.Types {
 		if projectDraft.Configuration.Types[i].ID == "delivery" {
 			projectDraft.Configuration.Types[i].WorkTimeTracking = store.WorkTimeTrackingDisabled
 		}
 	}
-	projectDraft, err = repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
+	projectDraft, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: projectDraft.Revision, BaseProjectRevision: adopted.Revision, Configuration: projectDraft.Configuration,
 	})
 	must(t, err)
-	_, err = repo.PublishProjectDefinitionDraft(ctx, admin, project.ID, store.PublishProjectDefinitionDraftInput{
+	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(admin), project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: projectDraft.Revision, BaseProjectRevision: projectDraft.BaseProjectRevision,
 	})
 	must(t, err)

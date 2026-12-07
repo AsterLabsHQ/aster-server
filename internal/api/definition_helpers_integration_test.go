@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
@@ -50,24 +51,24 @@ func (h configurationHTTP) createDefinedProject(auth string, input store.CreateP
 	return project
 }
 
-// createDefinedProject creates a blank project in the store and publishes the definition as its own.
-func createDefinedProject(ctx context.Context, repo *store.Store, actor store.Principal, input store.CreateProjectInput, definition store.ProjectDefinition) (store.Project, error) {
-	project, err := repo.CreateProject(ctx, actor, input)
+// createDefinedProject creates a blank project in Definition and publishes the definition as its own.
+func createDefinedProject(ctx context.Context, definitions *definition.Service, actor definition.Actor, input store.CreateProjectInput, def store.ProjectDefinition) (store.Project, error) {
+	project, err := definitions.CreateProject(ctx, actor, input)
 	if err != nil {
 		return store.Project{}, err
 	}
-	current, err := repo.ProjectDefinitionDraft(ctx, actor, project.ID)
+	current, err := definitions.ProjectDefinitionDraft(ctx, actor, project.ID)
 	if err != nil {
 		return store.Project{}, err
 	}
-	definition.Revision = 0
-	draft, err := repo.SaveProjectDefinitionDraft(ctx, actor, project.ID, store.SaveProjectDefinitionDraftInput{
-		Revision: current.Revision, BaseProjectRevision: current.BaseProjectRevision, Configuration: definition,
+	def.Revision = 0
+	draft, err := definitions.SaveProjectDefinitionDraft(ctx, actor, project.ID, store.SaveProjectDefinitionDraftInput{
+		Revision: current.Revision, BaseProjectRevision: current.BaseProjectRevision, Configuration: def,
 	})
 	if err != nil {
 		return store.Project{}, err
 	}
-	_, err = repo.PublishProjectDefinitionDraft(ctx, actor, project.ID, store.PublishProjectDefinitionDraftInput{
+	_, err = definitions.PublishProjectDefinitionDraft(ctx, actor, project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	return project, err

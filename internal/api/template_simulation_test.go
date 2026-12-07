@@ -10,18 +10,20 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/store"
 )
 
 type templateSimulationTestStore struct {
 	Store
+	definitionTestService
 	templateID string
-	input      store.TemplateSimulationInput
+	input      definition.TemplateSimulationInput
 }
 
-func (s *templateSimulationTestStore) SimulateTemplateDraft(_ context.Context, _ store.Principal, templateID string, input store.TemplateSimulationInput) (store.TemplateSimulationResult, error) {
+func (s *templateSimulationTestStore) SimulateTemplateDraft(_ context.Context, _ definition.Actor, templateID string, input definition.TemplateSimulationInput) (definition.TemplateSimulationResult, error) {
 	s.templateID, s.input = templateID, input
-	return store.TemplateSimulationResult{DraftRevision: input.DraftRevision, TypeID: input.TypeID, BusinessLineID: input.BusinessLineID, Mode: "status"}, nil
+	return definition.TemplateSimulationResult{DraftRevision: input.DraftRevision, TypeID: input.TypeID, BusinessLineID: input.BusinessLineID, Mode: "status"}, nil
 }
 
 func TestTemplateSimulationRoute(t *testing.T) {

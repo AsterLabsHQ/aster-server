@@ -61,7 +61,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	must(t, err)
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "组织动态权限空间")
 	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+	template, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(owner), store.CreateTemplateInput{
 		Name: "组织动态权限模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
@@ -98,13 +98,13 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 		Relations: []store.Relation{{ID: "review-follow-up", Name: "关联跟进", ReverseName: "来源评审",
 			SourceTypeID: "reviewed", TargetTypeID: "follow-up"}},
 	}
-	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+	draft, err := definitionServiceForTest(repo).SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definition,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	release, err := definitionServiceForTest(repo).PublishTemplateDraft(ctx, definitionActorForTest(owner), template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
+	project, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{
 		Name: "行业无关组织权限验收", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,
 	})
 	must(t, err)
@@ -190,7 +190,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 		t.Fatalf("manager-scoped records leaked into %d customer events", visibleEvents)
 	}
 
-	config, err := repo.Config(ctx, owner, project.ID)
+	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	creatorPreview, err := repo.PreviewRecordBatchUpdate(ctx, head, project.ID, store.RecordBatchUpdateInput{
 		ExpectedConfigRevision: config.Revision, AssigneeIDs: []string{head.MemberID, lead.MemberID},

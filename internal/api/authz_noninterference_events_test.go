@@ -69,18 +69,19 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventRows(t, fixTimes, 3)
 	// A real notification was queued while the reader could see the source.
 	// Both worlds share the new definition and the same visible notifications.
-	draft, err := repo.ProjectDefinitionDraft(ctx, admin, project.ID)
+	adminActor := definitionActorForAPITest(t, admin)
+	draft, err := definitions.ProjectDefinitionDraft(ctx, adminActor, project.ID)
 	requireAuthzEventSuccess(t, err)
 	for i := range draft.Configuration.Types {
 		if draft.Configuration.Types[i].ID == authzEventRestrictedType {
 			draft.Configuration.Types[i].Visibility = "participants"
 		}
 	}
-	draft, err = repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err = definitions.SaveProjectDefinitionDraft(ctx, adminActor, project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	requireAuthzEventSuccess(t, err)
-	_, err = repo.PublishProjectDefinitionDraft(ctx, admin, project.ID, store.PublishProjectDefinitionDraftInput{
+	_, err = definitions.PublishProjectDefinitionDraft(ctx, adminActor, project.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	requireAuthzEventSuccess(t, err)
@@ -287,9 +288,10 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 func newAuthzEventProject(t *testing.T, repo *store.Store, spaces *definition.Service, name, restrictedVisibility string) (store.Principal, store.Project) {
 	t.Helper()
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := spaces.CreateSpace(t.Context(), definitionActorForAPITest(t, admin), name)
+	adminActor := definitionActorForAPITest(t, admin)
+	space, err := spaces.CreateSpace(t.Context(), adminActor, name)
 	requireAuthzEventSuccess(t, err)
-	project, err := createDefinedProject(t.Context(), repo, admin, store.CreateProjectInput{
+	project, err := createDefinedProject(t.Context(), spaces, adminActor, store.CreateProjectInput{
 		Name: name, SpaceID: space.ID,
 	}, store.ProjectDefinition{Types: []store.ProjectWorkItemType{
 		{ID: authzEventVisibleType, Key: authzEventVisibleType, Name: "Visible work item"},

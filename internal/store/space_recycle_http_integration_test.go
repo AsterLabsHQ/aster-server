@@ -23,9 +23,9 @@ func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(owner), "精确确认的测试空间")
 	must(t, err)
-	child, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Preserved child", SpaceID: space.ID})
+	child, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "Preserved child", SpaceID: space.ID})
 	must(t, err)
-	parked, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Separately recycled child", SpaceID: space.ID})
+	parked, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(owner), store.CreateProjectInput{Name: "Separately recycled child", SpaceID: space.ID})
 	must(t, err)
 	_, err = definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), parked.ID, parked.LifecycleRevision)
 	must(t, err)
