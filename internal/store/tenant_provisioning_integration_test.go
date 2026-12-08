@@ -152,7 +152,7 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 	must(t, err)
 	views, err := newTestViewsReader(t, db, repo).Views(ctx, admin, blank.ID)
 	must(t, err)
-	taskTemplates, err := repo.TaskTemplates(ctx, admin, blank.ID)
+	taskTemplates, err := store.PlanningForTest(repo).TaskTemplates(ctx, admin, blank.ID)
 	must(t, err)
 	if len(workspace.Types)+len(workspace.Relations)+len(workspace.Records)+len(workspace.Links)+len(views)+len(taskTemplates) != 0 {
 		t.Fatalf("project creation without a template populated domain data: %+v, views=%+v, taskTemplates=%+v", workspace, views, taskTemplates)
@@ -169,7 +169,7 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 		for _, kind := range workspace.Types {
 			found = found || kind.ID == preset.kind
 		}
-		packs, err := repo.TaskTemplates(ctx, admin, project.ID)
+		packs, err := store.PlanningForTest(repo).TaskTemplates(ctx, admin, project.ID)
 		must(t, err)
 		if !found || len(workspace.Relations) == 0 || len(workspace.Records) != 0 || len(packs) != 1 || packs[0].ID != preset.taskTemplate {
 			t.Fatalf("unexpected configuration for explicit %s template: %+v, packs=%+v", preset.id, workspace, packs)

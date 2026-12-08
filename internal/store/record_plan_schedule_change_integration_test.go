@@ -61,7 +61,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	rowID := func(record store.Record) string { return "record:" + record.ID }
 	link := func(target, predecessor store.Record, kind string) {
 		t.Helper()
-		_, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID,
+		_, err := store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID,
 			store.UpdateRecordPlanTaskDependenciesInput{
 				Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+target.ID),
 				Set:      []store.TaskDependency{{PredecessorID: predecessor.ID, Kind: kind}},
@@ -71,7 +71,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	link(source, boundary, "finish_to_start")
 	link(follower, source, "finish_to_start")
 	link(tail, follower, "finish_to_finish")
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: store.RecordPlanSettings{
 			Milestones: []store.RecordPlanMilestone{{ID: "ship", Title: "交付", Date: "2026-12-16"}},
@@ -80,7 +80,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	must(t, err)
 	readPlan := func() store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, scheduler, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, scheduler, project.ID, root.ID)
 		must(t, err)
 		return plan
 	}

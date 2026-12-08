@@ -17,6 +17,10 @@ import (
 
 type stubPlanningService struct {
 	stubHolidayCalendarStore
+	TaskTemplatesStore
+	NodeTasksStore
+	RecordPlanStore
+	PlanBaselinesStore
 	calendar         domainplanning.TenantWorkCalendar
 	team             domainplanning.PlanningTeam
 	entry            domainplanning.WorkTimeEntry

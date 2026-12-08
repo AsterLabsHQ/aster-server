@@ -43,7 +43,7 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 		return record
 	}
 	set := func(actor store.Principal, root store.Record, node string, predecessor store.Record) (store.RecordPlanActivityDependencyResult, error) {
-		return repo.UpdateRecordPlanActivityDependencies(ctx, actor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+		return store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, actor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 			Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, "node:"+root.ID+":"+node), TargetID: "node:" + root.ID + ":" + node,
 			Set: []store.PlanActivityDependency{{PredecessorID: "record:" + predecessor.ID, Kind: fs}},
 		})
@@ -116,7 +116,7 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 	linked, err = set(owner, removeRoot, "review", removeTask)
 	must(t, err)
 	held = confirmStart(removeRoot, linked.Revision)
-	removed, err := repo.UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, removeRoot.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	removed, err := store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, removeRoot.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, owner, project.ID, removeRoot.ID, "node:"+removeRoot.ID+":review"), TargetID: "node:" + removeRoot.ID + ":review", Remove: []string{"record:" + removeTask.ID},
 	})
 	must(t, err)

@@ -5,40 +5,6 @@ import (
 	"database/sql"
 )
 
-func validateRecordPlanMilestoneSchedules(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, entries []RecordPlanNodeSchedule) error {
-	if len(entries) == 0 {
-		return nil
-	}
-	flow, err := recordNodeFlow(ctx, tx, tenantID, projectID, recordID)
-	if err != nil || flow == nil || flow.NodeFlow == nil {
-		return err
-	}
-	schedules := indexBy(entries, func(entry RecordPlanNodeSchedule) string { return entry.NodeID })
-	for _, node := range flow.NodeFlow.Nodes {
-		entry, found := schedules[node.ID]
-		if !node.Milestone || !found {
-			continue
-		}
-		if err := validateRecordMilestoneSchedule(&entry.Schedule); err != nil {
-			return err
-		}
-		if err := validateRecordMilestoneDue(ctx, tx, tenantID, projectID, recordID, node.ID, entry.Schedule.DueDate); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateRecordMilestoneSchedule(schedule *Schedule) error {
-	if schedule == nil {
-		return nil
-	}
-	if schedule.StartDate != "" || schedule.DueDate == "" || !validScheduleDate(schedule.DueDate) || schedule.EstimateMinutes != nil {
-		return invalid("invalid_record_milestone_schedule", "里程碑节点只可填写有效的截止日期")
-	}
-	return nil
-}
-
 func recordMilestoneDateConflict() error {
 	return conflict("record_milestone_date_conflict", "里程碑截止日期与所属任务排期冲突")
 }

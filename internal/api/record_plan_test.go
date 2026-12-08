@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 )
 
 func TestRecordPlanHTTPValidation(t *testing.T) {
@@ -35,27 +36,28 @@ func TestRecordPlanHTTPValidation(t *testing.T) {
 
 type recordPlanTestStore struct {
 	testStore
+	recordPlanTestStoreInterface
 	project, record, task string
-	input                 store.UpdateRecordPlanInput
-	dependencyInput       store.UpdateRecordPlanTaskDependenciesInput
-	activityInput         store.UpdateRecordPlanActivityDependenciesInput
+	input                 domainplanning.UpdateRecordPlanInput
+	dependencyInput       domainplanning.UpdateRecordPlanTaskDependenciesInput
+	activityInput         domainplanning.UpdateRecordPlanActivityDependenciesInput
 }
 
-func (s *recordPlanTestStore) UpdateRecordPlan(_ context.Context, _ store.Principal, projectID, recordID string, input store.UpdateRecordPlanInput) (store.RecordPlanSettings, error) {
+func (s *recordPlanTestStore) UpdateRecordPlan(_ context.Context, _ planningkit.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanInput) (domainplanning.RecordPlanSettings, error) {
 	s.project, s.record, s.input = projectID, recordID, input
 	settings := input.RecordPlanSettings
 	settings.RevisionToken = input.SettingsRevision
 	return settings, nil
 }
 
-func (s *recordPlanTestStore) UpdateRecordPlanTaskDependencies(_ context.Context, _ store.Principal, projectID, recordID, taskID string, input store.UpdateRecordPlanTaskDependenciesInput) (store.RecordPlanTaskDependencyResult, error) {
+func (s *recordPlanTestStore) UpdateRecordPlanTaskDependencies(_ context.Context, _ planningkit.Actor, projectID, recordID, taskID string, input domainplanning.UpdateRecordPlanTaskDependenciesInput) (domainplanning.RecordPlanTaskDependencyResult, error) {
 	s.project, s.record, s.task, s.dependencyInput = projectID, recordID, taskID, input
-	return store.RecordPlanTaskDependencyResult{TaskID: taskID, ActivityRevision: input.Revision}, nil
+	return domainplanning.RecordPlanTaskDependencyResult{TaskID: taskID, ActivityRevision: input.Revision}, nil
 }
 
-func (s *recordPlanTestStore) UpdateRecordPlanActivityDependencies(_ context.Context, _ store.Principal, projectID, recordID string, input store.UpdateRecordPlanActivityDependenciesInput) (store.RecordPlanActivityDependencyResult, error) {
+func (s *recordPlanTestStore) UpdateRecordPlanActivityDependencies(_ context.Context, _ planningkit.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanActivityDependenciesInput) (domainplanning.RecordPlanActivityDependencyResult, error) {
 	s.project, s.record, s.activityInput = projectID, recordID, input
-	return store.RecordPlanActivityDependencyResult{RecordID: recordID, ActivityRevision: input.Revision}, nil
+	return domainplanning.RecordPlanActivityDependencyResult{RecordID: recordID, ActivityRevision: input.Revision}, nil
 }
 
 func TestActivityDependencyPatchHTTP(t *testing.T) {
@@ -148,15 +150,15 @@ func TestRecordPlanHTTPPassesIndependentRevisions(t *testing.T) {
 func TestRecordPlanHTTPAllowsMaximumUnicodeMilestoneTitles(t *testing.T) {
 	data := &recordPlanTestStore{}
 	server := signedInTestServer(t, data)
-	input := store.UpdateRecordPlanInput{
+	input := domainplanning.UpdateRecordPlanInput{
 		RecordRevision: "1111111111111111111111111111111111111111111111111111111111111111", SettingsRevision: "1111111111111111111111111111111111111111111111111111111111111111",
-		RecordPlanSettings: store.RecordPlanSettings{
-			NodeSchedules: []store.RecordPlanNodeSchedule{},
-			Milestones:    make([]store.RecordPlanMilestone, 100),
+		RecordPlanSettings: domainplanning.RecordPlanSettings{
+			NodeSchedules: []domainplanning.RecordPlanNodeSchedule{},
+			Milestones:    make([]domainplanning.RecordPlanMilestone, 100),
 		},
 	}
 	for i := range input.Milestones {
-		input.Milestones[i] = store.RecordPlanMilestone{
+		input.Milestones[i] = domainplanning.RecordPlanMilestone{
 			ID: fmt.Sprintf("milestone-%d", i), Title: strings.Repeat("界🌐", 100), Date: "2026-12-08",
 		}
 	}

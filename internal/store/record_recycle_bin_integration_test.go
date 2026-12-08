@@ -267,7 +267,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	must(t, err)
 	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "拥有子任务的需求"}, "")
 	must(t, err)
-	pack, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
+	pack, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	predecessor, successor := pack.Items[0], pack.Items[1]
 	assertBlocked := func(record store.Record) {

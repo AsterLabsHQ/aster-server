@@ -1,4 +1,4 @@
-package store
+package planning
 
 import (
 	"context"
@@ -8,6 +8,10 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestComputeRecordPlanCriticalPathCases(t *testing.T) {
@@ -15,11 +19,6 @@ func TestComputeRecordPlanCriticalPathCases(t *testing.T) {
 	eval := newWorkCalendarEvaluator(defaultTenantWorkCalendar())
 
 	t.Run("multiple critical paths and slack path with FS and FF", func(t *testing.T) {
-		// Mon 2026-06-01 .. Fri 2026-06-05 (5 workdays: ord 0..4)
-		// Path 1 (critical): A1 (06-01..06-02) -FS-> A2 (06-03..06-05)
-		// Path 2 (critical): B1 (06-01..06-03) -FF-> B2 (06-04..06-05)? Wait: B1 ends 06-05, B2 FF B1 -> B2 (06-04..06-05)
-		// Path 3 (non-critical, 2d float): C1 (06-01..06-01) -FS-> C2 (06-02..06-03)
-		// Unscheduled row U: skipped=true
 		rows := []RecordPlanRow{
 			{ID: "A1", Kind: "task", Schedule: &Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"}},
 			{ID: "A2", Kind: "task", Schedule: &Schedule{StartDate: "2026-06-03", DueDate: "2026-06-05"}},
@@ -57,7 +56,7 @@ func TestComputeRecordPlanCriticalPathCases(t *testing.T) {
 		if cp := byID["U"].CriticalPath; cp == nil || !cp.Skipped || cp.Critical || cp.TotalFloatWorkdays != nil {
 			t.Errorf("expected U skipped, got %+v", cp)
 		}
-		wantEdges := []RecordPlanCriticalEdge{
+		wantEdges := []planningkit.RecordPlanCriticalEdge{
 			{PredecessorID: "A1", SuccessorID: "A2", Kind: taskDependencyFinishToStart},
 			{PredecessorID: "B1", SuccessorID: "B2", Kind: taskDependencyFinishToFinish},
 		}
@@ -67,10 +66,10 @@ func TestComputeRecordPlanCriticalPathCases(t *testing.T) {
 	})
 
 	t.Run("completed row uses actual end date and is never critical", func(t *testing.T) {
-		actualEnd := time.Date(2026, 6, 3, 15, 0, 0, 0, time.UTC) // finished late on Wed 06-03
+		actualEnd := time.Date(2026, 6, 3, 15, 0, 0, 0, time.UTC)
 		rows := []RecordPlanRow{
-			{ID: "N1", Kind: "node", Status: nodeCompleted, Schedule: &Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"}, ActualEndAt: &actualEnd},
-			{ID: "N2", Kind: "node", Status: nodeActive, Schedule: &Schedule{StartDate: "2026-06-03", DueDate: "2026-06-04"}},
+			{ID: "N1", Kind: "node", Status: workitemkit.NodeCompleted, Schedule: &Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"}, ActualEndAt: &actualEnd},
+			{ID: "N2", Kind: "node", Status: workitemkit.NodeActive, Schedule: &Schedule{StartDate: "2026-06-03", DueDate: "2026-06-04"}},
 		}
 		edges := []recordPlanScheduleEdge{
 			{From: "N1", To: "N2", Kind: taskDependencyFinishToStart},
@@ -82,7 +81,6 @@ func TestComputeRecordPlanCriticalPathCases(t *testing.T) {
 		if rows[0].CriticalPath.Critical {
 			t.Fatalf("completed row N1 must not be critical: %+v", rows[0].CriticalPath)
 		}
-		// N1 ended Wed 06-03 -> N2 ES pushed to Thu 06-04 (2d duration -> EF Fri 06-05), while project end = Thu 06-04 -> N2 float = -1 -> critical!
 		if !rows[1].CriticalPath.Critical || *rows[1].CriticalPath.TotalFloatWorkdays != -1 {
 			t.Fatalf("expected N2 critical with -1 float, got %+v", rows[1].CriticalPath)
 		}
@@ -103,7 +101,7 @@ func TestComputeRecordPlanCriticalPathCases(t *testing.T) {
 			{From: "T3", To: "T1", Kind: taskDependencyFinishToStart},
 		}
 		_, err := computeRecordPlanCriticalPath(ctx, eval, rows, edges, nil, false)
-		var domain *Error
+		var domain *errs.Error
 		if !errors.As(err, &domain) || domain.Status != http.StatusConflict || domain.Code != "plan_dependency_cycle" {
 			t.Fatalf("expected 409 plan_dependency_cycle, got %v", err)
 		}

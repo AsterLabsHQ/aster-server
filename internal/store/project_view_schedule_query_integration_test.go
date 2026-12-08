@@ -61,7 +61,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 	plain, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: "仅工作项行", TypeID: "plain"}, "")
 	must(t, err)
 	estimate := 45
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
 		RecordRevision:   planRootRevisionFixture(t, repo, admin, project.ID, root.ID),
 		SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{

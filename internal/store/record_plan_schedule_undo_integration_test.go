@@ -39,13 +39,13 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	partial := create("public-task", root.ID, "已有单边日期", &store.Schedule{DueDate: "2026-12-08", EstimateMinutes: &estimate})
 	unscheduled := create("public-task", root.ID, "尚未排期", nil)
 	boundary := create("public-task", root.ID, "保持日期的前置", &store.Schedule{StartDate: "2026-12-02", DueDate: "2026-12-02"})
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, partial.ID,
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, partial.ID,
 		store.UpdateRecordPlanTaskDependenciesInput{
 			Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+partial.ID),
 			Set:      []store.TaskDependency{{PredecessorID: boundary.ID, Kind: "finish_to_start"}},
 		})
 	must(t, err)
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: store.Schedule{EstimateMinutes: &estimate}}},
@@ -55,7 +55,7 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	must(t, err)
 	readPlan := func() store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, scheduler, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, scheduler, project.ID, root.ID)
 		must(t, err)
 		return plan
 	}

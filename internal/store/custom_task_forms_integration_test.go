@@ -84,19 +84,19 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		return totals
 	}
 	before := counts()
-	_, err = repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "mixed-pack", application)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "mixed-pack", application)
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_role")
 	if after := counts(); after != before {
 		t.Fatalf("failure on the later task left records, workflow state, receipts or events: before=%v after=%v", before, after)
 	}
 	application.ItemAssignments["inspect"] = store.TaskTemplateItemAssignments{AssigneeIDs: &reviewAssignees,
 		RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}}}
-	_, err = repo.ApplyTaskTemplate(ctx, builder, project.ID, parent.ID, "mixed-pack", application)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, builder, project.ID, parent.ID, "mixed-pack", application)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	if after := counts(); after != before {
 		t.Fatalf("denying role grants left tasks or receipt/audit state: before=%v after=%v", before, after)
 	}
-	result, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "mixed-pack", application)
+	result, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "mixed-pack", application)
 	must(t, err)
 	if len(result.Items) != 2 {
 		t.Fatalf("expected a two-task pack, got %+v", result.Items)
@@ -157,7 +157,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		len(updatedDetail.Fields) != 2 || updatedDetail.Fields[0].ID != "finding" {
 		t.Fatalf("new detail layout did not apply to an existing workflow instance: %+v", updatedDetail)
 	}
-	replayed, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "mixed-pack", application)
+	replayed, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "mixed-pack", application)
 	must(t, err)
 	if len(replayed.Items) != 2 || replayed.Items[1].ID != qa.ID || replayed.Items[1].Status != "review-queue" {
 		t.Fatalf("adoption changed an existing task's pinned workflow or pack replay: %+v", replayed.Items)
@@ -170,7 +170,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		RoleAssignments: map[string][]string{"builder": {builder.MemberID}}}
 	application.ItemAssignments["inspect"] = store.TaskTemplateItemAssignments{
 		RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}}}
-	fresh, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, newParent.ID, "mixed-pack", application)
+	fresh, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, newParent.ID, "mixed-pack", application)
 	must(t, err)
 	if len(fresh.Items) != 2 || fresh.Items[1].ID == qa.ID || fresh.Items[1].Status != "review-queue-v2" {
 		t.Fatalf("new pack failed to use the newly adopted workflow version: %+v", fresh.Items)

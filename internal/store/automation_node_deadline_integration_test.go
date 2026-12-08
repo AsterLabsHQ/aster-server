@@ -95,7 +95,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	setPlan := func(recordID string, revision int64, nodes ...store.RecordPlanNodeSchedule) store.RecordPlanSettings {
 		t.Helper()
-		settings, err := repo.UpdateRecordPlan(ctx, admin, project.ID, recordID, store.UpdateRecordPlanInput{
+		settings, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, recordID, store.UpdateRecordPlanInput{
 			RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, recordID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, recordID), RecordPlanSettings: store.RecordPlanSettings{Revision: revision, NodeSchedules: nodes},
 		})
 		must(t, err)

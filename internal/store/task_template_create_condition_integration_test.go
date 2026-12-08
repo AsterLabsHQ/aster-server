@@ -82,7 +82,7 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *store.
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 	assertSelectorProjection := func(actor store.Principal, allowed bool) {
 		t.Helper()
-		catalog, err := repo.TaskTemplateCatalog(ctx, actor, project.ID)
+		catalog, err := store.PlanningForTest(repo).TaskTemplateCatalog(ctx, actor, project.ID)
 		must(t, err)
 		var public, protected *store.TaskTemplate
 		for i := range catalog.Items {

@@ -5,14 +5,13 @@ import (
 	"database/sql"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/planningkit"
 )
 
-const planTopologyManagePermission = "plan_topology.manage"
-
-type planTopologyContextKey struct{}
+const planTopologyManagePermission = planningkit.PlanTopologyManagePermission
 
 func planTopologyAuthorityRequired() error {
-	return &Error{Code: "record_plan_topology_admin_required", Message: "需要租户管理员权限才能操作完整排期依赖图", Status: 403}
+	return planningkit.PlanTopologyAuthorityRequired()
 }
 
 // A plan topology command can examine incidence across this tenant's plans.
@@ -34,13 +33,9 @@ func authorizePlanTopology(ctx context.Context, tx *sql.Tx, actor Principal, wri
 	if err != nil {
 		return ctx, err
 	}
-	return context.WithValue(ctx, planTopologyContextKey{}, scope), nil
+	return planningkit.WithPlanTopologyContext(ctx, scope), nil
 }
 
 func requirePlanTopology(ctx context.Context, tx *sql.Tx, tenantID string) error {
-	scope, ok := ctx.Value(planTopologyContextKey{}).(authz.Context)
-	if !ok || scope.Transaction() != tx || scope.TenantID() != tenantID || scope.Permission().ID() != planTopologyManagePermission {
-		return planTopologyAuthorityRequired()
-	}
-	return nil
+	return planningkit.RequirePlanTopology(ctx, tx, tenantID)
 }

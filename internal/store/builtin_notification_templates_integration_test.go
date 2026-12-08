@@ -79,7 +79,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 
 			local := time.Now().In(zone).AddDate(0, 0, 2)
 			remindAt := time.Date(local.Year(), local.Month(), local.Day(), 9, 0, 0, 0, zone)
-			_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
+			_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
 				RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID),
 				RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{
 					NodeID: tc.nextNode, Schedule: store.Schedule{DueDate: remindAt.AddDate(0, 0, 1).Format(time.DateOnly)},

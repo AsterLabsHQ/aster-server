@@ -54,7 +54,7 @@ func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T)
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: upstream.ID, RootRecordID: remote.ID, ActivityID: "record:" + remote.ID},
 	})
 	must(t, err)
-	plan, err := repo.RecordPlan(ctx, admin, downstream.ID, root.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, downstream.ID, root.ID)
 	must(t, err)
 	var proofID string
 	for _, row := range plan.Rows {

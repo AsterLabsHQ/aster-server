@@ -293,27 +293,6 @@ func invalidTaskTemplateItemValues() error {
 	return invalid("invalid_task_template_item_values", "每个子任务须填写 1 至 80 个模板允许的字段，字段值不能为 null")
 }
 
-func validateTaskTemplateInput(template TaskTemplate, input ApplyTaskTemplateInput) error {
-	items := indexBy(template.Items, func(item TaskTemplateItem) string { return item.ID })
-	for id := range input.ItemAssignments {
-		if items[id].ID == "" {
-			return invalid("invalid_task_template_item_assignments", "子任务指派须引用当前任务模板中的子任务标识")
-		}
-	}
-	for id, values := range input.ItemValues {
-		item := items[id]
-		if item.ID == "" {
-			return invalidTaskTemplateItemValues()
-		}
-		for fieldID := range values {
-			if !slices.Contains(item.InputFieldIDs, fieldID) {
-				return invalidTaskTemplateItemValues()
-			}
-		}
-	}
-	return nil
-}
-
 func validateTaskTemplateDependencies(items map[string]TaskTemplateItem) error {
 	visiting := make(map[string]bool, len(items))
 	visited := make(map[string]bool, len(items))

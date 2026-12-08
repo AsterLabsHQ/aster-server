@@ -30,6 +30,7 @@ import (
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/viewskit"
 )
@@ -291,6 +292,10 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	workTime, _ := data.(planningapi.WorkTimeStore)
 	dateRuleBindings, _ := data.(planningapi.DateRuleBindingsStore)
 	personalPlan, _ := data.(planningapi.PersonalPlanStore)
+	taskTemplates, _ := data.(planningapi.TaskTemplatesStore)
+	nodeTasks, _ := data.(planningapi.NodeTasksStore)
+	recordPlan, _ := data.(planningapi.RecordPlanStore)
+	planBaselines, _ := data.(planningapi.PlanBaselinesStore)
 	planningSvc, _ := data.(planningapi.Service)
 	workItemQueryReader, _ := data.(workitemqueryapi.Reader)
 	workItems, _ := data.(workitemapi.Service)
@@ -303,8 +308,10 @@ func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *k
 	if err := Register(server, data, Config{
 		Identity: testIdentity(data), OpenPlatform: testOpenPlatform(data),
 		HolidayCalendars: holidays, WorkCalendars: workCalendars, PlanningTeams: planningTeams, WorkTime: workTime,
-		DateRuleBindings: dateRuleBindings, PersonalPlan: personalPlan, Planning: planningSvc,
-		Views: viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader, WorkItem: workItems,
+		DateRuleBindings: dateRuleBindings, PersonalPlan: personalPlan,
+		TaskTemplates: taskTemplates, NodeTasks: nodeTasks, RecordPlan: recordPlan, PlanBaselines: planBaselines,
+		Planning: planningSvc,
+		Views:    viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader, WorkItem: workItems,
 		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Review: reviews, Definition: definition,
 	}); err != nil {
 		t.Fatal(err)
@@ -335,6 +342,13 @@ func workItemActorPrincipal(actor domainworkitem.Actor) store.Principal {
 func viewsActorPrincipal(actor viewskit.Actor) store.Principal {
 	return store.PrincipalFromViewsActor(actor)
 }
+
+func planningActorPrincipal(actor planningkit.Actor) store.Principal {
+	return store.PrincipalFromPlanningActor(actor)
+}
+
+type taskTemplatesTestStore = planningapi.TaskTemplatesStore
+type recordPlanTestStoreInterface = planningapi.RecordPlanStore
 
 type testInstallationResolver interface {
 	ResolveApplicationToken(context.Context, string) (authz.InstallationBearer, error)

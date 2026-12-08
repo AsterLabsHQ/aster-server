@@ -75,7 +75,7 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 	}
 	readNode := func(actor store.Principal, id string) store.RecordPlanRow {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, actor, project.ID, id)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, project.ID, id)
 		must(t, err)
 		index := slices.IndexFunc(plan.Rows, func(row store.RecordPlanRow) bool { return row.NodeID == "review" })
 		if index < 0 {

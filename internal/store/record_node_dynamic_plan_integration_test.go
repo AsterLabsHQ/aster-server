@@ -53,7 +53,7 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		t.Fatalf("wrong dynamic default or a synthetic estimate for an empty node: %+v", initial)
 	}
 	total := 600
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{
 			{NodeID: "intake", Schedule: store.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-07", EstimateMinutes: &total}},
 		}},
@@ -122,22 +122,22 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 	for i := range 100 {
 		createTask("open-task", "intake", fmt.Sprintf("估分补充任务 %03d", i), 1, ownerA.MemberID)
 	}
-	listed, err := repo.ListRecordNodeTasks(ctx, ownerA, project.ID, item.ID, "intake")
+	listed, err := store.PlanningForTest(repo).ListRecordNodeTasks(ctx, ownerA, project.ID, item.ID, "intake")
 	must(t, err)
 	more := read(ownerA)
 	if len(listed.Items) != 100 || !listed.Truncated || more.Dynamic.VisibleTaskCount != 102 ||
 		more.Dynamic.TaskEstimateMinutes != 430 || *more.OwnSchedule.EstimateMinutes != 340 {
 		t.Fatalf("dynamic read truncated with the node task list or mixed scopes: %+v", more.Dynamic)
 	}
-	binding, err := repo.GetRecordTaskNodeBinding(ctx, admin, project.ID, item.ID, participantTask.ID)
+	binding, err := store.PlanningForTest(repo).GetRecordTaskNodeBinding(ctx, admin, project.ID, item.ID, participantTask.ID)
 	must(t, err)
-	x, err := repo.SetRecordTaskNode(ctx, admin, project.ID, item.ID, participantTask.ID,
+	x, err := store.PlanningForTest(repo).SetRecordTaskNode(ctx, admin, project.ID, item.ID, participantTask.ID,
 		store.SetRecordTaskNodeInput{BindingRevision: binding.BindingRevision})
 	must(t, err)
 	if after := read(participant); after.OwnSchedule != nil || after.Dynamic.ParticipantCount != 0 || after.Dynamic.VisibleTaskCount != 101 {
 		t.Fatalf("detached work still affected dynamic allocation: %+v", after)
 	}
-	_, err = repo.SetRecordTaskNode(ctx, admin, project.ID, item.ID, participantTask.ID,
+	_, err = store.PlanningForTest(repo).SetRecordTaskNode(ctx, admin, project.ID, item.ID, participantTask.ID,
 		store.SetRecordTaskNodeInput{BindingRevision: x.BindingRevision, NodeID: "intake"})
 	must(t, err)
 

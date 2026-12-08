@@ -146,7 +146,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	assertRoster(private.ID, "build", "zhou")
 	assertRoster(private.ID, "verify", "zhou")
 
-	child, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, item.ID, "delivery-pack", store.ApplyTaskTemplateInput{})
+	child, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, item.ID, "delivery-pack", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(child.Items) != 1 {
 		t.Fatalf("expected one child task: %+v", child.Items)

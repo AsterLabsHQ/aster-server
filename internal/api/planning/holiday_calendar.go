@@ -27,10 +27,12 @@ import (
 const (
 	maxPlanningJSONBody        = 1 << 16
 	maxHolidayCalendarJSONBody = 1 << 16
+	maxRecordValueJSONBody     = 1 << 18
 	maxPlanningTeamJSONBody    = 1 << 19
 	maxConfigPlanningJSONBody  = 1 << 20
 	maxPlanningTeamRosterIDs   = 1000
 	scopeWorkItemsRead         = "work_items:read"
+	scopeWorkItemsWrite        = "work_items:write"
 )
 
 var planningIdentifierPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
@@ -83,6 +85,46 @@ type PersonalPlanStore interface {
 	UpdateRecordNodePersonalPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string, input planningkit.UpdateRecordNodePersonalPlanInput) (planningkit.RecordNodePersonalPlan, error)
 }
 
+// TaskTemplatesStore is the narrow domain interface for task-template catalog,
+// schedule preview, and instantiation routes.
+type TaskTemplatesStore interface {
+	TaskTemplateCatalog(ctx context.Context, actor planningkit.Actor, projectID string) (domainplanning.TaskTemplateCatalog, error)
+	PreviewTaskTemplateSchedule(ctx context.Context, actor planningkit.Actor, projectID, recordID, templateID string, input domainplanning.TaskTemplateScheduleInput) (domainplanning.TaskTemplateSchedulePreview, error)
+	ApplyTaskTemplate(ctx context.Context, actor planningkit.Actor, projectID, recordID, templateID string, input domainplanning.ApplyTaskTemplateInput) (domainplanning.ApplyTaskTemplateResult, error)
+}
+
+// NodeTasksStore is the narrow domain interface for node task listing and
+// task-to-node binding routes.
+type NodeTasksStore interface {
+	ListRecordNodeTasks(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string) (domainplanning.RecordNodeTasks, error)
+	GetRecordTaskNodeBinding(ctx context.Context, actor planningkit.Actor, projectID, recordID, taskID string) (domainplanning.RecordTaskNodeBinding, error)
+	SetRecordTaskNode(ctx context.Context, actor planningkit.Actor, projectID, recordID, taskID string, input domainplanning.SetRecordTaskNodeInput) (domainplanning.RecordTaskNodeBinding, error)
+}
+
+// RecordPlanStore is the narrow domain interface for plan tree reads, settings,
+// activity revisions, dependencies, and date rules.
+type RecordPlanStore interface {
+	RecordPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID string) (domainplanning.RecordPlan, error)
+	RecordPlanWithOptions(ctx context.Context, actor planningkit.Actor, projectID, recordID string, options domainplanning.RecordPlanOptions) (domainplanning.RecordPlan, error)
+	RecordPlanActivityRevision(ctx context.Context, actor planningkit.Actor, projectID, rootID, activityID string) (domainplanning.RecordPlanActivityRevisionResult, error)
+	UpdateRecordPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanInput) (domainplanning.RecordPlanSettings, error)
+	UpdateRecordPlanTaskDependencies(ctx context.Context, actor planningkit.Actor, projectID, rootID, taskID string, input domainplanning.UpdateRecordPlanTaskDependenciesInput) (domainplanning.RecordPlanTaskDependencyResult, error)
+	UpdateRecordPlanActivityDependencies(ctx context.Context, actor planningkit.Actor, projectID, rootID string, input domainplanning.UpdateRecordPlanActivityDependenciesInput) (domainplanning.RecordPlanActivityDependencyResult, error)
+	UpdateRecordPlanDateRules(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanDateRulesInput) (domainplanning.UpdateRecordPlanDateRulesResult, error)
+}
+
+// PlanBaselinesStore is the narrow domain interface for plan baseline CRUD,
+// batch creation, and comparison routes.
+type PlanBaselinesStore interface {
+	ListRecordPlanBaselines(ctx context.Context, actor planningkit.Actor, projectID, recordID string) (domainplanning.RecordPlanBaselineList, error)
+	RecordPlanBaseline(ctx context.Context, actor planningkit.Actor, projectID, recordID, baselineID string) (domainplanning.RecordPlanBaseline, error)
+	CreateRecordPlanBaseline(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.CreateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error)
+	UpdateRecordPlanBaseline(ctx context.Context, actor planningkit.Actor, projectID, recordID, baselineID string, input domainplanning.UpdateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error)
+	DeleteRecordPlanBaseline(ctx context.Context, actor planningkit.Actor, projectID, recordID, baselineID string) error
+	BatchCreateRecordPlanBaselines(ctx context.Context, actor planningkit.Actor, projectID string, input domainplanning.BatchCreateRecordPlanBaselinesInput) (domainplanning.BatchCreateRecordPlanBaselinesResult, error)
+	CompareRecordPlanBaselines(ctx context.Context, actor planningkit.Actor, projectID, recordID string, input domainplanning.CompareRecordPlanBaselinesInput) (domainplanning.RecordPlanBaselineCompareResult, error)
+}
+
 // Service combines all planning bounded-context HTTP handler dependencies.
 type Service interface {
 	HolidayCalendarStore
@@ -91,6 +133,10 @@ type Service interface {
 	WorkTimeStore
 	DateRuleBindingsStore
 	PersonalPlanStore
+	TaskTemplatesStore
+	NodeTasksStore
+	RecordPlanStore
+	PlanBaselinesStore
 }
 
 // Route pairs one authorization boundary entry with its authenticated handler.
@@ -154,6 +200,42 @@ func WithPersonalPlan(store PersonalPlanStore) Option {
 	}
 }
 
+// WithTaskTemplates configures the task templates store on Handler.
+func WithTaskTemplates(store TaskTemplatesStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.taskTemplates = store
+		}
+	}
+}
+
+// WithNodeTasks configures the node tasks store on Handler.
+func WithNodeTasks(store NodeTasksStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.nodeTasks = store
+		}
+	}
+}
+
+// WithRecordPlan configures the record plan store on Handler.
+func WithRecordPlan(store RecordPlanStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.recordPlan = store
+		}
+	}
+}
+
+// WithPlanBaselines configures the plan baselines store on Handler.
+func WithPlanBaselines(store PlanBaselinesStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.planBaselines = store
+		}
+	}
+}
+
 // WithService configures all planning sub-stores backed by svc unless already set.
 func WithService(svc Service) Option {
 	return func(h *Handler) {
@@ -178,6 +260,18 @@ func WithService(svc Service) Option {
 		if h.personalPlan == nil {
 			h.personalPlan = svc
 		}
+		if h.taskTemplates == nil {
+			h.taskTemplates = svc
+		}
+		if h.nodeTasks == nil {
+			h.nodeTasks = svc
+		}
+		if h.recordPlan == nil {
+			h.recordPlan = svc
+		}
+		if h.planBaselines == nil {
+			h.planBaselines = svc
+		}
 	}
 }
 
@@ -199,6 +293,10 @@ type Handler struct {
 	workTime         WorkTimeStore
 	dateRuleBindings DateRuleBindingsStore
 	personalPlan     PersonalPlanStore
+	taskTemplates    TaskTemplatesStore
+	nodeTasks        NodeTasksStore
+	recordPlan       RecordPlanStore
+	planBaselines    PlanBaselinesStore
 	observeErrorCode func(context.Context, string)
 	logFailure       func(context.Context, string, string, error)
 }
@@ -484,4 +582,26 @@ func validateObjectProperties(raw []byte, properties ...string) error {
 		}
 	}
 	return nil
+}
+
+func validIdentifier(value string) bool {
+	return planningIdentifierPattern.MatchString(value)
+}
+
+func validIdentifiers(values []string) bool {
+	for _, value := range values {
+		if !validIdentifier(value) {
+			return false
+		}
+	}
+	return true
+}
+
+func validRoleAssignments(assignments map[string][]string) bool {
+	for roleID, members := range assignments {
+		if !validIdentifier(roleID) || members == nil || !validIdentifiers(members) {
+			return false
+		}
+	}
+	return true
 }

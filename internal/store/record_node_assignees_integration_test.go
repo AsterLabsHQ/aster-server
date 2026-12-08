@@ -111,7 +111,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	if !myWorkContains(first) || !myWorkContains(second) {
 		t.Fatal("active direct node assignments were not shown in My Work")
 	}
-	plan, err := repo.RecordPlan(ctx, owner, project.ID, item.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, owner, project.ID, item.ID)
 	must(t, err)
 	if !slices.ContainsFunc(plan.Rows, func(row store.RecordPlanRow) bool {
 		return row.NodeID == "intake" && slices.Equal(row.AssigneeIDs, []string{second.MemberID, first.MemberID})

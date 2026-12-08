@@ -89,7 +89,7 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 	}
 	readLocalPlan := func(actor store.Principal) store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, actor, localProject.ID, created.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, localProject.ID, created.ID)
 		must(t, err)
 		return plan
 	}

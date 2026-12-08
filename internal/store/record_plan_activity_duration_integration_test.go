@@ -35,7 +35,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	must(t, err)
 	zero, duration := 0, 3
 	beforeNode := store.Schedule{StartDate: "2026-12-10", DueDate: "2026-12-11", EstimateMinutes: &zero}
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID), RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: beforeNode}},
 		},
@@ -50,7 +50,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	dependent := createTask("后序工序", &store.Schedule{StartDate: "2026-12-15", DueDate: "2026-12-15"})
 	undated := createTask("未排期工序", nil)
 	nodeID, dependentID, undatedID := "node:"+root.ID+":intake", "record:"+dependent.ID, "record:"+undated.ID
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		TargetID: dependentID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, dependentID),
 		Set: []store.PlanActivityDependency{{PredecessorID: nodeID, Kind: "finish_to_start"}},
 	})
@@ -60,7 +60,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	must(t, err)
 	read := func(id string) store.RecordPlanRow {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, root.ID)
 		must(t, err)
 		index := slices.IndexFunc(plan.Rows, func(row store.RecordPlanRow) bool { return row.ID == id })
 		if index < 0 {

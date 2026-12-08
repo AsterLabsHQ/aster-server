@@ -7,7 +7,9 @@ import (
 	"slices"
 	"testing"
 
+	domainplanning "ones.local/backend/internal/domain/planning"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/planningkit"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
@@ -171,9 +173,9 @@ func TestAuthorizationGanttHiddenDatesDependenciesAndPeersHTTPOnPostgres(t *test
 	}
 	hidden := createGanttTask(t, world, world.project.ID, root.ID, "private-plan-task", "Hidden successor", "2026-06-05", "2026-06-09")
 	assertUnchanged("hidden task creation", hidden.ID)
-	proof := authzWorldResult(world.repo.RecordPlanActivityRevision(world.ctx, world.admin, world.project.ID, root.ID, "record:"+hidden.ID)).require(t)
-	authzWorldResult(world.repo.UpdateRecordPlanTaskDependencies(world.ctx, world.admin, world.project.ID, root.ID, hidden.ID,
-		store.UpdateRecordPlanTaskDependenciesInput{Revision: proof.Revision, Set: []store.TaskDependency{{PredecessorID: local.ID, Kind: "finish_to_start"}}})).require(t)
+	proof := authzWorldResult(world.planning.RecordPlanActivityRevision(world.ctx, planningActorForAPITest(t, world.admin), world.project.ID, root.ID, "record:"+hidden.ID)).require(t)
+	authzWorldResult(world.planning.UpdateRecordPlanTaskDependencies(world.ctx, planningActorForAPITest(t, world.admin), world.project.ID, root.ID, hidden.ID,
+		domainplanning.UpdateRecordPlanTaskDependenciesInput{Revision: proof.Revision, Set: []domainplanning.TaskDependency{{PredecessorID: local.ID, Kind: "finish_to_start"}}})).require(t)
 	assertUnchanged("hidden task dependency", hidden.ID)
 	if !slices.ContainsFunc(ownerPage().Dependencies, func(edge queryschedule.Dependency) bool {
 		return edge.Predecessor.ActivityID == "record:"+local.ID && edge.Target.ActivityID == "record:"+hidden.ID
@@ -204,7 +206,7 @@ func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath s
 	if len(localPage.CriticalPaths) != 1 || localPage.CriticalPaths[0].Partial || len(localPage.PeerBars) != 0 {
 		t.Fatalf("expected one complete local path without peer bars: %+v", localPage)
 	}
-	proof := authzWorldResult(world.repo.RecordPlanActivityRevision(world.ctx, world.admin, donor.ID, donorRoot.ID, "record:"+donorTask.ID)).require(t)
+	proof := authzWorldResult(world.planning.RecordPlanActivityRevision(world.ctx, planningActorForAPITest(t, world.admin), donor.ID, donorRoot.ID, "record:"+donorTask.ID)).require(t)
 	linked := true
 	authzWorldResult(world.repo.UpdateCrossProjectPlanDependency(world.ctx, world.admin, donor.ID, donorRoot.ID,
 		store.UpdateCrossProjectPlanDependencyInput{Revision: proof.Revision, TargetID: "record:" + donorTask.ID,
@@ -240,7 +242,7 @@ func assertFilteredGanttPeerNode(t *testing.T, world authzWorkItemWorld, window 
 ) {
 	t.Helper()
 	donorNode := "node:" + donorRoot.ID + ":intake"
-	proof := authzWorldResult(world.repo.RecordPlanActivityRevision(world.ctx, world.admin, donor.ID, donorRoot.ID, donorNode)).require(t)
+	proof := authzWorldResult(world.planning.RecordPlanActivityRevision(world.ctx, planningActorForAPITest(t, world.admin), donor.ID, donorRoot.ID, donorNode)).require(t)
 	predecessor := store.CrossProjectPlanEndpoint{ProjectID: world.project.ID, RootRecordID: root.ID, ActivityID: "record:" + local.ID}
 	offset := 1
 	rulePath := "/open/v1/projects/" + donor.ID + "/records/" + donorRoot.ID + "/plan/cross-project-date-rules"
@@ -322,13 +324,16 @@ func configureGanttWorkflow(workflow *store.ProjectWorkflow, nodeName string) {
 
 func setGanttNodeSchedule(t *testing.T, world authzWorkItemWorld, projectID, recordID string, schedule store.Schedule) {
 	t.Helper()
-	plan := authzWorldResult(world.repo.RecordPlan(world.ctx, world.admin, projectID, recordID)).require(t)
+	adminActor := planningActorForAPITest(t, world.admin)
+	plan := authzWorldResult(world.planning.RecordPlan(world.ctx, adminActor, projectID, recordID)).require(t)
 	if plan.Settings.FullRevision == nil {
 		t.Fatal("complete plan revision missing for fixture setup")
 	}
-	authzWorldResult(world.repo.UpdateRecordPlan(world.ctx, world.admin, projectID, recordID, store.UpdateRecordPlanInput{
+	authzWorldResult(world.planning.UpdateRecordPlan(world.ctx, adminActor, projectID, recordID, domainplanning.UpdateRecordPlanInput{
 		RecordRevision: plan.WorkItemRevision, SettingsRevision: *plan.Settings.FullRevision,
-		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: schedule}}},
+		RecordPlanSettings: domainplanning.RecordPlanSettings{NodeSchedules: []domainplanning.RecordPlanNodeSchedule{{
+			NodeID: "intake", Schedule: planningkit.Schedule{StartDate: schedule.StartDate, DueDate: schedule.DueDate, EstimateMinutes: schedule.EstimateMinutes},
+		}}},
 	})).require(t)
 }
 

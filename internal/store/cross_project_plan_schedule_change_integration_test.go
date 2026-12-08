@@ -67,7 +67,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 		{NodeID: "quick", Schedule: store.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-09"}},
 		{NodeID: "ship", Schedule: store.Schedule{StartDate: "2026-12-15", DueDate: "2026-12-15"}},
 	}}
-	_, err = repo.UpdateRecordPlan(ctx, admin, target.ID, right.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, target.ID, right.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, target.ID, right.ID), RecordPlanSettings: settings})
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, target.ID, right.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, target.ID, right.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, target.ID, right.ID), RecordPlanSettings: settings})
 	must(t, err)
 	calendar, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{
 		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-10", Working: false}},
@@ -75,7 +75,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	must(t, err)
 	readTarget := func() store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, editor, target.ID, right.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, editor, target.ID, right.ID)
 		must(t, err)
 		return plan
 	}
@@ -242,7 +242,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 		t.Fatal("batch undo failed to restore original cross-project dates")
 	}
 
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, target.ID, right.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, target.ID, right.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, target.ID, right.ID, "record:"+protected.ID), TargetID: "record:" + protected.ID,
 		Set: []store.PlanActivityDependency{{PredecessorID: build.ActivityID, Kind: "finish_to_start"}},
 	})

@@ -264,7 +264,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	const key = "formula-receipt"
 	parent, err := createRecordForTest(repo, ctx, actor, project.ID, input, key)
 	must(t, err)
-	tasks, err := repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, "bundle", store.ApplyTaskTemplateInput{})
+	tasks, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, "bundle", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if string(parent.Values["converted"]) != `"9"` || len(tasks.Items) != 1 || string(tasks.Items[0].Values["removed"]) != `"14"` {
 		t.Fatalf("initial responses omitted computed values: %v %+v", parent.Values, tasks)
@@ -297,7 +297,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	must(t, err)
 	repeated, err = createRecordForTest(repo, ctx, actor, project.ID, input, key)
 	must(t, err)
-	repeatedTasks, err := repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, "bundle", store.ApplyTaskTemplateInput{})
+	repeatedTasks, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, "bundle", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if repeated.ID != parent.ID || repeated.Revision != parent.Revision || len(repeated.Values) != 0 || len(repeatedTasks.Items) != 1 ||
 		repeatedTasks.Items[0].ID != tasks.Items[0].ID || len(repeatedTasks.Items[0].Values) != 0 {

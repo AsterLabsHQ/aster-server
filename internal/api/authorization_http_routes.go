@@ -109,6 +109,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		planningapi.WithWorkTime(svc.workTime),
 		planningapi.WithDateRuleBindings(svc.dateRuleBindings),
 		planningapi.WithPersonalPlan(svc.personalPlan),
+		planningapi.WithTaskTemplates(svc.taskTemplates),
+		planningapi.WithNodeTasks(svc.nodeTasks),
+		planningapi.WithRecordPlan(svc.recordPlan),
+		planningapi.WithPlanBaselines(svc.planBaselines),
 		planningapi.WithService(svc.planning),
 		planningapi.WithErrorCodeObserver(captureAccessLogErrorCode),
 		planningapi.WithFailureLogger(logRequestFailure),
@@ -611,23 +615,24 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		mountMetrics(metricsHandler.MetricChartSnapshotHistoryRoute()),
 		mountMetrics(metricsHandler.MetricChartSnapshotRoute()),
 		mountMetrics(metricsHandler.ExportMetricChartCSVRoute()),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/task-templates", svc.taskTemplates, workItemsRead),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:apply", svc.applyTaskTemplate, workItemsWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:preview-schedule", svc.previewTaskTemplateSchedule, workItemsWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan", svc.recordPlan, workItemsRead),
-		member(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/plan", svc.updateRecordPlan),
 	)
+	for _, route := range planningHandler.TaskTemplateRoutes() {
+		bindings = append(bindings, mountPlanningActor(route))
+	}
+	for _, route := range planningHandler.RecordPlanCoreRoutes() {
+		bindings = append(bindings, mountPlanningActor(route))
+	}
 	for _, route := range planningHandler.PersonalPlanRoutes() {
 		bindings = append(bindings, mountPlanningActor(route))
 	}
+	for _, route := range planningHandler.RecordNodeTaskRoutes() {
+		bindings = append(bindings, mountPlanningActor(route))
+	}
+	bindings = append(bindings, mountPlanningActor(planningHandler.RecordPlanDateRulesRoute()))
+	for _, route := range planningHandler.RecordPlanDependencyRoutes() {
+		bindings = append(bindings, mountPlanningActor(route))
+	}
 	bindings = append(bindings,
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/tasks", svc.listRecordNodeTasks, workItemsRead),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node", svc.getRecordTaskNodeBinding, workItemsRead),
-		memberOrInstallation(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node", svc.setRecordTaskNode, workItemsReadWrite),
-		member(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/plan/date-rules", svc.updateRecordPlanDateRules),
-		memberOrInstallation(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}/plan/task-dependencies/{taskId}", svc.updateRecordPlanTaskDependencies, workItemsReadWrite),
-		memberOrInstallation(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}/plan/activity-dependencies", svc.updateRecordPlanActivityDependencies, workItemsReadWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan/activity-revision", svc.recordPlanActivityRevision, workItemsRead),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies", svc.listCrossProjectPlanDependencies, workItemsRead),
 		memberOrInstallation(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies", svc.updateCrossProjectPlanDependency, workItemsReadWrite),
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules", svc.listCrossProjectPlanDateRules, workItemsRead),
@@ -646,13 +651,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:reset", svc.resetRecordPlanDraft, workItemsReadWrite),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:preview", svc.previewRecordPlanDraft, workItemsReadWrite),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:publish", svc.publishRecordPlanDraft, workItemsReadWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines", svc.listRecordPlanBaselines, workItemsRead),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines", svc.createRecordPlanBaseline),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", svc.recordPlanBaseline, workItemsRead),
-		member(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", svc.updateRecordPlanBaseline),
-		member(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", svc.deleteRecordPlanBaseline),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare", svc.compareRecordPlanBaselines, workItemsRead),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/plan-baselines:batch-create", svc.batchCreateRecordPlanBaselines),
+	)
+	for _, route := range planningHandler.RecordPlanBaselineRoutes() {
+		bindings = append(bindings, mountPlanningActor(route))
+	}
+	bindings = append(bindings,
 		workItemMemberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records", workItemHandler.CreateWorkItem, workItemsReadWrite),
 		mountWorkItemQuery(workItemQueryHandler.ListRecordsRoute()),
 		mountWorkItemQuery(workItemQueryHandler.QueryRecordsRoute()),

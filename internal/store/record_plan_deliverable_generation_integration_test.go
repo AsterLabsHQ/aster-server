@@ -94,7 +94,7 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 	assertCreationCounts(4, 2)
 	planFor := func(actor store.Principal) store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, actor, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		return plan
 	}
@@ -177,7 +177,7 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 	}
 	fresh, err := createRecordForTest(repo, ctx, admin, project.ID, input, "generate-with-upgraded-config")
 	must(t, err)
-	freshPlan, err := repo.RecordPlan(ctx, admin, project.ID, fresh.ID)
+	freshPlan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, fresh.ID)
 	must(t, err)
 	newItems := rowFor(freshPlan, "node:"+fresh.ID+":intake").GeneratedDeliverables
 	if len(newItems) != 1 || newItems[0].Title != "新版节点送审包" || newItems[0].SourceConfigRevision != adopted.Revision || newItems[0].RecordID == nodeArtifact.RecordID {

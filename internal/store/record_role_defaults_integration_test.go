@@ -167,14 +167,14 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 		t.Fatalf("manual assignment or explicit empty assignment was overwritten: %+v", manuallyAssigned)
 	}
 	before = counts()
-	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, ordinary.ID, "quality-pack", store.ApplyTaskTemplateInput{ExpectedRoleDefaultsRevision: &initial})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, ordinary.ID, "quality-pack", store.ApplyTaskTemplateInput{ExpectedRoleDefaultsRevision: &initial})
 	requireDomainError(t, err, http.StatusConflict, "stale_role_defaults_revision")
 	if after := counts(); after != before {
 		t.Fatalf("guarded standalone task template wrote partial state: %v -> %v", before, after)
 	}
-	applied, err := repo.ApplyTaskTemplate(ctx, editor, project.ID, ordinary.ID, "quality-pack", store.ApplyTaskTemplateInput{ExpectedRoleDefaultsRevision: &latest})
+	applied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, ordinary.ID, "quality-pack", store.ApplyTaskTemplateInput{ExpectedRoleDefaultsRevision: &latest})
 	must(t, err)
-	taskReplay, err := repo.ApplyTaskTemplate(ctx, editor, project.ID, ordinary.ID, "quality-pack", store.ApplyTaskTemplateInput{ExpectedRoleDefaultsRevision: &initial})
+	taskReplay, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, ordinary.ID, "quality-pack", store.ApplyTaskTemplateInput{ExpectedRoleDefaultsRevision: &initial})
 	must(t, err)
 	if len(applied.Items) != 1 || len(taskReplay.Items) != 1 || applied.Items[0].ID != taskReplay.Items[0].ID ||
 		!slices.Equal(applied.Items[0].RoleAssignments["qa"], []string{owner.MemberID}) {

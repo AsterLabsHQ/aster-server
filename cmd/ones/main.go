@@ -241,13 +241,15 @@ func run(args []string) (runErr error) {
 	case "run-automation":
 		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":
-		repo := newStore(db, crossSpace.Hooks())
+		planningService := api.NewPlanningService(txManager)
+		repo := newStore(db, crossSpace.Hooks(), store.WithPlanningWriter(planningService.Writer()))
 		definitions := api.NewDefinitionService(txManager, identities,
 			api.WithDefinitionStore(repo),
 			definition.WithCrossSpaceHooks(crossSpace.Hooks()),
 		)
 		imports := api.NewImportExportService(txManager, repo)
 		workItems := api.NewWorkItemService(txManager, repo)
+		planningService.BindWorkItemWriter(workItems.Writer())
 		stopWorkers := startWorkflowJobs(processContext, repo, crossSpace, definitions, imports, workItems)
 		<-processContext.Done()
 		stopWorkers()
@@ -382,7 +384,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	panoramaReader := querypanorama.NewService(txManager)
 	metricsReader := querymetrics.NewService(txManager)
 	workItemQueryReader := queryworkitem.NewService(txManager)
-	repo := newStore(txManager.DB(), crossSpace.Hooks())
+	repo := newStore(txManager.DB(), crossSpace.Hooks(), store.WithPlanningWriter(planningService.Writer()))
 	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader, api.WithNotificationStore(repo))
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,

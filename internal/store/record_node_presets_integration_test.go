@@ -69,7 +69,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	must(t, err)
 	assertPlanEdge := func(recordID, targetID, predecessorID, kind string, scheduleLinked bool) {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, owner, project.ID, recordID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, owner, project.ID, recordID)
 		must(t, err)
 		for _, row := range plan.Rows {
 			if row.NodeID != targetID {
@@ -134,7 +134,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	override := create("移除实例的预设")
 	overrideFlow, err := confirm(override.ID, "intake", nodeActionFixtureRevision(t, repo, owner, project.ID, override.ID, "intake"), 1)
 	must(t, err)
-	patched, err := repo.UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, override.ID,
+	patched, err := store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, override.ID,
 		store.UpdateRecordPlanActivityDependenciesInput{TargetID: "node:" + override.ID + ":review", Revision: planActivityRevisionFixture(t, repo, owner, project.ID, override.ID, "node:"+override.ID+":review"),
 			Remove: []string{"node:" + override.ID + ":finance"}})
 	must(t, err)

@@ -201,7 +201,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	assertForbidden(err)
 	_, err = createRecordForTest(repo, ctx, creator, project.ID, store.CreateRecordInput{TypeID: "guarded-task", Title: "成员无法创建"}, "")
 	assertForbidden(err)
-	_, err = repo.ApplyTaskTemplate(ctx, creator, project.ID, issue.ID, "partially-guarded", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, creator, project.ID, issue.ID, "partially-guarded", store.ApplyTaskTemplateInput{})
 	assertForbidden(err)
 	_, err = createRecordForTest(repo, ctx, creator, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "父项创建也一起回滚",
 		TaskTemplate: &store.CreateRecordTaskTemplateInput{ID: "partially-guarded"}}, "action-policy-pack-rollback")
@@ -330,7 +330,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	_, err = setWorkItemArchived(repo, ctx, assignee, project.ID, issue.ID, lifecycleFixtureRevision(t, repo, assignee, project.ID, issue.ID), false)
 	assertForbidden(err)
 	assertUnchanged(before)
-	batch, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, issue.ID, "partially-guarded", store.ApplyTaskTemplateInput{})
+	batch, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, issue.ID, "partially-guarded", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(batch.Items) != 2 || batch.Items[1].OwnerID != issue.ID || !slices.Equal(batch.Items[1].PredecessorIDs, []string{batch.Items[0].ID}) {
 		t.Fatalf("admin action bypass did not leave ordinary task constraints active: %+v", batch)

@@ -68,32 +68,32 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t2.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t2.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, projectA.ID, root.ID, "record:"+t2.ID),
 		Set:      []store.TaskDependency{{PredecessorID: t1.ID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t4.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t4.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, projectA.ID, root.ID, "record:"+t4.ID),
 		Set:      []store.TaskDependency{{PredecessorID: t3.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
 	// Also link tSecret -> t2 so we verify hidden predecessor does NOT leak into editor's float!
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t2.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t2.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, projectA.ID, root.ID, "record:"+t2.ID),
 		Set:      []store.TaskDependency{{PredecessorID: tSecret.ID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
 
 	// Default RecordPlan does NOT compute criticalPath.
-	plain, err := repo.RecordPlan(ctx, admin, projectA.ID, root.ID)
+	plain, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, projectA.ID, root.ID)
 	must(t, err)
 	if plain.CriticalPath != nil {
 		t.Fatalf("default RecordPlan should omit criticalPath, got %+v", plain.CriticalPath)
 	}
 
 	// Editor cannot see tSecret: partial=true, projectEndDate=2026-06-05 (NOT 2026-06-12!), t1->t2 float=0.
-	editorPlan, err := repo.RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
+	editorPlan, err := store.PlanningForTest(repo).RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
 	must(t, err)
 	if editorPlan.CriticalPath == nil || !editorPlan.CriticalPath.Partial {
 		t.Fatalf("editor criticalPath must be partial due to hidden task: %+v", editorPlan.CriticalPath)
@@ -140,7 +140,7 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Remove tSecret dependency from t2, then delete tSecret so we can isolate cross-project partial vs visible behavior.
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t2.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t2.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, projectA.ID, root.ID, "record:"+t2.ID),
 		Remove:   []string{tSecret.ID},
 	})
@@ -148,7 +148,7 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	must(t, deleteWorkItemRecord(repo, ctx, admin, projectA.ID, tSecret.ID, lifecycleFixtureRevision(t, repo, admin, projectA.ID, tSecret.ID)))
 
 	// Editor still cannot access projectB -> peer ignored, partial=true, t4 still has float=2.
-	editorNoPeer, err := repo.RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
+	editorNoPeer, err := store.PlanningForTest(repo).RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
 	must(t, err)
 	if !editorNoPeer.CriticalPath.Partial {
 		t.Fatalf("expected partial=true when cross-project peer is inaccessible: %+v", editorNoPeer.CriticalPath)
@@ -158,12 +158,12 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	// Because partial follows the permission-filtered convention (not hidden-row existence), non-admin editor still sees partial=true while admin sees partial=false.
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), projectB.ID, editor.MemberID, "viewer")
 	must(t, err)
-	editorWithPeer, err := repo.RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
+	editorWithPeer, err := store.PlanningForTest(repo).RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
 	must(t, err)
 	if !editorWithPeer.CriticalPath.Partial {
 		t.Fatalf("expected partial=true for permission-filtered non-admin reader even with no hidden rows: %+v", editorWithPeer.CriticalPath)
 	}
-	adminWithPeer, err := repo.RecordPlanWithOptions(ctx, admin, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
+	adminWithPeer, err := store.PlanningForTest(repo).RecordPlanWithOptions(ctx, admin, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
 	must(t, err)
 	if adminWithPeer.CriticalPath.Partial {
 		t.Fatalf("expected partial=false for project admin with full access to both projects: %+v", adminWithPeer.CriticalPath)
@@ -183,7 +183,7 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO task_dependencies (tenant_id, project_id, task_id, predecessor_id, kind, schedule_linked)
 		VALUES ($1, $2, $3, $4, 'finish_to_start', true)`, admin.TenantID, projectA.ID, t1.ID, t2.ID)
 	must(t, err)
-	_, err = repo.RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
+	_, err = store.PlanningForTest(repo).RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
 	var domain *store.Error
 	if !errors.As(err, &domain) || domain.Status != http.StatusConflict || domain.Code != "plan_dependency_cycle" {
 		t.Fatalf("expected 409 plan_dependency_cycle, got %v", err)

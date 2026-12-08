@@ -143,7 +143,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	if !retained {
 		t.Fatal("changing a linked role removed the unrelated historical role assignment")
 	}
-	plan, err := repo.RecordPlan(ctx, admin, project.ID, item.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, item.ID)
 	must(t, err)
 	if !slices.ContainsFunc(plan.Rows, func(row store.RecordPlanRow) bool {
 		return row.NodeID == "intake" && len(row.AssigneeIDs) == 3 &&

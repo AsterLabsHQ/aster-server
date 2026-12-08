@@ -60,7 +60,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	minutes := func(value int) *int { return &value }
 	setPlan := func(project store.Project, record store.Record, values ...store.RecordPlanNodeSchedule) {
 		t.Helper()
-		_, err := repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, store.UpdateRecordPlanInput{
+		_, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, store.UpdateRecordPlanInput{
 			RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: values},
 		})
 		must(t, err)

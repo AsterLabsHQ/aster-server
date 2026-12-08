@@ -74,7 +74,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	must(t, err)
 	task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "task", OwnerID: source.ID, Title: "提交任务"}, "")
 	must(t, err)
-	plan, err := repo.RecordPlan(ctx, admin, project.ID, source.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, source.ID)
 	must(t, err)
 	artifact := func(bindingID string) store.Record {
 		t.Helper()
@@ -217,7 +217,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	nodeTask, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "node-task", OwnerID: source.ID, Title: "节点流任务",
 		RoleAssignments: map[string][]string{"reviewer": {last.MemberID}}}, "")
 	must(t, err)
-	plan, err = repo.RecordPlan(ctx, admin, project.ID, source.ID)
+	plan, err = store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, source.ID)
 	must(t, err)
 	nodeTaskArtifact := artifact(requiredNodeTask)
 	taskFlow, err := repo.RecordNodeFlow(ctx, last, project.ID, nodeTask.ID)

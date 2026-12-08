@@ -1627,6 +1627,35 @@ func (a recordPipelineAdapter) WriteRecordNodeAssigneesTx(ctx context.Context, t
 	return a.service.writeRecordNodeAssignees(ctx, access, record, nodeID, before, members, state, current, phase)
 }
 
+func (a recordPipelineAdapter) LoadWorkItemRevisionsTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, recordIDs []string, activeOnly bool) (map[string]WorkItemRevision, error) {
+	access := recordAccessFromContext(tx, accessCtx)
+	lifecycle := authzsql.NotDeleted
+	if activeOnly {
+		lifecycle = authzsql.Active
+	}
+	return access.loadWorkItemRevisions(ctx, recordIDs, lifecycle)
+}
+
+func (a recordPipelineAdapter) RequireWorkItemRevisionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, recordID string, expected WorkItemRevision) error {
+	access := recordAccessFromContext(tx, accessCtx)
+	return access.requireWorkItemRevision(ctx, recordID, expected)
+}
+
+func (a recordPipelineAdapter) ProjectRecordsTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, records []Record) error {
+	access := recordAccessFromContext(tx, accessCtx)
+	return access.projectRecords(ctx, records)
+}
+
+func (a recordPipelineAdapter) RequireRecordAudienceAfterWriteTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, recordID string) error {
+	access := recordAccessFromContext(tx, accessCtx)
+	return access.requireRecordAudienceAfterWrite(ctx, recordID)
+}
+
+func (a recordPipelineAdapter) CheckExpectedRoleDefaultsRevisionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, expected *int64) error {
+	access := recordAccessFromContext(tx, accessCtx)
+	return access.checkExpectedRoleDefaultsRevision(ctx, expected)
+}
+
 // --- Built-in project template sample seeder (wired directly to definition) ---
 
 type projectSampleRecord struct {

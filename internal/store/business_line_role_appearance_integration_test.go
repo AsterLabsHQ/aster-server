@@ -197,7 +197,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 		t.Fatalf("upgrade lost active role or selected workflow: %+v", migrated)
 	}
 
-	applied, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, routed.ID, "review-pack", store.ApplyTaskTemplateInput{})
+	applied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, routed.ID, "review-pack", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(applied.Items) != 1 || applied.Items[0].BusinessLineID != "target-line" {
 		t.Fatalf("generated task missed its hidden line: %+v", applied)

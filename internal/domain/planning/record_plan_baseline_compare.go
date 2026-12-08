@@ -1,68 +1,19 @@
-package store
+package planning
 
 import (
 	"context"
 	"database/sql"
 	"slices"
 	"time"
+
+	"ones.local/backend/internal/planningkit"
 )
 
-type CompareRecordPlanBaselinesInput struct {
-	BaselineID          string   `json:"baselineId"`
-	TargetBaselineID    string   `json:"targetBaselineId,omitempty"`
-	ChangedOnly         bool     `json:"changedOnly,omitempty"`
-	MinVarianceWorkdays *int     `json:"minVarianceWorkdays,omitempty"`
-	RowKinds            []string `json:"rowKinds,omitempty"`
-}
-
-type RecordPlanBaselineCompareRow struct {
-	ID                       string    `json:"id"`
-	Kind                     string    `json:"kind"`
-	ParentID                 string    `json:"parentId,omitempty"`
-	RecordID                 string    `json:"recordId"`
-	NodeID                   string    `json:"nodeId,omitempty"`
-	MilestoneID              string    `json:"milestoneId,omitempty"`
-	IsMilestone              bool      `json:"isMilestone,omitempty"`
-	Title                    string    `json:"title"`
-	Status                   string    `json:"status"`
-	BaseSchedule             *Schedule `json:"baseSchedule,omitempty"`
-	TargetSchedule           *Schedule `json:"targetSchedule,omitempty"`
-	BaseDurationWorkdays     *int      `json:"baseDurationWorkdays,omitempty"`
-	TargetDurationWorkdays   *int      `json:"targetDurationWorkdays,omitempty"`
-	StartVarianceWorkdays    *int      `json:"startVarianceWorkdays,omitempty"`
-	DueVarianceWorkdays      *int      `json:"dueVarianceWorkdays,omitempty"`
-	DurationVarianceWorkdays *int      `json:"durationVarianceWorkdays,omitempty"`
-	EstimateMinutesDelta     *int      `json:"estimateMinutesDelta,omitempty"`
-	AssigneesChanged         bool      `json:"assigneesChanged"`
-	BaseAssigneeIDs          []string  `json:"baseAssigneeIds,omitempty"`
-	TargetAssigneeIDs        []string  `json:"targetAssigneeIds,omitempty"`
-}
-
-type RecordPlanBaselineCompareSummary struct {
-	DelayedRowCount            int    `json:"delayedRowCount"`
-	AheadRowCount              int    `json:"aheadRowCount"`
-	AddedRowCount              int    `json:"addedRowCount"`
-	RemovedRowCount            int    `json:"removedRowCount"`
-	ChangedRowCount            int    `json:"changedRowCount"`
-	UnchangedRowCount          int    `json:"unchangedRowCount"`
-	BaseProjectEndDate         string `json:"baseProjectEndDate,omitempty"`
-	TargetProjectEndDate       string `json:"targetProjectEndDate,omitempty"`
-	ProjectEndVarianceWorkdays *int   `json:"projectEndVarianceWorkdays,omitempty"`
-}
-
-type RecordPlanBaselineCompareResult struct {
-	BaseBaseline   RecordPlanBaselineSummary        `json:"baseBaseline"`
-	TargetBaseline *RecordPlanBaselineSummary       `json:"targetBaseline,omitempty"`
-	Summary        RecordPlanBaselineCompareSummary `json:"summary"`
-	Rows           []RecordPlanBaselineCompareRow   `json:"rows"`
-	Partial        bool                             `json:"partial,omitempty"`
-}
-
 func normalizeCompareRecordPlanBaselinesInput(input CompareRecordPlanBaselinesInput) (CompareRecordPlanBaselinesInput, error) {
-	if !ValidWorkItemID(input.BaselineID) {
+	if !validWorkItemID(input.BaselineID) {
 		return CompareRecordPlanBaselinesInput{}, invalid("invalid_plan_baseline_compare", "请提供有效的基线标识")
 	}
-	if input.TargetBaselineID != "" && !ValidWorkItemID(input.TargetBaselineID) {
+	if input.TargetBaselineID != "" && !validWorkItemID(input.TargetBaselineID) {
 		return CompareRecordPlanBaselinesInput{}, invalid("invalid_plan_baseline_compare", "请提供有效的对比目标基线标识")
 	}
 	if input.MinVarianceWorkdays != nil && *input.MinVarianceWorkdays < 0 {
@@ -87,101 +38,93 @@ func normalizeCompareRecordPlanBaselinesInput(input CompareRecordPlanBaselinesIn
 	return input, nil
 }
 
-func (s *Store) CompareRecordPlanBaselines(ctx context.Context, actor Principal, projectID, recordID string, input CompareRecordPlanBaselinesInput) (RecordPlanBaselineCompareResult, error) {
-	ctx = s.withWorkItemWriter(ctx)
-	if !ValidWorkItemID(recordID) {
+// CompareRecordPlanBaselines compares a saved baseline against either another baseline or the live plan.
+func (s *Service) CompareRecordPlanBaselines(ctx context.Context, actor Actor, projectID, recordID string, input CompareRecordPlanBaselinesInput) (RecordPlanBaselineCompareResult, error) {
+	if !validWorkItemID(recordID) {
 		return RecordPlanBaselineCompareResult{}, invisibleRecord()
 	}
 	input, err := normalizeCompareRecordPlanBaselinesInput(input)
 	if err != nil {
 		return RecordPlanBaselineCompareResult{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return RecordPlanBaselineCompareResult{}, err
-	}
-	defer tx.Rollback()
-	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "record_plan.read")
-	if err != nil {
-		return RecordPlanBaselineCompareResult{}, err
-	}
-	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
-		return RecordPlanBaselineCompareResult{}, err
-	}
-	root, err := findRecord(ctx, tx, actor.TenantID, projectID, recordID)
-	if err != nil {
-		return RecordPlanBaselineCompareResult{}, err
-	}
-	baseBaseline, err := loadAndProjectRecordPlanBaseline(ctx, access, root, input.BaselineID)
-	if err != nil {
-		return RecordPlanBaselineCompareResult{}, err
-	}
-	calendar, err := s.loadTenantWorkCalendar(ctx, tx, actor.TenantID)
-	if err != nil {
-		return RecordPlanBaselineCompareResult{}, err
-	}
-	eval := newWorkCalendarEvaluator(calendar)
+	var result RecordPlanBaselineCompareResult
+	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		access, _, err := s.authorizeRecordResourceRead(ctx, tx, actor, projectID, "record_plan.read")
+		if err != nil {
+			return err
+		}
+		if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
+			return err
+		}
+		root, err := findRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+		if err != nil {
+			return err
+		}
+		baseBaseline, err := loadAndProjectRecordPlanBaseline(ctx, access, root, input.BaselineID)
+		if err != nil {
+			return err
+		}
+		calendar, err := loadTenantWorkCalendarTx(ctx, tx, actor.TenantID())
+		if err != nil {
+			return err
+		}
+		eval := newWorkCalendarEvaluator(calendar)
 
-	partial := baseBaseline.Partial || !access.admin || access.actor.IsApplication()
-	var targetSummary *RecordPlanBaselineSummary
-	var targetRows []RecordPlanBaselineRow
+		partial := baseBaseline.Partial || !access.admin || access.actor.IsApplication()
+		var targetSummary *RecordPlanBaselineSummary
+		var targetRows []RecordPlanBaselineRow
 
-	if input.TargetBaselineID != "" {
-		targetBaseline, err := loadAndProjectRecordPlanBaseline(ctx, access, root, input.TargetBaselineID)
-		if err != nil {
-			return RecordPlanBaselineCompareResult{}, err
+		if input.TargetBaselineID != "" {
+			targetBaseline, err := loadAndProjectRecordPlanBaseline(ctx, access, root, input.TargetBaselineID)
+			if err != nil {
+				return err
+			}
+			if targetBaseline.Partial {
+				partial = true
+			}
+			copySummary := targetBaseline.RecordPlanBaselineSummary
+			targetSummary = &copySummary
+			targetRows = targetBaseline.Rows
+		} else {
+			settings, err := loadRecordPlanSettings(ctx, tx, actor.TenantID(), projectID, recordID)
+			if err != nil {
+				return err
+			}
+			records, truncated, err := selectRecordPlanRows(ctx, access, recordID)
+			if err != nil {
+				return err
+			}
+			if truncated {
+				partial = true
+			}
+			extras, _, err := projectRecordPlanActivities(ctx, access, root, settings)
+			if err != nil {
+				return err
+			}
+			liveRows := orderRecordPlanRows(recordID, records, extras)
+			if err := projectRecordPlanPlannedDurations(ctx, tx, actor.TenantID(), projectID, liveRows); err != nil {
+				return err
+			}
+			targetRows = livePlanRowsToBaselineRows(ctx, eval, liveRows)
 		}
-		if targetBaseline.Partial {
-			partial = true
-		}
-		copySummary := targetBaseline.RecordPlanBaselineSummary
-		targetSummary = &copySummary
-		targetRows = targetBaseline.Rows
-	} else {
-		settings, err := loadRecordPlanSettings(ctx, tx, actor.TenantID, projectID, recordID)
-		if err != nil {
-			return RecordPlanBaselineCompareResult{}, err
-		}
-		records, truncated, err := selectRecordPlanRows(ctx, access, recordID)
-		if err != nil {
-			return RecordPlanBaselineCompareResult{}, err
-		}
-		if truncated {
-			partial = true
-		}
-		extras, _, err := projectRecordPlanActivities(ctx, access, root, settings)
-		if err != nil {
-			return RecordPlanBaselineCompareResult{}, err
-		}
-		liveRows := orderRecordPlanRows(recordID, records, extras)
-		if err := projectRecordPlanPlannedDurations(ctx, access, liveRows); err != nil {
-			return RecordPlanBaselineCompareResult{}, err
-		}
-		targetRows = livePlanRowsToBaselineRows(ctx, eval, liveRows)
-	}
 
-	summary, comparedRows := computeRecordPlanBaselineComparison(eval, baseBaseline.Rows, targetRows, input)
-	return RecordPlanBaselineCompareResult{
-		BaseBaseline:   baseBaseline.RecordPlanBaselineSummary,
-		TargetBaseline: targetSummary,
-		Summary:        summary,
-		Rows:           comparedRows,
-		Partial:        partial,
-	}, tx.Commit()
+		summary, comparedRows := computeRecordPlanBaselineComparison(eval, baseBaseline.Rows, targetRows, input)
+		result = RecordPlanBaselineCompareResult{
+			BaseBaseline:   baseBaseline.RecordPlanBaselineSummary,
+			TargetBaseline: targetSummary,
+			Summary:        summary,
+			Rows:           comparedRows,
+			Partial:        partial,
+		}
+		return nil
+	})
+	return result, err
 }
 
 func livePlanRowsToBaselineRows(ctx context.Context, eval workCalendarEvaluator, rows []RecordPlanRow) []RecordPlanBaselineRow {
 	result := make([]RecordPlanBaselineRow, 0, len(rows))
 	for _, row := range rows {
-		var sched *Schedule
-		if row.Schedule != nil {
-			copySched := *row.Schedule
-			if row.Schedule.EstimateMinutes != nil {
-				m := *row.Schedule.EstimateMinutes
-				copySched.EstimateMinutes = &m
-			}
-			sched = &copySched
-		}
+		sched := planningkit.CloneSchedule(row.Schedule)
 		var duration *int
 		if row.PlannedDurationWorkdays != nil {
 			d := *row.PlannedDurationWorkdays
@@ -211,6 +154,13 @@ func livePlanRowsToBaselineRows(ctx context.Context, eval workCalendarEvaluator,
 	return result
 }
 
+func scheduleColumns(s *Schedule) (start, due string, estimate *int) {
+	if s == nil {
+		return "", "", nil
+	}
+	return s.StartDate, s.DueDate, s.EstimateMinutes
+}
+
 func computeRecordPlanBaselineComparison(
 	eval workCalendarEvaluator,
 	baseRows []RecordPlanBaselineRow,
@@ -224,7 +174,7 @@ func computeRecordPlanBaselineComparison(
 			return
 		}
 		parsed, _ := time.Parse(time.DateOnly, text)
-		num := workCalendarDayNumber(parsed)
+		num := WorkCalendarDayNumber(parsed)
 		if !hasDate {
 			minDay, maxDay, hasDate = num, num, true
 			return
@@ -306,7 +256,6 @@ func computeRecordPlanBaselineComparison(
 		targetByID[row.ID] = row
 	}
 
-	// Deterministic order: all target rows in target order, followed by removed base rows in base order.
 	orderedIDs := make([]string, 0, len(targetRows)+len(baseRows))
 	seen := make(map[string]bool, len(targetRows)+len(baseRows))
 	for _, row := range targetRows {
@@ -351,7 +300,7 @@ func computeRecordPlanBaselineComparison(
 				IsMilestone:            targetRow.IsMilestone,
 				Title:                  targetRow.Title,
 				Status:                 "added",
-				TargetSchedule:         cloneSchedule(targetRow.Schedule),
+				TargetSchedule:         planningkit.CloneSchedule(targetRow.Schedule),
 				TargetDurationWorkdays: rowDuration(targetRow),
 				TargetAssigneeIDs:      sortedStringsClone(targetRow.AssigneeIDs),
 			}
@@ -367,13 +316,13 @@ func computeRecordPlanBaselineComparison(
 				IsMilestone:          baseRow.IsMilestone,
 				Title:                baseRow.Title,
 				Status:               "removed",
-				BaseSchedule:         cloneSchedule(baseRow.Schedule),
+				BaseSchedule:         planningkit.CloneSchedule(baseRow.Schedule),
 				BaseDurationWorkdays: rowDuration(baseRow),
 				BaseAssigneeIDs:      sortedStringsClone(baseRow.AssigneeIDs),
 			}
 		default:
-			baseStart, baseDue, baseEst := baseRow.Schedule.columns()
-			targetStart, targetDue, targetEst := targetRow.Schedule.columns()
+			baseStart, baseDue, baseEst := scheduleColumns(baseRow.Schedule)
+			targetStart, targetDue, targetEst := scheduleColumns(targetRow.Schedule)
 			startVar := startDateDiff(baseStart, targetStart)
 			dueVar := dueDateDiff(baseDue, targetDue)
 			baseDur := rowDuration(baseRow)
@@ -435,8 +384,8 @@ func computeRecordPlanBaselineComparison(
 				IsMilestone:              targetRow.IsMilestone,
 				Title:                    targetRow.Title,
 				Status:                   status,
-				BaseSchedule:             cloneSchedule(baseRow.Schedule),
-				TargetSchedule:           cloneSchedule(targetRow.Schedule),
+				BaseSchedule:             planningkit.CloneSchedule(baseRow.Schedule),
+				TargetSchedule:           planningkit.CloneSchedule(targetRow.Schedule),
 				BaseDurationWorkdays:     baseDur,
 				TargetDurationWorkdays:   targetDur,
 				StartVarianceWorkdays:    startVar,
@@ -483,18 +432,6 @@ func rowMeetsVarianceThreshold(row RecordPlanBaselineCompareRow, threshold int) 
 		return true
 	}
 	return false
-}
-
-func cloneSchedule(s *Schedule) *Schedule {
-	if s == nil {
-		return nil
-	}
-	copySched := *s
-	if s.EstimateMinutes != nil {
-		m := *s.EstimateMinutes
-		copySched.EstimateMinutes = &m
-	}
-	return &copySched
 }
 
 func sortedStringsClone(values []string) []string {

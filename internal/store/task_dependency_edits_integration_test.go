@@ -56,7 +56,7 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 		VALUES ($1,$2,$3,$4), ($1,$2,$3,$5)`, admin.TenantID, project.ID, target.ID, hidden.ID, outside.ID)
 	must(t, err)
 	updateAs := func(actor store.Principal, row store.Record, set []store.TaskDependency, remove []string) (store.RecordPlanTaskDependencyResult, error) {
-		return repo.UpdateRecordPlanTaskDependencies(ctx, actor, project.ID, root.ID, row.ID,
+		return store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, actor, project.ID, root.ID, row.ID,
 			store.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, "record:"+row.ID), Set: set, Remove: remove})
 	}
 	update := func(row store.Record, set []store.TaskDependency, remove []string) (store.RecordPlanTaskDependencyResult, error) {
@@ -101,7 +101,7 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	if changed.TaskID != target.ID || changed.Revision != target.Revision+1 {
 		t.Fatalf("changed dependency returned unexpected revision: %+v", changed)
 	}
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, target.ID,
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, target.ID,
 		store.UpdateRecordPlanTaskDependenciesInput{Revision: oldEditorRevision, Set: []store.TaskDependency{fs}})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	target.Revision = changed.Revision
@@ -111,7 +111,7 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 		unchanged.ActivityRevision != planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+target.ID) {
 		t.Fatalf("no-op changed result: %+v instead of %+v", unchanged, changed)
 	}
-	plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, editor, project.ID, root.ID)
 	must(t, err)
 	index := slices.IndexFunc(plan.Rows, func(row store.RecordPlanRow) bool { return row.RecordID == target.ID })
 	lockedIndex := slices.IndexFunc(plan.Rows, func(row store.RecordPlanRow) bool { return row.RecordID == locked.ID })

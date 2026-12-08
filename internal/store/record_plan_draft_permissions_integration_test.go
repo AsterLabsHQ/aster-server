@@ -40,7 +40,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	child := makeTask(parent.ID, "嵌套任务")
 	getPlan := func(actor store.Principal) store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, actor, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		return plan
 	}
@@ -53,10 +53,10 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	}
 	day := "2026-12-07"
 	schedule := store.Schedule{StartDate: day, DueDate: day}
-	_, err = repo.UpdateRecordPlan(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: editOnly.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(editOnly),
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: editOnly.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(editOnly),
 		RecordPlanSettings: store.RecordPlanSettings{Revision: editOnly.Settings.Revision, NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: schedule}}}})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
-	_, err = repo.UpdateRecordPlanDateRules(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{RecordRevision: editOnly.WorkItemRevision,
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanDateRules(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{RecordRevision: editOnly.WorkItemRevision,
 		Revision: planSettingsRevisionValueFixture(editOnly), Rules: &[]store.RecordPlanDateRule{}})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	_, err = updateRecordForTest(repo, ctx, editor, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Schedule: &schedule})
@@ -75,7 +75,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	pred := makeTask(parent.ID, "同层前置任务")
 	dependency := store.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, editor, project.ID, parent.ID, "record:"+child.ID),
 		Set: []store.TaskDependency{{PredecessorID: pred.ID, Kind: "finish_to_start"}}}
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, parent.ID, child.ID, dependency)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, parent.ID, child.ID, dependency)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	emptyDepDraft, err := repo.RecordPlanDraft(ctx, editor, project.ID, parent.ID)
 	must(t, err)
@@ -110,7 +110,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	}
 	child, err = readWorkItemRecord(repo, ctx, publisher, project.ID, child.ID)
 	must(t, err)
-	removed, err := repo.UpdateRecordPlanTaskDependencies(ctx, publisher, project.ID, parent.ID, child.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	removed, err := store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, publisher, project.ID, parent.ID, child.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, publisher, project.ID, parent.ID, "record:"+child.ID), Remove: []string{pred.ID},
 	})
 	must(t, err)

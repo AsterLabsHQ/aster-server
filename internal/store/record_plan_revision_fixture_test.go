@@ -27,7 +27,7 @@ func planRootRevisionFixture(t *testing.T, repo *store.Store, actor store.Princi
 
 func planActivityRevisionFixture(t *testing.T, repo *store.Store, actor store.Principal, projectID, rootID, activityID string) store.PlanActivityRevision {
 	t.Helper()
-	proof, err := repo.RecordPlanActivityRevision(context.Background(), actor, projectID, rootID, activityID)
+	proof, err := store.PlanningForTest(repo).RecordPlanActivityRevision(context.Background(), actor, projectID, rootID, activityID)
 	if err == nil {
 		return proof.Revision
 	}
@@ -48,7 +48,7 @@ func planSettingsRevisionValueFixture(plan store.RecordPlan) store.PlanSettingsR
 
 func planSettingsRevisionFixture(t *testing.T, repo *store.Store, actor store.Principal, projectID, rootID string) store.PlanSettingsRevision {
 	t.Helper()
-	plan, err := repo.RecordPlan(t.Context(), actor, projectID, rootID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(t.Context(), actor, projectID, rootID)
 	if err == nil {
 		return planSettingsRevisionValueFixture(plan)
 	}

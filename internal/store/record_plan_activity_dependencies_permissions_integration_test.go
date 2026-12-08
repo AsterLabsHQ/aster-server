@@ -40,7 +40,7 @@ func TestRecordPlanActivityDependenciesRestrictNodeEndpointsOnPostgres(t *testin
 	first, second := makeTask("前置任务"), makeTask("后置任务")
 	build := "node:" + root.ID + ":build"
 	for _, member := range []store.Principal{publisher, assignee} {
-		plan, err := repo.RecordPlan(ctx, member, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, member, project.ID, root.ID)
 		must(t, err)
 		index := slices.IndexFunc(plan.Rows, func(row store.RecordPlanRow) bool { return row.ID == build })
 		if index == -1 || plan.Rows[index].CanEditActivityDependencies != (member == assignee) {
@@ -52,26 +52,26 @@ func TestRecordPlanActivityDependenciesRestrictNodeEndpointsOnPostgres(t *testin
 	outgoing := store.UpdateRecordPlanActivityDependenciesInput{Revision: planActivityRevisionFixture(t, repo, assignee, project.ID, root.ID, "record:"+second.ID), TargetID: "record:" + second.ID,
 		Set: []store.PlanActivityDependency{{PredecessorID: build, Kind: "finish_to_finish"}}}
 	for _, input := range []store.UpdateRecordPlanActivityDependenciesInput{incoming, outgoing} {
-		_, err := repo.UpdateRecordPlanActivityDependencies(ctx, publisher, project.ID, root.ID, input)
+		_, err := store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, publisher, project.ID, root.ID, input)
 		requireDomainError(t, err, http.StatusNotFound, "plan_activity_dependency_endpoint_not_found")
 	}
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, assignee, project.ID, root.ID, incoming)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, assignee, project.ID, root.ID, incoming)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
 	incoming.Revision = planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, build)
-	updated, err := repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, incoming)
+	updated, err := store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, incoming)
 	must(t, err)
 	if updated.Revision != root.Revision+1 {
 		t.Fatalf("complete project actor could not set the dependency: %+v", updated)
 	}
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, publisher, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, publisher, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		Revision: updated.ActivityRevision, TargetID: build, Remove: []string{"record:" + first.ID},
 	})
 	requireDomainError(t, err, http.StatusNotFound, "plan_activity_dependency_endpoint_not_found")
 	outgoing.Revision = planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, outgoing.TargetID)
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, outgoing)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, outgoing)
 	must(t, err)
 	outgoing.Revision = planActivityRevisionFixture(t, repo, assignee, project.ID, root.ID, outgoing.TargetID)
 	outgoing.Remove, outgoing.Set = []string{build}, nil
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, assignee, project.ID, root.ID, outgoing)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, assignee, project.ID, root.ID, outgoing)
 	must(t, err)
 }

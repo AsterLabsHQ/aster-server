@@ -13,6 +13,7 @@ import (
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainviews "ones.local/backend/internal/domain/views"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/viewskit"
@@ -28,6 +29,7 @@ func newIdentityTestRepository(db *sql.DB, options ...store.StoreOption) (*store
 		store.WithReviewWriter(review.Writer()),
 		store.WithSearchWriter(domainsearch.Writer()),
 		store.WithWorkItemWriter(domainworkitem.Writer()),
+		store.WithPlanningWriter(api.NewPlanningService(tx).Writer()),
 	)...)
 	return repo, identity
 }
@@ -80,6 +82,16 @@ func workItemActorForAPITest(t *testing.T, principal store.Principal) workitemki
 	}
 	bearer, _ := principal.InstallationBearer()
 	return workitemkit.Actor{Subject: subject, Bearer: bearer, RequestID: principal.RequestID}
+}
+
+func planningActorForAPITest(t *testing.T, principal store.Principal) planningkit.Actor {
+	t.Helper()
+	subject, err := principal.AuthorizationSubject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bearer, _ := principal.InstallationBearer()
+	return planningkit.Actor{Subject: subject, Bearer: bearer, RequestID: principal.RequestID}
 }
 
 func apiTestScheduleToWorkItem(in *store.Schedule) *domainworkitem.Schedule {

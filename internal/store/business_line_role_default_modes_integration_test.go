@@ -133,7 +133,7 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	must(t, err)
 	assertRoles(explicit, admin.MemberID)
 
-	applied, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, first.ID, "delivery-pack", store.ApplyTaskTemplateInput{
+	applied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, first.ID, "delivery-pack", store.ApplyTaskTemplateInput{
 		ExpectedRoleDefaultsRevision: &bindings.Revision, ExpectedBusinessLineDirectoryRevision: &directory.Revision,
 	})
 	must(t, err)

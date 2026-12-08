@@ -61,7 +61,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 		for _, predecessor := range predecessors {
 			set = append(set, store.PlanActivityDependency{PredecessorID: predecessor, Kind: "finish_to_start"})
 		}
-		_, err := repo.UpdateRecordPlanActivityDependencies(ctx, actor, project.ID, root.RecordID, store.UpdateRecordPlanActivityDependenciesInput{
+		_, err := store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, actor, project.ID, root.RecordID, store.UpdateRecordPlanActivityDependenciesInput{
 			Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.RecordID, "node:"+root.RecordID+":"+target), TargetID: "node:" + root.RecordID + ":" + target, Set: set,
 		})
 		must(t, err)

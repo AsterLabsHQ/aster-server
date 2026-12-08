@@ -32,7 +32,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	must(t, err)
 	generated := func() store.RecordPlanGeneratedDeliverable {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, parent.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, parent.ID)
 		must(t, err)
 		for _, row := range plan.Rows {
 			if row.NodeID == "review" {

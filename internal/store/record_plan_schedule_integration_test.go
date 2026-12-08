@@ -49,7 +49,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 
 	estimate := 120
 	milestones := []store.RecordPlanMilestone{{ID: "launch", Title: "交付", Date: "2026-12-18"}}
-	settings, err := repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
+	settings, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID), RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: store.Schedule{EstimateMinutes: &estimate}}},
 			Milestones:    milestones,
@@ -57,17 +57,17 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	buildID := "node:" + root.ID + ":build"
-	mixed, err := repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	mixed, err := store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		TargetID: "record:" + first.ID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+first.ID),
 		Set: []store.PlanActivityDependency{{PredecessorID: buildID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
-	taskLink, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, second.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	taskLink, err := store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, second.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+second.ID), Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
 	removed := create("public-task", root.ID, "移入回收站的后续任务", nil)
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, removed.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, removed.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+removed.ID), Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
@@ -127,7 +127,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	if result.ChangedCount != 8 || result.RecordRevision != root.Revision+1 || result.PlanRevision != settings.Revision+1 || result.CalendarRevision != calendar.Revision {
 		t.Fatalf("task, root and node changes did not advance expected revisions: %+v", result)
 	}
-	plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, editor, project.ID, root.ID)
 	must(t, err)
 	taskRevisions := map[string]int64{first.ID: mixed.Revision + 1, second.ID: taskLink.Revision + 1, locked.ID: locked.Revision}
 	for _, row := range plan.Rows {
@@ -176,14 +176,14 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	nestedRoot := create("delivery", root.ID, "有独立节点的子任务", nil)
 	nestedTarget := create("public-task", nestedRoot.ID, "子流程的后续任务", nil)
 	nestedNodeID := "node:" + nestedRoot.ID + ":build"
-	nestedLink, err := repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, nestedRoot.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	nestedLink, err := store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, nestedRoot.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		TargetID: "record:" + nestedTarget.ID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, nestedRoot.ID, "record:"+nestedTarget.ID),
 		Set: []store.PlanActivityDependency{{PredecessorID: nestedNodeID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, nestedRoot.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, nestedRoot.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		TargetID: "record:" + nestedTarget.ID, Revision: nestedLink.ActivityRevision, Remove: []string{nestedNodeID},
 	})
 	must(t, err)

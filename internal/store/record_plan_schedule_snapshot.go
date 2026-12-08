@@ -370,17 +370,6 @@ func incompleteRecordPlanScheduleScope() error {
 	return conflict("record_plan_schedule_incomplete_scope", "无法对当前计划表进行完整排期，请检查计划范围和依赖")
 }
 
-func loadRecordPlanScheduleEdges(ctx context.Context, access recordAccess, rootID string, rows []RecordPlanRow) ([]recordPlanScheduleEdge, error) {
-	edges, _, err := loadIncidentRecordPlanScheduleEdges(ctx, access, rootID, rows)
-	if err != nil {
-		return nil, err
-	}
-	if err := requireRecordPlanScheduleEdgeScope(rows, edges); err != nil {
-		return nil, err
-	}
-	return edges, nil
-}
-
 func requireRecordPlanScheduleEdgeScope(rows []RecordPlanRow, edges []recordPlanScheduleEdge) error {
 	byID := indexBy(rows, func(row RecordPlanRow) string { return row.ID })
 	for _, edge := range edges {

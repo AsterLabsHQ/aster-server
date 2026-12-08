@@ -18,7 +18,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "需求交付流程", TemplateID: "software"})
 	must(t, err)
-	preview, err := repo.TaskTemplateCatalog(ctx, actor, project.ID)
+	preview, err := store.PlanningForTest(repo).TaskTemplateCatalog(ctx, actor, project.ID)
 	must(t, err)
 	templates := preview.Items
 	if len(templates) != 1 || templates[0].ID != "requirement_delivery" || len(templates[0].Items) != 2 {
@@ -49,7 +49,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	must(t, err)
 	input := store.ApplyTaskTemplateInput{AnchorDate: "2026-12-10", AssigneeIDs: []string{actor.MemberID}}
 	input.ExpectedConfigRevision = &preview.ConfigRevision
-	_, err = repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, input)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, input)
 	var stale *store.Error
 	if !errors.As(err, &stale) || stale.Status != http.StatusConflict || stale.Code != "stale_config_revision" {
 		t.Fatalf("applying the expired preview got %v", err)
@@ -60,7 +60,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	if applicationsBeforeRefresh != 0 {
 		t.Fatalf("stale preview wrote %d application rows", applicationsBeforeRefresh)
 	}
-	currentPreview, err := repo.TaskTemplateCatalog(ctx, actor, project.ID)
+	currentPreview, err := store.PlanningForTest(repo).TaskTemplateCatalog(ctx, actor, project.ID)
 	must(t, err)
 	if currentPreview.ConfigRevision != config.Revision || !reflect.DeepEqual(currentPreview.Items, config.TaskTemplates) {
 		t.Fatalf("updated catalog does not match the published revision: %+v", currentPreview)
@@ -69,7 +69,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	_, err = db.ExecContext(ctx, `ALTER TABLE records ADD CONSTRAINT test_reject_template_second_item
 		CHECK (title <> '测试验收') NOT VALID`)
 	must(t, err)
-	_, applyErr := repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, input)
+	_, applyErr := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, input)
 	_, err = db.ExecContext(ctx, `ALTER TABLE records DROP CONSTRAINT test_reject_template_second_item`)
 	must(t, err)
 	if applyErr == nil {
@@ -93,7 +93,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	applications := make(chan applied, 2)
 	for range 2 {
 		go func() {
-			result, err := repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, input)
+			result, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, input)
 			applications <- applied{result, err}
 		}()
 	}
@@ -142,7 +142,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	}
 	changedInput := input
 	changedInput.AnchorDate = "2026-12-11"
-	_, err = repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, changedInput)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, changedInput)
 	requireStatus(t, err, http.StatusConflict)
 	started, done := "in_progress", "done"
 	updateSecond := store.UpdateRecordInput{Revision: second.Revision, Status: &started}
@@ -158,7 +158,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	must(t, err)
 	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "交付项目副本", SpaceID: project.SpaceID, TemplateID: projectTemplate.ID})
 	must(t, err)
-	clonedTemplates, err := repo.TaskTemplates(ctx, actor, clone.ID)
+	clonedTemplates, err := store.PlanningForTest(repo).TaskTemplates(ctx, actor, clone.ID)
 	must(t, err)
 	cloneWorkspace, err := readWorkItemWorkspace(repo, ctx, actor, clone.ID)
 	must(t, err)
@@ -168,18 +168,18 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	config.TaskTemplates = []store.TaskTemplate{}
 	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), project.ID, projectContent(config))
 	must(t, err)
-	templates, err = repo.TaskTemplates(ctx, actor, project.ID)
+	templates, err = store.PlanningForTest(repo).TaskTemplates(ctx, actor, project.ID)
 	must(t, err)
 	if templates == nil || len(templates) != 0 {
 		t.Fatalf("expected an empty task template list after explicit clear: %+v", templates)
 	}
-	replay, err := repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, input)
+	replay, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, input)
 	must(t, err)
 	if !reflect.DeepEqual(replay, result) {
 		t.Fatalf("expected the original result after template removal: %+v", replay)
 	}
 	input.ExpectedConfigRevision = nil
-	replay, err = repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, input)
+	replay, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, templateID, input)
 	must(t, err)
 	if !reflect.DeepEqual(replay, result) {
 		t.Fatalf("retry omitting the expected revision returned a different result: %+v", replay)
@@ -199,7 +199,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	requireStatus(t, err, http.StatusBadRequest)
 	shot, err := createRecordForTest(repo, ctx, actor, content.ID, store.CreateRecordInput{TypeID: "shot", Title: "SH010"}, "")
 	must(t, err)
-	production, err := repo.ApplyTaskTemplate(ctx, actor, content.ID, shot.ID, "shot_production", store.ApplyTaskTemplateInput{})
+	production, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, content.ID, shot.ID, "shot_production", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(production.Items) != 2 || string(production.Items[0].Values["task_step"]) != `"animation"` ||
 		string(production.Items[1].Values["task_step"]) != `"compositing"` {

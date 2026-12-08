@@ -220,7 +220,7 @@ func TestReviewElementTypeReuseRetainsGeneratedRecordsOnPostgres(t *testing.T) {
 	}
 	elements := func(recordID string) []store.RecordPlanGeneratedDeliverable {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, actor, target.ID, recordID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, target.ID, recordID)
 		must(t, err)
 		for _, row := range plan.Rows {
 			if row.Kind == "node" && row.NodeID == "review" {
@@ -390,7 +390,7 @@ func TestReviewElementTypeReuseRetainsElementReferencedByLocalWorkflowOnPostgres
 		TypeID: "local-check", Title: "Local work item", RoleAssignments: map[string][]string{pmID: {actor.MemberID}},
 	}, "")
 	must(t, err)
-	plan, err := repo.RecordPlan(ctx, actor, target.ID, record.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, target.ID, record.ID)
 	must(t, err)
 	for _, row := range plan.Rows {
 		if row.Kind == "node" && row.NodeID == "review" && len(row.GeneratedDeliverables) == 1 &&

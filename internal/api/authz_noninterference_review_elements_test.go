@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/workitemfixture"
@@ -117,7 +119,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		adminBefore := captureAuthzWorld(t, "admin with passing pinned outcome", adminQuery, http.StatusOK, 1)
 		adminRow := authzReviewNode(t, adminBefore[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 1, 0)
-		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionPassed, store.PlanDeliverableGateSatisfied)
+		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionPassed, planningkit.PlanDeliverableGateSatisfied)
 
 		// Vary only the restricted conclusion. The completed element and its
 		// source stay in the same public states, with unchanged clocks/revisions.
@@ -138,7 +140,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		adminAfter := captureAuthzWorld(t, "admin with failing pinned outcome", adminQuery, http.StatusOK, 1)
 		adminRow = authzReviewNode(t, adminAfter[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 0, 1)
-		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionFailed, store.PlanDeliverableGateUnmet)
+		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionFailed, planningkit.PlanDeliverableGateUnmet)
 
 		// Keep the pin, its failed outcome, and all readable data fixed. An
 		// unreadable conclusion requirement must not control field presence.
@@ -158,7 +160,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		adminWithoutRequirement := captureAuthzWorld(t, "admin without the conclusion requirement", adminQuery, http.StatusOK, 1)
 		adminRow = authzReviewNode(t, adminWithoutRequirement[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 1, 0)
-		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionFailed, store.PlanDeliverableGateSatisfied)
+		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionFailed, planningkit.PlanDeliverableGateSatisfied)
 	})
 
 	t.Run("editor sees the public archived gate without the restricted conclusion", func(t *testing.T) {
@@ -181,14 +183,14 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		}
 		element := editorRow.GeneratedDeliverables[0]
 		if element.RecordID != visible.ID || !element.Archived || element.StatusCategory != "done" ||
-			element.GateState != store.PlanDeliverableGateUnmet || element.Conclusion != nil ||
+			element.GateState != planningkit.PlanDeliverableGateUnmet || element.Conclusion != nil ||
 			element.ConclusionNodeID != "" || element.RequireConclusion != "" {
 			t.Fatalf("archived gate or restricted conclusion projection is wrong: %+v", element)
 		}
 		adminPlan := captureAuthzWorld(t, "admin plan with the archived element", world.get(world.owner, path), http.StatusOK, 1)
 		adminRow := authzReviewNode(t, adminPlan[0].Body)
 		requireAuthzReviewRollup(t, adminRow, 2, 0, 1)
-		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionPassed, store.PlanDeliverableGateUnmet)
+		requireAuthzPinnedOutcome(t, adminRow, store.NodeConclusionPassed, planningkit.PlanDeliverableGateUnmet)
 	})
 }
 
@@ -242,12 +244,12 @@ func authzReviewElementDefinition() store.ProjectDefinition {
 	}
 }
 
-func authzReviewNode(t *testing.T, body []byte) store.RecordPlanRow {
+func authzReviewNode(t *testing.T, body []byte) domainplanning.RecordPlanRow {
 	t.Helper()
 	if bytes.Contains(body, []byte(`"elementsHidden"`)) {
 		t.Fatal("plan exposed the retired hidden-element indicator")
 	}
-	var plan store.RecordPlan
+	var plan domainplanning.RecordPlan
 	if err := json.Unmarshal(body, &plan); err != nil {
 		t.Fatal(err)
 	}
@@ -257,10 +259,10 @@ func authzReviewNode(t *testing.T, body []byte) store.RecordPlanRow {
 		}
 	}
 	t.Fatal("plan is missing its readable review node")
-	return store.RecordPlanRow{}
+	return domainplanning.RecordPlanRow{}
 }
 
-func requireAuthzReviewRollup(t *testing.T, row store.RecordPlanRow, total, satisfied, blocking int) {
+func requireAuthzReviewRollup(t *testing.T, row domainplanning.RecordPlanRow, total, satisfied, blocking int) {
 	t.Helper()
 	if row.ElementsTotal == nil || *row.ElementsTotal != total || row.ElementsSatisfied == nil ||
 		*row.ElementsSatisfied != satisfied || row.ElementsBlocking == nil || *row.ElementsBlocking != blocking {
@@ -268,7 +270,7 @@ func requireAuthzReviewRollup(t *testing.T, row store.RecordPlanRow, total, sati
 	}
 }
 
-func requireAuthzPinnedOutcome(t *testing.T, row store.RecordPlanRow, outcome, gate string) {
+func requireAuthzPinnedOutcome(t *testing.T, row domainplanning.RecordPlanRow, outcome, gate string) {
 	t.Helper()
 	for _, element := range row.GeneratedDeliverables {
 		if element.BindingID == "visible-slot" {

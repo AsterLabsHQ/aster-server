@@ -39,26 +39,3 @@ func requireCompleteProjectAdmin(ctx context.Context, tx *sql.Tx, actor Principa
 	}
 	return revision, nil
 }
-
-func (s *Store) writeCompleteProject(ctx context.Context, actor Principal, projectID string, denied error,
-	command func(recordAccess, int64) error,
-) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := requireCompleteProjectTenantAdmin(ctx, tx, actor, true, denied); err != nil {
-		return err
-	}
-	revision, err := requireCompleteProjectAdmin(ctx, tx, actor, projectID, true, denied)
-	if err != nil {
-		return err
-	}
-	access := newRecordAccess(tx, actor, projectID)
-	access.admin, access.writing = true, true
-	if err := command(access, revision); err != nil {
-		return err
-	}
-	return tx.Commit()
-}

@@ -40,7 +40,7 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 	childRow := "record:" + child.ID
 	row := func(id string) store.RecordPlanRow {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, editor, project.ID, root.ID)
 		must(t, err)
 		for _, activity := range plan.Rows {
 			if activity.ID == id {

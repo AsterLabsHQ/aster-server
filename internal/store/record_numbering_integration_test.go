@@ -67,7 +67,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_numbered_create_event`)
 	must(t, err)
-	children, err := repo.ApplyTaskTemplate(ctx, actor, project.ID, first.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
+	children, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, first.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	var childCodes []string
 	for _, child := range children.Items {
