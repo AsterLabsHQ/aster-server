@@ -462,6 +462,7 @@ func WorkItemPlanningHooks(repo *Store, planningWriters ...planningkit.Writer) w
 			},
 		},
 		InsertNodePresetDependencies: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, flow ProjectNodeFlow) error {
+			ctx = bindCtx(ctx)
 			return insertRecordNodePresets(ctx, tx, tenantID, projectID, recordID, flow)
 		},
 		CleanupDeletedRecordPlanData: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {
@@ -556,9 +557,11 @@ func WorkItemPlanningHooks(repo *Store, planningWriters ...planningkit.Writer) w
 				return validateAutomationPlanDeliverables(ctx, access, sourceFromDeliverable(source), remaining)
 			},
 			RequirePlanDeliverablesCompleted: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitemkit.Record, nodeID string, taskDeliverables *ProjectPlanDeliverables) error {
+				ctx = bindCtx(ctx)
 				return requirePlanDeliverablesCompleted(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(record), nodeID, taskDeliverables)
 			},
 			CheckTaskPlanDeliverablesCompleted: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemkit.Record, collectCause bool) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkTaskPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(before), nil, collectCause)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
@@ -587,6 +590,7 @@ func WorkItemPlanningHooks(repo *Store, planningWriters ...planningkit.Writer) w
 				return validateRecordMilestoneTaskDue(ctx, access, storeRecordFromWorkItem(before), due)
 			},
 			CheckRecordTransitionPredecessors: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemkit.Record, targetStatus string, collectCause bool) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkRecordTransitionPredecessors(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(before), targetStatus, collectCause)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
@@ -617,18 +621,22 @@ func WorkItemPlanningHooks(repo *Store, planningWriters ...planningkit.Writer) w
 				return wakePlanNodeStarts(ctx, tx, principal, projectID, completedTaskIDs)
 			},
 			CheckTaskPredecessors: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemkit.Record, checkStart, checkFinish, collectCause bool) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkTaskPredecessors(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(before), checkStart, checkFinish, collectCause)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
 			CheckPlanActivityPredecessors: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, checkStart, checkFinish, collectCause bool) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkPlanActivityPredecessors(ctx, tx, tenantID, projectID, recordID, nodeID, checkStart, checkFinish, collectCause)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
 			CheckPlanActivityPredecessorsWithLocalNodes: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, checkStart, checkFinish, collectCause bool, completedLocalNodes []string) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkPlanActivityPredecessorsWithLocalNodes(ctx, tx, tenantID, projectID, recordID, nodeID, checkStart, checkFinish, collectCause, completedLocalNodes)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
 			LoadTaskDependencies: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, taskID string) ([]workitemkit.TaskDependencyEdge, error) {
+				ctx = bindCtx(ctx)
 				deps, err := loadTaskDependencies(ctx, tx, tenantID, projectID, taskID)
 				if err != nil {
 					return nil, err
@@ -640,10 +648,12 @@ func WorkItemPlanningHooks(repo *Store, planningWriters ...planningkit.Writer) w
 				return edges, nil
 			},
 			CheckPlanDeliverablesCompleted: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitemkit.Record, nodeID string, taskDeliverables *ProjectPlanDeliverables, collectCause bool) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(record), nodeID, taskDeliverables, nil, collectCause)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
 			RequireTaskPlanDeliverablesCompletedStatuses: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemkit.Record, plannedCategories map[string]string) error {
+				ctx = bindCtx(ctx)
 				return requireTaskPlanDeliverablesCompletedWithStatuses(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(before), plannedCategories)
 			},
 			ValidatePlanDeliverableGeneration: func(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID string, admin, writing bool, source workitemkit.DeliverableSource, remaining *int, checkAudience bool) error {
@@ -663,9 +673,11 @@ func WorkItemPlanningHooks(repo *Store, planningWriters ...planningkit.Writer) w
 				return generateRecordPlanDeliverablesAtEpoch(ctx, access, sourceFromDeliverable(source), epoch)
 			},
 			RecordHasPlanNodeDependencies: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (bool, error) {
+				ctx = bindCtx(ctx)
 				return recordHasPlanNodeDependencies(ctx, tx, tenantID, projectID, recordID)
 			},
 			AdvanceRecordNodeStartsWithCauses: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, graph workitemkit.RecordNodeGraph, state *workitemkit.RecordNodeState, current map[string]int, now time.Time, collectCause bool) error {
+				ctx = bindCtx(ctx)
 				return advanceRecordNodeStartsWithCauses(ctx, tx, tenantID, projectID, recordID, graph, state, current, now, collectCause)
 			},
 			RecordPlanDraftPermissions: func(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID string, admin, projectEditor, writing bool, record workitemkit.Record, flow *workitemkit.RecordFlowSnapshot) (bool, bool, error) {

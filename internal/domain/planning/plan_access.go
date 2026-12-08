@@ -929,7 +929,7 @@ func lookupRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID
 
 func loadProjectDefinitionSnapshot(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64) (configmodel.ProjectDefinition, error) {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT snapshot FROM project_config_revisions
+	err := tx.QueryRowContext(ctx, `SELECT definition FROM project_config_revisions
 		WHERE (tenant_id, project_id, revision) = ($1, $2, $3)`, tenantID, projectID, configRevision).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return configmodel.ProjectDefinition{}, conflict("project_unpublished", "项目配置尚未发布")
@@ -937,13 +937,11 @@ func loadProjectDefinitionSnapshot(ctx context.Context, tx *sql.Tx, tenantID, pr
 	if err != nil {
 		return configmodel.ProjectDefinition{}, err
 	}
-	var snapshot struct {
-		Definition configmodel.ProjectDefinition `json:"definition"`
-	}
-	if err := json.Unmarshal(raw, &snapshot); err != nil {
+	var definition configmodel.ProjectDefinition
+	if err := json.Unmarshal(raw, &definition); err != nil {
 		return configmodel.ProjectDefinition{}, err
 	}
-	return snapshot.Definition, nil
+	return definition, nil
 }
 
 const (

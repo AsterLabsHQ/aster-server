@@ -66,19 +66,28 @@ type (
 	SetRecordTaskNodeInput                    = planningkit.SetRecordTaskNodeInput
 	RecordTaskNodeBinding                     = planningkit.RecordTaskNodeBinding
 	TaskTemplateScheduleInput                 = planningkit.TaskTemplateScheduleInput
-	TaskTemplateScheduleItem                  = planningkit.TaskTemplateScheduleItem
-	TaskTemplateSchedulePreview               = planningkit.TaskTemplateSchedulePreview
-	RecordPlanBaselineList                    = planningkit.RecordPlanBaselineList
-	RecordPlanBaselineRow                     = planningkit.RecordPlanBaselineRow
-	RecordPlanBaseline                        = planningkit.RecordPlanBaseline
-	UpdateRecordPlanBaselineInput             = planningkit.UpdateRecordPlanBaselineInput
-	BatchCreateRecordPlanBaselinesInput       = planningkit.BatchCreateRecordPlanBaselinesInput
-	BatchCreateRecordPlanBaselineItem         = planningkit.BatchCreateRecordPlanBaselineItem
-	BatchCreateRecordPlanBaselinesResult      = planningkit.BatchCreateRecordPlanBaselinesResult
-	CompareRecordPlanBaselinesInput           = planningkit.CompareRecordPlanBaselinesInput
-	RecordPlanBaselineCompareRow              = planningkit.RecordPlanBaselineCompareRow
-	RecordPlanBaselineCompareSummary          = planningkit.RecordPlanBaselineCompareSummary
-	RecordPlanBaselineCompareResult           = planningkit.RecordPlanBaselineCompareResult
+	TaskTemplateScheduleItem                  struct {
+		ItemID      string   `json:"itemId"`
+		Title       string   `json:"title"`
+		OwnerNodeID string   `json:"ownerNodeId,omitempty"`
+		Schedule    Schedule `json:"schedule"`
+	}
+	TaskTemplateSchedulePreview struct {
+		ConfigRevision   int64                      `json:"configRevision"`
+		CalendarRevision int64                      `json:"calendarRevision"`
+		Items            []TaskTemplateScheduleItem `json:"items"`
+	}
+	RecordPlanBaselineList               = planningkit.RecordPlanBaselineList
+	RecordPlanBaselineRow                = planningkit.RecordPlanBaselineRow
+	RecordPlanBaseline                   = planningkit.RecordPlanBaseline
+	UpdateRecordPlanBaselineInput        = planningkit.UpdateRecordPlanBaselineInput
+	BatchCreateRecordPlanBaselinesInput  = planningkit.BatchCreateRecordPlanBaselinesInput
+	BatchCreateRecordPlanBaselineItem    = planningkit.BatchCreateRecordPlanBaselineItem
+	BatchCreateRecordPlanBaselinesResult = planningkit.BatchCreateRecordPlanBaselinesResult
+	CompareRecordPlanBaselinesInput      = planningkit.CompareRecordPlanBaselinesInput
+	RecordPlanBaselineCompareRow         = planningkit.RecordPlanBaselineCompareRow
+	RecordPlanBaselineCompareSummary     = planningkit.RecordPlanBaselineCompareSummary
+	RecordPlanBaselineCompareResult      = planningkit.RecordPlanBaselineCompareResult
 )
 
 func init() {
@@ -252,7 +261,24 @@ func (h PlanningTestHarness) TaskTemplateCatalog(ctx context.Context, actor Prin
 }
 
 func (h PlanningTestHarness) PreviewTaskTemplateSchedule(ctx context.Context, actor Principal, projectID, recordID, templateID string, input TaskTemplateScheduleInput) (TaskTemplateSchedulePreview, error) {
-	return h.Service.PreviewTaskTemplateSchedule(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, templateID, input)
+	preview, err := h.Service.PreviewTaskTemplateSchedule(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, templateID, input)
+	if err != nil {
+		return TaskTemplateSchedulePreview{}, err
+	}
+	items := make([]TaskTemplateScheduleItem, len(preview.Items))
+	for i, item := range preview.Items {
+		items[i] = TaskTemplateScheduleItem{
+			ItemID:      item.ItemID,
+			Title:       item.Title,
+			OwnerNodeID: item.OwnerNodeID,
+			Schedule:    Schedule(item.Schedule),
+		}
+	}
+	return TaskTemplateSchedulePreview{
+		ConfigRevision:   preview.ConfigRevision,
+		CalendarRevision: preview.CalendarRevision,
+		Items:            items,
+	}, nil
 }
 
 func (h PlanningTestHarness) ApplyTaskTemplate(ctx context.Context, actor Principal, projectID, recordID, templateID string, input ApplyTaskTemplateInput) (ApplyTaskTemplateResult, error) {

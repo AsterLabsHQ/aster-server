@@ -209,7 +209,7 @@ func (access planAccess) requirePlanTaskAncestorsVisible(ctx context.Context, id
 		_qRows, _qErr := access.tx.QueryContext(ctx, `SELECT DISTINCT group_id FROM records r
 			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 			CROSS JOIN LATERAL unnest(kind.read_group_ids || `+authzsql.RecordAudienceGroupIDsSQL+`) group_ids(group_id)
-			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])`, args[:3])
+			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])`, args[:3]...)
 		groups, err := scanRows(_qRows, _qErr, func(row scanner) (string, error) {
 			var id string
 			err := row.Scan(&id)
