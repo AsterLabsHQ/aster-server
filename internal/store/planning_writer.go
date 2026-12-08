@@ -525,19 +525,17 @@ func orderRecordPlanRows(rootID string, records, extras []RecordPlanRow) []Recor
 }
 
 func projectRecordPlanDateRules(rows []RecordPlanRow, rules []RecordPlanDateRule) []RecordPlanDateRule {
-	visible := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		if row.Kind != "node" || row.nodeScheduleVisible {
-			visible[row.ID] = true
-		}
+	if len(rules) == 0 {
+		return nil
 	}
-	out := make([]RecordPlanDateRule, 0, len(rules))
+	byID := indexBy(rows, func(row RecordPlanRow) string { return row.ID })
+	var visible []RecordPlanDateRule
 	for _, rule := range rules {
-		if visible[rule.SourceRowID] && visible[rule.TargetRowID] {
-			out = append(out, rule)
+		if byID[rule.SourceRowID].ID != "" && byID[rule.TargetRowID].ID != "" {
+			visible = append(visible, rule)
 		}
 	}
-	return out
+	return visible
 }
 
 func appendRecordPlanRuleEdges(edges []recordPlanScheduleEdge, rows []RecordPlanRow, rules []RecordPlanDateRule) ([]recordPlanScheduleEdge, error) {

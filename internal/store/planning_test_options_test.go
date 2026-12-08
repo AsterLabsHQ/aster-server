@@ -91,6 +91,10 @@ type (
 )
 
 func init() {
+	defaultTestPlanningWriter = planningfixture.New(nil, planningfixture.WorkTimeCollaborators{},
+		planningfixture.WithProjectEvents(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx)),
+		planningfixture.WithWorkItemWriter(workitemfixture.DomainWriter()),
+	).Writer()
 	defaultTestPlanningWriterFactory = func(repo *Store) planningkit.Writer {
 		return PlanningServiceForTest(repo).Writer()
 	}
