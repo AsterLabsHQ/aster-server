@@ -61,11 +61,6 @@ func planActivityRecordDone(ctx context.Context, tx *sql.Tx, tenantID, projectID
 	return done, err
 }
 
-func validatePlanActivityPredecessors(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, checkStart, checkFinish bool) error {
-	_, err := checkPlanActivityPredecessors(ctx, tx, tenantID, projectID, recordID, nodeID, checkStart, checkFinish, false)
-	return err
-}
-
 func checkPlanActivityPredecessors(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string,
 	checkStart, checkFinish, collectCause bool) (automationCause, error) {
 	return checkPlanActivityPredecessorsWithLocalNodes(ctx, tx, tenantID, projectID, recordID, nodeID, checkStart, checkFinish, collectCause, nil)

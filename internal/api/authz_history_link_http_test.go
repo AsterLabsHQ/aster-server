@@ -72,7 +72,7 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 
 	before := make(map[string][]testworld.Response)
 	for _, id := range []string{source.ID, target.ID} {
-		item := authzImportDecode[store.WorkItemSnapshot](t, world.get(world.reader, path(id)), http.StatusOK)
+		item := authzImportDecode[domainworkitem.WorkItemSnapshot](t, world.get(world.reader, path(id)), http.StatusOK)
 		if item.ID != id || item.Values[selector] != nil {
 			t.Fatalf("record or selector fixture is incorrect: %+v", item)
 		}
@@ -103,9 +103,9 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 	if err := world.workItems.DeleteLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, hidden); err != nil {
 		t.Fatal(err)
 	}
-	adminHistory := authzImportDecode[store.RecordHistoryPage](t, world.get(world.owner, path(source.ID)+"/history"), http.StatusOK)
+	adminHistory := authzImportDecode[domainworkitem.RecordHistoryPage](t, world.get(world.owner, path(source.ID)+"/history"), http.StatusOK)
 	for _, kind := range []string{"work_item.linked", "work_item.unlinked"} {
-		if !slices.ContainsFunc(adminHistory.Items, func(item store.RecordHistoryEntry) bool {
+		if !slices.ContainsFunc(adminHistory.Items, func(item domainworkitem.RecordHistoryEntry) bool {
 			var link store.Link
 			return item.Type == kind && json.Unmarshal(item.Data, &link) == nil && link == hidden
 		}) {

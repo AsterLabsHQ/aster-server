@@ -153,7 +153,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 
 	const rootBody = `{"typeId":"shot","title":"HTTP root shot","values":{"shot_code":"HTTP-001"}}`
 	key := map[string]string{"Idempotency-Key": "native-http-root"}
-	var root, replay, child, peer store.WorkItemSnapshot
+	var root, replay, child, peer domainworkitem.WorkItemSnapshot
 	read(send(http.MethodPost, records, member, rootBody, key, http.StatusCreated), &root)
 	read(send(http.MethodPost, records, member, rootBody, key, http.StatusCreated), &replay)
 	if root.ID != replay.ID || !root.Revision.Valid() || root.Revision != replay.Revision {
@@ -164,7 +164,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		TypeID: "task", Title: taskTitle, OwnerID: root.ID,
 	}), nil, http.StatusCreated), &child)
 	read(send(http.MethodPost, records, member, `{"typeId":"shot","title":"HTTP peer shot"}`, nil, http.StatusCreated), &peer)
-	for _, record := range []store.WorkItemSnapshot{root, child, peer} {
+	for _, record := range []domainworkitem.WorkItemSnapshot{root, child, peer} {
 		parsed, err := uuid.Parse(record.ID)
 		if err != nil || parsed.Version() != 7 || parsed.Variant() != uuid.RFC4122 || parsed.String() != record.ID {
 			t.Fatalf("noncanonical work item ID %q", record.ID)
@@ -182,15 +182,15 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	problem(send(http.MethodGet, records+"/"+root.ID, "", "", nil, http.StatusUnauthorized), "unauthenticated")
 	problem(send(http.MethodPost, records, member, `{"typeId":"task","title":"Invalid owner","ownerId":"HTTP-001"}`,
 		nil, http.StatusBadRequest), "invalid_identifier")
-	var childDetail store.WorkItemSnapshot
+	var childDetail domainworkitem.WorkItemSnapshot
 	read(send(http.MethodGet, records+"/"+child.ID, app, "", nil, http.StatusOK), &childDetail)
 	if childDetail.ID != child.ID || childDetail.OwnerID != root.ID {
 		t.Fatalf("customer lookup returned another task or owner: %q / %q", childDetail.ID, childDetail.OwnerID)
 	}
 
-	var updated store.WorkItemSnapshot
+	var updated domainworkitem.WorkItemSnapshot
 	title := "HTTP root updated"
-	read(send(http.MethodPatch, records+"/"+root.ID, member, body(store.UpdateWorkItemInput{Revision: root.Revision, UpdateRecordInput: store.UpdateRecordInput{Title: &title}}), nil, http.StatusOK), &updated)
+	read(send(http.MethodPatch, records+"/"+root.ID, member, body(domainworkitem.UpdateWorkItemInput{Revision: root.Revision, Title: &title}), nil, http.StatusOK), &updated)
 	if updated.ID != root.ID || !updated.Revision.Valid() || updated.Revision == root.Revision {
 		t.Fatal("HTTP update changed system identity or did not advance revision")
 	}
@@ -200,8 +200,8 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	if replay.ID != root.ID || replay.Title != root.Title || replay.Revision != root.Revision || replay.Revision == updated.Revision {
 		t.Fatal("create replay changed the original snapshot or refreshed its precondition")
 	}
-	problem(send(http.MethodPatch, records+"/"+root.ID, member, body(store.UpdateWorkItemInput{
-		Revision: replay.Revision, UpdateRecordInput: store.UpdateRecordInput{Title: &title},
+	problem(send(http.MethodPatch, records+"/"+root.ID, member, body(domainworkitem.UpdateWorkItemInput{
+		Revision: replay.Revision, Title: &title,
 	}), nil, http.StatusConflict), "stale_revision")
 	linksPath := "/open/v1/projects/" + projectID + "/links"
 	problem(send(http.MethodPost, linksPath, member, body(store.CreateLinkInput{
@@ -216,7 +216,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		t.Fatalf("wrong HTTP link result: %+v", links.Items)
 	}
 
-	var memberChild store.WorkItemSnapshot
+	var memberChild domainworkitem.WorkItemSnapshot
 	read(send(http.MethodGet, records+"/"+child.ID, member, "", nil, http.StatusOK), &memberChild)
 	var childLifecycleRevision int64
 	if err := db.QueryRowContext(ctx, `SELECT revision FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,

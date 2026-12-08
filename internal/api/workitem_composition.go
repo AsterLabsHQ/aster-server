@@ -24,8 +24,8 @@ import (
 
 // NewWorkItemService connects the workitem domain directly to domain/search,
 // domain/definition record flow pinning, domain/review issue gates,
-// domain/crossspace hooks, narrow unextracted planning hooks, and the remaining
-// Phase-2 command hooks, and binds its transactional RecordPipeline onto repo.
+// domain/crossspace hooks, and narrow unextracted planning hooks, and binds its
+// transactional RecordPipeline onto repo.
 func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...domainworkitem.Option) *domainworkitem.Service {
 	all := make([]domainworkitem.Option, 0, len(opts)+8)
 	all = append(all,
@@ -35,7 +35,6 @@ func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...dom
 		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
 		domainworkitem.WithLinkCollaborators(store.WorkItemLinkCollaborators(repo)),
 		domainworkitem.WithPlanningHooks(store.WorkItemPlanningHooks(repo)),
-		domainworkitem.WithRecordCommandEngine(store.WorkItemCommandEngine(repo)),
 	)
 	if repo != nil {
 		if hooks := repo.CrossSpaceHooks(); hooks.Writer.WriteInitialLinks != nil || hooks.OnProjectEvent != nil {
@@ -95,7 +94,7 @@ func (w workItemProjectEventWriter) AppendProjectEvent(ctx context.Context, tx *
 	return w.AppendProjectEventWithChanges(ctx, tx, actor, projectID, eventType, resource, data, nil, nil)
 }
 
-func (w workItemProjectEventWriter) AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any, changes []workitemkit.RecordHistoryChange, syncAudit *workitemkit.CrossSpaceStatusAudit) error {
+func (w workItemProjectEventWriter) AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any, changes []workitemkit.RecordHistoryChange, syncAudit workitemkit.CrossSpaceEventAudit) error {
 	principal, err := workItemPrincipal(actor)
 	if err != nil {
 		return err

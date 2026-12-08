@@ -16,6 +16,7 @@ import (
 	"ones.local/backend/internal/api"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -176,9 +177,9 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 		}
 		return form
 	}
-	createRecord := func(path string) store.WorkItemSnapshot {
+	createRecord := func(path string) domainworkitem.WorkItemSnapshot {
 		t.Helper()
-		return configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPost, path+"/records", admin,
+		return configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, path+"/records", admin,
 			store.CreateRecordInput{TypeID: typeID, Title: "带说明的交付", RoleAssignments: map[string][]string{"reviewer": {reviewer.ID}}}, http.StatusCreated)
 	}
 	createFormSuffix := "/record-types/" + typeID + "/create-form"
@@ -212,7 +213,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	assertForm(projectPath+createFormSuffix, application, oldLinks, false)
 	assertForm(detailPath, application, oldLinks, false)
 	for _, auth := range []string{editorAuth, application} {
-		schema := configurationHTTPDecode[store.ProjectRecordSchema](h, http.MethodGet, projectPath+"/record-schema", auth, nil, http.StatusOK)
+		schema := configurationHTTPDecode[domainworkitem.ProjectRecordSchema](h, http.MethodGet, projectPath+"/record-schema", auth, nil, http.StatusOK)
 		if len(schema.Types) != 1 || len(schema.Types[0].Fields) != 1 || schema.Types[0].Fields[0].ID != ordinaryID {
 			t.Fatalf("project schema did not mask the restricted field: %+v", schema)
 		}

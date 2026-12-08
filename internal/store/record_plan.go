@@ -556,7 +556,7 @@ func assembleRecordPlanActivities(root Record, settings RecordPlanSettings, flow
 	if flow == nil || flow.NodeFlow == nil {
 		return activities
 	}
-	attempts := state.currentAttempts()
+	attempts := state.CurrentAttempts()
 	waiting := recordNodeWaitingForStart(*flow, state, attempts)
 	schedules := indexBy(settings.NodeSchedules, func(item RecordPlanNodeSchedule) string { return item.NodeID })
 	predecessors := make(map[string][]string)

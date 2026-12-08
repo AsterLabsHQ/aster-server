@@ -16,7 +16,7 @@ type recordBatchLifecycleTestStore struct {
 	applicationHTTPTestStore
 	actor   store.Principal
 	project string
-	input   store.RecordBatchLifecycleInput
+	input   domainworkitem.RecordBatchLifecycleInput
 	calls   int
 	missing bool
 }
@@ -28,31 +28,31 @@ const (
 	recordBatchLifecycleHash        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 )
 
-func (s *recordBatchLifecycleTestStore) PreviewRecordBatchLifecycle(_ context.Context, actor domainworkitem.Actor, projectID string, input store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error) {
+func (s *recordBatchLifecycleTestStore) PreviewRecordBatchLifecycle(_ context.Context, actor domainworkitem.Actor, projectID string, input domainworkitem.RecordBatchLifecycleInput) (domainworkitem.RecordBatchLifecyclePreview, error) {
 	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.calls++
 	if s.missing {
-		return store.RecordBatchLifecyclePreview{
+		return domainworkitem.RecordBatchLifecyclePreview{
 			Action: input.Action, ConfigRevision: input.ExpectedConfigRevision,
-			Items: []store.RecordBatchLifecyclePreviewItem{{ID: "issue", Code: "record_not_found"}},
+			Items: []domainworkitem.RecordBatchLifecyclePreviewItem{{ID: "issue", Code: "record_not_found"}},
 		}, nil
 	}
-	return store.RecordBatchLifecyclePreview{
+	return domainworkitem.RecordBatchLifecyclePreview{
 		Action: input.Action, ConfigRevision: 2, CanApply: true,
-		Items:          []store.RecordBatchLifecyclePreviewItem{{ID: "issue", Allowed: true}},
+		Items:          []domainworkitem.RecordBatchLifecyclePreviewItem{{ID: "issue", Allowed: true}},
 		PreviewHash:    recordBatchLifecycleHash,
 		ExecutionOrder: []string{"issue"},
 	}, nil
 }
 
-func (s *recordBatchLifecycleTestStore) ApplyRecordBatchLifecycle(_ context.Context, actor domainworkitem.Actor, projectID string, input store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error) {
+func (s *recordBatchLifecycleTestStore) ApplyRecordBatchLifecycle(_ context.Context, actor domainworkitem.Actor, projectID string, input domainworkitem.RecordBatchLifecycleInput) (domainworkitem.RecordBatchLifecycleResult, error) {
 	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.calls++
 	if s.missing {
-		return store.RecordBatchLifecycleResult{}, &store.Error{Code: "record_not_found", Status: http.StatusNotFound}
+		return domainworkitem.RecordBatchLifecycleResult{}, &store.Error{Code: "record_not_found", Status: http.StatusNotFound}
 	}
-	return store.RecordBatchLifecycleResult{
-		Action: input.Action, ConfigRevision: 2, Items: []store.WorkItemBatchItem{{ID: "issue", Revision: "4444444444444444444444444444444444444444444444444444444444444444"}},
+	return domainworkitem.RecordBatchLifecycleResult{
+		Action: input.Action, ConfigRevision: 2, Items: []domainworkitem.WorkItemBatchItem{{ID: "issue", Revision: "4444444444444444444444444444444444444444444444444444444444444444"}},
 	}, nil
 }
 
@@ -107,7 +107,7 @@ func testRecordBatchLifecycleMemberRoutes(t *testing.T, action string) {
 		if trial.code == http.StatusOK {
 			if data.actor.MemberID != "member" || data.actor.TenantID != "tenant" || data.actor.RequestID == "" ||
 				data.project != "project" || data.input.Action != action || data.input.ExpectedConfigRevision != 2 ||
-				!slices.Equal(data.input.Items, []store.WorkItemBatchItem{{ID: "issue", Revision: "3333333333333333333333333333333333333333333333333333333333333333"}}) {
+				!slices.Equal(data.input.Items, []domainworkitem.WorkItemBatchItem{{ID: "issue", Revision: "3333333333333333333333333333333333333333333333333333333333333333"}}) {
 				t.Fatalf("principal and lifecycle request were not forwarded: %+v %s %+v", data.actor, data.project, data.input)
 			}
 			if trial.path == recordBatchLifecyclePreviewPath && (data.input.IdempotencyKey != "" || data.input.PreviewHash != "" ||

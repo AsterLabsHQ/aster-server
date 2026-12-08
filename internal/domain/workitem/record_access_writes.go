@@ -473,3 +473,77 @@ func (access recordAccess) canReadTaskTemplateSelector(ctx context.Context, pare
 	}
 	return access.allowsRecordField(ctx, parent, field.read, lock)
 }
+
+func requireCompleteProjectAdmin(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, lock bool, denied error) (int64, error) {
+	revision, role, err := projectRoleAccess(ctx, tx, actor, projectID, lock)
+	if err != nil {
+		return 0, err
+	}
+	if role != "admin" {
+		return 0, denied
+	}
+	if revision == 0 {
+		return 0, conflict("project_unpublished", "项目配置尚未发布")
+	}
+	return revision, nil
+}
+
+// manageProjectConfiguration grants project and space administrators authority
+// over this project's configuration. memberRole remains the actor's actual
+// project role for callers that also need to enforce work item access.
+func manageProjectConfiguration(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, write bool) (revision int64, memberRole string, err error) {
+	scope, err := recordAuthorizationContext(tx, actor, projectID, "project_definition.manage")
+	if err != nil {
+		return 0, "", err
+	}
+	if write {
+		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
+			return 0, "", err
+		}
+	}
+	const query = `SELECT COALESCE(p.current_config_revision, 0), p.space_id, COALESCE(m.role, ''), COALESCE(s.role, '')
+		FROM projects p
+		JOIN tenant_members tm ON (tm.tenant_id,tm.id)=(p.tenant_id,$2)
+		LEFT JOIN project_members m ON (m.tenant_id,m.project_id,m.member_id)=(p.tenant_id,p.id,tm.id)
+		LEFT JOIN space_effective_members s ON (s.tenant_id,s.space_id,s.member_id)=(p.tenant_id,p.space_id,tm.id)
+		WHERE (p.tenant_id,p.id)=($1,$3) AND project_scope_is_active(p.tenant_id,p.id)
+		AND (m.role IS NOT NULL OR s.role = 'admin') AND ` + tenantMemberActiveSQL
+	var spaceID, projectRole string
+	read := func(lock bool) error {
+		var err error
+		if lock {
+			err = scope.Transaction().QueryRowContext(ctx, query+" FOR UPDATE OF p", scope.Subject().TenantID(), scope.Subject().MemberID(), scope.ProjectID()).
+				Scan(&revision, &spaceID, &memberRole, &projectRole)
+		} else {
+			err = scope.Transaction().QueryRowContext(ctx, query, scope.Subject().TenantID(), scope.Subject().MemberID(), scope.ProjectID()).
+				Scan(&revision, &spaceID, &memberRole, &projectRole)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return missing("project_not_found", "项目不存在或无法访问")
+		}
+		return err
+	}
+	if err := read(write); err != nil {
+		return 0, "", err
+	}
+	if write {
+		if err := read(false); err != nil {
+			return 0, "", err
+		}
+		if memberRole != "admin" && projectRole == "admin" {
+			// Hold the home space after the project to serialize changes to
+			// effective space membership with this mutation.
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM spaces WHERE (tenant_id,id)=($1,$2) FOR UPDATE`,
+				actor.TenantID(), spaceID).Scan(&spaceID); err != nil {
+				return 0, "", err
+			}
+			if err := read(false); err != nil {
+				return 0, "", err
+			}
+		}
+	}
+	if memberRole != "admin" && projectRole != "admin" {
+		return 0, "", forbidden("project_admin_required", "需要项目或空间管理员权限")
+	}
+	return revision, memberRole, nil
+}

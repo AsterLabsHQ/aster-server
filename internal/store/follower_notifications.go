@@ -19,7 +19,7 @@ type followerNotificationSource struct {
 	commentID  string
 	nodeID     string
 	attempt    int
-	roleChange recordRolesChangedData
+	roleChange workitemkit.RecordRolesChangedEventData
 }
 
 func followerEventSource(event eventEnvelope) (followerNotificationSource, bool) {
@@ -49,7 +49,12 @@ func followerEventSource(event eventEnvelope) (followerNotificationSource, bool)
 		if event.Resource.Revision < 1 {
 			return source, false
 		}
-		source.roleChange = roleChangeEventData(event.Data)
+		if payload, ok := event.Data.(workitemkit.RecordRolesChangedEventData); ok {
+			source.roleChange = payload
+		} else {
+			roleIDs, _, _ := roleChangeEventPayload(event.Data)
+			source.roleChange = workitemkit.RecordRolesChangedEventData{RoleIDs: roleIDs}
+		}
 		return source, len(source.roleChange.RoleIDs) != 0
 	default:
 		return followerNotificationSource{}, false
@@ -102,10 +107,11 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 	if len(affected) == 0 {
 		return false, nil
 	}
-	if source.roleChange.before == nil {
+	if source.roleChange.Before == nil {
 		// Member cleanup events report which roles were removed, without an old roster.
 		return true, nil
 	}
+	beforeRecord := storeRecordFromWorkItem(*source.roleChange.Before)
 	current, err := findRecordIncludingArchived(ctx, tx, event.TenantID, event.ProjectID, source.recordID)
 	if err != nil {
 		return false, err
@@ -126,7 +132,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 			}
 		}
 		previousScopedEditors, err = followerPreviousNodeAssignableEditors(ctx, tx, event.TenantID, event.ProjectID,
-			*source.roleChange.before, candidates)
+			beforeRecord, candidates)
 		if err != nil {
 			return false, err
 		}
@@ -134,10 +140,10 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 	for _, node := range affected {
 		var before map[string]bool
 		if effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleScope {
-			before = recordNodeAssigneesFromEditors(source.roleChange.before.RoleAssignments, node, selected[node.ID], previousScopedEditors)
+			before = recordNodeAssigneesFromEditors(beforeRecord.RoleAssignments, node, selected[node.ID], previousScopedEditors)
 		} else {
 			before, _, err = resolveRecordNodeAssignees(ctx, tx, event.TenantID, event.ProjectID, source.recordID,
-				source.roleChange.before.RoleAssignments, node, nil)
+				beforeRecord.RoleAssignments, node, nil)
 			if err != nil {
 				return false, err
 			}

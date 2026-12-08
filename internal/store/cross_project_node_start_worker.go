@@ -90,7 +90,7 @@ func (command nodeStartReconciliation) consume(ctx context.Context, jobID int64)
 	}
 	if hasNodeStartDependency || hasCompletionDependency {
 		actor := Principal{TenantID: command.tenantID}
-		evidence := deliverableCauseEvidence{collectPrerequisiteCauses: true}
+		evidence := deliverableCauseEvidence{CollectPrerequisiteCauses: true}
 		if _, err := reconcileDeliverableNodesWithCauseEvidence(ctx, tx, actor, projectID, evidence, recordID); err != nil {
 			return err
 		}

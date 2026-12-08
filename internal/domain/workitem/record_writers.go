@@ -153,6 +153,17 @@ func (recordNumberingWriter) IssueRecordNumberTx(ctx context.Context, tx *sql.Tx
 // idempotencyReceiptWriter owns idempotency_keys receipts for legacy commands.
 type idempotencyReceiptWriter struct{}
 
+func (idempotencyReceiptWriter) LookupIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, scope workitemkit.IdempotencyReceiptScope) (*workitemkit.StoredIdempotencyReceipt, error) {
+	receipt, err := lookupIdempotencyReceipt(ctx, tx, idempotencyReceiptScope{
+		tenantID: scope.TenantID, projectID: scope.ProjectID, operation: scope.Operation, key: scope.Key,
+		memberID: scope.MemberID, installationID: scope.InstallationID, recordID: scope.RecordID,
+	})
+	if err != nil || receipt == nil {
+		return nil, err
+	}
+	return &workitemkit.StoredIdempotencyReceipt{RequestHash: receipt.requestHash, Response: receipt.response}, nil
+}
+
 func (idempotencyReceiptWriter) SaveIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, receipt workitemkit.IdempotencyReceipt) error {
 	scope := idempotencyReceiptScope{
 		tenantID: receipt.TenantID, projectID: receipt.ProjectID, operation: receipt.Operation, key: receipt.Key,

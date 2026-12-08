@@ -55,6 +55,33 @@ type recordAccess struct {
 	roleDefaults     *recordRoleDefaultsSnapshot
 }
 
+type recordRoleDefaultsSnapshot struct {
+	revision int64
+	bindings map[string][]string
+}
+
+func (access recordAccess) checkExpectedRoleDefaultsRevision(ctx context.Context, expected *int64) error {
+	if expected == nil {
+		return nil
+	}
+	snapshot := access.roleDefaults
+	if snapshot.bindings == nil {
+		bindings, err := loadProjectRoleDefaultBindings(ctx, access.tx, access.actor.TenantID, access.projectID)
+		if err != nil {
+			return err
+		}
+		snapshot.revision = bindings.Revision
+		snapshot.bindings = make(map[string][]string, len(bindings.Bindings))
+		for _, binding := range bindings.Bindings {
+			snapshot.bindings[binding.Key] = binding.MemberIDs
+		}
+	}
+	if snapshot.revision != *expected {
+		return conflict("stale_role_defaults_revision", "项目默认人员映射已更新，请刷新创建表单后重试")
+	}
+	return nil
+}
+
 type recordGroupAccess struct {
 	loaded bool
 	ids    []string
@@ -345,28 +372,6 @@ func (access recordAccess) checkFieldWrites(ctx context.Context, record Record, 
 			continue
 		}
 		allowed, err := access.allowsFieldWrite(ctx, record, field, access.writing)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return fieldWriteForbidden()
-		}
-	}
-	return nil
-}
-
-func (access recordAccess) checkPinnedFieldWrites(ctx context.Context, record Record, form *RecordTransitionForm, values map[string]json.RawMessage) error {
-	if err := access.checkFieldWrites(ctx, record, values); err != nil {
-		return err
-	}
-	if access.admin || form == nil || len(values) == 0 {
-		return nil
-	}
-	for _, field := range form.Fields {
-		if _, submitted := values[field.ID]; !submitted {
-			continue
-		}
-		allowed, err := access.allowsFieldWrite(ctx, record, fieldDefinitionAccess(field), access.writing)
 		if err != nil {
 			return err
 		}

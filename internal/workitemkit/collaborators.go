@@ -5,8 +5,23 @@ import (
 	"database/sql"
 	"time"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit/configmodel"
 )
+
+// NotificationIntentReader binds member notification action-token verification
+// directly to domain/notification's read-only transaction checks.
+type NotificationIntentReader struct {
+	Seed           func(ctx context.Context, tx *sql.Tx, subject authz.Subject, notificationID, projectID, recordID string) ([]byte, error)
+	CheckCandidate func(ctx context.Context, tx *sql.Tx, subject authz.Subject, notificationID, projectID, recordID, nodeID string, attempt int) error
+}
+
+// CrossSpaceEventAudit attests an already-applied cross-space write for
+// transaction-bound project event emission. It grants no write authority.
+type CrossSpaceEventAudit interface {
+	SyncJobID() string
+	Matches(tx *sql.Tx, actor Actor, projectID, eventType string, resource ProjectEventResource, data any, changes []RecordHistoryChange, cause AutomationCause) bool
+}
 
 // ProjectEventResource identifies the audited resource for a project event.
 type ProjectEventResource struct {
@@ -20,6 +35,14 @@ type ProjectEventResource struct {
 type RecordRolesChangedEventData struct {
 	RoleIDs []string `json:"roleIds"`
 	Before  *Record  `json:"-"`
+}
+
+// RecordReviewIssueEventData carries work_item.review_issue_raised event payload
+// shared across domain/workitem, domain/review, and event notification fan-out.
+type RecordReviewIssueEventData struct {
+	WorkflowID    string `json:"workflowId"`
+	NodeID        string `json:"nodeId"`
+	IssueRecordID string `json:"issueRecordId"`
 }
 
 // CrossSpaceStatusAudit carries the verified cross-space status sync job proof
@@ -38,6 +61,31 @@ type CrossSpaceStatusAudit struct {
 	CauseRunID     string
 }
 
+// SyncJobID returns the verified cross-space sync job identifier.
+func (a *CrossSpaceStatusAudit) SyncJobID() string { return a.JobID }
+
+// Matches verifies that a system-attributed status or archive event matches this audit receipt.
+func (a *CrossSpaceStatusAudit) Matches(tx *sql.Tx, actor Actor, projectID, eventType string, resource ProjectEventResource,
+	data any, changes []RecordHistoryChange, cause AutomationCause,
+) bool {
+	if a == nil || tx == nil || a.Tx != tx || a.JobID == "" || a.TenantID == "" || !actor.IsSystem() || actor.SystemTenantID != a.TenantID ||
+		cause.ProjectID != a.CauseProjectID || cause.RunID != a.CauseRunID ||
+		a.ProjectID != projectID || resource.Type != "work_item" || resource.ID != a.RecordID ||
+		resource.Revision != a.RecordRevision || resource.Revision < 1 || len(changes) != 0 {
+		return false
+	}
+	switch eventType {
+	case "work_item.status_changed":
+		edge, ok := data.(map[string]any)
+		return ok && len(edge) == 2 && edge["previousStatus"] == a.FromStatus && edge["status"] == a.ToStatus
+	case "work_item.archived":
+		archive, ok := data.(map[string]time.Time)
+		return ok && len(archive) == 1 && !a.ArchivedAt.IsZero() && archive["archivedAt"].Equal(a.ArchivedAt)
+	default:
+		return false
+	}
+}
+
 // ProjectEventWriter appends project-scoped audit and outbox events (and
 // triggers transaction-bound follower / mention notification side effects) inside
 // the caller's write transaction until eventkit owns project events.
@@ -50,7 +98,7 @@ type ProjectEventWriter interface {
 type ProjectEventWriterWithChanges interface {
 	ProjectEventWriter
 	AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType string,
-		resource ProjectEventResource, data any, changes []RecordHistoryChange, syncAudit *CrossSpaceStatusAudit) error
+		resource ProjectEventResource, data any, changes []RecordHistoryChange, syncAudit CrossSpaceEventAudit) error
 }
 
 // ProjectEventWriterFunc adapts a function to ProjectEventWriter.

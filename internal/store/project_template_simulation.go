@@ -98,7 +98,7 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 	if err != nil {
 		return TemplateSimulationResult{}, err
 	}
-	flow.apply(&record, workflowID)
+	applyRecordFlowSnapshot(flow, &record, workflowID)
 	record.Status = flow.InitialStatusID
 	if creationErr == nil && options.roleDefaultBindings != nil {
 		creationErr = applyRecordRoleDefaultsFromBindings(spaceKind, input.RoleAssignments, &record, options.roleDefaultBindings,

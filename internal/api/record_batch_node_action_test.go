@@ -21,23 +21,23 @@ type batchNodeActionHTTPTestStore struct {
 	applicationHTTPTestStore
 	actor   store.Principal
 	project string
-	input   store.RecordBatchNodeActionInput
+	input   domainworkitem.RecordBatchNodeActionInput
 	preview int
 	apply   int
 }
 
 func (s *batchNodeActionHTTPTestStore) PreviewRecordNodeIntentBatch(_ context.Context, actor domainworkitem.Actor, projectID string,
-	input store.RecordBatchNodeActionInput,
-) (store.RecordBatchUpdatePreview, error) {
+	input domainworkitem.RecordBatchNodeActionInput,
+) (domainworkitem.RecordBatchUpdatePreview, error) {
 	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.preview++
-	return store.RecordBatchUpdatePreview{ConfigRevision: 2, CanApply: true, PreviewHash: batchTransitionHash,
-		Items: []store.RecordBatchUpdatePreviewItem{{ID: "issue", Allowed: true}, {ID: "task", Allowed: true}}}, nil
+	return domainworkitem.RecordBatchUpdatePreview{ConfigRevision: 2, CanApply: true, PreviewHash: batchTransitionHash,
+		Items: []domainworkitem.RecordBatchUpdatePreviewItem{{ID: "issue", Allowed: true}, {ID: "task", Allowed: true}}}, nil
 }
 
 func (s *batchNodeActionHTTPTestStore) EnqueueRecordNodeIntentBatch(_ context.Context, actor domainworkitem.Actor, projectID string,
-	input store.RecordBatchNodeActionInput,
-) (store.RecordNodeIntentReceipt, error) {
+	input domainworkitem.RecordBatchNodeActionInput,
+) (domainworkitem.RecordNodeIntentReceipt, error) {
 	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.apply++
 	return fixtureNodeIntentReceipt(), nil

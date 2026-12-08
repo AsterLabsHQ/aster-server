@@ -1,6 +1,9 @@
 package store
 
-import "ones.local/backend/internal/eventkit"
+import (
+	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/workitemkit"
+)
 
 const (
 	recordBusinessLineChangedEvent   = eventkit.RecordBusinessLineChangedEvent
@@ -20,8 +23,4 @@ const (
 	recordImportCompletedEvent       = eventkit.RecordImportCompletedEvent
 )
 
-type recordReviewIssueEventData struct {
-	WorkflowID    string `json:"workflowId"`
-	NodeID        string `json:"nodeId"`
-	IssueRecordID string `json:"issueRecordId"`
-}
+type recordReviewIssueEventData = workitemkit.RecordReviewIssueEventData

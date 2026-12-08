@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type eventResource = crossspacekit.EventResource
@@ -37,18 +38,29 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	return appendProjectEventWithChanges(ctx, tx, principal, projectID, eventType, resource, data, changes, nil)
 }
 
-// A cross-space event receipt describes an already applied change. It grants no write access.
-type crossSpaceEventAudit interface {
-	syncJobID() string
-	matches(*sql.Tx, Principal, string, string, eventResource, any, []RecordHistoryChange, automationCause) bool
+// AppendDefinitionProjectEventTx appends a project-scoped audit and outbox event
+// inside the caller's write transaction until eventkit owns project events.
+func AppendDefinitionProjectEventTx(ctx context.Context, tx *sql.Tx, repo *Store, actor Principal, projectID, eventType, resourceType, resourceID string, revision int64, data any) error {
+	if repo != nil {
+		ctx = repo.withNotificationWriter(ctx)
+	}
+	return appendEvent(ctx, tx, actor, projectID, eventType, eventResource{Type: resourceType, ID: resourceID, Revision: revision}, data)
 }
 
 func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal, projectID, eventType string,
-	resource eventResource, data any, changes []RecordHistoryChange, syncAudit crossSpaceEventAudit,
+	resource eventResource, data any, changes []RecordHistoryChange, syncAudit workitemkit.CrossSpaceEventAudit,
 ) error {
 	cause := automationCauseFrom(ctx, tx, principal.TenantID)
-	if syncAudit != nil && !syncAudit.matches(tx, principal, projectID, eventType, resource, data, changes, cause) {
-		return errors.New("cross-space audit outside applied job scope")
+	if syncAudit != nil {
+		workItemActor, err := workItemActorFromPrincipal(principal)
+		if err != nil {
+			return err
+		}
+		if !syncAudit.Matches(tx, workItemActor, projectID, eventType,
+			workitemkit.ProjectEventResource{Type: resource.Type, ID: resource.ID, Revision: resource.Revision},
+			data, changes, workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}) {
+			return errors.New("cross-space audit outside applied job scope")
+		}
 	}
 	requestID := principal.RequestID
 	actor, requestID, err := projectEventAttribution(ctx, tx, principal, projectID, eventType, resource, requestID)
@@ -59,7 +71,8 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 	if err != nil {
 		return err
 	}
-	actor, requestID, err = deliverableNodeEventAttribution(ctx, tx, principal, projectID, eventType, resource, data, actor, requestID)
+	actor, requestID, err = workitemkit.DeliverableNodeEventAttribution(ctx, tx, principal.TenantID, principal.MemberID, principal.IsApplication(), projectID, eventType,
+		workitemkit.ProjectEventResource{Type: resource.Type, ID: resource.ID, Revision: resource.Revision}, data, actor, requestID)
 	if err != nil {
 		return err
 	}
@@ -79,7 +92,7 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 		TenantID: principal.TenantID, ProjectID: projectID, Actor: actor, Resource: resource, Data: data,
 	}
 	if syncAudit != nil {
-		requestID = syncAudit.syncJobID()
+		requestID = syncAudit.SyncJobID()
 		event.Actor = eventActor{Kind: "system", CrossSpaceSyncJobID: requestID}
 	}
 	details, err := json.Marshal(data)
@@ -142,11 +155,11 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 	}
 	if hook := crossspacekit.HooksFrom(ctx).OnProjectEvent; hook != nil {
 		if event.Type == recordRolesChangedEvent {
-			data := roleChangeEventData(event.Data)
-			event.ChangedRoleIDs = data.RoleIDs
-			if data.before != nil {
+			roleIDs, previousRoles, hasPrevious := roleChangeEventPayload(event.Data)
+			event.ChangedRoleIDs = roleIDs
+			if hasPrevious {
 				event.HasPreviousRoleAssignments = true
-				event.PreviousRoleAssignments = data.before.RoleAssignments
+				event.PreviousRoleAssignments = previousRoles
 			}
 		}
 		fields := make([]crossspacekit.EventFieldChange, 0, len(changes))
@@ -181,14 +194,6 @@ func snapshotCustomerEvent(ctx context.Context, tx *sql.Tx, event eventEnvelope,
 		return nil, err
 	}
 	return snapshot, nil
-}
-
-func (s *Store) write(ctx context.Context, principal Principal, projectID string, fn func(*sql.Tx, int64) error) error {
-	return s.writeProject(ctx, principal, projectID, "", fn)
-}
-
-func (s *Store) writeProject(ctx context.Context, principal Principal, projectID, applicationScope string, fn func(*sql.Tx, int64) error) error {
-	return s.writeProjectWithTenantGuard(ctx, principal, projectID, applicationScope, false, fn)
 }
 
 func (s *Store) writeProjectWithTenantGuard(ctx context.Context, principal Principal, projectID, applicationScope string, guardTenant bool, fn func(*sql.Tx, int64) error) error {

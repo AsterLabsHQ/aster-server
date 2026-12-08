@@ -59,8 +59,8 @@ func (s *Service) SetRecordArchived(ctx context.Context, actor Actor, projectID,
 			if err := s.reconcileClosedReviewIssues(ctx, access, recordID); err != nil {
 				return err
 			}
-		} else if s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes != nil {
-			changed, err := s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID)
+		} else {
+			changed, err := s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID)
 			if err != nil {
 				return err
 			}
@@ -276,9 +276,9 @@ func (s *Service) reconcileClosedReviewIssues(ctx context.Context, access record
 	if err != nil {
 		return err
 	}
-	if len(sources) == 0 || s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes == nil {
+	if len(sources) == 0 {
 		return nil
 	}
-	_, err = s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, access.tx, access.actor, access.projectID, sources...)
+	_, err = s.reconcileDeliverableAutomaticNodes(ctx, access.tx, access.actor, access.projectID, sources...)
 	return err
 }

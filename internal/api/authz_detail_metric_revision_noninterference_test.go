@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
@@ -73,8 +74,8 @@ func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T
 	}
 	for _, record := range []store.Record{anchor, first} {
 		path := base + record.ID
-		current := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
-		changed := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodPatch, path, world.owner, map[string]any{
+		current := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
+		changed := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPatch, path, world.owner, map[string]any{
 			"revision": current.Revision, "values": map[string]string{"notes-world": "Changed private note"},
 		}, http.StatusOK)
 		if changed.Revision == current.Revision {
@@ -87,7 +88,7 @@ func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T
 	if err := testworld.Equal(before, captureAuthzWorld(t, "after hidden edit drilldown", drilldown, http.StatusOK, 2)); err != nil {
 		t.Fatal(err)
 	}
-	visible := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodPatch, base+anchor.ID, world.reader,
+	visible := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPatch, base+anchor.ID, world.reader,
 		map[string]any{"revision": input.RecordRevision, "title": "Changed visible title"}, http.StatusOK)
 	if querymetrics.WorkItemRevision(visible.Revision) == input.RecordRevision {
 		t.Fatal("visible edit did not invalidate the anchor revision")

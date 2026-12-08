@@ -460,7 +460,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	if err != nil {
 		return recordCreation{}, err
 	}
-	flow.apply(&result, workflowID)
+	flow.Apply(&result, workflowID)
 	creation.crossSpaceLinks, err = prepareCrossSpaceFieldLinks(ctx, access, kind, workflowID, input.CrossSpaceFieldValues,
 		input.ExpectedCrossSpaceFieldBindingsRevision, opts.crossSpaceViewAttachment)
 	if err != nil {
@@ -543,19 +543,17 @@ func (s *Service) createRecordWithPipelineInTransaction(ctx context.Context, tx 
 	if record.TaskTemplateApplication != nil {
 		seeds = append(seeds, record.TaskTemplateApplication.TaskIDs...)
 	}
-	if s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes != nil {
-		changed, err := s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, seeds...)
+	changed, err := s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, seeds...)
+	if err != nil {
+		return Record{}, "", err
+	}
+	if len(changed) != 0 {
+		application := record.TaskTemplateApplication
+		record, err = findFullRecord(ctx, tx, actor.TenantID(), projectID, record.ID)
 		if err != nil {
 			return Record{}, "", err
 		}
-		if len(changed) != 0 {
-			application := record.TaskTemplateApplication
-			record, err = findFullRecord(ctx, tx, actor.TenantID(), projectID, record.ID)
-			if err != nil {
-				return Record{}, "", err
-			}
-			record.TaskTemplateApplication = application
-		}
+		record.TaskTemplateApplication = application
 	}
 	return record, selectorFieldID, nil
 }
@@ -1314,7 +1312,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	if statusChanged {
-		var audit *workitemkit.CrossSpaceStatusAudit
+		var audit workitemkit.CrossSpaceEventAudit
 		if crossSpaceStatus != nil {
 			audit = crossSpaceStatusAuditFor(crossSpaceStatus, result.ArchivedAt, archiveOnEnter, eventCause)
 		}
@@ -1346,21 +1344,20 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	if statusChanged {
 		wakeActor := actor
 		collectCause, internal := false, false
-		var inheritedRecordID string
-		var inheritedCause workitemkit.AutomationCause
+		var inherited completedRecordCause
 		if crossSpaceStatus != nil {
 			wakeActor = Actor{SystemTenantID: actor.TenantID()}
 			collectCause, internal = true, true
-			inheritedRecordID = result.ID
-			inheritedCause = workitemkit.AutomationCause{ProjectID: eventCause.ProjectID, RunID: eventCause.RunID}
+			inherited = completedRecordCause{tx: tx, tenantID: actor.TenantID(), projectID: projectID, recordID: result.ID, cause: eventCause}
 		}
 		if s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask != nil {
 			if err := s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, result, collectCause, internal); err != nil {
 				return Record{}, err
 			}
 		}
-		if enteredRecordDone(before, result) && s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableNodesWithCauseEvidence != nil {
-			changed, err := s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableNodesWithCauseEvidence(ctx, tx, wakeActor, projectID, inheritedRecordID, inheritedCause, collectCause, result.ID)
+		if enteredRecordDone(before, result) {
+			changed, err := s.reconcileDeliverableNodesWithCauseEvidence(ctx, tx, wakeActor, projectID,
+				deliverableCauseEvidence{collectPrerequisiteCauses: collectCause, inherited: inherited}, result.ID)
 			if err != nil {
 				return Record{}, err
 			}
@@ -1562,6 +1559,74 @@ func (a recordPipelineAdapter) DeleteTrimmedDeliverableTx(ctx context.Context, t
 	return err
 }
 
+func (a recordPipelineAdapter) PrepareRecordValuesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64, memberID string, before Record, input workitemkit.UpdateRecordTxInput, form *configmodel.RecordTransitionForm, removedLinks []Link) (map[string]json.RawMessage, []RecordHistoryChange, error) {
+	return prepareRecordValues(ctx, tx, tenantID, projectID, revision, memberID, before, recordUpdate{
+		UpdateRecordTxInput:     input,
+		removedDeliverableLinks: removedLinks,
+	}, form, removedLinks)
+}
+
+func (a recordPipelineAdapter) ProjectNodeFlowForAccessTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, record Record, flow workitemkit.RecordFlowSnapshot, state workitemkit.RecordNodeState) (RecordNodeFlow, error) {
+	access := recordAccessFromContext(tx, accessCtx)
+	return a.service.projectNodeFlowForAccess(ctx, access, record, flow, state)
+}
+
+func (a recordPipelineAdapter) ProjectRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, record Record, flow workitemkit.RecordFlowSnapshot, result *RecordNodeFlow) error {
+	access := recordAccessFromContext(tx, accessCtx)
+	return a.service.projectRecordNodeAssignees(ctx, access, record, flow, result)
+}
+
+func (a recordPipelineAdapter) ReconcileDeliverableAutomaticNodesTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, recordIDs ...string) (map[string]bool, error) {
+	return a.service.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordIDs...)
+}
+
+func (a recordPipelineAdapter) ReconcileDeliverableNodesWithCauseEvidenceTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, evidence workitemkit.DeliverableCauseEvidence, recordIDs ...string) (map[string]bool, error) {
+	var inherited completedRecordCause
+	if evidence.InheritedRecordID != "" {
+		inherited = completedRecordCause{
+			tx:        tx,
+			tenantID:  actor.TenantID(),
+			projectID: projectID,
+			recordID:  evidence.InheritedRecordID,
+			cause:     automationkit.Cause{ProjectID: evidence.InheritedCause.ProjectID, RunID: evidence.InheritedCause.RunID},
+		}
+	}
+	return a.service.reconcileDeliverableNodesWithCauseEvidence(ctx, tx, actor, projectID, deliverableCauseEvidence{
+		collectPrerequisiteCauses: evidence.CollectPrerequisiteCauses,
+		inherited:                 inherited,
+	}, recordIDs...)
+}
+
+func (a recordPipelineAdapter) InsertInitialRecordLinksTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, links []Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]Link, error) {
+	access := recordAccessFromContext(tx, accessCtx)
+	return a.service.insertInitialRecordLinks(ctx, access, links, newRecords, newParentID, publicationRevision)
+}
+
+func (a recordPipelineAdapter) InsertRecordLinkWithEventTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, link Link, definition configmodel.Relation) error {
+	access := recordAccessFromContext(tx, accessCtx)
+	return a.service.insertRecordLinkWithEvent(ctx, access, link, definition)
+}
+
+func (a recordPipelineAdapter) DeleteAuthorizedLinkTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, link Link, revision int64) error {
+	access := recordAccessFromContext(tx, accessCtx)
+	return a.service.deleteAuthorizedLinkInTransaction(ctx, access, link, revision)
+}
+
+func (a recordPipelineAdapter) ValidateLinkTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, link Link, creating bool) (configmodel.Relation, error) {
+	access := recordAccessFromContext(tx, accessCtx)
+	return validateLink(ctx, access, link, creating)
+}
+
+func (a recordPipelineAdapter) ValidateLinkDefinitionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, link Link, creating bool) (configmodel.Relation, error) {
+	access := recordAccessFromContext(tx, accessCtx)
+	return validateLinkDefinition(ctx, access, link, creating)
+}
+
+func (a recordPipelineAdapter) WriteRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, record *Record, nodeID string, before, members []string, state *workitemkit.RecordNodeState, current int, phase string) error {
+	access := recordAccessFromContext(tx, accessCtx)
+	return a.service.writeRecordNodeAssignees(ctx, access, record, nodeID, before, members, state, current, phase)
+}
+
 // --- Built-in project template sample seeder (wired directly to definition) ---
 
 type projectSampleRecord struct {
@@ -1638,11 +1703,8 @@ func (s *Service) SeedProjectTemplateSamplesTx(ctx context.Context, tx *sql.Tx, 
 			return err
 		}
 	}
-	if s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes != nil {
-		_, err = s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, seeds...)
-		return err
-	}
-	return nil
+	_, err = s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, seeds...)
+	return err
 }
 
 func softwareTemplateSamples() projectTemplateSample {

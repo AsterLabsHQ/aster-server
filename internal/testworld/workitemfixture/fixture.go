@@ -138,11 +138,14 @@ type (
 	RecordWorkflowMigrationPreview         = domainworkitem.RecordWorkflowMigrationPreview
 	RecordWorkflowMigrationResult          = domainworkitem.RecordWorkflowMigrationResult
 	RecordWorkflowMigrationOutcome         = domainworkitem.RecordWorkflowMigrationOutcome
-	RecordCommandEngine                    = domainworkitem.RecordCommandEngine
+	NotificationIntentReader               = workitemkit.NotificationIntentReader
+	CrossSpaceEventAudit                   = workitemkit.CrossSpaceEventAudit
 	Writer                                 = workitemkit.Writer
+	NativeNodeFixture                      = domainworkitem.NativeNodeFixture
 )
 
 var (
+	NewNativeNodeFixture             = domainworkitem.NewNativeNodeFixture
 	WithSearchWriter                 = domainworkitem.WithSearchWriter
 	WithRecordFlowWriter             = domainworkitem.WithRecordFlowWriter
 	WithReviewWriter                 = domainworkitem.WithReviewWriter
@@ -150,7 +153,7 @@ var (
 	WithPlanningHooks                = domainworkitem.WithPlanningHooks
 	WithProjectEvents                = domainworkitem.WithProjectEvents
 	WithLinkCollaborators            = domainworkitem.WithLinkCollaborators
-	WithRecordCommandEngine          = domainworkitem.WithRecordCommandEngine
+	WithNotificationIntentReader     = domainworkitem.WithNotificationIntentReader
 	ValidRecordCommentID             = domainworkitem.ValidRecordCommentID
 	ValidWorkItemID                  = domainworkitem.ValidWorkItemID
 	ValidateRecordCommentMentionIDs  = domainworkitem.ValidateRecordCommentMentionIDs
@@ -159,6 +162,7 @@ var (
 	PersistRecordNumberSeriesTx      = domainworkitem.PersistRecordNumberSeriesTx
 	ClearInactiveMemberAssignmentsTx = domainworkitem.ClearInactiveMemberAssignmentsTx
 	ClearMemberRecordRolesTx         = domainworkitem.ClearMemberRecordRolesTx
+	InvalidateMemberNodeVotesTx      = domainworkitem.InvalidateMemberNodeVotesTx
 )
 
 // New constructs a workitem Service backed by conn with domain/search comment indexing wired.

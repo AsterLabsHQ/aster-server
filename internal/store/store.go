@@ -18,7 +18,6 @@ import (
 type Store struct {
 	crossSpaceHooks    crossspacekit.Hooks
 	db                 *sql.DB
-	notificationIntent notificationIntentReader
 	notificationWriter notificationkit.Writer
 	recordFlowWriter   definitionkit.ProjectRecordFlowWriter
 	regionalHolidays   RegionalHolidayReader
@@ -351,7 +350,7 @@ func scanRecordWithPrefix(row scanner, prefix ...any) (Record, error) {
 	if err := json.Unmarshal(flow, &snapshot); err != nil {
 		return Record{}, err
 	}
-	snapshot.apply(&result, result.WorkflowID)
+	applyRecordFlowSnapshot(snapshot, &result, result.WorkflowID)
 	return result, nil
 }
 

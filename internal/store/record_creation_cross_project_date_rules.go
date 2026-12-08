@@ -66,13 +66,13 @@ func hasCreateRecordDateRuleDefaults(ctx context.Context, reader createRecordDat
 	var row *sql.Row
 	switch {
 	case key == "":
-		row = reader.QueryRowContext(ctx, hasDefaultsSQL, scope.tenantID, scope.projectID)
-	case scope.installationID != "":
+		row = reader.QueryRowContext(ctx, hasDefaultsSQL, scope.TenantID, scope.ProjectID)
+	case scope.InstallationID != "":
 		row = reader.QueryRowContext(ctx, hasDefaultsSQL+` AND NOT EXISTS (`+idempotencyReceiptExistsSQL+installationReceiptSQL+`)`,
-			scope.tenantID, scope.projectID, scope.operation, scope.key, scope.installationID)
+			scope.TenantID, scope.ProjectID, scope.Operation, scope.Key, scope.InstallationID)
 	default:
 		row = reader.QueryRowContext(ctx, hasDefaultsSQL+` AND NOT EXISTS (`+idempotencyReceiptExistsSQL+memberProjectReceiptSQL+`)`,
-			scope.tenantID, scope.projectID, scope.operation, scope.key, scope.memberID)
+			scope.TenantID, scope.ProjectID, scope.Operation, scope.Key, scope.MemberID)
 	}
 	var enabled bool
 	err := row.Scan(&enabled)

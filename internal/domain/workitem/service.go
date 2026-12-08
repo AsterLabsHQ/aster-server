@@ -175,19 +175,26 @@ func WithPlanningHooks(hooks workitemkit.PlanningHooks) Option {
 	return func(s *Service) { s.planningHooks = hooks }
 }
 
+// WithNotificationIntentReader connects member notification action-token
+// verification directly to domain/notification's read-only transaction checks.
+func WithNotificationIntentReader(reader workitemkit.NotificationIntentReader) Option {
+	return func(s *Service) { s.notificationIntent = reader }
+}
+
 // Service owns work-item core writes, lifecycle/recycle bin, batch commands,
-// collaboration (comments, @-mentions, followers), project attachments,
-// project role default bindings, record links, and local related views.
+// node flow execution & intents, workflow migration, collaboration (comments,
+// @-mentions, followers), project attachments, project role default bindings,
+// record links, and local related views.
 type Service struct {
-	tx                *platformdb.TxManager
-	searchWriter      searchkit.Writer
-	recordFlowWriter  definitionkit.ProjectRecordFlowWriter
-	reviewWriter      reviewkit.Writer
-	crossSpaceHooks   crossspacekit.Hooks
-	projectEvents     workitemkit.ProjectEventWriter
-	linkCollaborators workitemkit.LinkCollaborators
-	planningHooks     workitemkit.PlanningHooks
-	commands          workitemkit.RecordCommandEngine
+	tx                 *platformdb.TxManager
+	searchWriter       searchkit.Writer
+	recordFlowWriter   definitionkit.ProjectRecordFlowWriter
+	reviewWriter       reviewkit.Writer
+	crossSpaceHooks    crossspacekit.Hooks
+	projectEvents      workitemkit.ProjectEventWriter
+	linkCollaborators  workitemkit.LinkCollaborators
+	planningHooks      workitemkit.PlanningHooks
+	notificationIntent workitemkit.NotificationIntentReader
 }
 
 // NewService constructs a workitem Service backed by tx and options.
@@ -214,6 +221,7 @@ func Writer() workitemkit.Writer {
 		IdempotencyReceipts:      idempotencyReceiptWriter{},
 		RecordAssignments:        recordAssignmentWriter{},
 		RecordNodes:              recordNodeWriter{},
+		RecordNodeReads:          recordNodeReader{},
 		RecordNodeIntents:        recordNodeIntentWriter{},
 		RecordWorkflowMigrations: recordWorkflowMigrationWriter{},
 	}
@@ -243,7 +251,7 @@ func (s *Service) appendProjectEvent(ctx context.Context, tx *sql.Tx, actor Acto
 }
 
 func (s *Service) appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType string,
-	resource ProjectEventResource, data any, changes []RecordHistoryChange, syncAudit *workitemkit.CrossSpaceStatusAudit,
+	resource ProjectEventResource, data any, changes []RecordHistoryChange, syncAudit workitemkit.CrossSpaceEventAudit,
 ) error {
 	if s.projectEvents == nil {
 		return nil
@@ -312,7 +320,7 @@ func (s *Service) crossSpaceHooksFor(ctx context.Context) crossspacekit.Hooks {
 }
 
 func (s *Service) reviewWriterFor(ctx context.Context) reviewkit.Writer {
-	if w := reviewkit.WriterFrom(ctx); w.ClosedIssueSources != nil || w.HasOpenReviewIssues != nil {
+	if w := reviewkit.WriterFrom(ctx); w.ClosedIssueSources != nil || w.HasOpenReviewIssues != nil || w.MoveReviewIssueGates != nil {
 		return w
 	}
 	return s.reviewWriter

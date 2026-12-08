@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 // NodeSubmissionProjectionForTest pairs the deferred work-item projection with the
@@ -34,15 +35,6 @@ func NodeSubmissionProjectionForTest(ctx context.Context, db *sql.DB, actor Prin
 func AdmitRecordNodeSubmissionForTest(ctx context.Context, db *sql.DB, actor Principal, projectID, recordID, nodeID string,
 	input RecordNodeActionInput, batch bool,
 ) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	access, _, err := loadNodeActionMemberAccess(ctx, tx, actor, projectID)
-	if err != nil {
-		return err
-	}
-	_, err = access.admitRecordNodeAction(ctx, recordID, nodeID, input, batch)
-	return err
+	svc := workitemfixture.New(db)
+	return mapWorkItemTestError(workitemfixture.NewNativeNodeFixture(svc).AdmitRecordNodeSubmission(ctx, WorkItemActorForTest(actor), projectID, recordID, nodeID, input, batch))
 }

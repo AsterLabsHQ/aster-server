@@ -1,10 +1,18 @@
 package store
 
 import (
+	"errors"
 	"slices"
 	"testing"
-	"time"
 )
+
+func requireFlowTargetErrorCode(t *testing.T, err error, code string) {
+	t.Helper()
+	var got *Error
+	if !errors.As(err, &got) || got.Code != code {
+		t.Fatalf("got %v, want issue code %s", err, code)
+	}
+}
 
 func crossSpaceNodeTargetTestWorkflow() ProjectWorkflow {
 	return ProjectWorkflow{ID: "graph", Key: "graph", Name: "节点流程", InitialStatusID: "draft",
@@ -55,9 +63,9 @@ func TestAutomaticNodeDraftAndPublicationProtectMode(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			draft := config()
 			test.change(&draft.Workflows[0].NodeFlow.Nodes[1])
-			requireWorkflowMigrationNodeError(t, normalizeProjectDefinition(&draft), "invalid_project_automatic_node")
+			requireFlowTargetErrorCode(t, normalizeProjectDefinition(&draft), "invalid_project_automatic_node")
 			_, err := validateProjectNodeFlowGraph(draft.Workflows[0], TemplatePublicationLocation{})
-			requireWorkflowMigrationNodeError(t, err, "invalid_project_automatic_node")
+			requireFlowTargetErrorCode(t, err, "invalid_project_automatic_node")
 		})
 	}
 	manual := config()
@@ -65,10 +73,10 @@ func TestAutomaticNodeDraftAndPublicationProtectMode(t *testing.T) {
 	if err := normalizeProjectDefinition(&manual); err != nil {
 		t.Fatal(err)
 	}
-	requireWorkflowMigrationNodeError(t, validateProjectPublication(manual), "invalid_project_node_role")
+	requireFlowTargetErrorCode(t, validateProjectPublication(manual), "invalid_project_node_role")
 	resource := config()
 	resource.NodeResources[0].Completion = automaticNodeCompletion
-	requireWorkflowMigrationNodeError(t, normalizeProjectDefinition(&resource), "invalid_project_node_resource")
+	requireFlowTargetErrorCode(t, normalizeProjectDefinition(&resource), "invalid_project_node_resource")
 }
 
 func TestCrossSpaceFlowAutomaticNodeChoicesAndRules(t *testing.T) {
@@ -109,7 +117,7 @@ func TestCrossSpaceFlowAutomaticNodeChoicesAndRules(t *testing.T) {
 		t.Fatalf("distinct node targets were treated as duplicate guards: %+v, %v", rules, err)
 	}
 	_, err := normalizeCrossSpaceFlowRules([]CrossSpaceFlowRule{first, first}, nil)
-	requireWorkflowMigrationNodeError(t, err, "invalid_cross_space_flow_rules")
+	requireFlowTargetErrorCode(t, err, "invalid_cross_space_flow_rules")
 	for _, malformed := range []CrossSpaceFlowTarget{
 		{WorkflowID: "graph", NodeID: "automatic-first", FromStatusID: "draft", ToStatusID: "done"},
 		{WorkflowID: "graph", NodeID: "invalid node"},
@@ -117,7 +125,7 @@ func TestCrossSpaceFlowAutomaticNodeChoicesAndRules(t *testing.T) {
 	} {
 		first.Target = malformed
 		_, err := normalizeCrossSpaceFlowRules([]CrossSpaceFlowRule{first}, nil)
-		requireWorkflowMigrationNodeError(t, err, "invalid_cross_space_flow_rules")
+		requireFlowTargetErrorCode(t, err, "invalid_cross_space_flow_rules")
 	}
 	if !crossSpaceFlowTargetAllowed(second.Target, []CrossSpaceFlowWorkflow{target}) ||
 		crossSpaceFlowTargetAllowed(CrossSpaceFlowTarget{WorkflowID: "graph", NodeID: "prepare"}, []CrossSpaceFlowWorkflow{source}) {
@@ -190,9 +198,9 @@ func TestAutomaticDeliverableNodeConfigurationAndCrossSpaceTargets(t *testing.T)
 			draft := config()
 			modified := &draft.Workflows[0].NodeFlow.Nodes[1]
 			test.change(modified)
-			requireWorkflowMigrationNodeError(t, normalizeProjectDefinition(&draft), test.code)
+			requireFlowTargetErrorCode(t, normalizeProjectDefinition(&draft), test.code)
 			location, err := validateProjectNodeFlowGraph(draft.Workflows[0], TemplatePublicationLocation{Section: "workflows", ID: workflow.ID})
-			requireWorkflowMigrationNodeError(t, err, test.code)
+			requireFlowTargetErrorCode(t, err, test.code)
 			if location.ItemID != modified.ID {
 				t.Fatalf("publication issue did not identify the node: %+v", location)
 			}
@@ -200,44 +208,15 @@ func TestAutomaticDeliverableNodeConfigurationAndCrossSpaceTargets(t *testing.T)
 	}
 }
 
-func TestAutomaticNodeRejectsManualSimulationAndMigrationConfirmation(t *testing.T) {
-	automatic := workflowMigrationTestFlow("start")
-	automatic.NodeFlow.Nodes[0].Completion, automatic.NodeFlow.Nodes[0].RoleIDs = automaticNodeCompletion, nil
-	if options := workflowMigrationNodeOptions(&automatic); len(options) != 1 || !options[0].Automatic {
-		t.Fatalf("workflow migration options do not identify the automatic node: %+v", options)
+func TestAutomaticNodeRejectsManualSimulation(t *testing.T) {
+	automatic := recordFlowSnapshot{
+		NodeFlow: &ProjectNodeFlow{
+			StartNodeID: "start",
+			Nodes:       []ProjectWorkflowNode{{ID: "start", Name: "start", Completion: automaticNodeCompletion}},
+		},
+		Roles: []ProjectRoleDefinition{{ID: "qa", Key: "qa"}},
 	}
 	opened := recordNodeState{Attempts: []RecordNodeAttempt{{NodeID: "start", Attempt: 1, State: nodeActive}}}
 	err := templateSimulationNodeStep(&Record{}, automatic, nil, &opened, TemplateSimulationStep{NodeID: "start", Action: "confirm"}, nil, templateSimulationDeliverables{})
-	requireWorkflowMigrationNodeError(t, err, "node_automatic_completion_required")
-	_, _, err = planRecordWorkflowMigrationNodes(nil, recordNodeState{}, automatic, nil, nil, []string{"start"}, workflowMigrationTestTime)
-	requireWorkflowMigrationNodeError(t, err, "node_automatic_completion_required")
-
-	finishedAt := workflowMigrationTestTime.Add(-time.Hour)
-	finished := recordNodeState{Attempts: []RecordNodeAttempt{{NodeID: "start", Attempt: 1, State: nodeCompleted, ClosedAt: &finishedAt}}}
-	synthesized := recordNodeState{Attempts: []RecordNodeAttempt{{NodeID: "start", Attempt: 1, State: nodeCompleted, ClosedAt: &finishedAt,
-		MigrationDisposition: migratedNodeComplete}}}
-	manual := workflowMigrationTestFlow("start")
-	for _, test := range []struct {
-		name        string
-		previous    recordFlowSnapshot
-		state       recordNodeState
-		want        string
-		disposition string
-	}{
-		{"actual automatic completion", automatic, finished, nodeCompleted, migratedNodeCarried},
-		{"manual completion cannot carry into automatic", manual, finished, nodeActive, migratedNodeRestarted},
-		{"active automatic remains active", automatic, opened, nodeActive, migratedNodeRestarted},
-		{"synthetic automatic confirmation cannot carry", automatic, synthesized, nodeActive, migratedNodeRestarted},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			next, _, err := planRecordWorkflowMigrationNodes(&test.previous, test.state, automatic, nil, nil, nil, workflowMigrationTestTime)
-			if err != nil {
-				t.Fatal(err)
-			}
-			attempt := next.Attempts[next.currentAttempts()["start"]]
-			if attempt.State != test.want || attempt.MigrationDisposition != test.disposition || len(attempt.Votes) != 0 {
-				t.Fatalf("incorrect automatic migration state: %+v", attempt)
-			}
-		})
-	}
+	requireFlowTargetErrorCode(t, err, "node_automatic_completion_required")
 }

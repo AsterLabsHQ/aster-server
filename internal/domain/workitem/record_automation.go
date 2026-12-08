@@ -260,16 +260,14 @@ func (s *Service) CreateAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, in
 	if err != nil {
 		return "", err
 	}
-	if s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes != nil {
-		changed, err := s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, record.ID)
+	changed, err := s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, record.ID)
+	if err != nil {
+		return "", err
+	}
+	if len(changed) != 0 {
+		record, err = findFullRecord(ctx, tx, actor.TenantID(), projectID, record.ID)
 		if err != nil {
 			return "", err
-		}
-		if len(changed) != 0 {
-			record, err = findFullRecord(ctx, tx, actor.TenantID(), projectID, record.ID)
-			if err != nil {
-				return "", err
-			}
 		}
 	}
 	result, err := access.projectRecord(ctx, record)

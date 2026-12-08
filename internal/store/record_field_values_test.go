@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestTypedRecordFieldValues(t *testing.T) {
@@ -82,7 +84,7 @@ func TestTypedRecordFieldValues(t *testing.T) {
 }
 
 func TestRichTextAndTagFieldValidation(t *testing.T) {
-	maxRich := `"` + strings.Repeat("界", (maxRichTextBytes-2)/3) + "ab" + `"`
+	maxRich := `"` + strings.Repeat("界", (workitemkit.MaxRichTextBytes-2)/3) + "ab" + `"`
 	for _, test := range []struct {
 		kind     string
 		value    string
@@ -127,7 +129,7 @@ func TestRichTextAndTagFieldValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := parseTagList(valid)
+	parsed, err := workitemkit.ParseTagList(valid)
 	if err != nil || !slices.Equal(parsed, labels[:50]) {
 		t.Fatalf("tag parsing changed valid ordered labels: %v / %v", parsed, err)
 	}
@@ -135,13 +137,13 @@ func TestRichTextAndTagFieldValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parseTagList(invalid); err == nil {
+	if _, err := workitemkit.ParseTagList(invalid); err == nil {
 		t.Fatal("accepted more than 50 labels")
 	}
 }
 
 func TestRichTextAndTagDefinitionDefaultsPreserveValues(t *testing.T) {
-	source := strings.Repeat("<", maxRichTextBytes)
+	source := strings.Repeat("<", workitemkit.MaxRichTextBytes)
 	converted, err := json.Marshal(source)
 	if err != nil || len(converted) <= 1<<16 {
 		t.Fatalf("expected a large JSON encoding of in-range source: %d / %v", len(converted), err)

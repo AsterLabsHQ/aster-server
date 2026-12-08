@@ -24,24 +24,24 @@ type batchTransitionHTTPTestStore struct {
 	applicationHTTPTestStore
 	actor   store.Principal
 	project string
-	input   store.RecordBatchTransitionInput
+	input   domainworkitem.RecordBatchTransitionInput
 	preview int
 	apply   int
 }
 
-func (s *batchTransitionHTTPTestStore) PreviewRecordBatchTransition(_ context.Context, actor domainworkitem.Actor, projectID string, input store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error) {
+func (s *batchTransitionHTTPTestStore) PreviewRecordBatchTransition(_ context.Context, actor domainworkitem.Actor, projectID string, input domainworkitem.RecordBatchTransitionInput) (domainworkitem.RecordBatchUpdatePreview, error) {
 	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.preview++
-	return store.RecordBatchUpdatePreview{
+	return domainworkitem.RecordBatchUpdatePreview{
 		ConfigRevision: 2, CanApply: true, PreviewHash: batchTransitionHash,
-		Items: []store.RecordBatchUpdatePreviewItem{{ID: "issue", Allowed: true}, {ID: "work", Allowed: true, WillArchive: true}},
+		Items: []domainworkitem.RecordBatchUpdatePreviewItem{{ID: "issue", Allowed: true}, {ID: "work", Allowed: true, WillArchive: true}},
 	}, nil
 }
 
-func (s *batchTransitionHTTPTestStore) ApplyRecordBatchTransition(_ context.Context, actor domainworkitem.Actor, projectID string, input store.RecordBatchTransitionInput) (store.WorkItemBatchResult, error) {
+func (s *batchTransitionHTTPTestStore) ApplyRecordBatchTransition(_ context.Context, actor domainworkitem.Actor, projectID string, input domainworkitem.RecordBatchTransitionInput) (domainworkitem.WorkItemBatchResult, error) {
 	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.apply++
-	return store.WorkItemBatchResult{ConfigRevision: 2, Items: []store.WorkItemBatchItem{{ID: "issue", Revision: "4444444444444444444444444444444444444444444444444444444444444444"}, {ID: "work", Revision: "8888888888888888888888888888888888888888888888888888888888888888"}}}, nil
+	return domainworkitem.WorkItemBatchResult{ConfigRevision: 2, Items: []domainworkitem.WorkItemBatchItem{{ID: "issue", Revision: "4444444444444444444444444444444444444444444444444444444444444444"}, {ID: "work", Revision: "8888888888888888888888888888888888888888888888888888888888888888"}}}, nil
 }
 
 func serveBatchTransitionRequest(server http.Handler, path, token, body string, keys ...string) *httptest.ResponseRecorder {

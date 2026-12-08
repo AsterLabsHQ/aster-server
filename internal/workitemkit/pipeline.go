@@ -152,10 +152,19 @@ type UpdateRecordTxRequest struct {
 	DryRun         bool
 }
 
+// DeliverableCauseEvidence configures causal provenance collection during
+// automatic deliverable node reconciliation.
+type DeliverableCauseEvidence struct {
+	CollectPrerequisiteCauses bool
+	InheritedRecordID         string
+	InheritedCause            AutomationCause
+}
+
 // RecordPipeline exposes the real domain/workitem transactional create, stage,
-// finish, update, and replay entrypoints through L2 workitemkit so unextracted
-// planning, review collaborators, and Phase-2 node paths call forward into
-// internal/domain/workitem without reverse command-shelling.
+// finish, update, node-flow projection, deliverable reconciliation, link, and
+// replay entrypoints through L2 workitemkit so unextracted planning and
+// notification/panorama paths call forward into internal/domain/workitem
+// without reverse command-shelling.
 type RecordPipeline interface {
 	NormalizeCreateInput(actor Actor, projectID string, input CreateWorkItemInput) (CreateWorkItemInput, error)
 	CreateRecordTx(ctx context.Context, tx *sql.Tx, req CreateRecordTxRequest) (Record, error)
@@ -170,4 +179,15 @@ type RecordPipeline interface {
 	CheckTaskTemplateBusinessLineDirectoryTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, expected *int64) error
 	ResolveProjectCreateBusinessLineRoutingKeyTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, typeID string, configRevision int64, values map[string]json.RawMessage, lineID string, skipDefault bool, expectedRevision *int64, write bool) (string, error)
 	DeleteTrimmedDeliverableTx(ctx context.Context, tx *sql.Tx, access AccessContext, recordID string) error
+	PrepareRecordValuesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64, memberID string, before Record, input UpdateRecordTxInput, form *configmodel.RecordTransitionForm, removedLinks []Link) (map[string]json.RawMessage, []RecordHistoryChange, error)
+	ProjectNodeFlowForAccessTx(ctx context.Context, tx *sql.Tx, access AccessContext, record Record, flow RecordFlowSnapshot, state RecordNodeState) (RecordNodeFlow, error)
+	ProjectRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, access AccessContext, record Record, flow RecordFlowSnapshot, result *RecordNodeFlow) error
+	ReconcileDeliverableAutomaticNodesTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, recordIDs ...string) (map[string]bool, error)
+	ReconcileDeliverableNodesWithCauseEvidenceTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, evidence DeliverableCauseEvidence, recordIDs ...string) (map[string]bool, error)
+	InsertInitialRecordLinksTx(ctx context.Context, tx *sql.Tx, access AccessContext, links []Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]Link, error)
+	InsertRecordLinkWithEventTx(ctx context.Context, tx *sql.Tx, access AccessContext, link Link, definition configmodel.Relation) error
+	DeleteAuthorizedLinkTx(ctx context.Context, tx *sql.Tx, access AccessContext, link Link, revision int64) error
+	ValidateLinkTx(ctx context.Context, tx *sql.Tx, access AccessContext, link Link, creating bool) (configmodel.Relation, error)
+	ValidateLinkDefinitionTx(ctx context.Context, tx *sql.Tx, access AccessContext, link Link, creating bool) (configmodel.Relation, error)
+	WriteRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, access AccessContext, record *Record, nodeID string, before, members []string, state *RecordNodeState, current int, phase string) error
 }

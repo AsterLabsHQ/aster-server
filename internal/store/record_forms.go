@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -164,26 +163,6 @@ func validateCreateFormRoles(config ProjectDefinition, kind ProjectWorkItemType,
 func recordFormHasRequiredValue(field Field, value json.RawMessage) bool {
 	field.Required = true
 	return len(value) > 0 && validateRecordFieldValue(field, value) == nil
-}
-
-func validateDetailFormEdit(config ProjectDefinition, kind ProjectWorkItemType, formID string, record Record, submitted, values map[string]json.RawMessage) error {
-	form := definitionRecordForm(config, formID)
-	if form == nil || len(submitted) == 0 {
-		return nil
-	}
-	changed := func(id string) bool {
-		_, sent := submitted[id]
-		return sent && !bytes.Equal(record.Values[id], values[id])
-	}
-	fields := projectTypeFields(config, kind)
-	for _, field := range form.Fields {
-		triggerChanged := field.RequiredWhen != nil && changed(field.RequiredWhen.FieldID)
-		if (changed(field.FieldID) || triggerChanged) && (field.Required || projectFormConditionMatches(field.RequiredWhen, values)) &&
-			!recordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
-			return invalid("detail_form_required_field", "请保留或补齐详情表单的必填字段")
-		}
-	}
-	return nil
 }
 
 func validateTaskTemplateCreateForms(config ProjectDefinition, templates []TaskTemplate) error {

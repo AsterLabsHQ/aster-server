@@ -29,19 +29,6 @@ func insertRecordNodePresets(ctx context.Context, tx *sql.Tx, tenantID, projectI
 	return err
 }
 
-func presetNodeStartBlocks(flow ProjectNodeFlow, state recordNodeState, current map[string]int) map[string]bool {
-	var blocked map[string]bool
-	for _, edge := range flow.ActivityDependencies {
-		if edge.Kind == taskDependencyFinishToStart && !presetNodeCompleted(state, current, edge.PredecessorNodeID) {
-			if blocked == nil {
-				blocked = make(map[string]bool)
-			}
-			blocked[edge.TargetNodeID] = true
-		}
-	}
-	return blocked
-}
-
 func presetNodeCompleted(state recordNodeState, current map[string]int, nodeID string) bool {
 	index, exists := current[nodeID]
 	return exists && state.Attempts[index].State == nodeCompleted

@@ -49,13 +49,13 @@ func TestNodeConfirmationAppliesRequiredElementEvidence(t *testing.T) {
 	eligible := map[string]bool{"reviewer": true}
 	attempt := RecordNodeAttempt{State: nodeActive}
 	var evidence recordNodeConclusionEvidence
-	evidence.addElementOutcome(NodeConclusionFailed, false)
+	evidence.AddElementOutcome(NodeConclusionFailed, false)
 	input := RecordNodeActionInput{Action: "confirm", ConclusionID: "approved"}
 	_, complete, conclusion, err := checkRecordNodeConfirmation(attempt, node, "reviewer", eligible, input, false, time.Time{}, evidence)
 	if err != nil || !complete || conclusion == nil || conclusion.OptionID != "approved" {
 		t.Fatalf("an optional failing element cannot change a required-only rule: complete=%v conclusion=%+v error=%v", complete, conclusion, err)
 	}
-	evidence.addElementOutcome(NodeConclusionFailed, true)
+	evidence.AddElementOutcome(NodeConclusionFailed, true)
 	_, complete, conclusion, err = checkRecordNodeConfirmation(attempt, node, "reviewer", eligible, input, false, time.Time{}, evidence)
 	if err != nil || complete || conclusion == nil || conclusion.OptionID != "rejected" || !conclusion.Blocked {
 		t.Fatalf("a required failing element should block the overall decision: complete=%v conclusion=%+v error=%v", complete, conclusion, err)

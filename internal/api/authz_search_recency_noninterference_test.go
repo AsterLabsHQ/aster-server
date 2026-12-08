@@ -8,8 +8,8 @@ import (
 	"time"
 
 	domainsearch "ones.local/backend/internal/domain/search"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	querysearch "ones.local/backend/internal/query/search"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
 
@@ -76,9 +76,9 @@ func TestSearchRecencyIgnoresHiddenWorkItemEditsOnPostgres(t *testing.T) {
 	assertPage("both items within baseline upper bound", cases[2].before[0], 2, second.ID)
 
 	path := "/open/v1/projects/" + world.project.ID + "/records/" + first.ID
-	beforePatch := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
+	beforePatch := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
 	world.http.request(http.MethodPatch, path, world.owner,
-		store.UpdateWorkItemInput{Revision: beforePatch.Revision, UpdateRecordInput: store.UpdateRecordInput{Values: map[string]json.RawMessage{"notes-world": json.RawMessage(`"hidden after"`)}}},
+		domainworkitem.UpdateWorkItemInput{Revision: beforePatch.Revision, Values: map[string]json.RawMessage{"notes-world": json.RawMessage(`"hidden after"`)}},
 		http.StatusOK)
 
 	var privateAt time.Time

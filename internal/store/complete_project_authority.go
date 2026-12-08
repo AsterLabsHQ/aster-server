@@ -6,10 +6,6 @@ import (
 	"errors"
 )
 
-func recordLifecycleTopologyAuthorityRequired() error {
-	return &Error{Code: "record_lifecycle_topology_authority_required", Message: "此操作需要租户管理员和当前项目管理员权限", Status: 403}
-}
-
 // Commands that operate on unprojected data require both a live tenant
 // administrator grant and a direct administrator grant on the named project.
 // A write binds the tenant membership, account and grant before project scope.

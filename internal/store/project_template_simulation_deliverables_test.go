@@ -130,7 +130,7 @@ func TestSimulationTrimmedElementsRemainDetachedAfterReturn(t *testing.T) {
 		t.Fatal(err)
 	}
 	advanceTemplateSimulationDeliverableNodes(&record, flow, &state, deliverables)
-	review := state.Attempts[state.currentAttempts()["review"]]
+	review := state.Attempts[state.CurrentAttempts()["review"]]
 	if review.Attempt != 2 || review.State != nodeCompleted {
 		t.Fatalf("trimmed element blocked the reopened automatic node: %+v", review)
 	}
@@ -362,16 +362,16 @@ func TestTemplateSimulationRescansAfterAutomaticCompletion(t *testing.T) {
 	flow := recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &definition}
 	graph := compileRecordNodeGraph(definition)
 	state := newRecordNodeState(definition)
-	current := state.currentAttempts()
+	current := state.CurrentAttempts()
 	now := nodeActionTime()
-	finishRecordNodeAttempt(&state.Attempts[0], graph.outgoing["prepare"], nil, now)
-	graph.advanceWithStartGate(&state, current, now, nil)
+	finishRecordNodeAttempt(&state.Attempts[0], graph.Outgoing["prepare"], nil, now)
+	graph.AdvanceWithStartGate(&state, current, now, nil)
 	record := Record{Workflow: defaultWorkflow(), Status: "in_progress"}
 	advanceTemplateSimulationDeliverableNodes(&record, flow, &state, templateSimulationDeliverables{taskBlock: planDeliverableIncomplete(), nodesCompleted: completed})
 	if record.Status != "in_progress" {
 		t.Fatalf("task with incomplete evidence reached %s", record.Status)
 	}
-	current = state.currentAttempts()
+	current = state.CurrentAttempts()
 	for id, want := range map[string]string{"proof-a": nodeCompleted, "proof-b": nodeCompleted, "proof-c": nodeActive} {
 		index, exists := current[id]
 		if !exists {

@@ -6,13 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const projectRowColumns = `p.id, p.name, p.space_id, p.template_id, p.template_revision, p.lifecycle_revision`
@@ -71,42 +71,10 @@ const recordHasNewWorkflowVersionSQL = `EXISTS (
 		AND workflow_available.snapshot IS DISTINCT FROM workflow_pinned.snapshot
 )`
 
-type recordFlowSnapshot struct {
-	InitialStatusID string                                       `json:"initialStatusId"`
-	Statuses        []configmodel.WorkflowStatus                 `json:"statuses"`
-	Transitions     []configmodel.ProjectWorkflowTransition      `json:"transitions"`
-	Forms           map[string]*configmodel.RecordTransitionForm `json:"forms,omitempty"`
-	Roles           []configmodel.ProjectRoleDefinition          `json:"roles,omitempty"`
-	NodeFlow        *configmodel.ProjectNodeFlow                 `json:"nodeFlow,omitempty"`
-}
-
-func (flow recordFlowSnapshot) apply(record *Record, workflowID string) {
-	record.WorkflowID = workflowID
-	record.RoleDefinitions = activeRecordRoles(flow.Roles, record.InactiveRoleIDs())
-	record.HasNodeFlow = flow.NodeFlow != nil
-	record.Workflow = &configmodel.Workflow{
-		InitialStatusID: flow.InitialStatusID, Statuses: flow.Statuses,
-		Transitions: make([]configmodel.WorkflowTransition, 0, len(flow.Transitions)),
-	}
-	record.FlowTransitions = make([]configmodel.RecordFlowTransition, 0, len(flow.Transitions))
-	for _, edge := range flow.Transitions {
-		record.Workflow.Transitions = append(record.Workflow.Transitions, configmodel.WorkflowTransition{From: edge.From, To: edge.To})
-		record.FlowTransitions = append(record.FlowTransitions, configmodel.RecordFlowTransition{
-			From: edge.From, To: edge.To, RoleIDs: edge.RoleIDs, Form: flow.Forms[edge.FormID],
-		})
-	}
-}
+type recordFlowSnapshot = workitemkit.RecordFlowSnapshot
 
 func activeRecordRoles(roles []configmodel.ProjectRoleDefinition, inactive []string) []configmodel.ProjectRoleDefinition {
-	if len(inactive) > 0 {
-		roles = slices.DeleteFunc(slices.Clone(roles), func(role configmodel.ProjectRoleDefinition) bool {
-			return slices.Contains(inactive, role.ID)
-		})
-	}
-	if len(roles) == 0 {
-		return nil
-	}
-	return roles
+	return workitemkit.ActiveRecordRoles(roles, inactive)
 }
 
 const recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revision, COALESCE(t.owner_id::text, ''),
@@ -184,7 +152,7 @@ func scanFullRecordWithPrefix(row scanner, prefix ...any) (Record, error) {
 	if err := json.Unmarshal(flow, &snapshot); err != nil {
 		return Record{}, err
 	}
-	snapshot.apply(&result, result.WorkflowID)
+	snapshot.Apply(&result, result.WorkflowID)
 	return result, nil
 }
 

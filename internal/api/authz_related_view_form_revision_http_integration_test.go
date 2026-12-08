@@ -59,7 +59,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 	})
 	beforeForm := captureAuthzWorld(t, "detail form before hidden PATCH", formQuery, http.StatusOK, 1)
 	beforePages := captureAuthzWorld(t, "related view pages before hidden PATCH", pageQuery, http.StatusOK, 2)
-	readerAnchor := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.reader, nil, http.StatusOK)
+	readerAnchor := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.reader, nil, http.StatusOK)
 	var firstPage domainworkitem.RecordRelatedViewPage
 	if err := json.Unmarshal(beforePages[0].Body, &firstPage); err != nil || firstPage.NextCursor == "" ||
 		!readerAnchor.Revision.Valid() || firstPage.AnchorRevision != readerAnchor.Revision {
@@ -71,7 +71,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 			t.Fatalf("invalid related view page: %v, %s", err, page.Body)
 		}
 		row := related.Items[0]
-		item := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, projectPath+"/records/"+row.RecordID,
+		item := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, projectPath+"/records/"+row.RecordID,
 			world.reader, nil, http.StatusOK)
 		if !row.Revision.Valid() || row.Revision != item.Revision {
 			t.Fatalf("related item used a different revision than its visible detail: %+v", row)
@@ -86,8 +86,8 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 	}
 	for _, id := range []string{anchor.ID, first.ID} {
 		itemPath := projectPath + "/records/" + id
-		owner := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, itemPath, world.owner, nil, http.StatusOK)
-		changed := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodPatch, itemPath, world.owner,
+		owner := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, itemPath, world.owner, nil, http.StatusOK)
+		changed := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPatch, itemPath, world.owner,
 			map[string]any{"revision": owner.Revision, "values": map[string]string{"notes-world": "New hidden text"}}, http.StatusOK)
 		if changed.Revision == owner.Revision {
 			t.Fatal("owner's hidden-field edit did not advance the owner's revision")
@@ -110,7 +110,7 @@ func TestDetailFormAndRelatedViewRevisionsIgnoreHiddenEditsOnPostgres(t *testing
 	}
 	world.http.request(http.MethodPost, anchorPath+"/links", world.reader, linkInput, http.StatusCreated)
 
-	edited := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodPatch, anchorPath, world.reader,
+	edited := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPatch, anchorPath, world.reader,
 		map[string]any{"revision": readerAnchor.Revision, "title": "Visible changed anchor"}, http.StatusOK)
 	afterForm := configurationHTTPDecode[store.RecordForm](world.http, http.MethodGet, formPath, world.reader, nil, http.StatusOK)
 	afterPage := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](world.http, http.MethodGet, relatedPath+"?limit=1", world.reader, nil, http.StatusOK)

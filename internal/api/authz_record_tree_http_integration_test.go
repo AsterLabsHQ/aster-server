@@ -129,9 +129,9 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 	link(anchor, hiddenChild)
 	assertUnchanged("after adding a hidden child", hiddenParent.ID, hiddenChild.ID, note)
 	firstPath := projectPath + "/records/" + first.ID
-	ownerFirst := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, firstPath, world.owner, nil, http.StatusOK)
+	ownerFirst := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, firstPath, world.owner, nil, http.StatusOK)
 	const updatedNote = "another restricted tree column"
-	updated := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodPatch, firstPath, world.owner,
+	updated := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPatch, firstPath, world.owner,
 		map[string]any{"revision": ownerFirst.Revision, "values": map[string]string{"notes-world": updatedNote}}, http.StatusOK)
 	if updated.Revision == ownerFirst.Revision {
 		t.Fatal("hidden field mutation did not advance the owner's revision")
@@ -143,7 +143,7 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 		AnchorRevision store.WorkItemRevision                 `json:"anchorRevision"`
 		Items          []domainworkitem.RecordRelatedViewItem `json:"items"`
 	}
-	anchorRevision := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.reader, nil, http.StatusOK).Revision
+	anchorRevision := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.reader, nil, http.StatusOK).Revision
 	anchored := configurationHTTPDecode[detailTreeHTTPPage](world.http, http.MethodPost, detailPath, world.reader,
 		store.RecordRelatedViewQuery{ExpandDepth: 1}, http.StatusOK)
 	if anchored.Tree == nil || len(anchored.Tree.Rows) != 1 || anchored.Tree.Rows[0].Record.ID != anchor.ID ||

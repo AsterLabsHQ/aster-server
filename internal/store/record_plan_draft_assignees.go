@@ -46,7 +46,7 @@ func (draft recordPlanDraftAccess) loadManualNodeAssignees(ctx context.Context, 
 		return result, incompleteRecordPlanScheduleScope()
 	}
 	node := flow.NodeFlow.Nodes[index]
-	current, hasAttempt := state.currentAttempts()[node.ID]
+	current, hasAttempt := state.CurrentAttempts()[node.ID]
 	phase := nodeInactive
 	if hasAttempt {
 		phase = state.Attempts[current].State

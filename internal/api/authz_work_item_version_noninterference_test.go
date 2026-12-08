@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
@@ -31,9 +32,9 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 	crossSortedBefore := captureAuthzWorld(t, "sorted work item query", crossSortedQuery, http.StatusOK, 2)
 	detailBefore := captureAuthzWorld(t, "visible item", itemQuery, http.StatusOK, 1)
 	listBefore := captureAuthzWorld(t, "sparse work item query", listQuery, http.StatusOK, 2)
-	decode := func(raw []byte) store.WorkItemSnapshot {
+	decode := func(raw []byte) domainworkitem.WorkItemSnapshot {
 		t.Helper()
-		var result store.WorkItemSnapshot
+		var result domainworkitem.WorkItemSnapshot
 		if err := json.Unmarshal(raw, &result); err != nil || !result.Revision.Valid() {
 			t.Fatalf("invalid visible work item revision: %v, %s", err, raw)
 		}

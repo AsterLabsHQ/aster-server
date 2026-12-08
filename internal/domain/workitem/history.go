@@ -14,24 +14,21 @@ import (
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
 	crossProjectPlanDateRuleUpdatedEvent = "work_item.cross_project_plan_date_rule_updated"
-	deliverableAutomaticNodeActorID      = "plan-deliverable-auto-complete"
+	deliverableAutomaticNodeActorID      = workitemkit.DeliverableAutomaticNodeActorID
 	crossProjectNodeStartActorID         = "cross-project-node-start"
-	nodeReviewOpinionHistoryField        = "node_review_opinion"
-	nodeConfirmationOverrideReasonField  = "node_confirmation_override_reason"
+	nodeReviewOpinionHistoryField        = workitemkit.NodeReviewOpinionHistoryField
+	nodeConfirmationOverrideReasonField  = workitemkit.NodeConfirmationOverrideReasonField
 	businessLineNodeSuperAdmin           = "super_admin"
 	automaticNodeCompletion              = "automatic"
 	recordRecoverAction                  = "recover"
 )
 
-type recordReviewIssueEventData struct {
-	WorkflowID    string `json:"workflowId"`
-	NodeID        string `json:"nodeId"`
-	IssueRecordID string `json:"issueRecordId"`
-}
+type recordReviewIssueEventData = workitemkit.RecordReviewIssueEventData
 
 // RecordHistory returns one cursor-paginated page of audit history entries
 // visible to actor for one work item, with privacy and field-level redaction.
@@ -645,7 +642,7 @@ func memberNotificationNodeLinkVisible(ctx context.Context, access recordAccess,
 		}
 		explicit = sets[node.ID]
 	}
-	assignees, err := resolveRecordNodeAssignees(ctx, access.tx, access.actor.TenantID(), access.projectID,
+	assignees, _, err := resolveRecordNodeAssigneesWithReady(ctx, access.tx, access.actor.TenantID(), access.projectID,
 		recordID, record.RoleAssignments, node, explicit)
 	return assignees[access.actor.MemberID()], err
 }
@@ -730,8 +727,20 @@ func loadRecordNodeAssigneeSets(ctx context.Context, tx *sql.Tx, tenantID, proje
 	return sets, nil
 }
 
-func resolveRecordNodeAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, roles map[string][]string,
-	node configmodel.ProjectWorkflowNode, explicit []string) (map[string]bool, error) {
+func recordNodeProjectEditors(ctx context.Context, tx *sql.Tx, tenantID, projectID string, memberIDs []string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT pm.member_id FROM project_members pm
+		JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
+		WHERE (pm.tenant_id,pm.project_id)=($1,$2) AND ($3::text[] IS NULL OR pm.member_id=ANY($3))
+		AND `+activeRecordNodeEditorSQL, tenantID, projectID, memberIDs)
+	return scanRows(rows, err, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+}
+
+func resolveRecordNodeAssigneesWithReady(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, roles map[string][]string,
+	node configmodel.ProjectWorkflowNode, explicit []string) (map[string]bool, bool, error) {
 	mode := effectiveNodeAssigneeMode(node)
 	selected := explicit
 	if mode == nodeAssigneeModeRoleLinked {
@@ -741,49 +750,20 @@ func resolveRecordNodeAssignees(ctx context.Context, tx *sql.Tx, tenantID, proje
 		}
 	}
 	if node.Completion == automaticNodeCompletion || len(selected) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	var editors []string
 	var err error
 	if mode == nodeAssigneeModeRoleLinked {
-		rows, qErr := tx.QueryContext(ctx, `SELECT pm.member_id FROM project_members pm
-			JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
-			WHERE (pm.tenant_id,pm.project_id)=($1,$2) AND ($3::text[] IS NULL OR pm.member_id=ANY($3))
-			AND `+activeRecordNodeEditorSQL, tenantID, projectID, selected)
-		editors, err = scanRows(rows, qErr, func(row scanner) (string, error) {
-			var id string
-			err := row.Scan(&id)
-			return id, err
-		})
+		editors, err = recordNodeProjectEditors(ctx, tx, tenantID, projectID, selected)
 	} else {
-		rows, qErr := tx.QueryContext(ctx, `SELECT pm.member_id FROM project_members pm
-			JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
-			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(pm.tenant_id,pm.project_id,$3)
-			WHERE (pm.tenant_id,pm.project_id)=($1,$2) AND ($4::text[] IS NULL OR pm.member_id=ANY($4))
-			AND `+activeRecordNodeEditorSQL+` AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted),
-			tenantID, projectID, recordID, selected)
-		editors, err = scanRows(rows, qErr, func(row scanner) (string, error) {
-			var id string
-			err := row.Scan(&id)
-			return id, err
-		})
+		editors, err = recordNodeAssignableEditors(ctx, tx, tenantID, projectID, recordID, selected)
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	eligible := make(map[string]bool)
-	for _, memberID := range editors {
-		assigned := slices.Contains(explicit, memberID)
-		if mode == nodeAssigneeModeRoleLinked {
-			assigned = containsNodeRole(node.RoleIDs, roles, memberID)
-		} else if mode == nodeAssigneeModeRoleScope {
-			assigned = assigned && containsNodeRole(node.RoleIDs, roles, memberID)
-		}
-		if assigned {
-			eligible[memberID] = true
-		}
-	}
-	return eligible, nil
+	eligible := workitemkit.RecordNodeAssigneesFromEditors(roles, node, explicit, editors)
+	return eligible, workitemkit.RecordNodeAssigneesReady(node, roles, eligible), nil
 }
 
 func containsNodeRole(roles []string, assignments map[string][]string, memberID string) bool {

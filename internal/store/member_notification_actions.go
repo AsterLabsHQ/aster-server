@@ -109,5 +109,5 @@ func signNotificationAction(claims notificationActionClaims, seed []byte) (strin
 		return "", err
 	}
 	encoded := notificationActionTokenPrefix + base64.RawURLEncoding.EncodeToString(payload)
-	return encoded + "." + base64.RawURLEncoding.EncodeToString(notificationNodeActionMAC(seed, encoded)), nil
+	return encoded + "." + base64.RawURLEncoding.EncodeToString(notificationkit.NodeActionMAC(seed, encoded)), nil
 }

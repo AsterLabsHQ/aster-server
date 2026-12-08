@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func NewTestNotificationStore(t *testing.T, db *sql.DB) (*Store, *notificationfixture.Service) {
@@ -41,7 +42,10 @@ func NewTestNotificationChannelStore(t *testing.T, db *sql.DB, signingKey []byte
 			RenderMetricDigest: RenderMemberNotificationMetricDigestTx(nil),
 		},
 	})
-	repo := NewTestAutomationStore(db, WithNotificationIntentReader(service.NotificationActionSeedTx, service.CheckNotificationActionCandidateTx),
-		WithNotificationWriter(notificationfixture.Writer()))
+	repo := NewTestAutomationStore(db, WithNotificationWriter(notificationfixture.Writer()))
+	testNotificationIntentReaders.Store(repo, workitemkit.NotificationIntentReader{
+		Seed:           service.NotificationActionSeedTx,
+		CheckCandidate: service.CheckNotificationActionCandidateTx,
+	})
 	return repo, service
 }

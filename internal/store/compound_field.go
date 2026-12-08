@@ -113,36 +113,6 @@ func parseCompoundFieldRows(value json.RawMessage) ([]map[string]json.RawMessage
 	return result, nil
 }
 
-func validateCompoundFieldValue(field Field, value json.RawMessage) error {
-	rows, err := parseCompoundFieldRows(value)
-	if err != nil {
-		return err
-	}
-	if field.Required && len(rows) == 0 {
-		return invalid("required_field", "复合必填字段至少需要一行")
-	}
-	for _, row := range rows {
-		known := 0
-		for _, child := range field.Children {
-			cell, provided := row[child.ID]
-			if !provided {
-				if child.Required {
-					return invalid("required_field", "复合字段的每一行均须填写全部必填子字段")
-				}
-				continue
-			}
-			known++
-			if err := validateSnapshotFieldValue(child.AsField(), cell); err != nil {
-				return err
-			}
-		}
-		if known != len(row) {
-			return invalid("invalid_field_value", "复合字段包含未定义的子字段")
-		}
-	}
-	return nil
-}
-
 type compoundMemberReference struct {
 	childID  string
 	memberID string

@@ -53,7 +53,7 @@ func TestPinnedAttachmentReachabilityAfterParallelReturn(t *testing.T) {
 			graph := compileRecordNodeGraph(flow)
 			nodes := indexBy(flow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 			state := newRecordNodeState(flow)
-			current := state.currentAttempts()
+			current := state.CurrentAttempts()
 			now := nodeActionTime()
 			requireState := func(id, want string) int {
 				t.Helper()
@@ -66,17 +66,17 @@ func TestPinnedAttachmentReachabilityAfterParallelReturn(t *testing.T) {
 			confirm := func(id string, route json.RawMessage) {
 				t.Helper()
 				index := requireState(id, nodeActive)
-				finishRecordNodeAttempt(&state.Attempts[index], graph.outgoing[id], map[string]json.RawMessage{"route": route}, now)
-				graph.advanceWithStartGate(&state, current, now, nil)
+				finishRecordNodeAttempt(&state.Attempts[index], graph.Outgoing[id], map[string]json.RawMessage{"route": route}, now)
+				graph.AdvanceWithStartGate(&state, current, now, nil)
 			}
 			tryReturn := func(from, target string) error {
 				t.Helper()
 				index := requireState(from, nodeActive)
-				if err := graph.markReturn(&state, current, index, nodes[from], "reviewer", RecordNodeActionInput{TargetNodeID: target}); err != nil {
+				if err := graph.MarkReturn(&state, current, index, nodes[from], "reviewer", RecordNodeActionInput{TargetNodeID: target}); err != nil {
 					return err
 				}
-				graph.invalidateReturnPath(&state, current, target, now)
-				graph.advanceWithStartGate(&state, current, now, nil)
+				graph.InvalidateReturnPath(&state, current, target, now)
+				graph.AdvanceWithStartGate(&state, current, now, nil)
 				return nil
 			}
 
@@ -109,7 +109,7 @@ func TestPinnedAttachmentReachabilityAfterParallelReturn(t *testing.T) {
 						t.Fatal("join returned to X without a retained selected path")
 					}
 					confirm("join", nil)
-					if got := state.status(recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &flow}, current); got != "done" {
+					if got := state.Status(recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &flow}, current); got != "done" {
 						t.Fatalf("workflow did not finish without the skipped form: %s", got)
 					}
 					return

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestCompoundFieldShapeAndValues(t *testing.T) {
@@ -76,7 +78,7 @@ func TestCompoundMemberReferencesAreScopedToTheChildAndCount(t *testing.T) {
 	before := json.RawMessage(`[{"owner":"old-owner","reviewers":["reviewer"]}]`)
 	after := json.RawMessage(`[{"owner":"old-owner"},{"owner":"old-owner","reviewers":["reviewer","fresh","old-owner"]}]`)
 	newMembers := map[string]struct{}{}
-	collectNewFieldMembers(newMembers, field, before, after)
+	workitemkit.CollectNewFieldMembers(newMembers, field, before, after)
 	if _, added := newMembers["old-owner"]; !added {
 		t.Fatal("moving or repeating a member must recheck membership")
 	}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
@@ -32,7 +33,7 @@ func TestProjectViewScheduleDragCommandsHTTPOnPostgres(t *testing.T) {
 	world.http.request(http.MethodPost, projectPath+"/links", world.owner,
 		store.Link{RelationID: "schedule-hierarchy", SourceID: parent.ID, TargetID: child.ID}, http.StatusCreated)
 	childPath := projectPath + "/records/" + child.ID
-	current := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, childPath, world.owner, nil, http.StatusOK)
+	current := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, childPath, world.owner, nil, http.StatusOK)
 	setScheduleHTTPOverall(t, world, childPath, current.Revision, "2026-06-01", "2026-06-05")
 	estimate := 60
 	setGanttNodeSchedule(t, world, world.project.ID, child.ID, store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02", EstimateMinutes: &estimate})
@@ -123,7 +124,7 @@ func TestAuthorizationGanttHiddenDatesDependenciesAndPeersHTTPOnPostgres(t *test
 	queryPath := saveScheduleHTTPView(t, world, false, true)
 	root := world.ticket("Local plan", "", "1", false)
 	rootPath := "/open/v1/projects/" + world.project.ID + "/records/" + root.ID
-	current := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, rootPath, world.owner, nil, http.StatusOK)
+	current := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, rootPath, world.owner, nil, http.StatusOK)
 	setScheduleHTTPOverall(t, world, rootPath, current.Revision, "2026-06-01", "2026-06-04")
 	local := createGanttTask(t, world, world.project.ID, root.ID, "public-plan-task", "Local task", "2026-06-01", "2026-06-04")
 	window := queryschedule.Query{StartDate: "2026-06-01", EndDate: "2026-06-20"}

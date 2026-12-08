@@ -4,12 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"time"
-)
 
-func advanceRecordNodeStarts(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, graph recordNodeGraph,
-	state *recordNodeState, current map[string]int, now time.Time) error {
-	return advanceRecordNodeStartsWithCauses(ctx, tx, tenantID, projectID, recordID, graph, state, current, now, false)
-}
+	"ones.local/backend/internal/workitemkit"
+)
 
 func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, graph recordNodeGraph,
 	state *recordNodeState, current map[string]int, now time.Time, collectCause bool) error {
@@ -70,7 +67,7 @@ func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID
 		}
 	}
 	openedFrom := len(state.Attempts)
-	graph.advanceWithStartGate(state, current, now, blocked)
+	graph.AdvanceWithStartGate(state, current, now, blocked)
 	if len(causes) != 0 {
 		for i := openedFrom; i < len(state.Attempts); i++ {
 			attempt := &state.Attempts[i]
@@ -99,7 +96,7 @@ func reconcileRecordNodeStartAttemptsWithCauses(ctx context.Context, tx *sql.Tx,
 	if err != nil {
 		return err
 	}
-	current := state.currentAttempts()
+	current := state.CurrentAttempts()
 	if len(recordNodeWaitingForStart(flow, state, current)) == 0 {
 		return nil
 	}
@@ -123,8 +120,19 @@ func reconcileRecordNodeStartAttemptsWithCauses(ctx context.Context, tx *sql.Tx,
 		return command.appendActivations(ctx, record, state.Attempts[openedFrom:])
 	}
 	activated := state.Attempts[openedFrom:]
-	ctx = bindDeliverableWakeActivationAudit(ctx, tx, actor, projectID, record, activated)
+	ctx = workitemkit.BindDeliverableWakeActivationAudit(ctx, tx, actor.TenantID, actor.MemberID, actor.IsApplication(), projectID, workItemRecordFrom(record), activated)
 	return appendRecordNodeStarts(ctx, tx, actor, projectID, record, activated)
+}
+
+func appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, attempt RecordNodeAttempt) error {
+	cause := attempt.AutomationCause
+	if workitemkit.DeliverableNodeActivationInheritsCause(ctx, tx, actor.TenantID, actor.MemberID, actor.IsApplication(), projectID, workItemRecordFrom(record), attempt) {
+		cause = mergeAutomationCause(automationCauseFrom(ctx, tx, actor.TenantID), cause)
+	}
+	ctx = withAutomationCause(ctx, tx, actor.TenantID, cause)
+	return appendEvent(ctx, tx, actor, projectID, "work_item.node_activated", recordResource(record), map[string]any{
+		"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": record.WorkflowID,
+	})
 }
 
 func appendRecordNodeStarts(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, attempts []RecordNodeAttempt) error {
