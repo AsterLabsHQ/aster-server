@@ -198,7 +198,7 @@ func (deliverables templateSimulationDeliverables) nodeConclusionEvidence(node P
 		if entry.ConclusionNodeID == "" || slices.Contains(deliverables.trimmed[node.ID], entry.ElementKey) || !planDeliverableGenerationAppliesTo(entry, deliverables.creationValues) {
 			continue
 		}
-		evidence.addElementOutcome(deliverables.nodeOutcomes[node.ID][entry.ID], entry.RequireCompletion)
+		evidence.AddElementOutcome(deliverables.nodeOutcomes[node.ID][entry.ID], entry.RequireCompletion)
 	}
 	return evidence
 }

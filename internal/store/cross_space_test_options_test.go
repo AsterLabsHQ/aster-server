@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 
 	"ones.local/backend/internal/crossspacekit"
@@ -25,11 +26,20 @@ func CrossSpaceServiceForTest(repo *Store) *crossspacefixture.Service {
 	if repo.reviewWriter.MoveReviewIssueGates == nil {
 		repo.reviewWriter = reviewfixture.DomainWriter()
 	}
+	workItems := WorkItemServiceForTest(repo)
 	if repo.workItemWriter.RecordPipeline == nil {
-		workItems := WorkItemServiceForTest(repo)
 		mergeWorkItemWriter(&repo.workItemWriter, workItems.Writer())
 	}
-	return crossspacefixture.New(repo.db, CrossSpaceCollaborators(repo.notificationWriter, repo.reviewWriter, repo.searchWriter, repo.recordFlowWriter, repo.workItemWriter))
+	collaborators := CrossSpaceCollaborators(repo.notificationWriter, repo.reviewWriter, repo.searchWriter, repo.recordFlowWriter, repo.workItemWriter)
+	collaborators.Worker = workItems.CrossSpaceWorkerCollaborators()
+	collaborators.LoadClosedReviewGate = func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (crossspacekit.ReviewGate, error) {
+		gate, err := repo.reviewWriter.LoadClosedReviewGate(ctx, tx, tenantID, projectID, recordID)
+		if err != nil {
+			return crossspacekit.ReviewGate{}, err
+		}
+		return crossspacekit.ReviewGate(gate), nil
+	}
+	return crossspacefixture.New(repo.db, collaborators)
 }
 
 // CrossSpaceActorForTest retains the credential proof held by a Store fixture principal.

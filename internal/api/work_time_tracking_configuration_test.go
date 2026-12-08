@@ -183,7 +183,7 @@ func (s *overallScheduleSchemaHTTPStore) ProjectRecordSchema(context.Context, do
 func TestOverallScheduleRecordSchemaTransport(t *testing.T) {
 	server := testServer(t, &overallScheduleSchemaHTTPStore{})
 	response := serveBusinessLineRequest(server, http.MethodGet, "/open/v1/projects/allowed/record-schema", testToken, "")
-	var schema store.ProjectRecordSchema
+	var schema domainworkitem.ProjectRecordSchema
 	if err := json.Unmarshal(response.Body.Bytes(), &schema); err != nil || response.Code != http.StatusOK || len(schema.Types) != 2 {
 		t.Fatalf("unexpected record schema: HTTP %d %v %s", response.Code, err, response.Body)
 	}

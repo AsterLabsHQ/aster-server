@@ -42,6 +42,7 @@ import (
 	queryviews "ones.local/backend/internal/query/views"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func main() {
@@ -381,7 +382,8 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	panoramaReader := querypanorama.NewService(txManager)
 	metricsReader := querymetrics.NewService(txManager)
 	workItemQueryReader := queryworkitem.NewService(txManager)
-	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader)
+	repo := newStore(txManager.DB(), crossSpace.Hooks())
+	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader, api.WithNotificationStore(repo))
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
 		HealthCheck:       txManager.Ping,
@@ -406,8 +408,6 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
-	repo := newStore(txManager.DB(), crossSpace.Hooks(),
-		store.WithNotificationIntentReader(notifications.NotificationActionSeedTx, notifications.CheckNotificationActionCandidateTx))
 	definitions := api.NewDefinitionService(txManager, identities,
 		api.WithDefinitionStore(repo),
 		definition.WithCrossSpaceHooks(crossSpace.Hooks()),
@@ -416,7 +416,11 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	imports := api.NewImportExportService(txManager, repo)
 	apiConfig.ImportExport = imports
 	apiConfig.Review = api.NewReviewService(txManager, repo)
-	workItems := api.NewWorkItemService(txManager, repo)
+	workItems := api.NewWorkItemService(txManager, repo,
+		domainworkitem.WithNotificationIntentReader(workitemkit.NotificationIntentReader{
+			Seed:           notifications.NotificationActionSeedTx,
+			CheckCandidate: notifications.CheckNotificationActionCandidateTx,
+		}))
 	apiConfig.WorkItem = workItems
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}

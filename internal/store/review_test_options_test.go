@@ -14,7 +14,7 @@ func ReviewServiceForTest(repo *Store) *reviewfixture.Service {
 	if repo.reviewWriter.MoveReviewIssueGates == nil {
 		repo.reviewWriter = reviewfixture.DomainWriter()
 	}
-	return reviewfixture.New(repo.db, repo.ReviewCollaborators())
+	return reviewfixture.New(repo.db, WorkItemServiceForTest(repo).ReviewCollaborators())
 }
 
 // ReviewActorForTest converts a Store test Principal into a reviewfixture.Actor.

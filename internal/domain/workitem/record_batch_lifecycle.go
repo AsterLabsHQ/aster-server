@@ -194,10 +194,7 @@ func (s *Service) applyRecordBatchLifecycleChanges(ctx context.Context, access r
 	}
 	switch action {
 	case "restore":
-		if s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes == nil {
-			return nil
-		}
-		_, err := s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, access.tx, access.actor, access.projectID, plan.preview.ExecutionOrder...)
+		_, err := s.reconcileDeliverableAutomaticNodes(ctx, access.tx, access.actor, access.projectID, plan.preview.ExecutionOrder...)
 		return err
 	case "archive", recordDeleteAction:
 		return s.reconcileClosedReviewIssues(ctx, access, plan.preview.ExecutionOrder...)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -177,4 +178,64 @@ func (recordWorkflowMigrationWriter) InsertRecordWorkflowMigrationTx(ctx context
 		row.TenantID, row.ProjectID, row.RecordID, row.MigrationID, row.TypeID, row.RecordRevision, row.SourceConfigRevision, row.TargetConfigRevision,
 		sourceWorkflowID, row.TargetWorkflowID, row.SourceStatusID, row.TargetStatusID, row.ActorMemberID, row.Details)
 	return err
+}
+
+// recordNodeReader exposes transaction-bound reads of pinned node flows,
+// attempts, assignees, role defaults, and business-line node grants owned by workitem.
+type recordNodeReader struct{}
+
+func (recordNodeReader) RecordNodeFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (*workitemkit.RecordFlowSnapshot, error) {
+	return recordNodeFlow(ctx, tx, tenantID, projectID, recordID)
+}
+
+func (recordNodeReader) LoadRequiredRecordNodeFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitemkit.RecordFlowSnapshot, workitemkit.RecordNodeState, error) {
+	return loadRequiredRecordNodeFlow(ctx, tx, tenantID, projectID, recordID)
+}
+
+func (recordNodeReader) LoadRecordNodeStateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, nodes []configmodel.ProjectWorkflowNode) (workitemkit.RecordNodeState, error) {
+	return loadRecordNodeState(ctx, tx, tenantID, projectID, recordID, nodes)
+}
+
+func (recordNodeReader) LoadActiveRecordNodeAttemptsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitemkit.RecordNodeState, error) {
+	return loadActiveRecordNodeAttempts(ctx, tx, tenantID, projectID, recordID)
+}
+
+func (recordNodeReader) SaveRecordNodeStateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, state workitemkit.RecordNodeState) error {
+	return saveRecordNodeState(ctx, tx, tenantID, projectID, recordID, state)
+}
+
+func (recordNodeReader) LoadRecordNodeAssigneeSetsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (map[string][]string, error) {
+	return loadRecordNodeAssigneeSets(ctx, tx, tenantID, projectID, recordID)
+}
+
+func (recordNodeReader) RecordNodeProjectEditorsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, memberIDs []string) ([]string, error) {
+	return recordNodeProjectEditors(ctx, tx, tenantID, projectID, memberIDs)
+}
+
+func (recordNodeReader) RecordNodeAssignableEditorsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, memberIDs []string) ([]string, error) {
+	return recordNodeAssignableEditors(ctx, tx, tenantID, projectID, recordID, memberIDs)
+}
+
+func (recordNodeReader) ResolveRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, roles map[string][]string, node configmodel.ProjectWorkflowNode, explicit []string) (map[string]bool, bool, error) {
+	return resolveRecordNodeAssigneesWithReady(ctx, tx, tenantID, projectID, recordID, roles, node, explicit)
+}
+
+func (recordNodeReader) RecordWorkflowMigrationOriginTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (int64, *workitemkit.RecordFlowSnapshot, error) {
+	return recordWorkflowMigrationOrigin(ctx, tx, tenantID, projectID, recordID)
+}
+
+func (recordNodeReader) ReadHistoricalRecordBusinessLineRoutingKeyTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (string, error) {
+	return readHistoricalRecordBusinessLineRoutingKey(ctx, tx, tenantID, projectID, recordID)
+}
+
+func (recordNodeReader) LoadProjectRoleDefaultBindingsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (workitemkit.ProjectRoleDefaultBindings, error) {
+	return loadProjectRoleDefaultBindings(ctx, tx, tenantID, projectID)
+}
+
+func (recordNodeReader) ValidateNewFieldMembersTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, members map[string]struct{}) error {
+	return validateNewFieldMembers(ctx, tx, tenantID, projectID, members)
+}
+
+func (recordNodeReader) ResolveBusinessLineNodeGrantTx(ctx context.Context, tx *sql.Tx, access workitemkit.AccessContext, record workitemkit.Record) (string, error) {
+	return resolveBusinessLineNodeGrant(ctx, recordAccessFromContext(tx, access), record)
 }

@@ -95,21 +95,21 @@ func pinnedAttachmentFormReachable(flow recordFlowSnapshot, status string, state
 func pinnedNodeAttachmentFormReachable(flow ProjectNodeFlow, state recordNodeState, blocked map[string]bool) bool {
 	graph := compileRecordNodeGraph(flow)
 	nodes := indexBy(flow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
-	retained := state.currentAttempts()
+	retained := state.CurrentAttempts()
 	for {
 		possible := make(map[string]bool, len(nodes))
 		returnTargets := make(map[string]bool)
-		for _, nodeID := range graph.ordered {
+		for _, nodeID := range graph.Ordered {
 			index, started := retained[nodeID]
 			if started && state.Attempts[index].State != nodeActive ||
-				!started && !possible[nodeID] && graph.nextState(state, retained, nodeID) != nodeActive {
+				!started && !possible[nodeID] && graph.NextState(state, retained, nodeID) != nodeActive {
 				continue
 			}
 			node := nodes[nodeID]
 			if blocked[node.FormID] {
 				return true
 			}
-			for _, edge := range graph.outgoing[nodeID] {
+			for _, edge := range graph.Outgoing[nodeID] {
 				possible[edge.To] = true
 			}
 			for _, target := range node.ReturnToNodeIDs {
@@ -117,7 +117,7 @@ func pinnedNodeAttachmentFormReachable(flow ProjectNodeFlow, state recordNodeSta
 				if !exists || state.Attempts[targetIndex].State != nodeCompleted {
 					continue
 				}
-				if started && state.canReturn(retained, nodeID, target) ||
+				if started && state.CanReturn(retained, nodeID, target) ||
 					!started && pinnedNodeCanReachFuture(graph, state, retained, target, nodeID) {
 					returnTargets[target] = true
 				}
@@ -129,7 +129,7 @@ func pinnedNodeAttachmentFormReachable(flow ProjectNodeFlow, state recordNodeSta
 		// Each pass relaxes at least one retained completed attempt. Reuse the
 		// runtime's invalidation range and keep unrelated branch selections fixed.
 		for target := range returnTargets {
-			for nodeID := range graph.returnPath(target) {
+			for nodeID := range graph.ReturnPath(target) {
 				delete(retained, nodeID)
 			}
 		}
@@ -164,7 +164,7 @@ func pinnedNodeCanReachFuture(graph recordNodeGraph, state recordNodeState, curr
 				continue
 			}
 		}
-		for _, edge := range graph.outgoing[id] {
+		for _, edge := range graph.Outgoing[id] {
 			appendNode(edge.To)
 		}
 	}

@@ -28,7 +28,7 @@ func crossSpaceLinkUnavailable() error {
 }
 
 func crossSpaceSyncWriteDenied() error {
-	return forbidden("cross_space_sync_write_denied", "跨空间同步写入未经授权")
+	return forbidden("cross_space_sync_update_forbidden", "跨空间联动操作超出本次任务授权范围")
 }
 
 func crossSpaceFlowPrerequisiteUnmet() error {

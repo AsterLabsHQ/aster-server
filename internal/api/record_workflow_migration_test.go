@@ -18,18 +18,18 @@ type recordWorkflowMigrationTestStore struct {
 	workItemTestService
 	actor   store.Principal
 	project string
-	input   store.RecordWorkflowMigrationInput
+	input   domainworkitem.RecordWorkflowMigrationInput
 	hash    string
 	calls   int
 }
 
-func (s *recordWorkflowMigrationTestStore) PreviewRecordWorkflowMigration(_ context.Context, actor domainworkitem.Actor, project string, input store.RecordWorkflowMigrationInput) (store.RecordWorkflowMigrationPreview, error) {
+func (s *recordWorkflowMigrationTestStore) PreviewRecordWorkflowMigration(_ context.Context, actor domainworkitem.Actor, project string, input domainworkitem.RecordWorkflowMigrationInput) (domainworkitem.RecordWorkflowMigrationPreview, error) {
 	s.actor, s.project, s.input = workItemActorPrincipal(actor), project, input
 	s.calls++
-	return store.RecordWorkflowMigrationPreview{ProjectConfigRevision: input.ExpectedConfigRevision}, nil
+	return domainworkitem.RecordWorkflowMigrationPreview{ProjectConfigRevision: input.ExpectedConfigRevision}, nil
 }
 
-func (s *recordWorkflowMigrationTestStore) ApplyRecordWorkflowMigration(_ context.Context, actor domainworkitem.Actor, project string, input store.RecordWorkflowMigrationInput, hash string) (domainworkitem.RecordWorkflowMigrationResult, error) {
+func (s *recordWorkflowMigrationTestStore) ApplyRecordWorkflowMigration(_ context.Context, actor domainworkitem.Actor, project string, input domainworkitem.RecordWorkflowMigrationInput, hash string) (domainworkitem.RecordWorkflowMigrationResult, error) {
 	s.actor, s.project, s.input, s.hash = workItemActorPrincipal(actor), project, input, hash
 	s.calls++
 	return domainworkitem.RecordWorkflowMigrationResult{Items: []domainworkitem.Record{{ID: input.Records[0].RecordID, Revision: 23, WorkItemRevision: migrationRevision}}}, nil

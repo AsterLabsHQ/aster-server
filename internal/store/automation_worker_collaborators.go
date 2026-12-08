@@ -18,6 +18,9 @@ func automationWorkerCollaborators(crossSpace crossspacekit.Hooks, reviewWriter 
 		LockedProjectScopeActive: lockedProjectScopeActive,
 		LoadExecution: func(ctx context.Context, tx *sql.Tx, rule automationkit.AutomationRuleRevision, lock bool) (context.Context, automationkit.Actor, error) {
 			scoped, principal, err := loadAutomationRuleExecution(ctx, tx, rule, lock)
+			if err == nil {
+				scoped = workitemkit.WithWriter(definitionkit.WithProjectRecordFlowWriter(reviewkit.WithWriter(searchkit.WithWriter(crossspacekit.WithHooks(scoped, crossSpace), searchWriter), reviewWriter), recordFlowWriter), workItemWriter)
+			}
 			return scoped, automationContractActor(principal), err
 		},
 		LoadSource:                   loadAutomationWorkerSource,

@@ -39,10 +39,6 @@ func unconditionalRequiredPlanDeliverableIDs(plan *ProjectPlanDeliverables) []st
 	return ids
 }
 
-func requireTaskPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, projectID string, source Record) error {
-	return requireTaskPlanDeliverablesCompletedWithStatuses(ctx, tx, tenantID, projectID, source, nil)
-}
-
 func requireTaskPlanDeliverablesCompletedWithStatuses(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
 	source Record, plannedCategories map[string]string) error {
 	_, err := checkTaskPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, source, plannedCategories, false)

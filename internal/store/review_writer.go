@@ -2,12 +2,9 @@ package store
 
 import (
 	"context"
-	"errors"
 
 	"ones.local/backend/internal/reviewkit"
 )
-
-var errMissingReviewWriter = errors.New("review transaction writer is required")
 
 // WithReviewWriter injects transaction-bound review gate queries and writes.
 func WithReviewWriter(writer reviewkit.Writer) StoreOption {

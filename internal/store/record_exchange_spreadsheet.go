@@ -55,6 +55,12 @@ func canReadRelationFilterField(ctx context.Context, access recordAccess, rel Re
 	return access.allowsField(ctx, Record{TypeID: rel.TargetTypeID}, policy.read, access.writing)
 }
 
+type recordExportMetadata struct {
+	scheduleStruct *Schedule
+	parentID       string
+	relations      map[string][]string
+}
+
 func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, field Field, hasField bool, column string, forCSV bool) string {
 	safe := func(text string) string {
 		if forCSV {

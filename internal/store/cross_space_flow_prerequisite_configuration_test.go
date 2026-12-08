@@ -84,7 +84,7 @@ func TestCrossSpaceFlowPrerequisiteModeUsesExistingConsentAndIndependentCollisio
 		t.Fatalf("automatic action and prerequisite collided: %+v %v", rules, err)
 	}
 	_, err := normalizeCrossSpaceFlowRules([]CrossSpaceFlowRule{gate, gate}, nil)
-	requireWorkflowMigrationNodeError(t, err, "invalid_cross_space_flow_rules")
+	requireFlowTargetErrorCode(t, err, "invalid_cross_space_flow_rules")
 	branch := gate
 	branch.Target = CrossSpaceFlowTarget{WorkflowID: "status", FromStatusID: "review", ToStatusID: "approved"}
 	anotherBranch := branch
@@ -94,11 +94,11 @@ func TestCrossSpaceFlowPrerequisiteModeUsesExistingConsentAndIndependentCollisio
 	}
 	branch.Mode, anotherBranch.Mode = "", ""
 	_, err = normalizeCrossSpaceFlowRules([]CrossSpaceFlowRule{branch, anotherBranch}, nil)
-	requireWorkflowMigrationNodeError(t, err, "invalid_cross_space_flow_rules")
+	requireFlowTargetErrorCode(t, err, "invalid_cross_space_flow_rules")
 	unsupported := gate
 	unsupported.Mode = "automatic"
 	_, err = normalizeCrossSpaceFlowRules([]CrossSpaceFlowRule{unsupported}, nil)
-	requireWorkflowMigrationNodeError(t, err, "invalid_cross_space_flow_rules")
+	requireFlowTargetErrorCode(t, err, "invalid_cross_space_flow_rules")
 	legacy, err := json.Marshal(auto)
 	if err != nil || bytes.Contains(legacy, []byte("\"mode\"")) {
 		t.Fatalf("legacy automatic rule unexpectedly acquired a new serialized mode: %s %v", legacy, err)

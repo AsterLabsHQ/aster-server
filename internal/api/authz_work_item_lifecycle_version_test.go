@@ -16,7 +16,7 @@ func TestWorkItemLifecycleRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	item := world.ticket("Lifecycle revision target", "private before archive", "1", false)
 	project := "/open/v1/projects/" + world.project.ID
 	path := project + "/records/" + item.ID
-	get := func(actor string) store.WorkItemSnapshot {
+	get := func(actor string) domainworkitem.WorkItemSnapshot {
 		t.Helper()
 		return decodeAdjacentWorkItem(t, world.http.request(http.MethodGet, path, actor, nil, http.StatusOK))
 	}
@@ -26,7 +26,9 @@ func TestWorkItemLifecycleRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	}
 	archivedRevision := func(actor string) store.WorkItemRevision {
 		t.Helper()
-		var page struct{ Items []store.WorkItemSnapshot }
+		var page struct {
+			Items []domainworkitem.WorkItemSnapshot
+		}
 		body := world.http.request(http.MethodGet, project+"/records/archived", actor, nil, http.StatusOK)
 		if err := json.Unmarshal(body, &page); err != nil || len(page.Items) != 1 || page.Items[0].ID != item.ID || !page.Items[0].Revision.Valid() {
 			t.Fatalf("archive page omitted the work item or scoped revision: %v %s", err, body)
@@ -87,7 +89,7 @@ func TestWorkItemRecycleRevisionHTTPABAOnPostgres(t *testing.T) {
 	path := project + "/records/" + item.ID
 	recycle := project + "/record-recycle-bin"
 	restore := recycle + "/" + item.ID + ":restore"
-	get := func() store.WorkItemSnapshot {
+	get := func() domainworkitem.WorkItemSnapshot {
 		t.Helper()
 		return decodeAdjacentWorkItem(t, world.http.request(http.MethodGet, path, world.owner, nil, http.StatusOK))
 	}

@@ -116,10 +116,10 @@ func LookupWorkTimeIdempotencyTx(ctx context.Context, tx *sql.Tx, subject authz.
 	if err != nil || receipt == nil {
 		return nil, false, err
 	}
-	if err := receipt.requireHash(digest, "该幂等键已用于不同的登记请求"); err != nil {
+	if err := receipt.RequireHash(digest, "该幂等键已用于不同的登记请求"); err != nil {
 		return nil, false, err
 	}
-	return receipt.response, true, nil
+	return receipt.Response, true, nil
 }
 
 // SaveWorkTimeIdempotencyTx persists a create_work_time_entry receipt inside tx.

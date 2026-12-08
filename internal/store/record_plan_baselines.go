@@ -309,6 +309,7 @@ func createRecordPlanBaselineInTx(ctx context.Context, access recordAccess, holi
 }
 
 func (s *Store) ListRecordPlanBaselines(ctx context.Context, actor Principal, projectID, recordID string) (RecordPlanBaselineList, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	if !ValidWorkItemID(recordID) {
 		return RecordPlanBaselineList{}, invisibleRecord()
 	}
@@ -563,6 +564,7 @@ func projectStoredPlanBaselineRows(ctx context.Context, access recordAccess, roo
 }
 
 func (s *Store) RecordPlanBaseline(ctx context.Context, actor Principal, projectID, recordID, baselineID string) (RecordPlanBaseline, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	if !ValidWorkItemID(recordID) {
 		return RecordPlanBaseline{}, invisibleRecord()
 	}
@@ -590,6 +592,7 @@ func (s *Store) RecordPlanBaseline(ctx context.Context, actor Principal, project
 }
 
 func (s *Store) CreateRecordPlanBaseline(ctx context.Context, actor Principal, projectID, recordID string, input CreateRecordPlanBaselineInput) (RecordPlanBaselineSummary, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	if actor.IsApplication() {
 		return RecordPlanBaselineSummary{}, applicationOperationForbidden()
 	}
@@ -627,6 +630,7 @@ func (s *Store) CreateRecordPlanBaseline(ctx context.Context, actor Principal, p
 }
 
 func (s *Store) UpdateRecordPlanBaseline(ctx context.Context, actor Principal, projectID, recordID, baselineID string, input UpdateRecordPlanBaselineInput) (RecordPlanBaselineSummary, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	if actor.IsApplication() {
 		return RecordPlanBaselineSummary{}, applicationOperationForbidden()
 	}
@@ -710,6 +714,7 @@ func (s *Store) UpdateRecordPlanBaseline(ctx context.Context, actor Principal, p
 }
 
 func (s *Store) DeleteRecordPlanBaseline(ctx context.Context, actor Principal, projectID, recordID, baselineID string) error {
+	ctx = s.withWorkItemWriter(ctx)
 	if actor.IsApplication() {
 		return applicationOperationForbidden()
 	}
@@ -771,6 +776,7 @@ func (s *Store) DeleteRecordPlanBaseline(ctx context.Context, actor Principal, p
 }
 
 func (s *Store) BatchCreateRecordPlanBaselines(ctx context.Context, actor Principal, projectID string, input BatchCreateRecordPlanBaselinesInput) (BatchCreateRecordPlanBaselinesResult, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	if actor.IsApplication() {
 		return BatchCreateRecordPlanBaselinesResult{}, applicationOperationForbidden()
 	}

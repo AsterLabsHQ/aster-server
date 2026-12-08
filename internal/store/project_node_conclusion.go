@@ -4,7 +4,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -31,32 +32,11 @@ const (
 	NodeConclusionSourceRule        = "rule"
 	NodeConclusionSourceIndependent = "independent"
 	NodeConclusionSourceOverride    = "override"
-
-	maxNodeConclusionComment = 1000
 )
 
 // Eligible counts include every applicable, attached conclusion-bound element,
 // including those that have yet to record a result. Outcome slices hold only results.
-type recordNodeConclusionEvidence struct {
-	Elements                 []string
-	ElementsEligible         int
-	RequiredElements         []string
-	RequiredElementsEligible int
-}
-
-func (evidence *recordNodeConclusionEvidence) addElementOutcome(outcome string, requiresCompletion bool) {
-	evidence.ElementsEligible++
-	if requiresCompletion {
-		evidence.RequiredElementsEligible++
-	}
-	if !validNodeConclusionOutcome(outcome) {
-		return
-	}
-	evidence.Elements = append(evidence.Elements, outcome)
-	if requiresCompletion {
-		evidence.RequiredElements = append(evidence.RequiredElements, outcome)
-	}
-}
+type recordNodeConclusionEvidence = workitemkit.RecordNodeConclusionEvidence
 
 func invalidProjectNodeConclusion(message string) error {
 	return invalid("invalid_project_node_conclusion", message)
@@ -244,26 +224,6 @@ func evaluateProjectNodeConclusion(conclusion ProjectNodeConclusion, personal []
 	return conclusion.FallbackOptionID
 }
 
-func validNodeConclusionComment(comment string) bool {
-	return !strings.ContainsRune(comment, 0) && utf8.RuneCountInString(comment) <= maxNodeConclusionComment
-}
-
-// checkPersonal validates a personal conclusion and its comment.
-func checkPersonalNodeConclusion(conclusion ProjectNodeConclusion, optionID, comment string) error {
-	if _, ok := conclusion.Option(optionID); !ok {
-		return invalid("node_conclusion_required", "请选择本节点的个人完成结论")
-	}
-	switch {
-	case !validNodeConclusionComment(comment):
-		return invalid("invalid_node_conclusion_comment", "完成意见最多 1000 字")
-	case conclusion.Comment == NodeConclusionCommentNone && comment != "":
-		return invalid("invalid_node_conclusion_comment", "本节点不填写完成意见")
-	case conclusion.Comment == NodeConclusionCommentRequired && comment == "":
-		return invalid("node_conclusion_comment_required", "请填写完成意见")
-	}
-	return nil
-}
-
 // recordNodePersonalConclusions lists the conclusions that decide the attempt when memberID
 // submits optionID: the other eligible members' current votes, then the submitter's choice.
 func recordNodePersonalConclusions(attempt RecordNodeAttempt, eligible map[string]bool, memberID, optionID string) []string {
@@ -307,49 +267,6 @@ func decideRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAtte
 		return decided(evaluateProjectNodeConclusion(config, personal, evidence), NodeConclusionSourceRule)
 	}
 	return decided(input.OverallConclusionID, NodeConclusionSourceIndependent)
-}
-
-// checkRecordNodeConclusion validates the conclusion part of a confirmation and reports whether the
-// node completes. A complete vote whose overall conclusion fails a requirePass node is recorded,
-// but the attempt stays open until an owner changes their conclusion or the node is returned.
-func checkRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAttempt, eligible map[string]bool, memberID string,
-	input RecordNodeActionInput, alreadyConfirmed, votesComplete, overriding bool, now time.Time, evidence recordNodeConclusionEvidence) (*RecordNodeConclusion, bool, error) {
-	config := node.Conclusion
-	if config == nil {
-		if input.ConclusionID != "" || input.Comment != "" || input.OverallConclusionID != "" {
-			return nil, false, invalid("invalid_node_conclusion", "本节点未配置完成结论")
-		}
-		return nil, votesComplete, nil
-	}
-	if overriding {
-		if input.ConclusionID != "" || input.Comment != "" {
-			return nil, false, invalid("invalid_node_conclusion", "代为完成节点时只需选择整体结论")
-		}
-	} else if err := checkPersonalNodeConclusion(*config, input.ConclusionID, input.Comment); err != nil {
-		return nil, false, err
-	}
-	if !votesComplete {
-		if input.OverallConclusionID != "" {
-			return nil, false, invalid("invalid_node_overall_conclusion", "整体结论在最后一位负责人确认时填写")
-		}
-		return nil, false, nil
-	}
-	conclusion, err := decideRecordNodeConclusion(node, attempt, eligible, memberID, input, overriding, now, evidence)
-	if err != nil {
-		return nil, false, err
-	}
-	if overriding || !config.RequirePass || conclusion.Outcome != NodeConclusionFailed {
-		return conclusion, true, nil
-	}
-	conclusion.Blocked = true
-	if alreadyConfirmed {
-		index := slices.IndexFunc(attempt.Votes, func(vote RecordNodeVote) bool { return vote.MemberID == memberID && vote.RevokedAt == nil })
-		if index >= 0 && attempt.Votes[index].ConclusionID == input.ConclusionID && attempt.Votes[index].Comment == input.Comment &&
-			attempt.Conclusion != nil && attempt.Conclusion.Blocked && attempt.Conclusion.OptionID == conclusion.OptionID {
-			return nil, false, conflict("node_conclusion_unchanged", "整体结论仍未通过，请调整个人结论或退回节点")
-		}
-	}
-	return conclusion, false, nil
 }
 
 // previewRecordNodeConclusion reports which personal conclusions would complete the node if

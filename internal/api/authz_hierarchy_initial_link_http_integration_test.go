@@ -40,10 +40,10 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 	parent, other := makeRoot("可见父项"), makeRoot("另一可见父项")
 	input := store.CreateRecordInput{TypeID: leafType, Title: "管理员新建层级项",
 		InitialLinks: []store.CreateRecordInitialLink{{RelationID: bounded, Direction: "reverse", RecordID: parent.ID}}}
-	child := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodPost, recordsPath, world.owner, input, http.StatusCreated)
+	child := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPost, recordsPath, world.owner, input, http.StatusCreated)
 	assertParent := func(id string) {
 		t.Helper()
-		record := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, recordsPath+"/"+child.ID, world.reader, nil, http.StatusOK)
+		record := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, recordsPath+"/"+child.ID, world.reader, nil, http.StatusOK)
 		if record.Parent == nil || record.Parent.ID != id || record.Parent.RelationID != bounded {
 			t.Fatalf("child has unexpected hierarchy parent: %+v", record.Parent)
 		}
@@ -51,7 +51,7 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 	assertParent(parent.ID)
 	world.http.request(http.MethodPost, linksPath, world.reader,
 		store.Link{RelationID: bounded, SourceID: parent.ID, TargetID: child.ID}, http.StatusCreated)
-	schema := configurationHTTPDecode[store.ProjectRecordSchema](world.http, http.MethodGet, projectPath+"/record-schema", world.reader, nil, http.StatusOK)
+	schema := configurationHTTPDecode[domainworkitem.ProjectRecordSchema](world.http, http.MethodGet, projectPath+"/record-schema", world.reader, nil, http.StatusOK)
 	move := domainworkitem.ReplaceLinkInput{Direction: "inbound", AnchorID: child.ID, PreviousID: parent.ID,
 		ReplacementID: other.ID, ExpectedConfigRevision: schema.ConfigRevision}
 	world.http.expectProblem(http.MethodPost, linksPath+"/"+bounded+":replace", world.reader, move,

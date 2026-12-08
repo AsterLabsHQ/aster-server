@@ -2,15 +2,11 @@ package store
 
 import (
 	"context"
-	"errors"
 
 	"ones.local/backend/internal/definitionkit"
 )
 
-var (
-	errMissingProjectRecordFlowWriter  = errors.New("definition project record flow writer is required")
-	defaultTestProjectRecordFlowWriter definitionkit.ProjectRecordFlowWriter
-)
+var defaultTestProjectRecordFlowWriter definitionkit.ProjectRecordFlowWriter
 
 // WithProjectRecordFlowWriter injects the transaction-bound
 // project_record_flows writer owned by the definition domain.
@@ -24,15 +20,4 @@ func (s *Store) withProjectRecordFlowWriter(ctx context.Context) context.Context
 		writer = defaultTestProjectRecordFlowWriter
 	}
 	return definitionkit.WithProjectRecordFlowWriter(ctx, writer)
-}
-
-func projectRecordFlowWriterFrom(ctx context.Context) (definitionkit.ProjectRecordFlowWriter, error) {
-	writer := definitionkit.ProjectRecordFlowWriterFrom(ctx)
-	if writer == nil {
-		writer = defaultTestProjectRecordFlowWriter
-	}
-	if writer == nil {
-		return nil, errMissingProjectRecordFlowWriter
-	}
-	return writer, nil
 }

@@ -735,10 +735,6 @@ func checkTaskPredecessors(ctx context.Context, tx *sql.Tx, tenantID, projectID 
 	return cause, nil
 }
 
-func checkTaskDependencyKind(kind string, checkStart, checkFinish bool) bool {
-	return (kind == taskDependencyFinishToStart && checkStart) || (kind == taskDependencyFinishToFinish && checkFinish)
-}
-
 func incompleteTaskDependency(kind string) *Error {
 	if kind == taskDependencyFinishToFinish {
 		return &Error{Status: 409, Code: "task_predecessors_incomplete_for_finish", Message: "前置任务完成后才能完成此任务"}

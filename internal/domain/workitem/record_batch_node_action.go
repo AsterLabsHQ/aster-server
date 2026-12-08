@@ -329,6 +329,7 @@ type recordNodeActionAdmission struct {
 	current                       map[string]int
 	index                         int
 	eligible                      map[string]bool
+	allRolesAssigned              bool
 	delegationRole                string
 }
 
@@ -390,6 +391,7 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 	}
 	overriding := input.Action == recordNodeOverrideAction
 	var eligible map[string]bool
+	var allRolesAssigned bool
 	if !overriding {
 		var explicit []string
 		if effectiveNodeAssigneeMode(node) != nodeAssigneeModeRoleLinked {
@@ -399,7 +401,7 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 			}
 			explicit = sets[nodeID]
 		}
-		eligible, err = resolveRecordNodeAssignees(ctx, tx, actor.TenantID(), projectID, recordID, before.RoleAssignments, node, explicit)
+		eligible, allRolesAssigned, err = resolveRecordNodeAssigneesWithReady(ctx, tx, actor.TenantID(), projectID, recordID, before.RoleAssignments, node, explicit)
 		if err != nil {
 			return nil, err
 		}
@@ -419,7 +421,7 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 	} else if !eligible[actor.MemberID()] {
 		return nil, recordNodeOwnerRequired(node)
 	}
-	current := state.currentAttempts()
+	current := state.CurrentAttempts()
 	index, exists := current[nodeID]
 	if exists && state.Attempts[index].Attempt != input.Attempt {
 		return nil, conflict("node_attempt_conflict", "节点已进入别的处理轮次，请刷新后重试")
@@ -430,7 +432,7 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 	return &recordNodeActionAdmission{
 		tx: tx, tenantID: actor.TenantID(), projectID: projectID, memberID: actor.MemberID(), input: input, batch: batch,
 		record: before, flow: flow, state: state, node: node, current: current, index: index,
-		eligible: eligible, delegationRole: delegationRole,
+		eligible: eligible, allRolesAssigned: allRolesAssigned, delegationRole: delegationRole,
 	}, nil
 }
 
@@ -492,12 +494,12 @@ func (access recordAccess) admitRecordNodeAction(ctx context.Context, recordID, 
 
 func (admitted recordNodeActionAdmission) validateReturn(target string) error {
 	node := admitted.node
-	if !slices.Contains(node.ReturnToNodeIDs, target) || !admitted.state.canReturn(admitted.current, node.ID, target) {
+	if !slices.Contains(node.ReturnToNodeIDs, target) || !admitted.state.CanReturn(admitted.current, node.ID, target) {
 		return conflict("invalid_node_return", "只能退回到当前路径中已完成且允许退回的上游节点")
 	}
 	if admitted.delegationRole != "" {
 		graph := compileRecordNodeGraph(*admitted.flow.NodeFlow)
-		if !graph.delegatedReturnAllowed(admitted.state, admitted.current, target, admitted.delegationRole) {
+		if !graph.DelegatedReturnAllowed(admitted.state, admitted.current, target, admitted.delegationRole) {
 			return forbidden("business_line_node_return_forbidden", "此退回影响限制节点，须具有业务线超级管理员权限")
 		}
 	}

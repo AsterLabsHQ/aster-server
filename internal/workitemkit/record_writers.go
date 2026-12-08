@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"time"
+
+	"ones.local/backend/internal/definitionkit/configmodel"
 )
 
 // CreateRecordRow carries the column values of one records INSERT executed
@@ -115,9 +117,10 @@ type IdempotencyReceipt struct {
 	Response       any
 }
 
-// IdempotencyReceiptWriter persists command idempotency receipts inside the
+// IdempotencyReceiptWriter reads and persists command idempotency receipts inside the
 // caller's *sql.Tx.
 type IdempotencyReceiptWriter interface {
+	LookupIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, scope IdempotencyReceiptScope) (*StoredIdempotencyReceipt, error)
 	SaveIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, receipt IdempotencyReceipt) error
 }
 
@@ -220,6 +223,25 @@ type RecordWorkflowMigrationRow struct {
 	InactiveRoleIDs      any
 	ActorMemberID        string
 	Details              string
+}
+
+// RecordNodeReader exposes transaction-bound workitem reads of pinned node flows,
+// attempts, assignees, role defaults, and business-line node grants owned by domain/workitem.
+type RecordNodeReader interface {
+	RecordNodeFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (*RecordFlowSnapshot, error)
+	LoadRequiredRecordNodeFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (RecordFlowSnapshot, RecordNodeState, error)
+	LoadRecordNodeStateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, nodes []configmodel.ProjectWorkflowNode) (RecordNodeState, error)
+	LoadActiveRecordNodeAttemptsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (RecordNodeState, error)
+	SaveRecordNodeStateTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, state RecordNodeState) error
+	LoadRecordNodeAssigneeSetsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (map[string][]string, error)
+	RecordNodeProjectEditorsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, memberIDs []string) ([]string, error)
+	RecordNodeAssignableEditorsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, memberIDs []string) ([]string, error)
+	ResolveRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, roles map[string][]string, node configmodel.ProjectWorkflowNode, explicit []string) (map[string]bool, bool, error)
+	RecordWorkflowMigrationOriginTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (int64, *RecordFlowSnapshot, error)
+	LoadProjectRoleDefaultBindingsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (ProjectRoleDefaultBindings, error)
+	ValidateNewFieldMembersTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, members map[string]struct{}) error
+	ResolveBusinessLineNodeGrantTx(ctx context.Context, tx *sql.Tx, access AccessContext, record Record) (string, error)
+	ReadHistoricalRecordBusinessLineRoutingKeyTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (string, error)
 }
 
 // RecordWorkflowMigrationWriter re-pins a work item's workflow and persists the

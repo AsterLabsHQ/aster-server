@@ -30,13 +30,11 @@ func CrossSpaceCollaborators(writer notificationkit.Writer, reviewWriter reviewk
 		WithNotificationWriter: func(ctx context.Context) context.Context {
 			return workitemkit.WithWriter(definitionkit.WithProjectRecordFlowWriter(reviewkit.WithWriter(searchkit.WithWriter(context.WithValue(ctx, notificationWriterKey{}, writer), searchWriter), reviewWriter), recordFlowWriter), workItemWriter)
 		},
-		LoadClosedReviewGate: loadCrossSpaceClosedReviewGateWithWriter(reviewWriter),
-		Worker:               crossSpaceWorkerCollaborators(),
-		LinkWrite:            crossSpaceLinkWriteCollaborators(),
-		LinkRead:             crossSpaceLinkReadCollaborators(workItemWriter),
-		Relations:            crossSpaceRelationCollaborators(),
-		Sync:                 crossSpaceSyncCollaborators(),
-		Bindings:             crossSpaceBindingCollaborators(),
+		LinkWrite: crossSpaceLinkWriteCollaborators(),
+		LinkRead:  crossSpaceLinkReadCollaborators(workItemWriter),
+		Relations: crossSpaceRelationCollaborators(),
+		Sync:      crossSpaceSyncCollaborators(),
+		Bindings:  crossSpaceBindingCollaborators(),
 	}
 }
 

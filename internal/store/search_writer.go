@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 
 	"ones.local/backend/internal/searchkit"
 )
@@ -18,19 +17,4 @@ func (s *Store) withSearchWriter(ctx context.Context) context.Context {
 		return ctx
 	}
 	return searchkit.WithWriter(ctx, s.searchWriter)
-}
-
-func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record Record,
-	titleChanged bool, fieldIDs []string,
-) error {
-	writer := searchkit.WriterFrom(ctx)
-	if writer == nil {
-		return nil
-	}
-	return writer.SyncRecordText(ctx, tx, tenantID, projectID, searchkit.RecordTextInput{
-		ID:     record.ID,
-		TypeID: record.TypeID,
-		Title:  record.Title,
-		Values: record.Values,
-	}, titleChanged, fieldIDs)
 }

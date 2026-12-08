@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -18,7 +19,7 @@ func TestAuthorizationSavedViewProtectedSettingsHTTPNoninterferenceOnPostgres(t 
 	projectPath := "/open/v1/projects/" + world.project.ID
 	row := world.ticket("Shared work item", beforeValue, "7", false)
 	rowPath := projectPath + "/records/" + row.ID
-	editorRow := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, rowPath, world.reader, nil, http.StatusOK)
+	editorRow := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, rowPath, world.reader, nil, http.StatusOK)
 	if editorRow.Values[protectedField] != nil || string(editorRow.Values[visibleField]) != "7" {
 		t.Fatalf("fixture does not restrict the note independently of the visible row: %+v", editorRow.Values)
 	}

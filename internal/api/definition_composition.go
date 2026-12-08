@@ -34,6 +34,7 @@ import (
 // catalog indexing, domain/views and domain/planning writers, project access,
 // and narrow work-item/event collaborators.
 func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations, opts ...definition.Option) *definition.Service {
+	workItems := newWorkItemPipelineService(tx, nil, crossspacekit.Hooks{})
 	all := make([]definition.Option, 0, len(opts)+12)
 	all = append(all,
 		definition.WithSpacePermissionGroupMutations(identities),
@@ -42,9 +43,9 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 		definition.WithViewsWriter(domainviews.Writer()),
 		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))),
 		definition.WithRecordNumberSeriesWriter(domainworkitem.PersistRecordNumberSeriesTx),
-		definition.WithTemplateSampleSeeder(newWorkItemPipelineService(tx, nil, crossspacekit.Hooks{}).TemplateSampleSeeder()),
+		definition.WithTemplateSampleSeeder(workItems.TemplateSampleSeeder()),
 		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),
-		definition.WithWorkflowUpgradeBatchExecutor(store.DefinitionWorkflowUpgradeExecutor(nil)),
+		definition.WithWorkflowUpgradeBatchExecutor(workItems.WorkflowUpgradeBatchExecutor()),
 		definition.WithConfigRuntime(store.DefinitionConfigRuntime()),
 		definition.WithProjectEventAppender(definitionProjectEventAppender(nil)),
 		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{}),
@@ -60,10 +61,11 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 // collaborators to repo's notification and cross-space event hooks.
 func WithDefinitionStore(repo *store.Store) definition.Option {
 	return func(svc *definition.Service) {
+		workItems := newWorkItemPipelineService(nil, repo, repo.CrossSpaceHooks())
 		definition.WithProjectEventAppender(definitionProjectEventAppender(repo))(svc)
 		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{repo: repo})(svc)
-		definition.WithTemplateSampleSeeder(newWorkItemPipelineService(nil, repo, repo.CrossSpaceHooks()).TemplateSampleSeeder())(svc)
-		definition.WithWorkflowUpgradeBatchExecutor(store.DefinitionWorkflowUpgradeExecutor(repo))(svc)
+		definition.WithTemplateSampleSeeder(workItems.TemplateSampleSeeder())(svc)
+		definition.WithWorkflowUpgradeBatchExecutor(workItems.WorkflowUpgradeBatchExecutor())(svc)
 	}
 }
 
@@ -137,10 +139,14 @@ func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Co
 	if err != nil {
 		return err
 	}
-	if c.repo == nil {
-		ctx = workitemkit.WithWriter(ctx, domainworkitem.Writer())
-	}
-	return store.InvalidateMemberNodeVotesTx(ctx, tx, c.repo, principal, projectID, memberID)
+	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
+		return store.AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
+	})
+	return domainworkitem.InvalidateMemberNodeVotesTx(ctx, tx, events, workitemkit.Actor{
+		Subject:   actor.Subject,
+		Bearer:    actor.Bearer,
+		RequestID: actor.RequestID,
+	}, projectID, memberID)
 }
 
 func (c definitionProjectMemberCleanup) ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error {

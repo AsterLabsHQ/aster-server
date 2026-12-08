@@ -47,9 +47,9 @@ func TestRoleDefaultsMatchThePortableBusinessLineAndPreserveExplicitChoices(t *t
 	if err := normalizeRoleDefaultRules(kind.RoleDefaultRules); err != nil {
 		t.Fatal(err)
 	}
-	access := recordAccess{roleDefaults: &recordRoleDefaultsSnapshot{bindings: map[string][]string{
+	bindings := map[string][]string{
 		"incident-lead": {"alice"}, "delivery-lead": {"chen"}, "standard-lead": {"dana"},
-	}}}
+	}
 	for _, tc := range []struct {
 		name, workflow, businessLineKey string
 		explicit                        map[string][]string
@@ -68,7 +68,7 @@ func TestRoleDefaultsMatchThePortableBusinessLineAndPreserveExplicitChoices(t *t
 				WorkflowID:      tc.workflow,
 				Values:          map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
 			}
-			if err := access.applyRecordRoleDefaults(t.Context(), kind, tc.explicit, &record, tc.businessLineKey); err != nil {
+			if err := applyRecordRoleDefaultsFromBindings(kind, tc.explicit, &record, bindings, tc.businessLineKey); err != nil {
 				t.Fatal(err)
 			}
 			if got := record.RoleAssignments["lead"]; !reflect.DeepEqual(got, tc.want) {

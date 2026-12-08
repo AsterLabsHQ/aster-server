@@ -78,7 +78,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		world.http.expectProblem(http.MethodGet, projectPath+"/records/"+hidden.ID, world.reader, nil, http.StatusNotFound, "record_not_found")
 		path := projectPath + "/records/" + anchor.ID + "/related-views/" + viewID + "/sources/" + sourceID
 		anchorPath := projectPath + "/records/" + anchor.ID
-		ownerAnchor := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.owner, nil, http.StatusOK)
+		ownerAnchor := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.owner, nil, http.StatusOK)
 		body := map[string]any{
 			"items": []store.RelatedViewAttachTarget{{ProjectID: world.project.ID, RecordID: peer.ID}},
 			"localGuard": map[string]any{
@@ -89,7 +89,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 		if ownerPreview.PreviewHash == "" || len(ownerPreview.Items) != 1 {
 			t.Fatalf("preview fixture did not reach guarded planning: %+v", ownerPreview)
 		}
-		readerAnchor := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.reader, nil, http.StatusOK)
+		readerAnchor := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.reader, nil, http.StatusOK)
 		body["localGuard"].(map[string]any)["expectedAnchorRevision"] = readerAnchor.Revision
 		preview := makeRequest(world, path+":preview-attach", world.reader, body)
 		attach := makeRequest(world, path+":attach", world.reader, body)
@@ -171,7 +171,7 @@ func TestAuthorizationBoundedRelationCommandsHTTPNoninterferenceOnPostgres(t *te
 			Values:       map[string]json.RawMessage{"state-world": json.RawMessage(`"done-world"`)},
 			InitialLinks: []store.CreateRecordInitialLink{{RelationID: singleSource, Direction: "forward", RecordID: peer.ID}},
 		}
-		fresh := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodPost, projectPath+"/records", world.reader, input, http.StatusCreated)
+		fresh := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPost, projectPath+"/records", world.reader, input, http.StatusCreated)
 		listPath := recordLinks(fresh.ID, singleSource, "outbound")
 		initialLinks := configurationHTTPDecode[domainworkitem.RecordLinkPage](world.http, http.MethodGet, listPath, world.reader, nil, http.StatusOK)
 		if len(initialLinks.Items) != 1 || initialLinks.Items[0].TargetID != peer.ID {

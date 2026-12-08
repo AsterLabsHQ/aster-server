@@ -6,12 +6,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"iter"
 	"maps"
 	"slices"
 	"time"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/workitemkit"
@@ -26,7 +26,7 @@ const (
 	recordNodeAttemptPage       = 100
 	maxRecordNodeAssignees      = 50
 	nodeAssigneeDefaultsUnion   = "union"
-	recordNodeOverrideAction    = "override"
+	recordNodeOverrideAction    = workitemkit.RecordNodeOverrideAction
 	recordRolesChangedEvent     = eventkit.RecordRolesChangedEvent
 	recordRoleAppearanceEvent   = eventkit.RecordRoleAppearanceChangedEvent
 	recordNodeAssigneesEvent    = eventkit.RecordNodeAssigneesChangedEvent
@@ -402,174 +402,18 @@ func (s *Service) appendRecordRolesChangedFrom(ctx context.Context, tx *sql.Tx, 
 	return s.appendProjectEvent(ctx, tx, actor, projectID, recordRolesChangedEvent, recordResource(record), data)
 }
 
-type recordNodeState struct {
-	Attempts []configmodel.RecordNodeAttempt `json:"attempts"`
-}
+type recordNodeState = workitemkit.RecordNodeState
 
-func nodeActionTime() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+func nodeActionTime() time.Time { return workitemkit.NodeActionTime() }
 
 func newRecordNodeState(flow configmodel.ProjectNodeFlow) recordNodeState {
-	var state recordNodeState
-	state.openAttempt(flow.StartNodeID, nodeActive, nodeActionTime())
-	return state
+	return workitemkit.NewRecordNodeState(flow)
 }
 
-func (state *recordNodeState) openAttempt(nodeID, status string, now time.Time) int {
-	attempt := configmodel.RecordNodeAttempt{
-		NodeID: nodeID, Attempt: state.nextAttempt(nodeID), State: status, OpenedAt: now,
-		Votes: []configmodel.RecordNodeVote{}, SelectedSuccessorIDs: []string{},
-	}
-	if status == nodeSkipped {
-		attempt.ClosedAt = &now
-	}
-	state.Attempts = append(state.Attempts, attempt)
-	return len(state.Attempts) - 1
-}
-
-func (state recordNodeState) nextAttempt(nodeID string) int {
-	for i := len(state.Attempts) - 1; i >= 0; i-- {
-		if state.Attempts[i].NodeID == nodeID {
-			return state.Attempts[i].Attempt + 1
-		}
-	}
-	return 1
-}
-
-func (state recordNodeState) currentAttempts() map[string]int {
-	current := make(map[string]int)
-	for i, attempt := range state.Attempts {
-		if attempt.InvalidatedAt == nil {
-			current[attempt.NodeID] = i
-		}
-	}
-	return current
-}
-
-func (state recordNodeState) canReturn(current map[string]int, fromNodeID, targetNodeID string) bool {
-	target, ok := current[targetNodeID]
-	if !ok || state.Attempts[target].State != nodeCompleted {
-		return false
-	}
-	seen := map[string]bool{targetNodeID: true}
-	queue := []string{targetNodeID}
-	for i := 0; i < len(queue); i++ {
-		index, exists := current[queue[i]]
-		if !exists {
-			continue
-		}
-		for _, successor := range state.Attempts[index].SelectedSuccessorIDs {
-			if successor == fromNodeID {
-				return true
-			}
-			if !seen[successor] {
-				seen[successor] = true
-				queue = append(queue, successor)
-			}
-		}
-	}
-	return false
-}
-
-type recordNodeGraph struct {
-	incoming   map[string][]string
-	outgoing   map[string][]configmodel.ProjectNodeEdge
-	ordered    []string
-	restricted map[string]bool
-}
+type recordNodeGraph = workitemkit.RecordNodeGraph
 
 func compileRecordNodeGraph(flow configmodel.ProjectNodeFlow) recordNodeGraph {
-	graph := recordNodeGraph{
-		incoming: make(map[string][]string, len(flow.Nodes)),
-		outgoing: make(map[string][]configmodel.ProjectNodeEdge, len(flow.Nodes)),
-		ordered:  make([]string, 0, len(flow.Nodes)),
-	}
-	for _, node := range flow.Nodes {
-		if node.Restricted {
-			if graph.restricted == nil {
-				graph.restricted = make(map[string]bool)
-			}
-			graph.restricted[node.ID] = true
-		}
-	}
-	for _, edge := range flow.Edges {
-		graph.incoming[edge.To] = append(graph.incoming[edge.To], edge.From)
-		graph.outgoing[edge.From] = append(graph.outgoing[edge.From], edge)
-	}
-	degree := make(map[string]int, len(flow.Nodes))
-	queue := make([]string, 0, len(flow.Nodes))
-	for _, node := range flow.Nodes {
-		degree[node.ID] = len(graph.incoming[node.ID])
-		if degree[node.ID] == 0 {
-			queue = append(queue, node.ID)
-		}
-	}
-	for i := 0; i < len(queue); i++ {
-		id := queue[i]
-		graph.ordered = append(graph.ordered, id)
-		for _, edge := range graph.outgoing[id] {
-			degree[edge.To]--
-			if degree[edge.To] == 0 {
-				queue = append(queue, edge.To)
-			}
-		}
-	}
-	return graph
-}
-
-func (graph recordNodeGraph) nextState(state recordNodeState, current map[string]int, nodeID string) string {
-	incoming := graph.incoming[nodeID]
-	if len(incoming) == 0 {
-		return ""
-	}
-	selected := false
-	for _, parentID := range incoming {
-		index, ok := current[parentID]
-		if !ok {
-			return ""
-		}
-		parent := state.Attempts[index]
-		if parent.State != nodeCompleted && parent.State != nodeSkipped {
-			return ""
-		}
-		if parent.State == nodeCompleted && slices.Contains(parent.SelectedSuccessorIDs, nodeID) {
-			selected = true
-		}
-	}
-	if selected {
-		return nodeActive
-	}
-	return nodeSkipped
-}
-
-func (graph recordNodeGraph) returnPath(targetNodeID string) iter.Seq[string] {
-	return func(yield func(string) bool) {
-		seen := map[string]bool{targetNodeID: true}
-		queue := []string{targetNodeID}
-		for i := 0; i < len(queue); i++ {
-			id := queue[i]
-			if !yield(id) {
-				return
-			}
-			for _, edge := range graph.outgoing[id] {
-				if !seen[edge.To] {
-					seen[edge.To] = true
-					queue = append(queue, edge.To)
-				}
-			}
-		}
-	}
-}
-
-func (graph recordNodeGraph) delegatedReturnAllowed(state recordNodeState, current map[string]int, targetNodeID, grantRole string) bool {
-	if grantRole == "super_admin" || len(graph.restricted) == 0 {
-		return true
-	}
-	for nodeID := range graph.returnPath(targetNodeID) {
-		if _, exists := current[nodeID]; exists && graph.restricted[nodeID] {
-			return false
-		}
-	}
-	return true
+	return workitemkit.CompileRecordNodeGraph(flow)
 }
 
 const pinnedRecordNodeFlowSQL = `FROM records r JOIN project_record_flows f
@@ -662,10 +506,7 @@ func invalidateRecordNodeAttemptVotes(attempt *configmodel.RecordNodeAttempt, me
 	return false
 }
 
-type recordNodeAttemptRef struct {
-	NodeID  string `json:"nodeId"`
-	Attempt int    `json:"attempt"`
-}
+type recordNodeAttemptRef = workitemkit.RecordNodeAttemptRef
 
 func invalidateRecordNodeRoleVotes(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, before, after map[string][]string) ([]recordNodeAttemptRef, error) {
 	state, err := loadActiveRecordNodeAttempts(ctx, tx, tenantID, projectID, recordID)
@@ -719,6 +560,10 @@ func invalidateRecordNodeMemberVotes(ctx context.Context, tx *sql.Tx, tenantID, 
 }
 
 func (s *Service) appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, record Record, attempt configmodel.RecordNodeAttempt) error {
+	if workitemkit.DeliverableNodeActivationInheritsCause(ctx, tx, actor.TenantID(), actor.MemberID(), actor.IsApplication(), projectID, record, attempt) {
+		cause := automationkit.MergeCause(automationkit.CauseFrom(ctx, tx, actor.TenantID()), attempt.AutomationCause)
+		ctx = automationkit.WithCause(ctx, tx, actor.TenantID(), cause)
+	}
 	data := map[string]any{"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": record.WorkflowID}
 	return s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.node_activated", recordResource(record), data)
 }
@@ -875,8 +720,24 @@ func editableRecordNodeAssignees(node configmodel.ProjectWorkflowNode, record Re
 		phase != nodeCompleted && phase != nodeSkipped && (!node.Restricted || managesRestricted)
 }
 
+func refillRecordNodeAssigneeDefaults(ctx context.Context, access recordAccess, before, after Record,
+	beforeLineKey, afterLineKey string,
+) (map[string][]string, error) {
+	planned, err := planRecordNodeAssigneeRefills(ctx, access, before, after, beforeLineKey, afterLineKey)
+	if err != nil {
+		return nil, err
+	}
+	return initializeRecordNodeAssignees(ctx, access.tx, access.actor.TenantID(), access.projectID, after.ID, planned)
+}
+
 func planRecordNodeAssigneeRefills(ctx context.Context, access recordAccess, before, after Record,
 	beforeLineKey, afterLineKey string,
+) (map[string][]string, error) {
+	return planRecordNodeAssigneeRefillsWithState(ctx, access, before, after, beforeLineKey, afterLineKey, nil)
+}
+
+func planRecordNodeAssigneeRefillsWithState(ctx context.Context, access recordAccess, before, after Record,
+	beforeLineKey, afterLineKey string, candidateState *recordNodeState,
 ) (map[string][]string, error) {
 	if !after.HasNodeFlow || after.ArchivedAt != nil ||
 		(beforeLineKey == afterLineKey && maps.EqualFunc(before.Values, after.Values, func(left, right json.RawMessage) bool { return bytes.Equal(left, right) }) &&
@@ -906,14 +767,17 @@ func planRecordNodeAssigneeRefills(ctx context.Context, access recordAccess, bef
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	state, err := loadRecordNodeState(ctx, tx, tenantID, projectID, after.ID, candidates)
-	if err != nil {
-		return nil, err
+	if candidateState == nil {
+		state, err := loadRecordNodeState(ctx, tx, tenantID, projectID, after.ID, candidates)
+		if err != nil {
+			return nil, err
+		}
+		candidateState = &state
 	}
-	current := state.currentAttempts()
+	current := candidateState.CurrentAttempts()
 	candidates = slices.DeleteFunc(candidates, func(node configmodel.ProjectWorkflowNode) bool {
 		index, exists := current[node.ID]
-		return exists && !editableRecordNodeAssignees(node, after, *flow, state.Attempts[index].State, true)
+		return exists && !editableRecordNodeAssignees(node, after, *flow, candidateState.Attempts[index].State, true)
 	})
 	if slices.ContainsFunc(candidates, nodeAssigneeDefaultsUseConditionFields) {
 		fields, err := access.fieldPolicies(ctx, after.TypeID)

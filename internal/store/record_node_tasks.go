@@ -128,6 +128,7 @@ func parameterizedVisibleRecordNodeTasksSQL(tenant, project, record, node, membe
 }
 
 func (s *Store) ListRecordNodeTasks(ctx context.Context, actor Principal, projectID, recordID, nodeID string) (RecordNodeTasks, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return RecordNodeTasks{}, err
@@ -220,6 +221,7 @@ func listRecordNodeTasks(ctx context.Context, access recordAccess, recordID, nod
 }
 
 func (s *Store) GetRecordTaskNodeBinding(ctx context.Context, actor Principal, projectID, recordID, taskID string) (RecordTaskNodeBinding, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return RecordTaskNodeBinding{}, err

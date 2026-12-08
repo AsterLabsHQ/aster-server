@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 func reviewConclusion() *ProjectNodeConclusion {
@@ -228,7 +230,7 @@ func TestRecordNodeAttemptConfirmKeepsConclusion(t *testing.T) {
 	}
 	open := reviewNodeAttempt(RecordNodeVote{MemberID: "ana", ConfirmedAt: now, ConclusionID: "nogo"})
 	open.Conclusion = blocked
-	if !invalidateRecordNodeAttemptVotes(&open, "ana") || open.Conclusion != nil {
+	if !workitemkit.InvalidateRecordNodeAttemptVotes(&open, "ana") || open.Conclusion != nil {
 		t.Fatalf("revoked vote kept conclusion %+v", open.Conclusion)
 	}
 }
@@ -272,7 +274,7 @@ func TestSelectRecordNodeSuccessorsByConclusion(t *testing.T) {
 		{&RecordNodeConclusion{OptionID: "go"}, []string{"ship"}},
 		{nil, []string{"ship"}},
 	} {
-		if got := selectRecordNodeSuccessors(edges, nil, test.conclusion); !slices.Equal(got, test.want) {
+		if got := workitemkit.SelectRecordNodeSuccessors(edges, nil, test.conclusion); !slices.Equal(got, test.want) {
 			t.Errorf("conclusion %+v selected %v, want %v", test.conclusion, got, test.want)
 		}
 	}
@@ -362,21 +364,6 @@ func TestPlanDeliverableConclusionRequirement(t *testing.T) {
 		ProjectPlanDeliverableGeneration{ID: "optional"})
 	if got := unconditionalRequiredPlanDeliverableIDs(plan); !slices.Equal(got, []string{"api"}) {
 		t.Fatalf("unconditional required bindings = %v", got)
-	}
-}
-
-func TestWorkflowMigrationKeepsConclusionsConsistent(t *testing.T) {
-	review := ProjectWorkflowNode{ID: "review", Name: "评审", Completion: "any", Conclusion: reviewConclusion()}
-	changed := review
-	changed.Conclusion = cloneProjectNodeConclusion(review.Conclusion)
-	changed.Conclusion.Options = changed.Conclusion.Options[:2]
-	if compatibleRecordWorkflowMigrationApproval(recordFlowSnapshot{}, recordFlowSnapshot{}, review, changed, RecordNodeAttempt{}) {
-		t.Fatal("carried an approval across different conclusion options")
-	}
-	err := validateRecordWorkflowMigrationCompletion(recordFlowSnapshot{}, review, nil)
-	var domain *Error
-	if !errors.As(err, &domain) || domain.Code != "workflow_migration_node_conclusion_required" {
-		t.Fatalf("migration completed a conclusion node: %v", err)
 	}
 }
 

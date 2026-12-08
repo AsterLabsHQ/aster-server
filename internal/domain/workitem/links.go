@@ -77,36 +77,41 @@ func (s *Service) DeleteLink(ctx context.Context, actor Actor, projectID string,
 				return err
 			}
 		}
-		var archived, deleted bool
-		err = tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL OR target.archived_at IS NOT NULL,
+		return s.deleteAuthorizedLinkInTransaction(ctx, access, link, revision)
+	})
+}
+
+func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access recordAccess, link Link, revision int64) error {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	var archived, deleted bool
+	err := tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL OR target.archived_at IS NOT NULL,
 			source.deleted_at IS NOT NULL OR target.deleted_at IS NOT NULL
 			FROM record_links link
 			JOIN records source ON (source.tenant_id, source.project_id, source.id) = (link.tenant_id, link.project_id, link.source_id)
 			JOIN records target ON (target.tenant_id, target.project_id, target.id) = (link.tenant_id, link.project_id, link.target_id)
 			WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.relation_id = $3 AND link.source_id = $4 AND link.target_id = $5`,
-			actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID).Scan(&archived, &deleted)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if deleted {
-			return invisibleRecord()
-		}
-		if archived {
-			return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
-		}
-		if err := s.requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM record_links
+		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID).Scan(&archived, &deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if deleted {
+		return invisibleRecord()
+	}
+	if archived {
+		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
+	}
+	if err := s.requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM record_links
 			WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4 AND target_id = $5`,
-			actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID); err != nil {
-			return err
-		}
-		return s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.unlinked", link)
-	})
+		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID); err != nil {
+		return err
+	}
+	return s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.unlinked", link)
 }
 
 func (s *Service) insertRecordLinkWithEvent(ctx context.Context, access recordAccess, input Link, definition configmodel.Relation) error {

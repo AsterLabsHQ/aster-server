@@ -56,24 +56,3 @@ func assertNodeAssigneeModeError(t *testing.T, err error, expected string) {
 		t.Fatalf("got %v, want %s", err, expected)
 	}
 }
-
-func TestWorkflowMigrationRestartsReviewedIndependentNodeAssignees(t *testing.T) {
-	linked := ProjectWorkflowNode{ID: "review", Completion: "all", RoleIDs: []string{"reviewer"}}
-	snapshot := recordFlowSnapshot{Roles: []ProjectRoleDefinition{{ID: "reviewer", Multiple: true}}}
-	for _, mode := range []string{NodeAssigneeModeRoleLinked, NodeAssigneeModeDirect, NodeAssigneeModeRoleScope} {
-		t.Run(mode, func(t *testing.T) {
-			target := linked
-			target.AssigneeMode = mode
-			if mode == NodeAssigneeModeDirect {
-				target.RoleIDs = nil
-			}
-			expected := mode == NodeAssigneeModeRoleLinked
-			if got := compatibleRecordWorkflowMigrationApproval(snapshot, snapshot, linked, target, RecordNodeAttempt{}); got != expected {
-				t.Fatalf("linked to %s carried old approval = %v, want %v", mode, got, expected)
-			}
-			if got := compatibleRecordWorkflowMigrationApproval(snapshot, snapshot, target, target, RecordNodeAttempt{}); got != expected {
-				t.Fatalf("%s to same mode carried old approval = %v, want %v", mode, got, expected)
-			}
-		})
-	}
-}

@@ -13,6 +13,21 @@ type notificationActionTarget struct {
 	projectID, recordID string
 }
 
+// MintMemberNotificationActionsForStore binds repo's workitem pipeline onto
+// MintMemberNotificationActionsTx so live node-flow projection runs through domain/workitem.
+func MintMemberNotificationActionsForStore(repo *Store) func(ctx context.Context, tx *sql.Tx, subject authz.Subject,
+	candidates []notificationkit.NodeActionCandidate, expires time.Time,
+) (map[string][]NotificationAction, error) {
+	return func(ctx context.Context, tx *sql.Tx, subject authz.Subject,
+		candidates []notificationkit.NodeActionCandidate, expires time.Time,
+	) (map[string][]NotificationAction, error) {
+		if repo != nil {
+			ctx = repo.withWorkItemWriter(ctx)
+		}
+		return MintMemberNotificationActionsTx(ctx, tx, subject, candidates, expires)
+	}
+}
+
 // MintMemberNotificationActionsTx evaluates the live work-item node flow and
 // signs exactly the operations the existing work-item intent validator accepts.
 func MintMemberNotificationActionsTx(ctx context.Context, tx *sql.Tx, subject authz.Subject,

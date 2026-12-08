@@ -195,9 +195,9 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	templateCreateForm := configurationHTTPDecode[store.RecordForm](h, http.MethodGet, secondPath+"/record-types/ticket-operations/create-form", adminAuth, nil, http.StatusOK)
 	assertWorkItemConfigurationHelp(t, templateCreateForm, "operations", "填写发布检查的交付状态。", true)
 
-	createRecord := func(path, kind, title string, values map[string]json.RawMessage) store.WorkItemSnapshot {
+	createRecord := func(path, kind, title string, values map[string]json.RawMessage) domainworkitem.WorkItemSnapshot {
 		t.Helper()
-		record := configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPost, path+"/records", adminAuth,
+		record := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, path+"/records", adminAuth,
 			store.CreateRecordInput{TypeID: kind, Title: title, Values: values}, http.StatusCreated)
 		if !store.ValidWorkItemID(record.ID) || record.Status != "queued" {
 			t.Fatalf("new record did not use the configured workflow and native identity: %+v", record)
@@ -237,16 +237,16 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	}
 	h.expectProblem(http.MethodPost, firstPath+"/records", memberAuth, initialCreate, http.StatusConflict, "record_link_view_workflow_mismatch")
 	initialCreate.Title, initialCreate.WorkflowID = "交付验收：客户端", options.DefaultWorkflowID
-	local := configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPost, firstPath+"/records", memberAuth, initialCreate, http.StatusCreated)
-	local = configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodGet, firstPath+"/records/"+local.ID, adminAuth, nil, http.StatusOK)
-	local = configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPatch, firstPath+"/records/"+local.ID, adminAuth,
-		store.UpdateWorkItemInput{Revision: local.Revision, UpdateRecordInput: store.UpdateRecordInput{Values: map[string]json.RawMessage{"notes-engineering": json.RawMessage(`"内部记录"`)}}}, http.StatusOK)
+	local := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, firstPath+"/records", memberAuth, initialCreate, http.StatusCreated)
+	local = configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodGet, firstPath+"/records/"+local.ID, adminAuth, nil, http.StatusOK)
+	local = configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPatch, firstPath+"/records/"+local.ID, adminAuth,
+		domainworkitem.UpdateWorkItemInput{Revision: local.Revision, Values: map[string]json.RawMessage{"notes-engineering": json.RawMessage(`"内部记录"`)}}, http.StatusOK)
 	localFiltered := createRecord(firstPath, "ticket-engineering", "交付验收：延后任务", values("engineering", "later", false))
 	private := createRecord(firstPath, "ticket-engineering", "交付验收：保密任务", values("engineering", "done", true))
 	unlinked := createRecord(firstPath, "ticket-engineering", "Unlinked engineering ticket", values("engineering", "done", false))
 	otherProject := createRecord(siblingPath, "ticket-engineering", "同类型独立项目任务", values("engineering", "done", false))
 	h.request(http.MethodGet, siblingPath+"/records/"+otherProject.ID, memberAuth, nil, http.StatusOK)
-	createPackage := func(title, option string, private bool) store.WorkItemSnapshot {
+	createPackage := func(title, option string, private bool) domainworkitem.WorkItemSnapshot {
 		t.Helper()
 		fields := map[string]json.RawMessage{
 			releasePackageFieldID: json.RawMessage(`"` + option + `"`), groupReviewFieldID: json.RawMessage(`"review-complete"`),
@@ -255,7 +255,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		if private {
 			fields["private-engineering"] = json.RawMessage(`true`)
 		}
-		item := configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPost, firstPath+"/records", adminAuth,
+		item := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, firstPath+"/records", adminAuth,
 			store.CreateRecordInput{TypeID: releasePackageTypeID, Title: title, Values: fields}, http.StatusCreated)
 		if item.Status != "package-queued" || string(item.Values[groupReviewFieldID]) != `"review-complete"` ||
 			string(item.Values[releasePackageRankID]) != `10.5` {
@@ -270,7 +270,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	completedPackage := createPackage("发布包验收：已完成", "package-ready", false)
 	completedStatus := "package-complete"
 	h.request(http.MethodPatch, firstPath+"/records/"+completedPackage.ID, adminAuth,
-		store.UpdateWorkItemInput{Revision: completedPackage.Revision, UpdateRecordInput: store.UpdateRecordInput{Status: &completedStatus}}, http.StatusOK)
+		domainworkitem.UpdateWorkItemInput{Revision: completedPackage.Revision, Status: &completedStatus}, http.StatusOK)
 	remoteValues := values("operations", "done", false)
 	remoteValues["rank-operations"] = json.RawMessage(`20.125`)
 	remote := createRecord(secondPath, "ticket-operations", "交付验收：发布检查", remoteValues)
@@ -281,7 +281,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	remoteDetail := configurationHTTPDecode[store.RecordForm](h, http.MethodGet, secondPath+"/records/"+remote.ID+"/detail-form", memberAuth, nil, http.StatusOK)
 	assertWorkItemConfigurationHelp(t, remoteDetail, "operations", "填写发布检查的交付状态。", false)
 
-	for _, ticket := range []store.WorkItemSnapshot{localFiltered, private} {
+	for _, ticket := range []domainworkitem.WorkItemSnapshot{localFiltered, private} {
 		h.request(http.MethodPost, firstPath+"/links", adminAuth,
 			store.CreateLinkInput{RelationID: "feature-deliveries", SourceID: anchor.ID, TargetID: ticket.ID}, http.StatusCreated)
 	}
@@ -295,7 +295,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		store.ReplaceProjectCrossSpaceFieldBindingsInput{ExpectedRevision: 0, Bindings: []store.ProjectCrossSpaceFieldBinding{
 			{TypeID: "feature", FieldID: "external-deliveries", RelationID: relation.ID},
 		}}, http.StatusOK)
-	for _, ticket := range []store.WorkItemSnapshot{remote, remoteFiltered} {
+	for _, ticket := range []domainworkitem.WorkItemSnapshot{remote, remoteFiltered} {
 		h.request(http.MethodPost, anchorPath+"/cross-space-links", adminAuth,
 			store.CreateCrossSpaceRecordLinkInput{RelationID: relation.ID, TargetProjectID: second.ID, TargetRecordID: ticket.ID}, http.StatusCreated)
 	}
@@ -461,7 +461,7 @@ func assertWorkItemConfigurationRelatedRows(t *testing.T, page domainworkitem.Re
 	}
 }
 
-func assertWorkItemConfigurationTypedView(h configurationHTTP, auth, viewPath, projectID string, linked, unlinked store.WorkItemSnapshot) {
+func assertWorkItemConfigurationTypedView(h configurationHTTP, auth, viewPath, projectID string, linked, unlinked domainworkitem.WorkItemSnapshot) {
 	h.t.Helper()
 	read := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodGet, viewPath, auth, nil, http.StatusOK)
 	sorted := configurationHTTPDecode[domainworkitem.RecordRelatedViewPage](h, http.MethodPost, viewPath+":query", auth,
@@ -523,7 +523,7 @@ func assertWorkItemConfigurationTypedViewLayout(h configurationHTTP, auth, ancho
 }
 
 func assertWorkItemConfigurationReadOnlySource(h configurationHTTP, db *sql.DB, tenantID, projectID, projectPath, anchorPath,
-	viewPath, auth string, options domainworkitem.RecordLinkViewCreateOptions, unlinked store.WorkItemSnapshot) {
+	viewPath, auth string, options domainworkitem.RecordLinkViewCreateOptions, unlinked domainworkitem.WorkItemSnapshot) {
 	h.t.Helper()
 	counts := func() [3]int {
 		h.t.Helper()
@@ -583,9 +583,9 @@ func workItemConfigurationChoiceQuery(h configurationHTTP, auth string, first, s
 		{first.ID, "ticket-engineering", "研发任务", "state-engineering", "delivery-state", "交付状态", "done-engineering", "发布就绪", "notes-engineering"},
 		{second.ID, "ticket-operations", "发布检查", operationsRolloutFieldID, operationsRolloutFieldKey, "上线准备状态", "rollout-open", "可上线", "notes-operations"},
 	} {
-		schema := configurationHTTPDecode[store.ProjectRecordSchema](h, http.MethodGet,
+		schema := configurationHTTPDecode[domainworkitem.ProjectRecordSchema](h, http.MethodGet,
 			"/open/v1/projects/"+source.projectID+"/record-schema", auth, nil, http.StatusOK)
-		typeIndex := slices.IndexFunc(schema.Types, func(kind store.RecordSchemaType) bool { return kind.ID == source.typeID })
+		typeIndex := slices.IndexFunc(schema.Types, func(kind domainworkitem.RecordSchemaType) bool { return kind.ID == source.typeID })
 		if typeIndex < 0 || schema.ConfigRevision < 1 {
 			h.t.Fatalf("record schema omitted its configured type or revision: %+v", schema)
 		}
@@ -598,7 +598,7 @@ func workItemConfigurationChoiceQuery(h configurationHTTP, auth string, first, s
 			h.t.Fatalf("record schema disclosed or omitted a role-only field: %+v", kind.Fields)
 		}
 		if source.projectID == first.ID {
-			hasGroupType := slices.ContainsFunc(schema.Types, func(kind store.RecordSchemaType) bool { return kind.ID == groupReviewTypeID })
+			hasGroupType := slices.ContainsFunc(schema.Types, func(kind domainworkitem.RecordSchemaType) bool { return kind.ID == groupReviewTypeID })
 			hasGroupField := slices.ContainsFunc(kind.Fields, func(field store.Field) bool { return field.ID == groupReviewFieldID })
 			if hasGroupType != admin || hasGroupField != admin {
 				h.t.Fatalf("record schema disclosed or omitted group-restricted metadata: %+v", schema.Types)
@@ -624,11 +624,11 @@ func workItemConfigurationChoiceQuery(h configurationHTTP, auth string, first, s
 }
 
 func workItemConfigurationLocalTypeQuery(h configurationHTTP, auth string, first, second store.Project,
-	local, releasePackage, remote store.WorkItemSnapshot) queryworkitem.CrossProjectRecordQueryInput {
+	local, releasePackage, remote domainworkitem.WorkItemSnapshot) queryworkitem.CrossProjectRecordQueryInput {
 	h.t.Helper()
-	makeTypeQuery := func(schema store.ProjectRecordSchema, item store.WorkItemSnapshot, fieldID, label, protectedFieldID string) queryworkitem.CrossProjectRecordTypeQuery {
+	makeTypeQuery := func(schema domainworkitem.ProjectRecordSchema, item domainworkitem.WorkItemSnapshot, fieldID, label, protectedFieldID string) queryworkitem.CrossProjectRecordTypeQuery {
 		h.t.Helper()
-		typeIndex := slices.IndexFunc(schema.Types, func(kind store.RecordSchemaType) bool { return kind.ID == item.TypeID })
+		typeIndex := slices.IndexFunc(schema.Types, func(kind domainworkitem.RecordSchemaType) bool { return kind.ID == item.TypeID })
 		if typeIndex < 0 {
 			h.t.Fatalf("record schema omitted type %s: %+v", item.TypeID, schema)
 		}
@@ -642,7 +642,7 @@ func workItemConfigurationLocalTypeQuery(h configurationHTTP, auth string, first
 		}
 		field := kind.Fields[fieldIndex]
 		optionIndex := slices.IndexFunc(field.Options, func(option store.Option) bool { return option.Label == label })
-		statusAvailable := slices.ContainsFunc(kind.Workflows, func(workflow store.RecordSchemaWorkflow) bool {
+		statusAvailable := slices.ContainsFunc(kind.Workflows, func(workflow domainworkitem.RecordSchemaWorkflow) bool {
 			return slices.ContainsFunc(workflow.Statuses, func(status store.WorkflowStatus) bool { return status.ID == item.Status })
 		})
 		if optionIndex < 0 || !statusAvailable {
@@ -658,9 +658,9 @@ func workItemConfigurationLocalTypeQuery(h configurationHTTP, auth string, first
 			FieldIDs:  &[]string{field.ID, protectedFieldID},
 		}}
 	}
-	readSchema := func(projectID string) store.ProjectRecordSchema {
+	readSchema := func(projectID string) domainworkitem.ProjectRecordSchema {
 		h.t.Helper()
-		return configurationHTTPDecode[store.ProjectRecordSchema](h, http.MethodGet,
+		return configurationHTTPDecode[domainworkitem.ProjectRecordSchema](h, http.MethodGet,
 			"/open/v1/projects/"+projectID+"/record-schema", auth, nil, http.StatusOK)
 	}
 	engineering, operations := readSchema(first.ID), readSchema(second.ID)
@@ -678,10 +678,10 @@ func workItemConfigurationLocalTypeQuery(h configurationHTTP, auth string, first
 }
 
 func assertWorkItemConfigurationLocalTypePages(h configurationHTTP, auth string, input queryworkitem.CrossProjectRecordQueryInput,
-	canEditEngineering bool, local, releasePackage, remote store.WorkItemSnapshot, orderedIDs ...string) queryworkitem.CrossProjectRecordQueryInput {
+	canEditEngineering bool, local, releasePackage, remote domainworkitem.WorkItemSnapshot, orderedIDs ...string) queryworkitem.CrossProjectRecordQueryInput {
 	h.t.Helper()
 	type expectedRow struct {
-		item      store.WorkItemSnapshot
+		item      domainworkitem.WorkItemSnapshot
 		projectID string
 		fieldID   string
 		canEdit   bool
@@ -745,7 +745,7 @@ func workItemConfigurationSortTypeQuery(input queryworkitem.CrossProjectRecordQu
 }
 
 func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, memberAuth string, first, second store.Project,
-	local, releasePackage, remote store.WorkItemSnapshot, viewPath string, verifyTypedViews func(string, bool), adopt func()) {
+	local, releasePackage, remote domainworkitem.WorkItemSnapshot, viewPath string, verifyTypedViews func(string, bool), adopt func()) {
 	h.t.Helper()
 	const queryPath = "/open/v1/records:query"
 	projectScope := func(project store.Project, namespace string) queryworkitem.CrossRecordProjectQuery {
@@ -842,11 +842,11 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	assertWorkItemConfigurationLocalTypePages(h, memberAuth, changedSortMapping, true,
 		local, releasePackage, remote, local.ID, remote.ID, releasePackage.ID)
 	sortedAnchorPath := "/open/v1/projects/" + second.ID + "/records/" + remote.ID
-	sortedAnchor := configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodGet, sortedAnchorPath, adminAuth, nil, http.StatusOK)
-	updateAnchorRank := func(revision store.WorkItemRevision, rank json.RawMessage) store.WorkItemSnapshot {
+	sortedAnchor := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodGet, sortedAnchorPath, adminAuth, nil, http.StatusOK)
+	updateAnchorRank := func(revision store.WorkItemRevision, rank json.RawMessage) domainworkitem.WorkItemSnapshot {
 		h.t.Helper()
-		return configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPatch, sortedAnchorPath, adminAuth,
-			store.UpdateWorkItemInput{Revision: revision, UpdateRecordInput: store.UpdateRecordInput{Values: map[string]json.RawMessage{"rank-operations": rank}}}, http.StatusOK)
+		return configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPatch, sortedAnchorPath, adminAuth,
+			domainworkitem.UpdateWorkItemInput{Revision: revision, Values: map[string]json.RawMessage{"rank-operations": rank}}, http.StatusOK)
 	}
 	sortedAnchor = updateAnchorRank(sortedAnchor.Revision, json.RawMessage(`30.25`))
 	h.expectProblem(http.MethodPost, queryPath, memberAuth, memberSortContinuation, http.StatusConflict, "stale_query_cursor")

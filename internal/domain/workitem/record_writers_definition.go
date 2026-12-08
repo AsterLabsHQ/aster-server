@@ -141,3 +141,47 @@ func ClearMemberRecordRolesTx(ctx context.Context, tx *sql.Tx, events workitemki
 	}
 	return nil
 }
+
+// InvalidateMemberNodeVotesTx invalidates active node votes for a demoted,
+// removed, or deactivated project member inside the caller's transaction.
+func InvalidateMemberNodeVotesTx(ctx context.Context, tx *sql.Tx, events workitemkit.ProjectEventWriter, actor Actor, projectID, memberID string) error {
+	if events == nil {
+		return errors.New("workitem project event writer is required")
+	}
+	tenantID := actor.TenantID()
+	rows, err := tx.QueryContext(ctx, `SELECT a.record_id FROM (
+		SELECT record_id FROM record_role_assignments WHERE (tenant_id,project_id,member_id)=($1,$2,$3)
+		UNION
+		SELECT record_id FROM record_node_assignees WHERE (tenant_id,project_id,member_id)=($1,$2,$3)
+	) a WHERE EXISTS (SELECT 1 FROM record_node_attempts n
+			WHERE (n.tenant_id, n.project_id, n.record_id) = ($1, $2, a.record_id)
+			AND n.current_node_id IS NOT NULL AND n.snapshot->>'state' = 'active')
+		ORDER BY a.record_id`, tenantID, projectID, memberID)
+	ids, err := scanRows(rows, err, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		attempts, err := invalidateRecordNodeMemberVotes(ctx, tx, tenantID, projectID, id, memberID)
+		if err != nil {
+			return err
+		}
+		if len(attempts) > 0 {
+			record := Record{ID: id}
+			record.Revision, err = recordCommandWriter{}.IncrementRecordRevisionTx(ctx, tx, tenantID, projectID, id)
+			if err != nil {
+				return err
+			}
+			resource := ProjectEventResource{Type: "work_item", ID: record.ID, Revision: record.Revision}
+			if err := events.AppendProjectEvent(ctx, tx, actor, projectID, "work_item.node_confirmations_revoked", resource,
+				map[string][]recordNodeAttemptRef{"attempts": attempts}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

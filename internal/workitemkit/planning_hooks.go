@@ -3,9 +3,16 @@ package workitemkit
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	"ones.local/backend/internal/definitionkit/configmodel"
 )
+
+// TaskDependencyEdge describes one predecessor edge read from task_dependencies.
+type TaskDependencyEdge struct {
+	PredecessorID string
+	Kind          string
+}
 
 // AutomationCause carries optional automation causation coordinates across L2
 // without coupling workitemkit to automationkit.
@@ -58,22 +65,36 @@ type PendingDateRuleOnCreateHooks struct {
 // schedule/milestone publication, predecessor gating, and plan-node wake hooks
 // until planning extracts.
 type PlanDeliverableAndScheduleHooks struct {
-	NormalizeCreateTaskTemplate                func(actor Actor, selection *CreateRecordTaskTemplateInput) (*CreateRecordTaskTemplateInput, error)
-	SelectCreateTaskTemplate                   func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, configRevision int64, parent Record, selection *CreateRecordTaskTemplateInput) (SelectedTaskTemplate, error)
-	ApplyCreateTaskTemplate                    func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, configRevision int64, parent Record, selected SelectedTaskTemplate, options *CreateRecordTaskTemplateInput) (*CreatedTaskTemplateApplication, error)
-	CheckTaskTemplateReplayNodeAccess          func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, parentID, templateID string, requireUpdate bool) error
-	GenerateDeliverables                       func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, source DeliverableSource) error
-	ValidateAutomationDeliverables             func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, source DeliverableSource) error
-	RequirePlanDeliverablesCompleted           func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record Record, nodeID string, taskDeliverables *configmodel.ProjectPlanDeliverables) error
-	CheckTaskPlanDeliverablesCompleted         func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before Record, collectCause bool) (AutomationCause, error)
-	RequireDeliverableFieldPublication         func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, configRevision int64, before Record, changedIDs []string) error
-	RequireRecordSchedulePublication           func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, before Record) error
-	ValidateRecordMilestoneTaskDue             func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, before Record, due string) error
-	CheckRecordTransitionPredecessors          func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before Record, targetStatus string, collectCause bool) (AutomationCause, error)
-	RecoverTrimmedReviewElement                func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, deliverableID string) error
-	WakePlanNodeStartsForCompletedTask         func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, before, after Record, collectCause, internal bool) error
-	ReconcileDeliverableAutomaticNodes         func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, seeds ...string) ([]string, error)
-	ReconcileDeliverableNodesWithCauseEvidence func(ctx context.Context, tx *sql.Tx, actor Actor, projectID, inheritedRecordID string, inheritedCause AutomationCause, collectPrerequisiteCauses bool, seeds ...string) ([]string, error)
+	NormalizeCreateTaskTemplate                  func(actor Actor, selection *CreateRecordTaskTemplateInput) (*CreateRecordTaskTemplateInput, error)
+	SelectCreateTaskTemplate                     func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, configRevision int64, parent Record, selection *CreateRecordTaskTemplateInput) (SelectedTaskTemplate, error)
+	ApplyCreateTaskTemplate                      func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, configRevision int64, parent Record, selected SelectedTaskTemplate, options *CreateRecordTaskTemplateInput) (*CreatedTaskTemplateApplication, error)
+	CheckTaskTemplateReplayNodeAccess            func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, parentID, templateID string, requireUpdate bool) error
+	GenerateDeliverables                         func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, source DeliverableSource) error
+	ValidateAutomationDeliverables               func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, source DeliverableSource) error
+	RequirePlanDeliverablesCompleted             func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record Record, nodeID string, taskDeliverables *configmodel.ProjectPlanDeliverables) error
+	CheckTaskPlanDeliverablesCompleted           func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before Record, collectCause bool) (AutomationCause, error)
+	RequireDeliverableFieldPublication           func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, configRevision int64, before Record, changedIDs []string) error
+	RequireRecordSchedulePublication             func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, before Record) error
+	ValidateRecordMilestoneTaskDue               func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, before Record, due string) error
+	CheckRecordTransitionPredecessors            func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before Record, targetStatus string, collectCause bool) (AutomationCause, error)
+	RecoverTrimmedReviewElement                  func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, deliverableID string) error
+	WakePlanNodeStartsForCompletedTask           func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, before, after Record, collectCause, internal bool) error
+	WakePlanNodeStarts                           func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, completedTaskIDs []string) ([]string, error)
+	CheckTaskPredecessors                        func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before Record, checkStart, checkFinish, collectCause bool) (AutomationCause, error)
+	CheckPlanActivityPredecessors                func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, checkStart, checkFinish, collectCause bool) (AutomationCause, error)
+	CheckPlanActivityPredecessorsWithLocalNodes  func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, checkStart, checkFinish, collectCause bool, completedLocalNodes []string) (AutomationCause, error)
+	LoadTaskDependencies                         func(ctx context.Context, tx *sql.Tx, tenantID, projectID, taskID string) ([]TaskDependencyEdge, error)
+	CheckPlanDeliverablesCompleted               func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record Record, nodeID string, taskDeliverables *configmodel.ProjectPlanDeliverables, collectCause bool) (AutomationCause, error)
+	RequireTaskPlanDeliverablesCompletedStatuses func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before Record, plannedCategories map[string]string) error
+	ValidatePlanDeliverableGeneration            func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, source DeliverableSource, remaining *int, checkAudience bool) error
+	GenerateDeliverablesAtEpoch                  func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, source DeliverableSource, epoch int64) error
+	RecordHasPlanNodeDependencies                func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (bool, error)
+	AdvanceRecordNodeStartsWithCauses            func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, graph RecordNodeGraph, state *RecordNodeState, current map[string]int, now time.Time, collectCause bool) error
+	RecordPlanDraftPermissions                   func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, projectEditor, writing bool, record Record, flow *RecordFlowSnapshot) (canEditDraft, canPublish bool, err error)
+	RequireRecordPlanLivePublication             func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, projectEditor, writing bool, record Record, flow *RecordFlowSnapshot) error
+	TrimReviewElementDeliverableBinding          func(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error
+	PrepareAddReviewElementDeliverable           func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, admin, writing bool, source Record, flowConfigRevision, workflowEpoch int64, node configmodel.ProjectWorkflowNode, elementKey string) (func(context.Context) (string, error), error)
+	ApplyCrossSpaceNodeSchedule                  func(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, record Record, nodeID string, expectedPlanRevision int64, schedule *Schedule, audit CrossSpaceEventAudit) error
 }
 
 // PlanningHooks groups ONLY the 5 narrow cross-domain write hooks pointing to

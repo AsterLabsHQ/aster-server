@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
 
@@ -17,11 +16,11 @@ func TestWorkItemBatchRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	project := "/open/v1/projects/" + world.project.ID
 	path := project + "/records/" + workItem.ID
 	batchPath := project + "/records/batch-update:"
-	get := func(actor string) store.WorkItemSnapshot {
+	get := func(actor string) domainworkitem.WorkItemSnapshot {
 		t.Helper()
 		return decodeAdjacentWorkItem(t, world.http.request(http.MethodGet, path, actor, nil, http.StatusOK))
 	}
-	change := func(actor string, item store.WorkItemSnapshot, field string, value any) store.WorkItemSnapshot {
+	change := func(actor string, item domainworkitem.WorkItemSnapshot, field string, value any) domainworkitem.WorkItemSnapshot {
 		t.Helper()
 		return decodeAdjacentWorkItem(t, world.http.request(http.MethodPatch, path, actor, map[string]any{
 			"revision": item.Revision, "values": map[string]any{field: value},
@@ -30,7 +29,7 @@ func TestWorkItemBatchRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	config := authzWorldResult(world.definitions.Config(world.ctx, world.adminActor, world.project.ID)).require(t)
 	initial := get(world.reader)
 	request := domainworkitem.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision,
-		Items:  []store.WorkItemBatchItem{{ID: workItem.ID, Revision: initial.Revision}},
+		Items:  []domainworkitem.WorkItemBatchItem{{ID: workItem.ID, Revision: initial.Revision}},
 		Values: map[string]json.RawMessage{"rank-world": json.RawMessage("2")},
 	}
 	preview := world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
@@ -46,12 +45,12 @@ func TestWorkItemBatchRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	if err := testworld.Equal(before, after); err != nil {
 		t.Fatal(err)
 	}
-	var plan store.RecordBatchUpdatePreview
+	var plan domainworkitem.RecordBatchUpdatePreview
 	if err := json.Unmarshal(before[0].Body, &plan); err != nil || !plan.CanApply || plan.PreviewHash == "" {
 		t.Fatalf("valid preview missing: %v %s", err, before[0].Body)
 	}
 	request.PreviewHash = plan.PreviewHash
-	var applied store.WorkItemBatchResult
+	var applied domainworkitem.WorkItemBatchResult
 	body := world.http.request(http.MethodPost, batchPath+"apply", world.reader, request, http.StatusOK)
 	if err := json.Unmarshal(body, &applied); err != nil || len(applied.Items) != 1 || !applied.Items[0].Revision.Valid() ||
 		applied.Items[0].Revision == initial.Revision {
@@ -80,9 +79,9 @@ func TestWorkItemBatchRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	}
 }
 
-func decodeAdjacentWorkItem(t *testing.T, body []byte) store.WorkItemSnapshot {
+func decodeAdjacentWorkItem(t *testing.T, body []byte) domainworkitem.WorkItemSnapshot {
 	t.Helper()
-	var item store.WorkItemSnapshot
+	var item domainworkitem.WorkItemSnapshot
 	if err := json.Unmarshal(body, &item); err != nil || !item.Revision.Valid() {
 		t.Fatalf("invalid work item revision: %v %s", err, body)
 	}

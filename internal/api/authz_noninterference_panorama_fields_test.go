@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
@@ -17,8 +18,8 @@ func TestAuthorizationPanoramaProtectedFieldMappingHTTPNoninterferenceOnPostgres
 	const protectedValue = "Protected note value"
 	record := world.ticket("Readable panorama donor row", protectedValue, "7", false)
 	recordPath := "/open/v1/projects/" + world.project.ID + "/records/" + record.ID
-	editorRecord := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, recordPath, world.reader, nil, http.StatusOK)
-	ownerRecord := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, recordPath, world.owner, nil, http.StatusOK)
+	editorRecord := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, recordPath, world.reader, nil, http.StatusOK)
+	ownerRecord := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, recordPath, world.owner, nil, http.StatusOK)
 	ownerNote := authzWorldResult(json.Marshal(protectedValue)).require(t)
 	if editorRecord.ID != record.ID || string(editorRecord.Values["rank-world"]) != "7" ||
 		editorRecord.Values["notes-world"] != nil || !bytes.Equal(ownerRecord.Values["notes-world"], ownerNote) {

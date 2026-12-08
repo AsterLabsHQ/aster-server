@@ -3,6 +3,8 @@ package store
 import (
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 func validateTemplateSimulationNodeAssignees(flow *ProjectNodeFlow, roles, assignments map[string][]string) error {
@@ -58,7 +60,7 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 		next = &recordNodeState{Attempts: slices.Clone(state.Attempts)}
 	}
 	values := record.Values
-	current := next.currentAttempts()
+	current := next.CurrentAttempts()
 	index, exists := current[node.ID]
 	if !exists || next.Attempts[index].State != nodeActive {
 		return conflict("node_not_active", "只有进行中的节点可执行此操作")
@@ -93,12 +95,12 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 	}
 	graph := compileRecordNodeGraph(*flow.NodeFlow)
 	if input.Action == "return" {
-		if err := graph.markReturn(next, current, index, node, step.ActorID, input); err != nil {
+		if err := graph.MarkReturn(next, current, index, node, step.ActorID, input); err != nil {
 			return err
 		}
 		now := nodeActionTime()
-		graph.invalidateReturnPath(next, current, input.TargetNodeID, now)
-		graph.advanceWithStartGate(next, current, now, presetNodeStartBlocks(*flow.NodeFlow, *next, current))
+		graph.InvalidateReturnPath(next, current, input.TargetNodeID, now)
+		graph.AdvanceWithStartGate(next, current, now, workitemkit.PresetNodeStartBlocks(*flow.NodeFlow, *next, current))
 	} else {
 		if err := checkTemplateSimulationFieldWrites(*record, step.ActorID, fields, input.Values); err != nil {
 			return err
@@ -129,12 +131,12 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 			}
 			values, branchValues = updated, submitted
 		}
-		confirmRecordNodeAttempt(attempt, step.ActorID, alreadyConfirmed, complete, input, conclusion, graph.outgoing[node.ID], branchValues, now)
+		confirmRecordNodeAttempt(attempt, step.ActorID, alreadyConfirmed, complete, input, conclusion, graph.Outgoing[node.ID], branchValues, now)
 		if complete {
-			graph.advanceWithStartGate(next, current, now, presetNodeStartBlocks(*flow.NodeFlow, *next, current))
+			graph.AdvanceWithStartGate(next, current, now, workitemkit.PresetNodeStartBlocks(*flow.NodeFlow, *next, current))
 		}
 	}
-	status := next.status(flow, current)
+	status := next.Status(flow, current)
 	if deliverables.taskBlock != nil && statusCategory(record.Workflow, record.Status) != "done" && statusCategory(record.Workflow, status) == "done" {
 		return deliverables.taskBlock
 	}
@@ -151,10 +153,10 @@ func advanceTemplateSimulationDeliverableNodes(record *Record, flow recordFlowSn
 	// Evaluate the gate even without sample evidence: no evidence is owed if the node's required bindings did not apply at creation.
 	graph := compileRecordNodeGraph(*flow.NodeFlow)
 	nodes := indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
-	current := state.currentAttempts()
+	current := state.CurrentAttempts()
 	for {
 		progress := false
-		for node, index := range graph.deliverableCompletionCandidates(nodes, *state, current) {
+		for node, index := range graph.DeliverableCompletionCandidates(nodes, *state, current) {
 			if deliverables.nodeBlock(node) != nil || !templateSimulationNodeFinishReady(*flow.NodeFlow, *state, current, node.ID) {
 				continue
 			}
@@ -164,9 +166,9 @@ func advanceTemplateSimulationDeliverableNodes(record *Record, flow recordFlowSn
 				nextCurrent = maps.Clone(current)
 			}
 			now := nodeActionTime()
-			finishRecordNodeAttempt(&next.Attempts[index], graph.outgoing[node.ID], record.Values, now)
-			graph.advanceWithStartGate(next, nextCurrent, now, presetNodeStartBlocks(*flow.NodeFlow, *next, nextCurrent))
-			status := next.status(flow, nextCurrent)
+			finishRecordNodeAttempt(&next.Attempts[index], graph.Outgoing[node.ID], record.Values, now)
+			graph.AdvanceWithStartGate(next, nextCurrent, now, workitemkit.PresetNodeStartBlocks(*flow.NodeFlow, *next, nextCurrent))
+			status := next.Status(flow, nextCurrent)
 			if deliverables.taskBlock != nil && statusCategory(record.Workflow, record.Status) != "done" && statusCategory(record.Workflow, status) == "done" {
 				continue
 			}

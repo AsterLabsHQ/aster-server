@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"maps"
+	"slices"
 
 	"ones.local/backend/internal/workitemkit"
 )
@@ -218,4 +221,101 @@ func validatePlanDeliverableGeneration(ctx context.Context, access recordAccess,
 
 func invalidGeneratedTaskDeliverable() error {
 	return invalid("invalid_project_plan_deliverable_generation", "自动生成的交付物须使用普通工作项类型")
+}
+
+func missingReviewElementKey() error {
+	return missing("review_element_not_found", "当前工作流版本中没有可用的共享评审要素")
+}
+
+func prepareAddReviewElementDeliverable(ctx context.Context, access recordAccess, source Record, flowConfigRevision, workflowEpoch int64,
+	node ProjectWorkflowNode, elementKey string,
+) (func(context.Context) (string, error), error) {
+	tx, tenantID, projectID := access.tx, access.actor.TenantID, access.projectID
+	definition, err := loadProjectDefinition(ctx, tx, tenantID, projectID, flowConfigRevision)
+	if err != nil {
+		return nil, err
+	}
+	index := slices.IndexFunc(definition.ReviewElements, func(item ProjectReviewElementDefinition) bool { return item.Key == elementKey })
+	if index < 0 {
+		return nil, missingReviewElementKey()
+	}
+	entry := definition.ReviewElements[index].Generation("")
+	if plan := node.PlanDeliverables; plan != nil {
+		index := slices.IndexFunc(plan.Generate, func(item ProjectPlanDeliverableGeneration) bool { return item.ElementKey == elementKey })
+		if index >= 0 {
+			entry = plan.Generate[index]
+		}
+	}
+	kind, err := configuredProjectType(definition, source.TypeID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPlanDeliverableGenerationConditions(definition, kind, entry); err != nil {
+		return nil, err
+	}
+	if !planDeliverableGenerationAppliesTo(entry, source.Values) {
+		return nil, conflict("review_element_condition_unmet", "此工作项不满足评审要素的生成条件")
+	}
+	return func(ctx context.Context) (string, error) {
+		if entry.ID == "" {
+			var err error
+			entry.ID, err = newSystemID()
+			if err != nil {
+				return "", err
+			}
+		}
+		creation := recordCreation{Record: source, configRevision: flowConfigRevision}
+		budget := maxGeneratedPlanDeliverables
+		child, err := createRecordPlanDeliverable(ctx, access, creation, workflowEpoch,
+			planDeliverableBinding{nodeID: node.ID, ProjectPlanDeliverableGeneration: entry}, &budget)
+		return child.ID, err
+	}, nil
+}
+
+// Recovery keeps an old trim receipt when the source node is no longer in
+// that active round. In that case the recovered record has no live binding.
+func (access recordAccess) recoverTrimmedRecordReviewElement(ctx context.Context, deliverableID string) error {
+	tx, tenantID, projectID := access.tx, access.actor.TenantID, access.projectID
+	var sourceID string
+	err := tx.QueryRowContext(ctx, `WITH candidate AS (
+		SELECT g.source_id,r.deleted_at IS NULL AND r.archived_at IS NULL
+			AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
+				=(r.flow_config_revision,r.flow_key,`+workitemkit.RecordWorkflowEpochForRecordSQL+`)
+			AND COALESCE(attempt.snapshot->>'state'='active',false) AS rebind
+		FROM record_plan_generated_deliverables g
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(g.tenant_id,g.project_id,g.source_id)
+		LEFT JOIN record_node_attempts attempt
+			ON (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id,attempt.attempt)
+				=(g.tenant_id,g.project_id,g.source_id,g.source_node_id,g.trimmed_node_attempt)
+		WHERE (g.tenant_id,g.project_id,g.deliverable_id)=($1,$2,$3) AND g.binding_state='trimmed'
+	)
+	UPDATE record_plan_generated_deliverables g
+	SET binding_state=CASE WHEN candidate.rebind THEN 'attached' ELSE 'detached' END,
+		trimmed_node_attempt=CASE WHEN candidate.rebind THEN NULL ELSE g.trimmed_node_attempt END
+	FROM candidate WHERE (g.tenant_id,g.project_id,g.deliverable_id)=($1,$2,$3)
+	RETURNING CASE WHEN candidate.rebind THEN candidate.source_id::text ELSE '' END`,
+		tenantID, projectID, deliverableID).Scan(&sourceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil || sourceID == "" {
+		return err
+	}
+	recordWriter, err := recordCommandWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	if err := recordWriter.TouchRecordRevisionTx(ctx, tx, tenantID, projectID, sourceID); err != nil {
+		return err
+	}
+	pipeline, err := recordPipelineFrom(ctx)
+	if err != nil {
+		return err
+	}
+	actor, err := workItemActorFromPrincipal(access.actor)
+	if err != nil {
+		return err
+	}
+	_, err = pipeline.ReconcileDeliverableAutomaticNodesTx(ctx, tx, actor, projectID, sourceID, deliverableID)
+	return err
 }

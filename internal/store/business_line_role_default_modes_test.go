@@ -52,9 +52,8 @@ func TestBusinessLineRoleDefaultUnionCardinality(t *testing.T) {
 		members[i] = fmt.Sprintf("member-%02d", i)
 	}
 	bindings := map[string][]string{"root-team": members, "child-team": {"member-00", "member-01"}}
-	access := recordAccess{roleDefaults: &recordRoleDefaultsSnapshot{bindings: bindings}}
 	record := Record{RoleDefinitions: []ProjectRoleDefinition{{ID: "team", Multiple: true}}}
-	if err := access.applyRecordRoleDefaults(t.Context(), kind, nil, &record, "child", "root"); err != nil {
+	if err := applyRecordRoleDefaultsFromBindings(kind, nil, &record, bindings, "child", "root"); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(record.RoleAssignments["team"], members) {
@@ -63,13 +62,13 @@ func TestBusinessLineRoleDefaultUnionCardinality(t *testing.T) {
 	bindings["child-extra-team"] = []string{"member-00", "member-50"}
 	record.RoleAssignments = nil
 	requireWorkflowSelectionValidationCode(t,
-		access.applyRecordRoleDefaults(t.Context(), kind, nil, &record, "child", "root"),
+		applyRecordRoleDefaultsFromBindings(kind, nil, &record, bindings, "child", "root"),
 		"role_default_union_too_large")
 	if len(record.RoleAssignments) != 0 {
 		t.Fatalf("an invalid union should never write a partial team: %+v", record.RoleAssignments)
 	}
 	explicit := map[string][]string{"team": {}}
-	if err := access.applyRecordRoleDefaults(t.Context(), kind, explicit, &record, "child", "root"); err != nil {
+	if err := applyRecordRoleDefaultsFromBindings(kind, explicit, &record, bindings, "child", "root"); err != nil {
 		t.Fatal(err)
 	}
 	if len(record.RoleAssignments["team"]) != 0 {

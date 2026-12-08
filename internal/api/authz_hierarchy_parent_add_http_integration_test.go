@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -51,7 +52,7 @@ func TestAuthorizationHierarchyParentAddHTTPNoninterferenceOnPostgres(t *testing
 	before := captureAdd()
 	switch before.Status {
 	case http.StatusCreated:
-		added := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, childPath, world.reader, nil, http.StatusOK)
+		added := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, childPath, world.reader, nil, http.StatusOK)
 		if added.Parent == nil || added.Parent.ID != parent.ID || added.Parent.RelationID != proposedRelation {
 			t.Fatalf("successful creation did not attach the proposed parent: %+v", added.Parent)
 		}
@@ -68,7 +69,7 @@ func TestAuthorizationHierarchyParentAddHTTPNoninterferenceOnPostgres(t *testing
 	if err := testworld.Equal(emptyChild, occupiedChild); err != nil {
 		t.Fatalf("fixture changed the editor's visible child: %v", err)
 	}
-	ownerChild := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, childPath, world.owner, nil, http.StatusOK)
+	ownerChild := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, childPath, world.owner, nil, http.StatusOK)
 	if ownerChild.Parent == nil || ownerChild.Parent.ID != concealedParent.ID || ownerChild.Parent.RelationID != concealedRelation {
 		t.Fatalf("administrator must see the parent occupying the position: %+v", ownerChild.Parent)
 	}

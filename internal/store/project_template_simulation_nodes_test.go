@@ -101,13 +101,13 @@ func TestTemplateSimulationReplaysNodeConfirmationAndReturn(t *testing.T) {
 	reject(last, "node_work_time_required")
 	last.WorkTimeRegistered = true
 	apply(last)
-	current := state.currentAttempts()
+	current := state.CurrentAttempts()
 	if record.Status != "doing" || state.Attempts[current["strict"]].State != nodeActive || state.Attempts[current["basic"]].State != nodeSkipped {
 		t.Fatalf("review did not take the selected path: %+v", state)
 	}
 
 	apply(TemplateSimulationStep{Action: "return", ActorID: "alice", NodeID: "strict", TargetNodeID: "review", Reason: "重新核对"})
-	current = state.currentAttempts()
+	current = state.CurrentAttempts()
 	reopened := state.Attempts[current["review"]]
 	if record.Status != "todo" || reopened.Attempt != 2 || len(reopened.Votes) != 0 || state.Attempts[0].InvalidatedAt == nil {
 		t.Fatalf("return did not replace the review attempt: %+v", state)
@@ -118,7 +118,7 @@ func TestTemplateSimulationReplaysNodeConfirmationAndReturn(t *testing.T) {
 	reject(last, "node_work_time_required")
 	last.WorkTimeRegistered = true
 	apply(last)
-	current = state.currentAttempts()
+	current = state.CurrentAttempts()
 	if state.Attempts[current["basic"]].State != nodeActive || state.Attempts[current["strict"]].State != nodeSkipped {
 		t.Fatalf("second review did not take the fallback path: %+v", state)
 	}
@@ -194,7 +194,7 @@ func TestTemplateSimulationHonorsAuthoredNodeDependencies(t *testing.T) {
 	if err := confirm("release"); !errors.As(err, &issue) || issue.Code != "plan_activity_predecessors_incomplete_for_finish" {
 		t.Fatalf("premature completion returned %v", err)
 	}
-	if record.Revision != 2 || len(state.Attempts[state.currentAttempts()["release"]].Votes) != 0 {
+	if record.Revision != 2 || len(state.Attempts[state.CurrentAttempts()["release"]].Votes) != 0 {
 		t.Fatalf("blocked confirmation changed the draft sample: %+v", state)
 	}
 	for _, node := range []string{"verify", "review", "release"} {
