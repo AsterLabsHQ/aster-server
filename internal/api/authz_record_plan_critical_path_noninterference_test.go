@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -39,10 +40,10 @@ func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testin
 	localPath := planPath(world.project.ID, root.ID)
 	captureAuthzWorld(t, "donor is hidden from local admin", world.get(world.reader, planPath(donor.ID, donorRoot.ID)), http.StatusNotFound, 1)
 
-	readPlan := func(t *testing.T, auth, label string) ([]testworld.Response, store.RecordPlan) {
+	readPlan := func(t *testing.T, auth, label string) ([]testworld.Response, domainplanning.RecordPlan) {
 		t.Helper()
 		responses := captureAuthzWorld(t, label, world.get(auth, localPath), http.StatusOK, 1)
-		var plan store.RecordPlan
+		var plan domainplanning.RecordPlan
 		if err := json.Unmarshal(responses[0].Body, &plan); err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +52,7 @@ func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testin
 		}
 		return responses, plan
 	}
-	assertLocalFloat := func(t *testing.T, plan store.RecordPlan, want int) {
+	assertLocalFloat := func(t *testing.T, plan domainplanning.RecordPlan, want int) {
 		t.Helper()
 		for _, row := range plan.Rows {
 			if row.ID == "record:"+localTask.ID {
@@ -77,7 +78,7 @@ func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testin
 		// Put the writable target in the donor project so creating the edge does
 		// not advance the revision of any row visible in the local plan.
 		linked := true
-		proof := authzWorldResult(world.repo.RecordPlanActivityRevision(world.ctx, world.admin, donor.ID, donorRoot.ID, "record:"+donorTask.ID)).require(t)
+		proof := authzWorldResult(world.planning.RecordPlanActivityRevision(world.ctx, planningActorForAPITest(t, world.admin), donor.ID, donorRoot.ID, "record:"+donorTask.ID)).require(t)
 		authzWorldResult(world.repo.UpdateCrossProjectPlanDependency(world.ctx, world.admin, donor.ID, donorRoot.ID,
 			store.UpdateCrossProjectPlanDependencyInput{
 				Revision: proof.Revision, TargetID: "record:" + donorTask.ID,

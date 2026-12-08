@@ -108,7 +108,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 		TypeID: "disabled-item", Title: "普通需求",
 	}, "")
 	must(t, err)
-	_, err = repo.CreateRecordPlanBaseline(ctx, admin, project.ID, disabledRec.ID, store.CreateRecordPlanBaselineInput{Name: "V1"})
+	_, err = store.PlanningForTest(repo).CreateRecordPlanBaseline(ctx, admin, project.ID, disabledRec.ID, store.CreateRecordPlanBaselineInput{Name: "V1"})
 	requireDomainError(t, err, http.StatusConflict, "plan_baseline_disabled")
 
 	// Create enabled record with public task + restricted task.
@@ -130,10 +130,10 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Viewer cannot create baseline; roleEditor (holds pm) and admin CAN.
-	_, err = repo.CreateRecordPlanBaseline(ctx, viewer, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "非法基线"})
+	_, err = store.PlanningForTest(repo).CreateRecordPlanBaseline(ctx, viewer, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "非法基线"})
 	requireDomainError(t, err, http.StatusForbidden, "plan_baseline_forbidden")
 
-	b1, err := repo.CreateRecordPlanBaseline(ctx, roleEditor, project.ID, root.ID, store.CreateRecordPlanBaselineInput{
+	b1, err := store.PlanningForTest(repo).CreateRecordPlanBaseline(ctx, roleEditor, project.ID, root.ID, store.CreateRecordPlanBaselineInput{
 		Name: "基线 1", Description: "初版排期",
 	})
 	must(t, err)
@@ -154,7 +154,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 		Revision: openTask.Revision, Title: &updatedTitle,
 	})
 	must(t, err)
-	viewerRead, err := repo.RecordPlanBaseline(ctx, viewer, project.ID, root.ID, b1.ID)
+	viewerRead, err := store.PlanningForTest(repo).RecordPlanBaseline(ctx, viewer, project.ID, root.ID, b1.ID)
 	must(t, err)
 	if !viewerRead.Partial {
 		t.Fatalf("expected partial=true for viewer who cannot see secretTask")
@@ -176,7 +176,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	}
 
 	// Admin sees all rows with partial=false.
-	adminRead, err := repo.RecordPlanBaseline(ctx, admin, project.ID, root.ID, b1.ID)
+	adminRead, err := store.PlanningForTest(repo).RecordPlanBaseline(ctx, admin, project.ID, root.ID, b1.ID)
 	must(t, err)
 	if adminRead.Partial {
 		t.Fatalf("admin should not see partial=true")
@@ -184,9 +184,9 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 
 	// Viewer cannot rename or delete; roleEditor CAN rename and delete.
 	newName := "基线 1 改名"
-	_, err = repo.UpdateRecordPlanBaseline(ctx, viewer, project.ID, root.ID, b1.ID, store.UpdateRecordPlanBaselineInput{Name: &newName})
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanBaseline(ctx, viewer, project.ID, root.ID, b1.ID, store.UpdateRecordPlanBaselineInput{Name: &newName})
 	requireDomainError(t, err, http.StatusForbidden, "plan_baseline_forbidden")
-	renamed, err := repo.UpdateRecordPlanBaseline(ctx, roleEditor, project.ID, root.ID, b1.ID, store.UpdateRecordPlanBaselineInput{Name: &newName})
+	renamed, err := store.PlanningForTest(repo).UpdateRecordPlanBaseline(ctx, roleEditor, project.ID, root.ID, b1.ID, store.UpdateRecordPlanBaselineInput{Name: &newName})
 	must(t, err)
 	if renamed.Name != newName {
 		t.Fatalf("rename failed: %+v", renamed)
@@ -194,16 +194,16 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 
 	// Create 9 more baselines -> total 10; 11th must fail with 409 plan_baseline_limit.
 	for i := 2; i <= 10; i++ {
-		_, err := repo.CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{
+		_, err := store.PlanningForTest(repo).CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{
 			Name: fmt.Sprintf("基线 %d", i),
 		})
 		must(t, err)
 	}
-	_, err = repo.CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "超出上限"})
+	_, err = store.PlanningForTest(repo).CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "超出上限"})
 	requireDomainError(t, err, http.StatusConflict, "plan_baseline_limit")
 
 	// Delete b1 frees slot and emits work_item.plan_baseline_deleted.
-	must(t, repo.DeleteRecordPlanBaseline(ctx, roleEditor, project.ID, root.ID, b1.ID))
+	must(t, store.PlanningForTest(repo).DeleteRecordPlanBaseline(ctx, roleEditor, project.ID, root.ID, b1.ID))
 	var createdEvents, deletedEvents int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE event_type='work_item.plan_baseline_created'),
 		count(*) FILTER (WHERE event_type='work_item.plan_baseline_deleted')
@@ -298,7 +298,7 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	if published.Baseline == nil || published.Baseline.Name != "发布快照" {
 		t.Fatalf("expected baseline created during draft publish, got %+v", published)
 	}
-	detail, err := repo.RecordPlanBaseline(ctx, admin, project.ID, r1.ID, published.Baseline.ID)
+	detail, err := store.PlanningForTest(repo).RecordPlanBaseline(ctx, admin, project.ID, r1.ID, published.Baseline.ID)
 	must(t, err)
 	foundNewDates := false
 	for _, row := range detail.Rows {
@@ -312,7 +312,7 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 
 	// Fill r1 to 10 baselines, then verify draft publish with createBaseline rolls back atomically!
 	for i := 2; i <= 10; i++ {
-		_, err := repo.CreateRecordPlanBaseline(ctx, admin, project.ID, r1.ID, store.CreateRecordPlanBaselineInput{
+		_, err := store.PlanningForTest(repo).CreateRecordPlanBaseline(ctx, admin, project.ID, r1.ID, store.CreateRecordPlanBaselineInput{
 			Name: fmt.Sprintf("基线 %d", i),
 		})
 		must(t, err)
@@ -350,7 +350,7 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	// Batch create: r3 (ok), r1 (plan_baseline_limit), r2 (plan_baseline_disabled).
 	r3, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需求三"}, "")
 	must(t, err)
-	batch, err := repo.BatchCreateRecordPlanBaselines(ctx, admin, project.ID, store.BatchCreateRecordPlanBaselinesInput{
+	batch, err := store.PlanningForTest(repo).BatchCreateRecordPlanBaselines(ctx, admin, project.ID, store.BatchCreateRecordPlanBaselinesInput{
 		RecordIDs: []string{r3.ID, r1.ID, r2.ID},
 		Name:      "批量基线",
 	})

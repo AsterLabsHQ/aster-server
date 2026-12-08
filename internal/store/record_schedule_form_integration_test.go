@@ -101,7 +101,7 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 		t.Fatalf("exact task apply lost draft values: %+v %+v", applied, saved)
 	}
 
-	changedPlan, err := repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
+	changedPlan, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: store.RecordPlanSettings{
 			Milestones: []store.RecordPlanMilestone{{ID: "release", Title: "发布", Date: "2026-12-11"}},

@@ -123,7 +123,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "business_line_create_field_hidden")
 
 	taskInput := store.ApplyTaskTemplateInput{ExpectedBusinessLineDirectoryRevision: &firstDirectory.Revision}
-	applied, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, first.ID, "work-pack", taskInput)
+	applied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, first.ID, "work-pack", taskInput)
 	must(t, err)
 	if len(applied.Items) != 1 || applied.Items[0].BusinessLineID != "on-call" {
 		t.Fatalf("generated task ignored its system field default: %+v", applied)
@@ -187,7 +187,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_business_line_directory_revision")
 	_, err = create(store.CreateRecordInput{}, "stale-business-line")
 	requireDomainError(t, err, http.StatusConflict, "business_line_default_ambiguous")
-	_, err = repo.ApplyTaskTemplate(ctx, admin, project.ID, optional.ID, "work-pack", taskInput)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, optional.ID, "work-pack", taskInput)
 	requireDomainError(t, err, http.StatusConflict, "stale_business_line_directory_revision")
 	_, err = create(store.CreateRecordInput{BusinessLineID: "back-office", TaskTemplate: &store.CreateRecordTaskTemplateInput{
 		ID: "work-pack", ExpectedBusinessLineDirectoryRevision: &firstDirectory.Revision,
@@ -210,7 +210,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 		t.Fatalf("explicit valid selection did not override the ambiguous default: %+v", explicit)
 	}
 	taskInput.ExpectedBusinessLineDirectoryRevision = &ambiguous.Revision
-	replayedTasks, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, first.ID, "work-pack", taskInput)
+	replayedTasks, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, first.ID, "work-pack", taskInput)
 	must(t, err)
 	if len(replayedTasks.Items) != 1 || replayedTasks.Items[0].ID != applied.Items[0].ID {
 		t.Fatalf("task template replay used the current directory instead of its original receipt: %+v", replayedTasks)

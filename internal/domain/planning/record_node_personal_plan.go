@@ -27,6 +27,7 @@ const (
 // GetRecordNodePersonalPlan returns the caller-scoped planning projection and
 // optimistic concurrency tokens for a work item's manual workflow node.
 func (s *Service) GetRecordNodePersonalPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string) (planningkit.RecordNodePersonalPlan, error) {
+	ctx = planningkit.WithWriter(ctx, s.Writer())
 	if !configIdentifier.MatchString(nodeID) {
 		return planningkit.RecordNodePersonalPlan{}, errs.Invalid("invalid_node_personal_plan", "请选择有效的流程节点")
 	}
@@ -53,6 +54,7 @@ func (s *Service) GetRecordNodePersonalPlan(ctx context.Context, actor planningk
 func (s *Service) UpdateRecordNodePersonalPlan(ctx context.Context, actor planningkit.Actor, projectID, recordID, nodeID string,
 	input planningkit.UpdateRecordNodePersonalPlanInput,
 ) (planningkit.RecordNodePersonalPlan, error) {
+	ctx = planningkit.WithWriter(ctx, s.Writer())
 	if actor.IsApplication() {
 		return planningkit.RecordNodePersonalPlan{}, applicationOperationForbidden()
 	}

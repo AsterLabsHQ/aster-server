@@ -7,17 +7,20 @@ import (
 	"strings"
 	"testing"
 
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 )
 
 type recordPlanDateRuleTestStore struct {
 	testStore
-	input store.UpdateRecordPlanDateRulesInput
+	recordPlanTestStoreInterface
+	input domainplanning.UpdateRecordPlanDateRulesInput
 }
 
-func (s *recordPlanDateRuleTestStore) UpdateRecordPlanDateRules(_ context.Context, _ store.Principal, projectID, recordID string, input store.UpdateRecordPlanDateRulesInput) (store.UpdateRecordPlanDateRulesResult, error) {
+func (s *recordPlanDateRuleTestStore) UpdateRecordPlanDateRules(_ context.Context, _ planningkit.Actor, projectID, recordID string, input domainplanning.UpdateRecordPlanDateRulesInput) (domainplanning.UpdateRecordPlanDateRulesResult, error) {
 	s.input = input
-	return store.UpdateRecordPlanDateRulesResult{SettingsRevision: input.Revision}, nil
+	return domainplanning.UpdateRecordPlanDateRulesResult{SettingsRevision: input.Revision}, nil
 }
 
 func TestRecordPlanDateRulesHTTP(t *testing.T) {

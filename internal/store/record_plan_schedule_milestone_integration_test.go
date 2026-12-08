@@ -52,7 +52,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	taskID := func(record store.Record) string { return "record:" + record.ID }
 	read := func() store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, root.ID)
 		must(t, err)
 		return plan
 	}
@@ -75,7 +75,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 		if !validationFound {
 			settings.NodeSchedules = append(settings.NodeSchedules, store.RecordPlanNodeSchedule{NodeID: "validation", Schedule: store.Schedule{DueDate: "2026-12-15"}})
 		}
-		_, err := repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: plan.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(plan), RecordPlanSettings: settings})
+		_, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: plan.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(plan), RecordPlanSettings: settings})
 		must(t, err)
 	}
 	saveDue("2026-12-11")
@@ -90,7 +90,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 		{SourceRowID: nodeID("prepare"), SourceDate: "finish", TargetRowID: taskID(downstream), TargetDate: "start", OffsetWorkdays: 2},
 		{SourceRowID: nodeID("prepare"), SourceDate: "finish", TargetRowID: taskID(boundary), TargetDate: "start"},
 	}
-	_, err = repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
 		RecordRevision: before.WorkItemRevision, Revision: planSettingsRevisionValueFixture(before), Rules: &rules,
 	})
 	must(t, err)
@@ -146,9 +146,9 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	assertDates(lockedPreview, taskID(downstream), "after", "2026-12-15", "2026-12-15", true)
 	bind := func(task store.Record, nodeID string) {
 		t.Helper()
-		binding, err := repo.GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, task.ID)
+		binding, err := store.PlanningForTest(repo).GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, task.ID)
 		must(t, err)
-		_, err = repo.SetRecordTaskNode(ctx, admin, project.ID, root.ID, task.ID, store.SetRecordTaskNodeInput{
+		_, err = store.PlanningForTest(repo).SetRecordTaskNode(ctx, admin, project.ID, root.ID, task.ID, store.SetRecordTaskNodeInput{
 			BindingRevision: binding.BindingRevision, NodeID: nodeID,
 		})
 		must(t, err)

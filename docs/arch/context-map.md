@@ -37,7 +37,7 @@
 
 ## Wave B · 核心域单一写入归属（M4）
 
-拆分 `workitem` 与 `planning` 时，将 `tasks` 的单一写入归属收口到 `workitem`。工作项创建与节点绑定修订走领域命令，规划域保有依赖和排期表。需要原子跨域变更时，由用例在同一事务调用窄命令。切片内同步修改当前归属登记，并验证创建、节点绑定、排期与事件一起提交或回滚。 [工作项创建](../../internal/domain/workitem/records.go#L631) · [节点绑定修订](../../internal/store/record_node_task_binding_revision.go#L76)
+拆分 `workitem` 与 `planning` 时，将 `tasks` 的单一写入归属收口到 `workitem`。工作项创建与节点绑定修订走领域命令，规划域保有依赖和排期表。需要原子跨域变更时，由用例在同一事务调用窄命令。切片内同步修改当前归属登记，并验证创建、节点绑定、排期与事件一起提交或回滚。 [工作项创建](../../internal/domain/workitem/records.go#L631) · [节点绑定修订](../../internal/domain/planning/record_node_tasks.go#L39)
 
 `idempotency_keys` 先统一为事务内共享的幂等收据操作，再更新表归属。共享接口保留操作、成员或应用安装、项目与适用的工作项范围，收据与业务结果同事务提交。验收覆盖重复键、不同操作和主体的隔离，以及事务失败时收据回滚。 [工作项收据](../../internal/domain/workitem/records.go#L248) · [工时收据](../../internal/domain/planning/work_time_entries.go#L417) · [收据约束](../../internal/store/migrations/0001_baseline.sql#L2574)
 

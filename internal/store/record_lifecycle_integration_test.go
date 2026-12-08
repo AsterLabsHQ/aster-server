@@ -176,7 +176,7 @@ func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.P
 	must(t, err)
 	parent, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
-	pack, err := repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
+	pack, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	first, second := pack.Items[0], pack.Items[1]
 	archive := func(record store.Record, archived bool) store.Record {

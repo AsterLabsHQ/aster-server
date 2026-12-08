@@ -6,15 +6,19 @@ import (
 	"database/sql"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
-	NodeScheduleModeNodeTotal = planningkit.NodeScheduleModeNodeTotal
-	NodeScheduleModePerPerson = planningkit.NodeScheduleModePerPerson
-	NodeScheduleModeDynamic   = planningkit.NodeScheduleModeDynamic
+	NodeScheduleModeNodeTotal    = planningkit.NodeScheduleModeNodeTotal
+	NodeScheduleModePerPerson    = planningkit.NodeScheduleModePerPerson
+	NodeScheduleModeDynamic      = planningkit.NodeScheduleModeDynamic
+	TaskDependencyFinishToStart  = planningkit.TaskDependencyFinishToStart
+	TaskDependencyFinishToFinish = planningkit.TaskDependencyFinishToFinish
 )
 
 type (
@@ -23,6 +27,8 @@ type (
 	HolidayCalendarService                          = planning.HolidayCalendarService
 	WorkTimeCollaborators                           = planning.WorkTimeCollaborators
 	Actor                                           = planningkit.Actor
+	Writer                                          = planningkit.Writer
+	PlanCoreWriter                                  = planningkit.PlanCoreWriter
 	ProjectEventWriter                              = planningkit.ProjectEventWriter
 	ProjectEventWriterFunc                          = planningkit.ProjectEventWriterFunc
 	DateRuleBindingsWriter                          = planningkit.DateRuleBindingsWriter
@@ -68,10 +74,73 @@ type (
 	WorkTimeSummaryInput                            = planning.WorkTimeSummaryInput
 	WorkTimeSummary                                 = planning.WorkTimeSummary
 	WorkTimeSummaryGroup                            = planning.WorkTimeSummaryGroup
+	TaskTemplate                                    = configmodel.TaskTemplate
+	TaskTemplateItem                                = configmodel.TaskTemplateItem
+	TaskTemplateNodeDependency                      = configmodel.TaskTemplateNodeDependency
+	TaskTemplateScheduleRule                        = configmodel.TaskTemplateScheduleRule
+	TaskTemplateScheduleEndpoint                    = configmodel.TaskTemplateScheduleEndpoint
+	TaskTemplateCreateCondition                     = configmodel.TaskTemplateCreateCondition
+	TaskTemplateInitialLink                         = configmodel.TaskTemplateInitialLink
+	TaskTemplateCatalog                             = planning.TaskTemplateCatalog
+	TaskTemplateScheduleInput                       = planning.TaskTemplateScheduleInput
+	TaskTemplateScheduleItem                        = planning.TaskTemplateScheduleItem
+	TaskTemplateSchedulePreview                     = planning.TaskTemplateSchedulePreview
+	TaskTemplateItemAssignments                     = planning.TaskTemplateItemAssignments
+	ApplyTaskTemplateInput                          = planning.ApplyTaskTemplateInput
+	ApplyTaskTemplateResult                         = planning.ApplyTaskTemplateResult
+	RecordTaskNodeBindingRevision                   = planning.RecordTaskNodeBindingRevision
+	RecordNodeTask                                  = planning.RecordNodeTask
+	RecordNodeTasks                                 = planning.RecordNodeTasks
+	SetRecordTaskNodeInput                          = planning.SetRecordTaskNodeInput
+	RecordTaskNodeBinding                           = planning.RecordTaskNodeBinding
+	PlanSettingsRevision                            = planning.PlanSettingsRevision
+	PlanActivityRevision                            = planning.PlanActivityRevision
+	TaskDependency                                  = planning.TaskDependency
+	PlanActivityDependency                          = planning.PlanActivityDependency
+	RecordPlanNodeSchedule                          = planning.RecordPlanNodeSchedule
+	RecordPlanMilestone                             = planning.RecordPlanMilestone
+	RecordPlanDateRule                              = planning.RecordPlanDateRule
+	RecordPlanSettings                              = planning.RecordPlanSettings
+	RecordPlanSettingsView                          = planning.RecordPlanSettingsView
+	RecordPlanOptions                               = planning.RecordPlanOptions
+	RecordPlan                                      = planning.RecordPlan
+	RecordPlanRow                                   = planning.RecordPlanRow
+	RecordPlanDeliverableOptions                    = planning.RecordPlanDeliverableOptions
+	RecordPlanDeliverableField                      = planning.RecordPlanDeliverableField
+	RecordPlanDeliverableRelation                   = planning.RecordPlanDeliverableRelation
+	RecordPlanGeneratedDeliverable                  = planning.RecordPlanGeneratedDeliverable
+	RecordPlanPendingDateRules                      = planning.RecordPlanPendingDateRules
+	RecordPlanCriticalPath                          = planning.RecordPlanCriticalPath
+	RecordPlanRowCriticalPath                       = planning.RecordPlanRowCriticalPath
+	RecordPlanActivityRevisionResult                = planning.RecordPlanActivityRevisionResult
+	UpdateRecordPlanInput                           = planning.UpdateRecordPlanInput
+	UpdateRecordPlanTaskDependenciesInput           = planning.UpdateRecordPlanTaskDependenciesInput
+	RecordPlanTaskDependencyResult                  = planning.RecordPlanTaskDependencyResult
+	UpdateRecordPlanActivityDependenciesInput       = planning.UpdateRecordPlanActivityDependenciesInput
+	RecordPlanActivityDependencyResult              = planning.RecordPlanActivityDependencyResult
+	UpdateRecordPlanDateRulesInput                  = planning.UpdateRecordPlanDateRulesInput
+	UpdateRecordPlanDateRulesResult                 = planning.UpdateRecordPlanDateRulesResult
+	RecordPlanBaselineSummary                       = planning.RecordPlanBaselineSummary
+	RecordPlanBaselineList                          = planning.RecordPlanBaselineList
+	RecordPlanBaselineRow                           = planning.RecordPlanBaselineRow
+	RecordPlanBaseline                              = planning.RecordPlanBaseline
+	CreateRecordPlanBaselineInput                   = planning.CreateRecordPlanBaselineInput
+	UpdateRecordPlanBaselineInput                   = planning.UpdateRecordPlanBaselineInput
+	BatchCreateRecordPlanBaselinesInput             = planning.BatchCreateRecordPlanBaselinesInput
+	BatchCreateRecordPlanBaselinesResult            = planning.BatchCreateRecordPlanBaselinesResult
+	CompareRecordPlanBaselinesInput                 = planning.CompareRecordPlanBaselinesInput
+	RecordPlanBaselineCompareRow                    = planning.RecordPlanBaselineCompareRow
+	RecordPlanBaselineCompareSummary                = planning.RecordPlanBaselineCompareSummary
+	RecordPlanBaselineCompareResult                 = planning.RecordPlanBaselineCompareResult
+	Record                                          = workitemkit.Record
 )
 
 func New(conn *sql.DB, collaborators WorkTimeCollaborators, opts ...ServiceOption) *Service {
 	return planning.NewService(platformdb.NewTxManager(conn), collaborators, opts...)
+}
+
+func WithWorkItemWriter(writer workitemkit.Writer) ServiceOption {
+	return planning.WithWorkItemWriter(writer)
 }
 
 func WithProjectEvents(writer ProjectEventWriter) ServiceOption {

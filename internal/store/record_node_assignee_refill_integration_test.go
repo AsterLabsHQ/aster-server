@@ -227,7 +227,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	assertRoster(historic, "verify", "skipped")
 
 	waiting := create("等待前置节点", "routine", "", false)
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, waiting.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, waiting.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, owner, project.ID, waiting.ID, "node:"+waiting.ID+":build"), TargetID: "node:" + waiting.ID + ":build",
 		Set: []store.PlanActivityDependency{{PredecessorID: "node:" + waiting.ID + ":quick", Kind: "finish_to_start"}},
 	})

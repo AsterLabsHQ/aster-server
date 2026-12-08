@@ -54,7 +54,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	}
 	read := func(rootID string) store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, rootID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, rootID)
 		must(t, err)
 		return plan
 	}
@@ -73,7 +73,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	}
 	updateRules := func(plan store.RecordPlan, rules *[]store.RecordPlanDateRule) {
 		t.Helper()
-		_, err := repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, plan.RecordID, store.UpdateRecordPlanDateRulesInput{
+		_, err := store.PlanningForTest(repo).UpdateRecordPlanDateRules(ctx, admin, project.ID, plan.RecordID, store.UpdateRecordPlanDateRulesInput{
 			RecordRevision: plan.WorkItemRevision, Revision: planSettingsRevisionValueFixture(plan), Rules: rules,
 		})
 		must(t, err)
@@ -102,15 +102,15 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 
 	manual := create("手动套用的工作项", &store.CreateRecordTaskTemplateInput{Skip: true})
 	before := read(manual.ID)
-	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, manual.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, manual.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
 	if after := read(manual.ID); !reflect.DeepEqual(after, before) {
 		t.Fatalf("forbidden template apply changed the instance: %+v", after)
 	}
 	updateRules(read(manual.ID), &[]store.RecordPlanDateRule{})
-	result, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, manual.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
+	result, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, manual.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
 	must(t, err)
-	replay, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, manual.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
+	replay, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, manual.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(result.Items) != 2 || len(replay.Items) != 2 || replay.Items[0].ID != result.Items[0].ID {
 		t.Fatalf("template retry should resolve the same tasks: %+v %+v", result, replay)
@@ -127,16 +127,16 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}}}, "")
 	must(t, err)
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
-	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, replayParent.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, replayParent.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
 	must(t, err)
 	_, err = updateRecordForTest(repo, ctx, admin, project.ID, replayParent.ID, store.UpdateRecordInput{Revision: read(replayParent.ID).RecordRevision,
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}})
 	must(t, err)
-	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, replayParent.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, replayParent.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
 
 	plan := read(old.ID)
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, old.ID, store.UpdateRecordPlanInput{RecordRevision: plan.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(plan),
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, old.ID, store.UpdateRecordPlanInput{RecordRevision: plan.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(plan),
 		RecordPlanSettings: store.RecordPlanSettings{Revision: plan.Settings.Revision, NodeSchedules: []store.RecordPlanNodeSchedule{{
 			NodeID: "intake", Schedule: store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 		}}}})

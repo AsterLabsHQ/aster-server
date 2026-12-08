@@ -194,19 +194,19 @@ func (access recordAccess) canReadTaskTemplateSelector(ctx context.Context, pare
 	return access.allowsField(ctx, parent, field.read, lock)
 }
 
-func (s *Store) applyCreateRecordTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAccess, actor Principal, projectID string, configRevision int64, parent Record, template TaskTemplate, options *CreateRecordTaskTemplateInput) (*CreatedTaskTemplateApplication, error) {
+func (s *Store) applyCreateRecordTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAccess, _ Principal, _ string, configRevision int64, parent Record, template TaskTemplate, options *CreateRecordTaskTemplateInput) (*CreatedTaskTemplateApplication, error) {
+	writer, err := planCoreWriterFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctxAccess, err := planAccessContextFromRecordAccess(access)
+	if err != nil {
+		return nil, err
+	}
 	input := createRecordTaskTemplateApplyInput(options)
-	digest, err := taskTemplateRequestDigest(input)
+	taskIDs, err := writer.ApplyCreateRecordTaskTemplateTx(ctx, tx, ctxAccess, configRevision, parent.ID, template.ID, toPlanningKitApplyTaskTemplateInput(input))
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.applyTaskTemplateInTransaction(ctx, tx, access, actor, projectID, parent, configRevision, template, input, digest, true)
-	if err != nil {
-		return nil, err
-	}
-	receipt := &CreatedTaskTemplateApplication{TemplateID: template.ID, TaskIDs: make([]string, 0, len(result.Items))}
-	for _, task := range result.Items {
-		receipt.TaskIDs = append(receipt.TaskIDs, task.ID)
-	}
-	return receipt, nil
+	return &CreatedTaskTemplateApplication{TemplateID: template.ID, TaskIDs: taskIDs}, nil
 }

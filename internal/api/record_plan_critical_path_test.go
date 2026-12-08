@@ -9,35 +9,38 @@ import (
 
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 )
 
 type recordPlanCriticalPathHTTPStore struct {
 	testStore
+	recordPlanTestStoreInterface
 	calledPlain   bool
-	calledOptions *store.RecordPlanOptions
+	calledOptions *domainplanning.RecordPlanOptions
 	err           error
 }
 
-func (s *recordPlanCriticalPathHTTPStore) RecordPlan(context.Context, store.Principal, string, string) (store.RecordPlan, error) {
+func (s *recordPlanCriticalPathHTTPStore) RecordPlan(context.Context, planningkit.Actor, string, string) (domainplanning.RecordPlan, error) {
 	s.calledPlain = true
-	return store.RecordPlan{RecordID: httpTestRecordID, RecordRevision: 1, Rows: []store.RecordPlanRow{}}, s.err
+	return domainplanning.RecordPlan{RecordID: httpTestRecordID, RecordRevision: 1, Rows: []domainplanning.RecordPlanRow{}}, s.err
 }
 
-func (s *recordPlanCriticalPathHTTPStore) RecordPlanWithOptions(_ context.Context, _ store.Principal, _, _ string, options store.RecordPlanOptions) (store.RecordPlan, error) {
+func (s *recordPlanCriticalPathHTTPStore) RecordPlanWithOptions(_ context.Context, _ planningkit.Actor, _, _ string, options domainplanning.RecordPlanOptions) (domainplanning.RecordPlan, error) {
 	s.calledOptions = &options
 	if s.err != nil {
-		return store.RecordPlan{}, s.err
+		return domainplanning.RecordPlan{}, s.err
 	}
 	zero := 0
-	return store.RecordPlan{
+	return domainplanning.RecordPlan{
 		RecordID: httpTestRecordID, RecordRevision: 1,
-		Rows: []store.RecordPlanRow{{
+		Rows: []domainplanning.RecordPlanRow{{
 			ID: "record:" + httpTestRecordID, RecordID: httpTestRecordID, Kind: "task", Title: "T",
-			CriticalPath: &store.RecordPlanRowCriticalPath{TotalFloatWorkdays: &zero, Critical: true},
+			CriticalPath: &domainplanning.RecordPlanRowCriticalPath{TotalFloatWorkdays: &zero, Critical: true},
 		}},
-		CriticalPath: &store.RecordPlanCriticalPath{
-			ProjectEndDate: "2026-06-05", CriticalRowCount: 1, CriticalEdges: []store.RecordPlanCriticalEdge{},
+		CriticalPath: &domainplanning.RecordPlanCriticalPath{
+			ProjectEndDate: "2026-06-05", CriticalRowCount: 1, CriticalEdges: []planningkit.RecordPlanCriticalEdge{},
 		},
 	}, nil
 }

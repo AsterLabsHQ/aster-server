@@ -147,7 +147,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	record := create("未启动的会签也能提醒")
 	now := time.Now().UTC().AddDate(0, 0, 3).Truncate(24 * time.Hour).Add(12 * time.Hour)
-	_, err = repo.UpdateRecordPlan(ctx, owner, project.ID, record.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, owner, project.ID, record.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, owner, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, owner, project.ID, record.ID), RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "review", Schedule: store.Schedule{DueDate: now.Format(time.DateOnly)}}},
 		},

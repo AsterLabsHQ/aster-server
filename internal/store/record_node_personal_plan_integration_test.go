@@ -154,7 +154,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = planning.GetRecordNodePersonalPlan(ctx, application, project.ID, item.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "node_personal_plan_not_found")
-	legacy, err := repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID),
+	legacy, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake",
 			Schedule: store.Schedule{StartDate: "2026-12-05"}}}},
 	})

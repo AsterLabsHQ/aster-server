@@ -53,7 +53,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	intakeID, buildID, reviewID := "node:"+root.ID+":intake", "node:"+root.ID+":build", "node:"+root.ID+":ship"
 	setPrepDependency := func(task store.Record, scheduleLinked bool) {
 		t.Helper()
-		_, err := repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+		_, err := store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 			TargetID: rowID(task), Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, rowID(task)),
 			Set: []store.PlanActivityDependency{{PredecessorID: intakeID, Kind: "finish_to_start", ScheduleLinked: &scheduleLinked}},
 		})
@@ -63,7 +63,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	setPrepDependency(unlinked, false)
 	minutes := 90
 	reviewDate := store.Schedule{StartDate: "2026-12-15", DueDate: "2026-12-15"}
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{
 			{NodeID: "build", Schedule: store.Schedule{EstimateMinutes: &minutes}}, {NodeID: "ship", Schedule: reviewDate},
@@ -76,24 +76,24 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	must(t, err)
 	readPlan := func() store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, editor, project.ID, root.ID)
 		must(t, err)
 		return plan
 	}
 	saveRules := func(rules []store.RecordPlanDateRule) {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, root.ID)
 		must(t, err)
-		_, err = repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
+		_, err = store.PlanningForTest(repo).UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
 			RecordRevision: plan.WorkItemRevision, Revision: planSettingsRevisionValueFixture(plan), Rules: &rules,
 		})
 		must(t, err)
 	}
 	setBinding := func(task store.Record, node string) {
 		t.Helper()
-		binding, err := repo.GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, task.ID)
+		binding, err := store.PlanningForTest(repo).GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, task.ID)
 		must(t, err)
-		_, err = repo.SetRecordTaskNode(ctx, admin, project.ID, root.ID, task.ID, store.SetRecordTaskNodeInput{
+		_, err = store.PlanningForTest(repo).SetRecordTaskNode(ctx, admin, project.ID, root.ID, task.ID, store.SetRecordTaskNodeInput{
 			BindingRevision: binding.BindingRevision, NodeID: node,
 		})
 		must(t, err)

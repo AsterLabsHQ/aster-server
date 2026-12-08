@@ -7,26 +7,28 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 )
 
 type recordPlanReviewElementsHTTPStore struct {
 	applicationHTTPTestStore
+	recordPlanTestStoreInterface
 }
 
-func (*recordPlanReviewElementsHTTPStore) RecordPlan(_ context.Context, _ store.Principal, _, recordID string) (store.RecordPlan, error) {
+func (*recordPlanReviewElementsHTTPStore) RecordPlan(_ context.Context, _ planningkit.Actor, _, recordID string) (domainplanning.RecordPlan, error) {
 	one, zero := 1, 0
-	return store.RecordPlan{RecordID: recordID, RecordRevision: 2, Rows: []store.RecordPlanRow{
+	return domainplanning.RecordPlan{RecordID: recordID, RecordRevision: 2, Rows: []domainplanning.RecordPlanRow{
 		{ID: "review", RecordID: recordID, NodeID: "review", Kind: "node", Title: "Review",
 			ElementsTotal: &one, ElementsSatisfied: &zero, ElementsBlocking: &zero,
-			GeneratedDeliverables: []store.RecordPlanGeneratedDeliverable{{
+			GeneratedDeliverables: []domainplanning.RecordPlanGeneratedDeliverable{{
 				BindingID: "capacity", SourceConfigRevision: 1, RecordID: httpTestPeerRecordID, TypeID: "evidence",
 				Title: "Capacity", Status: "todo", ElementKey: "capacity", RequireCompletion: true,
 				ConclusionNodeID: "result", RequireConclusion: "passed", GateState: "trimmed",
 			}}},
 		{ID: "hidden-evidence", RecordID: recordID, NodeID: "hidden-evidence", Kind: "node", Title: "Evidence",
 			ElementsTotal: &one, ElementsSatisfied: &zero, ElementsBlocking: &zero,
-			GeneratedDeliverables: []store.RecordPlanGeneratedDeliverable{{
+			GeneratedDeliverables: []domainplanning.RecordPlanGeneratedDeliverable{{
 				BindingID: "private-result", SourceConfigRevision: 1, RecordID: httpTestPeerRecordID, TypeID: "evidence",
 				Title: "Readable element", Status: "done", RequireCompletion: true,
 			}}},

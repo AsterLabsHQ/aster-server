@@ -167,25 +167,25 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	must(t, err)
 	apply := store.ApplyTaskTemplateInput{ExpectedConfigRevision: &config.Revision,
 		ItemValues: map[string]map[string]json.RawMessage{"review": {"evidence": manualValue, "note": json.RawMessage(`"未开放为运行时输入"`)}}}
-	_, err = repo.ApplyTaskTemplate(ctx, admin, project.ID, skipped.ID, "with-evidence", apply)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, skipped.ID, "with-evidence", apply)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_item_values")
 	if after := counts(); after != before {
 		t.Fatalf("undeclared runtime input wrote records or events: before=%v after=%v", before, after)
 	}
 	delete(apply.ItemValues["review"], "note")
-	manual, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, skipped.ID, "with-evidence", apply)
+	manual, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, skipped.ID, "with-evidence", apply)
 	must(t, err)
 	if len(manual.Items) != 2 || manual.Items[1].OwnerID != skipped.ID || !bytes.Equal(manual.Items[1].Values["evidence"], manualValue) {
 		t.Fatalf("manual application did not use the declared runtime field: %+v", manual)
 	}
 	before = counts()
-	manualAgain, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, skipped.ID, "with-evidence", apply)
+	manualAgain, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, skipped.ID, "with-evidence", apply)
 	must(t, err)
 	if len(manualAgain.Items) != 2 || manualAgain.Items[1].ID != manual.Items[1].ID || counts() != before {
 		t.Fatalf("manual application replay changed the original batch: %+v", manualAgain)
 	}
 	apply.ItemValues["review"]["evidence"] = fileValue
-	_, err = repo.ApplyTaskTemplate(ctx, admin, project.ID, skipped.ID, "with-evidence", apply)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, skipped.ID, "with-evidence", apply)
 	requireDomainError(t, err, http.StatusConflict, "task_template_already_applied")
 
 	projectTemplate, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(admin), store.CreateTemplateInput{ProjectID: project.ID, Name: "交付与复核蓝本"})
@@ -286,7 +286,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, admin, project, "子项权限应用", "editor", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
-	catalog, err := repo.TaskTemplateCatalog(ctx, app, project.ID)
+	catalog, err := store.PlanningForTest(repo).TaskTemplateCatalog(ctx, app, project.ID)
 	must(t, err)
 	if len(catalog.Items) != 1 || catalog.Items[0].ID != "child-pack" {
 		t.Fatalf("authorized app did not receive the public task pack: %+v", catalog)
@@ -300,20 +300,20 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	title := "生成后修改的子任务"
 	child, err = updateRecordForTest(repo, ctx, admin, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Title: &title})
 	must(t, err)
-	replay, err := repo.ApplyTaskTemplate(ctx, app, project.ID, parent.ID, "child-pack", store.ApplyTaskTemplateInput{})
+	replay, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, app, project.ID, parent.ID, "child-pack", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(replay.Items) != 1 || replay.Items[0].ID != child.ID || replay.Items[0].Title != title {
 		t.Fatalf("application retry did not return the current task: %+v", replay.Items)
 	}
 	otherCredential := installLinkTestApplication(t, repo, admin, project, "另一个授权应用", "editor", scopes)
 	otherApp := issueEventTestPrincipal(t, repo, otherCredential, scopes)
-	_, err = repo.ApplyTaskTemplate(ctx, otherApp, project.ID, parent.ID, "child-pack", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, otherApp, project.ID, parent.ID, "child-pack", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusConflict, "task_template_already_applied")
 	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, child.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, child.ID), true)
 	must(t, err)
 	_, err = createRecordForTest(repo, ctx, app, project.ID, create, "child-visibility")
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.ApplyTaskTemplate(ctx, app, project.ID, parent.ID, "child-pack", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, app, project.ID, parent.ID, "child-pack", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, child.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, child.ID), false)
 	must(t, err)
@@ -328,12 +328,12 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	second := publish(draft)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
-	catalog, err = repo.TaskTemplateCatalog(ctx, app, project.ID)
+	catalog, err = store.PlanningForTest(repo).TaskTemplateCatalog(ctx, app, project.ID)
 	must(t, err)
 	if len(catalog.Items) != 0 {
 		t.Fatalf("application catalog exposed a restricted child type: %+v", catalog)
 	}
-	catalog, err = repo.TaskTemplateCatalog(ctx, admin, project.ID)
+	catalog, err = store.PlanningForTest(repo).TaskTemplateCatalog(ctx, admin, project.ID)
 	must(t, err)
 	if len(catalog.Items) != 1 || !catalog.Items[0].DefaultOnCreate {
 		t.Fatalf("adopting child's permission removed the administrator default: %+v", catalog)
@@ -351,7 +351,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	if skipped.TaskTemplateApplication != nil {
 		t.Fatalf("explicit skip generated a restricted child: %+v", skipped)
 	}
-	_, err = repo.ApplyTaskTemplate(ctx, app, project.ID, skipped.ID, "child-pack", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, app, project.ID, skipped.ID, "child-pack", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
 	workspace, err := readWorkItemWorkspace(repo, ctx, admin, project.ID)
 	must(t, err)

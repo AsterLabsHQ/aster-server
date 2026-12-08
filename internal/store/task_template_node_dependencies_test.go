@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/definitionkit/configmodel"
 )
 
 func TestTaskTemplateNodeDependenciesPublication(t *testing.T) {
@@ -146,7 +148,7 @@ func TestTaskTemplateNodeDependencyDraftShape(t *testing.T) {
 		{{TaskItemID: "bad:id", NodeID: valid.NodeID, Direction: valid.Direction, Kind: valid.Kind}},
 		{{TaskItemID: valid.TaskItemID, NodeID: valid.NodeID, Direction: "reverse", Kind: valid.Kind}},
 		{{TaskItemID: valid.TaskItemID, NodeID: valid.NodeID, Direction: valid.Direction, Kind: "start_to_finish"}},
-		make([]TaskTemplateNodeDependency, maxTaskTemplateNodeDependencies+1),
+		make([]TaskTemplateNodeDependency, configmodel.MaxTaskTemplateNodeDependencies+1),
 	} {
 		assertTaskTemplateNodeIssue(t, validateTaskTemplateNodeDependencyShape(TaskTemplate{
 			ParentWorkflowID: "delivery", NodeDependencies: dependencies,

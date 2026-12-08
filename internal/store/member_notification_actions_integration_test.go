@@ -200,7 +200,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
 	submissionActions(read(owner, blocked.ID))
 
-	plan, err := repo.RecordPlan(ctx, admin, project.ID, item.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, item.ID)
 	must(t, err)
 	artifactFor := func(bindingID string) store.Record {
 		t.Helper()

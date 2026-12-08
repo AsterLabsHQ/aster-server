@@ -10,63 +10,66 @@ import (
 
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 )
 
 type recordPlanBaselineHTTPStore struct {
 	testStore
-	created      store.CreateRecordPlanBaselineInput
-	updated      store.UpdateRecordPlanBaselineInput
-	batchCreated store.BatchCreateRecordPlanBaselinesInput
+	recordPlanTestStoreInterface
+	created      domainplanning.CreateRecordPlanBaselineInput
+	updated      domainplanning.UpdateRecordPlanBaselineInput
+	batchCreated domainplanning.BatchCreateRecordPlanBaselinesInput
 	published    store.PublishRecordPlanDraftInput
-	compared     store.CompareRecordPlanBaselinesInput
-	planOptions  *store.RecordPlanOptions
+	compared     domainplanning.CompareRecordPlanBaselinesInput
+	planOptions  *domainplanning.RecordPlanOptions
 	deleted      bool
 }
 
-func (s *recordPlanBaselineHTTPStore) ListRecordPlanBaselines(context.Context, store.Principal, string, string) (store.RecordPlanBaselineList, error) {
-	return store.RecordPlanBaselineList{Enabled: true, CanEdit: true, Items: []store.RecordPlanBaselineSummary{}}, nil
+func (s *recordPlanBaselineHTTPStore) ListRecordPlanBaselines(context.Context, planningkit.Actor, string, string) (domainplanning.RecordPlanBaselineList, error) {
+	return domainplanning.RecordPlanBaselineList{Enabled: true, CanEdit: true, Items: []domainplanning.RecordPlanBaselineSummary{}}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) RecordPlanBaseline(context.Context, store.Principal, string, string, string) (store.RecordPlanBaseline, error) {
-	return store.RecordPlanBaseline{
-		RecordPlanBaselineSummary: store.RecordPlanBaselineSummary{
+func (s *recordPlanBaselineHTTPStore) RecordPlanBaseline(context.Context, planningkit.Actor, string, string, string) (domainplanning.RecordPlanBaseline, error) {
+	return domainplanning.RecordPlanBaseline{
+		RecordPlanBaselineSummary: domainplanning.RecordPlanBaselineSummary{
 			ID: httpTestPeerRecordID, RecordID: httpTestRecordID, Name: "V1", RecordRevision: 1,
 			CreatedAt: time.Unix(1700000000, 0).UTC(), UpdatedAt: time.Unix(1700000000, 0).UTC(),
 		},
-		Rows: []store.RecordPlanBaselineRow{},
+		Rows: []domainplanning.RecordPlanBaselineRow{},
 	}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) CreateRecordPlanBaseline(_ context.Context, _ store.Principal, _, recordID string, input store.CreateRecordPlanBaselineInput) (store.RecordPlanBaselineSummary, error) {
+func (s *recordPlanBaselineHTTPStore) CreateRecordPlanBaseline(_ context.Context, _ planningkit.Actor, _, recordID string, input domainplanning.CreateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error) {
 	s.created = input
-	return store.RecordPlanBaselineSummary{
+	return domainplanning.RecordPlanBaselineSummary{
 		ID: httpTestPeerRecordID, RecordID: recordID, Name: input.Name, Description: input.Description, RecordRevision: 1,
 		CreatedAt: time.Unix(1700000000, 0).UTC(), UpdatedAt: time.Unix(1700000000, 0).UTC(),
 	}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) UpdateRecordPlanBaseline(_ context.Context, _ store.Principal, _, recordID, baselineID string, input store.UpdateRecordPlanBaselineInput) (store.RecordPlanBaselineSummary, error) {
+func (s *recordPlanBaselineHTTPStore) UpdateRecordPlanBaseline(_ context.Context, _ planningkit.Actor, _, recordID, baselineID string, input domainplanning.UpdateRecordPlanBaselineInput) (domainplanning.RecordPlanBaselineSummary, error) {
 	s.updated = input
 	name := "V1"
 	if input.Name != nil {
 		name = *input.Name
 	}
-	return store.RecordPlanBaselineSummary{
+	return domainplanning.RecordPlanBaselineSummary{
 		ID: baselineID, RecordID: recordID, Name: name, RecordRevision: 1,
 		CreatedAt: time.Unix(1700000000, 0).UTC(), UpdatedAt: time.Unix(1700000000, 0).UTC(),
 	}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) DeleteRecordPlanBaseline(context.Context, store.Principal, string, string, string) error {
+func (s *recordPlanBaselineHTTPStore) DeleteRecordPlanBaseline(context.Context, planningkit.Actor, string, string, string) error {
 	s.deleted = true
 	return nil
 }
 
-func (s *recordPlanBaselineHTTPStore) BatchCreateRecordPlanBaselines(_ context.Context, _ store.Principal, _ string, input store.BatchCreateRecordPlanBaselinesInput) (store.BatchCreateRecordPlanBaselinesResult, error) {
+func (s *recordPlanBaselineHTTPStore) BatchCreateRecordPlanBaselines(_ context.Context, _ planningkit.Actor, _ string, input domainplanning.BatchCreateRecordPlanBaselinesInput) (domainplanning.BatchCreateRecordPlanBaselinesResult, error) {
 	s.batchCreated = input
-	return store.BatchCreateRecordPlanBaselinesResult{
-		Items: []store.BatchCreateRecordPlanBaselineItem{{RecordID: input.RecordIDs[0]}},
+	return domainplanning.BatchCreateRecordPlanBaselinesResult{
+		Items: []planningkit.BatchCreateRecordPlanBaselineItem{{RecordID: input.RecordIDs[0]}},
 	}, nil
 }
 
@@ -75,20 +78,20 @@ func (s *recordPlanBaselineHTTPStore) PublishRecordPlanDraft(_ context.Context, 
 	return store.RecordPlanDraftPublishResult{Revision: store.RecordPlanDraftRevision(strings.Repeat("b", 64))}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) CompareRecordPlanBaselines(_ context.Context, _ store.Principal, _, recordID string, input store.CompareRecordPlanBaselinesInput) (store.RecordPlanBaselineCompareResult, error) {
+func (s *recordPlanBaselineHTTPStore) CompareRecordPlanBaselines(_ context.Context, _ planningkit.Actor, _, recordID string, input domainplanning.CompareRecordPlanBaselinesInput) (domainplanning.RecordPlanBaselineCompareResult, error) {
 	s.compared = input
-	return store.RecordPlanBaselineCompareResult{
-		BaseBaseline: store.RecordPlanBaselineSummary{
+	return domainplanning.RecordPlanBaselineCompareResult{
+		BaseBaseline: domainplanning.RecordPlanBaselineSummary{
 			ID: input.BaselineID, RecordID: recordID, Name: "V1", RecordRevision: 1,
 			CreatedAt: time.Unix(1700000000, 0).UTC(), UpdatedAt: time.Unix(1700000000, 0).UTC(),
 		},
-		Rows: []store.RecordPlanBaselineCompareRow{},
+		Rows: []domainplanning.RecordPlanBaselineCompareRow{},
 	}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) RecordPlanWithOptions(_ context.Context, _ store.Principal, _, recordID string, options store.RecordPlanOptions) (store.RecordPlan, error) {
+func (s *recordPlanBaselineHTTPStore) RecordPlanWithOptions(_ context.Context, _ planningkit.Actor, _, recordID string, options domainplanning.RecordPlanOptions) (domainplanning.RecordPlan, error) {
 	s.planOptions = &options
-	return store.RecordPlan{RecordID: recordID, RecordRevision: 1, Rows: []store.RecordPlanRow{}}, nil
+	return domainplanning.RecordPlan{RecordID: recordID, RecordRevision: 1, Rows: []domainplanning.RecordPlanRow{}}, nil
 }
 
 func TestRecordPlanBaselineTransportAndValidation(t *testing.T) {

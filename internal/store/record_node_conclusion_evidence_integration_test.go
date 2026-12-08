@@ -51,7 +51,7 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 	}
 	elementFor := func(t *testing.T, recordID string) string {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, recordID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, recordID)
 		must(t, err)
 		for _, row := range plan.Rows {
 			if row.NodeID == "review" && len(row.GeneratedDeliverables) == 1 &&

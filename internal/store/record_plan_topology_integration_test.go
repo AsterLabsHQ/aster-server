@@ -55,7 +55,7 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 	plans := []store.CrossProjectPlanReference{{ProjectID: local.ID, RecordID: root.ID}, {ProjectID: peer.ID, RecordID: visiblePeer.ID}}
 	proof := func(actor store.Principal) store.PlanActivityRevision {
 		t.Helper()
-		item, err := repo.RecordPlanActivityRevision(ctx, actor, local.ID, root.ID, targetID)
+		item, err := store.PlanningForTest(repo).RecordPlanActivityRevision(ctx, actor, local.ID, root.ID, targetID)
 		must(t, err)
 		if !item.Revision.Valid() {
 			t.Fatalf("expected an admitted activity proof: %+v", item)
@@ -69,10 +69,10 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 		} else {
 			input.Set = []store.TaskDependency{{PredecessorID: predecessor, Kind: kind}}
 		}
-		return repo.UpdateRecordPlanTaskDependencies(ctx, actor, local.ID, root.ID, target.ID, input)
+		return store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, actor, local.ID, root.ID, target.ID, input)
 	}
 	nodeEdit := func(actor store.Principal, rev store.PlanActivityRevision, nodeID string) (store.RecordPlanActivityDependencyResult, error) {
-		return repo.UpdateRecordPlanActivityDependencies(ctx, actor, local.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+		return store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, actor, local.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 			Revision: rev, TargetID: targetID,
 			Set: []store.PlanActivityDependency{{PredecessorID: "node:" + root.ID + ":" + nodeID, Kind: kind}},
 		})

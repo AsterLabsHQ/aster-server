@@ -73,7 +73,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	must(t, err)
 	window, err := createWorkItemRecord(repo, ctx, admin, windowProject.ID, store.CreateRecordInput{TypeID: "release-window", Title: "发布窗口"}, "")
 	must(t, err)
-	_, err = repo.UpdateRecordPlan(ctx, admin, windowProject.ID, window.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, windowProject.ID, window.ID, store.UpdateRecordPlanInput{
 		RecordRevision: window.WorkItemRevision, SettingsRevision: planSettingsRevisionFixture(t, repo, admin, windowProject.ID, window.ID),
 		RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "release", Schedule: store.Schedule{DueDate: "2026-12-04"}}},
@@ -104,7 +104,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	input := store.CreateRecordInput{TypeID: "delivery", Title: "交付工作项"}
 	read := func(actor store.Principal, recordID string) store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, actor, project.ID, recordID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, project.ID, recordID)
 		must(t, err)
 		return plan
 	}

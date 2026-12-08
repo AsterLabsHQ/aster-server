@@ -4,17 +4,23 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 // Type aliases re-export the shared L2 planningkit contracts on domain/planning.
@@ -40,7 +46,152 @@ type (
 	DateRuleBindingsCollaborators                   = planningkit.DateRuleBindingsCollaborators
 	PersonalPlanContext                             = planningkit.PersonalPlanContext
 	PersonalPlanCollaborators                       = planningkit.PersonalPlanCollaborators
+	PlanSettingsRevision                            = planningkit.PlanSettingsRevision
+	PlanActivityRevision                            = planningkit.PlanActivityRevision
+	RecordTaskNodeBindingRevision                   = planningkit.RecordTaskNodeBindingRevision
+	PendingDateRuleRevision                         = planningkit.PendingDateRuleRevision
+	RecordPlanPendingDateRuleProof                  = planningkit.RecordPlanPendingDateRuleProof
+	RecordPlanPendingDateRules                      = planningkit.RecordPlanPendingDateRules
+	TaskDependency                                  = planningkit.TaskDependency
+	PlanActivityDependency                          = planningkit.PlanActivityDependency
+	RecordPlanSettings                              = planningkit.RecordPlanSettings
+	RecordPlanSettingsView                          = planningkit.RecordPlanSettingsView
+	RecordPlanNodeSchedule                          = planningkit.RecordPlanNodeSchedule
+	RecordPlanMilestone                             = planningkit.RecordPlanMilestone
+	RecordPlanDateRule                              = planningkit.RecordPlanDateRule
+	RecordPlanPlannedDuration                       = planningkit.RecordPlanPlannedDuration
+	RecordPlanAppliedDuration                       = planningkit.RecordPlanAppliedDuration
+	RecordPlanOptions                               = planningkit.RecordPlanOptions
+	RecordPlanCriticalPath                          = planningkit.RecordPlanCriticalPath
+	RecordPlanCriticalEdge                          = planningkit.RecordPlanCriticalEdge
+	RecordPlanRowCriticalPath                       = planningkit.RecordPlanRowCriticalPath
+	RecordPlanDeliverableConclusion                 = planningkit.RecordPlanDeliverableConclusion
+	RecordPlanGeneratedDeliverable                  = planningkit.RecordPlanGeneratedDeliverable
+	RecordPlanActivityRevisionResult                = planningkit.RecordPlanActivityRevisionResult
+	UpdateRecordPlanInput                           = planningkit.UpdateRecordPlanInput
+	UpdateRecordPlanTaskDependenciesInput           = planningkit.UpdateRecordPlanTaskDependenciesInput
+	RecordPlanTaskDependencyResult                  = planningkit.RecordPlanTaskDependencyResult
+	UpdateRecordPlanActivityDependenciesInput       = planningkit.UpdateRecordPlanActivityDependenciesInput
+	RecordPlanActivityDependencyResult              = planningkit.RecordPlanActivityDependencyResult
+	UpdateRecordPlanDateRulesInput                  = planningkit.UpdateRecordPlanDateRulesInput
+	UpdateRecordPlanDateRulesResult                 = planningkit.UpdateRecordPlanDateRulesResult
+	RecordNodeTask                                  = planningkit.RecordNodeTask
+	RecordNodeTasks                                 = planningkit.RecordNodeTasks
+	RecordTaskNodeBinding                           = planningkit.RecordTaskNodeBinding
+	SetRecordTaskNodeInput                          = planningkit.SetRecordTaskNodeInput
+	TaskTemplateScheduleInput                       = planningkit.TaskTemplateScheduleInput
+	TaskTemplateScheduleItem                        = planningkit.TaskTemplateScheduleItem
+	TaskTemplateSchedulePreview                     = planningkit.TaskTemplateSchedulePreview
+	TaskTemplateItemAssignments                     = planningkit.TaskTemplateItemAssignments
+	ApplyTaskTemplateInput                          = planningkit.CreateTaskTemplateApplyInput
+	RecordPlanBaselineSummary                       = planningkit.RecordPlanBaselineSummary
+	RecordPlanBaselineList                          = planningkit.RecordPlanBaselineList
+	RecordPlanBaselineRow                           = planningkit.RecordPlanBaselineRow
+	RecordPlanBaseline                              = planningkit.RecordPlanBaseline
+	CreateRecordPlanBaselineInput                   = planningkit.CreateRecordPlanBaselineInput
+	UpdateRecordPlanBaselineInput                   = planningkit.UpdateRecordPlanBaselineInput
+	BatchCreateRecordPlanBaselinesInput             = planningkit.BatchCreateRecordPlanBaselinesInput
+	BatchCreateRecordPlanBaselineItem               = planningkit.BatchCreateRecordPlanBaselineItem
+	BatchCreateRecordPlanBaselinesResult            = planningkit.BatchCreateRecordPlanBaselinesResult
+	CompareRecordPlanBaselinesInput                 = planningkit.CompareRecordPlanBaselinesInput
+	RecordPlanBaselineCompareSummary                = planningkit.RecordPlanBaselineCompareSummary
+	RecordPlanBaselineCompareRow                    = planningkit.RecordPlanBaselineCompareRow
+	RecordPlanBaselineCompareResult                 = planningkit.RecordPlanBaselineCompareResult
 )
+
+// RecordPlan holds the projected plan tree, settings, critical path, and metadata for one work item.
+type RecordPlan struct {
+	RecordID                     string                                          `json:"recordId"`
+	RecordRevision               int64                                           `json:"-"`
+	WorkItemRevision             WorkItemRevision                                `json:"recordRevision"`
+	CanEdit                      bool                                            `json:"canEdit"`
+	CanPublishDirect             *bool                                           `json:"canPublishDirect,omitempty"`
+	Settings                     RecordPlanSettingsView                          `json:"settings"`
+	Rows                         []RecordPlanRow                                 `json:"rows"`
+	Truncated                    bool                                            `json:"truncated,omitempty"`
+	DateRules                    []RecordPlanDateRule                            `json:"dateRules,omitempty"`
+	DateRulesOverridden          bool                                            `json:"dateRulesOverridden,omitempty"`
+	CrossProjectDateRulePresets  []configmodel.ProjectCrossProjectDateRulePreset `json:"crossProjectDateRulePresets,omitempty"`
+	PendingCrossProjectDateRules *RecordPlanPendingDateRules                     `json:"pendingCrossProjectDateRules,omitempty"`
+	CriticalPath                 *RecordPlanCriticalPath                         `json:"criticalPath,omitempty"`
+	Baseline                     *RecordPlanBaselineSummary                      `json:"baseline,omitempty"`
+	BaselinePartial              bool                                            `json:"baselinePartial,omitempty"`
+}
+
+// RecordPlanRow represents one work-item or workflow-node row in a projected plan tree.
+type RecordPlanRow struct {
+	ID                          string                           `json:"id"`
+	ParentID                    string                           `json:"parentId,omitempty"`
+	RecordID                    string                           `json:"recordId"`
+	RecordRevision              int64                            `json:"-"`
+	WorkItemRevision            WorkItemRevision                 `json:"recordRevision,omitempty"`
+	ActivityRevision            PlanActivityRevision             `json:"activityRevision,omitempty"`
+	NodeID                      string                           `json:"nodeId,omitempty"`
+	MilestoneID                 string                           `json:"milestoneId,omitempty"`
+	IsMilestone                 bool                             `json:"isMilestone,omitempty"`
+	Kind                        string                           `json:"kind"`
+	Title                       string                           `json:"title"`
+	Status                      string                           `json:"status,omitempty"`
+	StatusName                  string                           `json:"statusName,omitempty"`
+	StatusCategory              string                           `json:"statusCategory,omitempty"`
+	Schedule                    *Schedule                        `json:"schedule,omitempty"`
+	BaseDurationWorkdays        *int                             `json:"baseDurationWorkdays,omitempty"`
+	PlannedDurationWorkdays     *int                             `json:"plannedDurationWorkdays,omitempty"`
+	PredecessorIDs              []string                         `json:"predecessorIds,omitempty"`
+	TaskDependencies            []TaskDependency                 `json:"taskDependencies,omitempty"`
+	CanEditTaskDependencies     bool                             `json:"canEditTaskDependencies,omitempty"`
+	ActivityDependencies        []PlanActivityDependency         `json:"activityDependencies,omitempty"`
+	CanEditActivityDependencies bool                             `json:"canEditActivityDependencies,omitempty"`
+	CanEditDraftAssignees       bool                             `json:"canEditDraftAssignees,omitempty"`
+	CanCoverTaskDates           bool                             `json:"canCoverTaskDates,omitempty"`
+	CanEditMilestoneDue         bool                             `json:"canEditMilestoneDue,omitempty"`
+	AssigneeIDs                 []string                         `json:"assigneeIds,omitempty"`
+	PlanDeliverables            *RecordPlanDeliverableOptions    `json:"planDeliverables,omitempty"`
+	GeneratedDeliverables       []RecordPlanGeneratedDeliverable `json:"generatedDeliverables,omitempty"`
+	ActualStartAt               *time.Time                       `json:"actualStartAt,omitempty"`
+	ActualEndAt                 *time.Time                       `json:"actualEndAt,omitempty"`
+	CriticalPath                *RecordPlanRowCriticalPath       `json:"criticalPath,omitempty"`
+	BaselineSchedule            *Schedule                        `json:"baselineSchedule,omitempty"`
+	ElementsTotal               *int                             `json:"elementsTotal,omitempty"`
+	ElementsSatisfied           *int                             `json:"elementsSatisfied,omitempty"`
+	nodeScheduleVisible         bool
+	ElementsBlocking            *int `json:"elementsBlocking,omitempty"`
+}
+
+// RecordPlanDeliverableOptions describes configured deliverable fields and relations on a plan row.
+type RecordPlanDeliverableOptions struct {
+	Fields    []RecordPlanDeliverableField    `json:"fields,omitempty"`
+	Relations []RecordPlanDeliverableRelation `json:"relations,omitempty"`
+}
+
+// RecordPlanDeliverableField describes one deliverable field option on a plan row.
+type RecordPlanDeliverableField struct {
+	configmodel.Field
+	Value   json.RawMessage `json:"value,omitempty"`
+	CanEdit bool            `json:"canEdit"`
+}
+
+// RecordPlanDeliverableRelation describes one deliverable relation port on a plan row.
+type RecordPlanDeliverableRelation struct {
+	configmodel.ProjectPlanDeliverableRelation
+	Name         string                             `json:"name"`
+	TargetTypeID string                             `json:"targetTypeId"`
+	Targets      []crossspacekit.RecordLinkEndpoint `json:"targets"`
+	CanEdit      bool                               `json:"canEdit"`
+}
+
+// TaskTemplateCatalog lists visible project task templates at the current config revision.
+type TaskTemplateCatalog struct {
+	Items                  []configmodel.TaskTemplate `json:"items"`
+	ConfigRevision         int64                      `json:"configRevision"`
+	UnavailableTemplateIDs []string                   `json:"unavailableTemplateIds,omitempty"`
+}
+
+// ApplyTaskTemplateResult reports the applied task template and created tasks.
+type ApplyTaskTemplateResult struct {
+	Items            []workitemkit.Record `json:"items"`
+	CalendarRevision *int64               `json:"calendarRevision,omitempty"`
+}
 
 const (
 	NodeScheduleModeNodeTotal = planningkit.NodeScheduleModeNodeTotal
@@ -102,9 +253,20 @@ func WithPersonalPlanCollaborators(collaborators planningkit.PersonalPlanCollabo
 	}
 }
 
+// WithWorkItemWriter attaches transaction-bound workitem domain contracts used
+// by planning core commands (task template creation, plan activity revision
+// updates, node flow reads, and link creation).
+func WithWorkItemWriter(writer workitemkit.Writer) ServiceOption {
+	return func(s *Service) {
+		s.workItem = writer
+	}
+}
+
 // Service owns the planning bounded context's regional holiday calendars,
 // tenant work calendars, planning teams, work-time entry ledgers, project
-// cross-project date-rule bindings, and work-item node personal plans.
+// cross-project date-rule bindings, work-item node personal plans, task
+// templates, node task bindings, plan trees, dependencies, date rules, and
+// plan baselines.
 type Service struct {
 	*HolidayCalendarService
 	tx               *platformdb.TxManager
@@ -112,6 +274,44 @@ type Service struct {
 	projectEvents    planningkit.ProjectEventWriter
 	dateRuleBindings planningkit.DateRuleBindingsCollaborators
 	personalPlan     planningkit.PersonalPlanCollaborators
+	workItemMu       sync.RWMutex
+	workItem         workitemkit.Writer
+}
+
+// BindWorkItemPipeline wires or updates the workitem transactional pipeline
+// after composition breaks the workitem <-> planning initialization cycle.
+func (s *Service) BindWorkItemPipeline(pipeline workitemkit.RecordPipeline) {
+	if s == nil || pipeline == nil {
+		return
+	}
+	s.workItemMu.Lock()
+	s.workItem.RecordPipeline = pipeline
+	s.workItemMu.Unlock()
+}
+
+// BindWorkItemWriter replaces the full workitem writer contract on s.
+func (s *Service) BindWorkItemWriter(writer workitemkit.Writer) {
+	if s == nil {
+		return
+	}
+	s.workItemMu.Lock()
+	s.workItem = writer
+	s.workItemMu.Unlock()
+}
+
+func (s *Service) workItemWriter() workitemkit.Writer {
+	s.workItemMu.RLock()
+	writer := s.workItem
+	s.workItemMu.RUnlock()
+	return writer
+}
+
+// Writer returns the transaction-bound planningkit.Writer backed by s.
+func (s *Service) Writer() planningkit.Writer {
+	return planningkit.Writer{
+		DateRuleBindings: s.DateRuleBindingsWriter(),
+		PlanCore:         planCoreWriter{service: s},
+	}
 }
 
 // NewService constructs a planning Service backed by tx and collaborators.
@@ -313,4 +513,88 @@ func sliceOrEmpty[T any](items []T) []T {
 		return []T{}
 	}
 	return items
+}
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func scanRows[T any](rows *sql.Rows, queryErr error, scan func(scanner) (T, error)) ([]T, error) {
+	if queryErr != nil {
+		return nil, queryErr
+	}
+	defer rows.Close()
+	var items []T
+	for rows.Next() {
+		item, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func indexBy[T any](items []T, key func(T) string) map[string]T {
+	result := make(map[string]T, len(items))
+	for _, item := range items {
+		result[key(item)] = item
+	}
+	return result
+}
+
+func invalid(code, message string) error  { return errs.Invalid(code, message) }
+func missing(code, message string) error  { return errs.NotFound(code, message) }
+func conflict(code, message string) error { return errs.Conflict(code, message) }
+func forbidden(code, message string) error {
+	return errs.Forbidden(code, message)
+}
+func unauthorized(code, message string) error {
+	return &errs.Error{Status: http.StatusUnauthorized, Code: code, Message: message}
+}
+func invisibleRecord() error { return missing("record_not_found", "工作项不存在或无法访问") }
+func recordActionForbidden() error {
+	return forbidden("record_action_forbidden", "当前身份没有此工作项类型的操作权限")
+}
+
+func invalidApplicationToken() error {
+	return unauthorized("invalid_application_token", "应用访问令牌无效或已过期")
+}
+
+func validSchedule(schedule *Schedule) bool {
+	if schedule == nil {
+		return true
+	}
+	if !validScheduleDate(schedule.StartDate) || !validScheduleDate(schedule.DueDate) {
+		return false
+	}
+	if schedule.StartDate != "" && schedule.DueDate != "" && schedule.StartDate > schedule.DueDate {
+		return false
+	}
+	if schedule.EstimateMinutes != nil && (*schedule.EstimateMinutes < 0 || *schedule.EstimateMinutes > 1000000) {
+		return false
+	}
+	return true
+}
+
+func statusCategory(workflow *configmodel.Workflow, statusID string) string {
+	if workflow != nil {
+		for _, status := range workflow.Statuses {
+			if status.ID == statusID {
+				return status.Category
+			}
+		}
+	}
+	switch statusID {
+	case "todo":
+		return "todo"
+	case "done":
+		return "done"
+	default:
+		return "in_progress"
+	}
+}
+
+func validWorkItemID(id string) bool {
+	return planningkit.ValidWorkItemID(id)
 }

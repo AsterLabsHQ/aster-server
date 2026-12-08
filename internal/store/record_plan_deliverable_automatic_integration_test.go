@@ -127,7 +127,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 	}
 	artifact := func(t *testing.T, source store.Record, binding string) store.Record {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, source.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, source.ID)
 		must(t, err)
 		for _, row := range plan.Rows {
 			if row.NodeID != proofNode {
@@ -431,7 +431,7 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 				RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: receiver.ID,
 			})
 			must(t, err)
-			plan, err := repo.RecordPlan(ctx, owner, target.ID, receiver.ID)
+			plan, err := store.PlanningForTest(repo).RecordPlan(ctx, owner, target.ID, receiver.ID)
 			must(t, err)
 			index := slices.IndexFunc(plan.Rows, func(row store.RecordPlanRow) bool { return row.NodeID == nodeID })
 			if index < 0 || len(plan.Rows[index].GeneratedDeliverables) != 1 {

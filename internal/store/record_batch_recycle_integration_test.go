@@ -22,7 +22,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
-	pack, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
+	pack, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(pack.Items) != 2 || !slices.Equal(pack.Items[1].PredecessorIDs, []string{pack.Items[0].ID}) {
 		t.Fatalf("fixture failed to create sibling dependency: %+v", pack.Items)

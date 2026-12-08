@@ -34,7 +34,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	must(t, err)
 	readIntakeDeliverable := func() store.RecordPlanGeneratedDeliverable {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, root.ID)
 		must(t, err)
 		for _, row := range plan.Rows {
 			if row.NodeID == "intake" && len(row.GeneratedDeliverables) == 1 {

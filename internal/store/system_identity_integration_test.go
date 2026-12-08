@@ -74,7 +74,7 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 			t.Fatalf("work item could not be read by its assigned ID: %+v", stored)
 		}
 
-		applied, err := repo.ApplyTaskTemplate(ctx, actor, project.ID, item.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
+		applied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, project.ID, item.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
 		must(t, err)
 		if len(applied.Items) != 2 {
 			t.Fatalf("expected two generated subtasks, got %d", len(applied.Items))

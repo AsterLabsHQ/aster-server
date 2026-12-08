@@ -113,7 +113,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	}
 	plan := func(projectID, id string) store.RecordPlan {
 		t.Helper()
-		value, err := repo.RecordPlan(ctx, owner, projectID, id)
+		value, err := store.PlanningForTest(repo).RecordPlan(ctx, owner, projectID, id)
 		must(t, err)
 		return value
 	}
@@ -121,7 +121,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		t.Helper()
 		current := plan(projectID, id)
 		current.Settings.NodeSchedules, current.Settings.Milestones = schedules, milestones
-		_, err := repo.UpdateRecordPlan(ctx, owner, projectID, id, store.UpdateRecordPlanInput{
+		_, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, owner, projectID, id, store.UpdateRecordPlanInput{
 			RecordRevision: current.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(current), RecordPlanSettings: current.Settings.RecordPlanSettings,
 		})
 		must(t, err)

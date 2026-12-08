@@ -57,15 +57,15 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
 
-	catalog, err := repo.TaskTemplateCatalog(ctx, admin, project.ID)
+	catalog, err := store.PlanningForTest(repo).TaskTemplateCatalog(ctx, admin, project.ID)
 	must(t, err)
 	if len(catalog.Items) != 2 || !slices.Equal(catalog.UnavailableTemplateIDs, []string{"blocked"}) {
 		t.Fatalf("catalog lost the disabled recipe or failed to explain availability: %+v", catalog)
 	}
-	_, err = repo.PreviewTaskTemplateSchedule(ctx, admin, project.ID, prior.ID, "blocked",
+	_, err = store.PlanningForTest(repo).PreviewTaskTemplateSchedule(ctx, admin, project.ID, prior.ID, "blocked",
 		store.TaskTemplateScheduleInput{AnchorDate: "2026-01-01", ScheduleDirection: "forward"})
 	requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
-	_, err = repo.ApplyTaskTemplate(ctx, admin, project.ID, prior.ID, "blocked", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, prior.ID, "blocked", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
 	_, err = create(store.CreateRecordInput{Title: "显式套用", TaskTemplate: &store.CreateRecordTaskTemplateInput{ID: "blocked"}})
 	requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")

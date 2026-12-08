@@ -85,7 +85,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 		RoleAssignments: map[string][]string{"lead": {first.MemberID}}}, "")
 	must(t, err)
 	writeManual(first, unselected, 999, "2026-12-07", "2026-12-08")
-	_, err = repo.UpdateRecordPlan(ctx, admin, dynamic.ID, dynamicItem.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, dynamic.ID, dynamicItem.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, dynamic.ID, dynamicItem.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, dynamic.ID, dynamicItem.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{
 			{NodeID: "intake", Schedule: store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-11", EstimateMinutes: minutes(240)}},
 			{NodeID: "build", Schedule: store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08", EstimateMinutes: minutes(999)}},

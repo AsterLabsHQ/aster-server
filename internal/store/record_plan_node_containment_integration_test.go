@@ -44,7 +44,7 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	createTask("locked-task", "另一节点任务", "build", "2026-12-02", "2026-12-18")
 	estimate := 0
 	beforeSchedule := store.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-10", EstimateMinutes: &estimate}
-	settings, err := repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
+	settings, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: beforeSchedule}},
 			Milestones: []store.RecordPlanMilestone{{ID: "handover", Title: "上线", Date: "2026-12-16"}}},
@@ -52,7 +52,7 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	must(t, err)
 	readPlan := func() store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, editor, project.ID, root.ID)
 		must(t, err)
 		return plan
 	}
@@ -72,7 +72,7 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 			t.Fatalf("editor plan advertised complete scheduling: %+v", row)
 		}
 	}
-	adminPlan, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
+	adminPlan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, root.ID)
 	must(t, err)
 	for _, row := range adminPlan.Rows {
 		if row.NodeID == "intake" && !row.CanCoverTaskDates {
@@ -134,9 +134,9 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	}
 	applied, err = apply(fresh)
 	must(t, err)
-	binding, err := repo.GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, partial.ID)
+	binding, err := store.PlanningForTest(repo).GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, partial.ID)
 	must(t, err)
-	_, err = repo.SetRecordTaskNode(ctx, admin, project.ID, root.ID, partial.ID, store.SetRecordTaskNodeInput{
+	_, err = store.PlanningForTest(repo).SetRecordTaskNode(ctx, admin, project.ID, root.ID, partial.ID, store.SetRecordTaskNodeInput{
 		BindingRevision: binding.BindingRevision,
 	})
 	must(t, err)
@@ -146,19 +146,19 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 		t.Fatal("stale withdrawal wrote to the node")
 	}
 
-	latest, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
+	latest, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, root.ID)
 	must(t, err)
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
 		RecordRevision: latest.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(latest),
 		RecordPlanSettings: store.RecordPlanSettings{Revision: latest.Settings.Revision,
 			NodeSchedules: before.Settings.NodeSchedules, Milestones: before.Settings.Milestones},
 	})
 	must(t, err)
 	fixed := createTask("locked-task", "已有固定前置日期", "", "2026-12-07", "2026-12-07")
-	latest, err = repo.RecordPlan(ctx, admin, project.ID, root.ID)
+	latest, err = store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, root.ID)
 	must(t, err)
 	rules := []store.RecordPlanDateRule{{SourceRowID: "record:" + fixed.ID, SourceDate: "finish", TargetRowID: rowID, TargetDate: "start"}}
-	_, err = repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
 		RecordRevision: latest.WorkItemRevision, Revision: planSettingsRevisionValueFixture(latest), Rules: &rules,
 	})
 	must(t, err)

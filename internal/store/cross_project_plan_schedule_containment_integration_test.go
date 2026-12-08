@@ -51,7 +51,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	successor := task(right.ID, publication.ID, "", "发布公告", "2026-12-10", "2026-12-10")
 	child := task(left.ID, owner.ID, "intake", "实施改动", "2026-12-09", "2026-12-09")
 	sibling := task(left.ID, owner.ID, "intake", "确认范围", "2026-12-08", "2026-12-08")
-	_, err = repo.UpdateRecordPlan(ctx, admin, left.ID, owner.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, left.ID, owner.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, left.ID, owner.ID),
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, left.ID, owner.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, left.ID, owner.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, left.ID, owner.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake",
 			Schedule: store.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-09"}}}}})
 	must(t, err)
@@ -78,7 +78,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	must(t, err)
 	read := func(e store.CrossProjectPlanEndpoint) store.RecordPlanRow {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, e.ProjectID, e.RootRecordID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, e.ProjectID, e.RootRecordID)
 		must(t, err)
 		index := slices.IndexFunc(plan.Rows, func(row store.RecordPlanRow) bool { return row.ID == e.ActivityID })
 		if index < 0 {

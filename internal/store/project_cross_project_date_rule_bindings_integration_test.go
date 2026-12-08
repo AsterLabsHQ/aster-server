@@ -182,7 +182,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if len(rules(first)) != 2 {
 		t.Fatal("expected the new work item to get both rules without another command")
 	}
-	firstPlan, err := repo.RecordPlan(ctx, operator, main.ID, first.ID)
+	firstPlan, err := store.PlanningForTest(repo).RecordPlan(ctx, operator, main.ID, first.ID)
 	must(t, err)
 	dueByNode := make(map[string]string)
 	for _, row := range firstPlan.Rows {

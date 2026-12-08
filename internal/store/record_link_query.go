@@ -14,13 +14,6 @@ const (
 	recordLinkInbound  = "inbound"
 )
 
-// Both endpoints must be active. The caller separately checks the anchor's
-// access in the same snapshot, and the counterpart uses alias r in either direction.
-func recordLinkReadFrom(sourceAlias, targetAlias, anchorColumn string) string {
-	return parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn,
-		recordLinkReadParameters{tenant: "$1", project: "$2", member: "$3", admin: "$4", anchor: "$5"})
-}
-
 type recordLinkReadParameters struct {
 	tenant, project, member, admin, anchor string
 	peerTable, linkTable                   string

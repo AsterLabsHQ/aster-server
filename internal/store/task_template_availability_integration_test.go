@@ -53,7 +53,7 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 	must(t, err)
 	assertCatalog := func(actor store.Principal, canEnterProof bool) {
 		t.Helper()
-		catalog, err := repo.TaskTemplateCatalog(ctx, actor, project.ID)
+		catalog, err := store.PlanningForTest(repo).TaskTemplateCatalog(ctx, actor, project.ID)
 		must(t, err)
 		if catalog.ConfigRevision != config.Revision || len(catalog.Items) != 2 {
 			t.Fatalf("unexpected catalog revision or visibility: %+v", catalog)
@@ -82,14 +82,14 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 		must(t, err)
 		return parent
 	}
-	result, err := repo.ApplyTaskTemplate(ctx, ungrouped, project.ID, createParent("选填证据验收").ID, "optional-pack", store.ApplyTaskTemplateInput{
+	result, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, ungrouped, project.ID, createParent("选填证据验收").ID, "optional-pack", store.ApplyTaskTemplateInput{
 		ExpectedConfigRevision: &config.Revision,
 	})
 	must(t, err)
 	if len(result.Items) != 1 || result.Items[0].Values["proof"] != nil {
 		t.Fatalf("optional protected input must not prevent application: %+v", result)
 	}
-	result, err = repo.ApplyTaskTemplate(ctx, grouped, project.ID, createParent("有权提交必填证据").ID, "required-pack", store.ApplyTaskTemplateInput{
+	result, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, grouped, project.ID, createParent("有权提交必填证据").ID, "required-pack", store.ApplyTaskTemplateInput{
 		ExpectedConfigRevision: &config.Revision, ItemValues: map[string]map[string]json.RawMessage{
 			"require-proof": {"proof": json.RawMessage(`"提交证据"`)},
 		},

@@ -111,7 +111,7 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 			return err
 		}},
 		{"plan", "WITH RECURSIVE plan_tree", func() error {
-			_, err := repo.RecordPlanWithOptions(ctx, actor, project, record.ID, store.RecordPlanOptions{CriticalPath: true})
+			_, err := store.PlanningForTest(repo).RecordPlanWithOptions(ctx, actor, project, record.ID, store.RecordPlanOptions{CriticalPath: true})
 			return err
 		}},
 		{"multi_source", "SELECT r.id, r.created_at FROM records r WHERE ", func() error {

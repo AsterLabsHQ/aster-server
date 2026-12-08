@@ -254,7 +254,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	root := create("plan", "", "依赖计划")
 	predecessor := create("task", root.ID, "未完成前置")
 	dependent := create("task", root.ID, "等待前置的后续任务")
-	linked, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, dependent.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	linked, err := store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, dependent.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+dependent.ID), Set: []store.TaskDependency{{PredecessorID: predecessor.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
@@ -362,7 +362,7 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	must(t, err)
 	source, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: reviewKind, Title: "需凭证验证的评审"}, "")
 	must(t, err)
-	plan, err := repo.RecordPlan(ctx, admin, project.ID, source.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, source.ID)
 	must(t, err)
 	var evidenceID string
 	for _, row := range plan.Rows {

@@ -51,7 +51,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	root := newRoot("截止日交付节点")
 	plan := func(actor store.Principal, recordID string) store.RecordPlan {
 		t.Helper()
-		result, err := repo.RecordPlan(ctx, actor, project.ID, recordID)
+		result, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, project.ID, recordID)
 		must(t, err)
 		return result
 	}
@@ -74,7 +74,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 		if schedule != nil {
 			input.NodeSchedules = []store.RecordPlanNodeSchedule{{NodeID: "ship", Schedule: *schedule}}
 		}
-		return repo.UpdateRecordPlan(ctx, actor, project.ID, current.ID, input)
+		return store.PlanningForTest(repo).UpdateRecordPlan(ctx, actor, project.ID, current.ID, input)
 	}
 	ordinaryRange := &store.Schedule{StartDate: "2026-12-10", DueDate: "2026-12-11"}
 	_, err = save(admin, legacy, ordinaryRange)
@@ -168,9 +168,9 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	if current.Revision != visible.Revision || !reflect.DeepEqual(current.Schedule, visible.Schedule) {
 		t.Fatalf("rejected child date was persisted: %+v", current)
 	}
-	binding, err := repo.GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, unbound.ID)
+	binding, err := store.PlanningForTest(repo).GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, unbound.ID)
 	must(t, err)
-	_, err = repo.SetRecordTaskNode(ctx, admin, project.ID, root.ID, unbound.ID, store.SetRecordTaskNodeInput{
+	_, err = store.PlanningForTest(repo).SetRecordTaskNode(ctx, admin, project.ID, root.ID, unbound.ID, store.SetRecordTaskNodeInput{
 		BindingRevision: binding.BindingRevision, NodeID: "ship",
 	})
 	conflict(err)

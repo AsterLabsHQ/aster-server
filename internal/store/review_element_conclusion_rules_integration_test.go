@@ -123,7 +123,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	if node := requireNodeState(t, privateFlow, "decide", "active"); node.Conclusion == nil || !node.Conclusion.Blocked {
 		t.Fatalf("expected a persisted negative decision on the still-active child: %+v", node)
 	}
-	plan, err := repo.RecordPlan(ctx, owner, project.ID, subject.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, owner, project.ID, subject.ID)
 	must(t, err)
 	for _, row := range plan.Rows {
 		if slices.ContainsFunc(row.GeneratedDeliverables, func(item store.RecordPlanGeneratedDeliverable) bool { return item.RecordID == privateID }) {

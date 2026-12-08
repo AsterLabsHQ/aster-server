@@ -348,7 +348,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	setPlan := func(id string, revision int64, day time.Time) {
 		t.Helper()
-		_, err := repo.UpdateRecordPlan(ctx, admin, project.ID, id, store.UpdateRecordPlanInput{
+		_, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, id, store.UpdateRecordPlanInput{
 			RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, id), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, id), RecordPlanSettings: store.RecordPlanSettings{Revision: revision,
 				NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "review", Schedule: store.Schedule{DueDate: day.Format(time.DateOnly)}}}},
 		})

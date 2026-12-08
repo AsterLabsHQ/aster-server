@@ -31,7 +31,7 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	must(t, err)
 
 	input := store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID)}
-	empty, err := repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
+	empty, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	must(t, err)
 	if empty.Revision != 0 || empty.NodeSchedules == nil || empty.Milestones == nil {
 		t.Fatalf("empty plan was not preserved at revision zero: %+v", empty)
@@ -41,26 +41,26 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 		{NodeID: "intake", Schedule: store.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-07"}},
 	}
 	input.Milestones = []store.RecordPlanMilestone{{ID: "launch", Title: " 发布 ", Date: "2026-12-10"}}
-	_, err = repo.UpdateRecordPlan(ctx, editor, project.ID, record.ID, input)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, editor, project.ID, record.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
-	_, err = repo.UpdateRecordPlan(ctx, viewer, project.ID, record.ID, input)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, viewer, project.ID, record.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
-	saved, err := repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
+	saved, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	must(t, err)
 	if saved.Revision != 1 || saved.NodeSchedules[0].NodeID != "intake" || saved.Milestones[0].Title != "发布" {
 		t.Fatalf("plan failed to normalize and advance: %+v", saved)
 	}
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_revision")
 	input.SettingsRevision = saved.RevisionToken
-	repeat, err := repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
+	repeat, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	must(t, err)
 	if !reflect.DeepEqual(repeat, saved) {
 		t.Fatalf("equivalent plan change advanced revision: %+v", repeat)
 	}
 	invalid := input
 	invalid.NodeSchedules = []store.RecordPlanNodeSchedule{{NodeID: "unknown", Schedule: store.Schedule{StartDate: "2026-12-04"}}}
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, invalid)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_plan_node")
 
 	nextDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
@@ -71,7 +71,7 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	must(t, err)
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, before.Revision, v2.Revision)
 	must(t, err)
-	unchanged, err := repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
+	unchanged, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	must(t, err)
 	if !reflect.DeepEqual(unchanged, saved) {
 		t.Fatalf("adopting a new config changed the record's pinned node schedules: %+v", unchanged)
@@ -87,12 +87,12 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	}
 	_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration, preview.PreviewHash)
 	must(t, err)
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_revision")
-	migrated, err := repo.RecordPlan(ctx, admin, project.ID, record.ID)
+	migrated, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, record.ID)
 	must(t, err)
 	input.RecordRevision, input.SettingsRevision, input.NodeSchedules = migrated.WorkItemRevision, planSettingsRevisionValueFixture(migrated), nil
-	current, err := repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
+	current, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	must(t, err)
 	if current.Revision != saved.Revision || len(current.NodeSchedules) != 0 || !reflect.DeepEqual(current.Milestones, saved.Milestones) {
 		t.Fatalf("changed flow exposed an obsolete node schedule or lost its milestones: %+v", current)
@@ -112,6 +112,6 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	}
 	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), true)
 	must(t, err)
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 }

@@ -52,13 +52,13 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	}
 	read := func(actor store.Principal, node string) store.RecordNodeTasks {
 		t.Helper()
-		out, err := repo.ListRecordNodeTasks(ctx, actor, project.ID, parent.ID, node)
+		out, err := store.PlanningForTest(repo).ListRecordNodeTasks(ctx, actor, project.ID, parent.ID, node)
 		must(t, err)
 		return out
 	}
 	get := func(actor store.Principal, taskID string) store.RecordTaskNodeBinding {
 		t.Helper()
-		binding, err := repo.GetRecordTaskNodeBinding(ctx, actor, project.ID, parent.ID, taskID)
+		binding, err := store.PlanningForTest(repo).GetRecordTaskNodeBinding(ctx, actor, project.ID, parent.ID, taskID)
 		must(t, err)
 		if binding.TaskID != taskID || !binding.BindingRevision.Valid() {
 			t.Fatalf("invalid binding precondition: %+v", binding)
@@ -67,14 +67,14 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	}
 	move := func(actor store.Principal, taskID, node string, revision store.RecordTaskNodeBindingRevision) (store.RecordTaskNodeBinding, error) {
 		t.Helper()
-		return repo.SetRecordTaskNode(ctx, actor, project.ID, parent.ID, taskID,
+		return store.PlanningForTest(repo).SetRecordTaskNode(ctx, actor, project.ID, parent.ID, taskID,
 			store.SetRecordTaskNodeInput{BindingRevision: revision, NodeID: node})
 	}
 	_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "open-task", Title: "缺失所属工作项", OwnerNodeID: "intake"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_owner_node")
 	_, err = createRecordForTest(repo, ctx, worker, project.ID, store.CreateRecordInput{TypeID: "open-task", Title: "不可见源节点", OwnerID: parent.ID, OwnerNodeID: "build"}, "")
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
-	_, err = repo.ListRecordNodeTasks(ctx, viewer, project.ID, parent.ID, "build")
+	_, err = store.PlanningForTest(repo).ListRecordNodeTasks(ctx, viewer, project.ID, parent.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
 	if got := read(owner, "build"); !got.CanManage || len(got.Items) != 0 {
 		t.Fatalf("restricted node owner cannot access tasks: %+v", got)
@@ -142,7 +142,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		get(owner, task.ID) != bound {
 		t.Fatalf("move did not produce the current scoped revision and destination: %+v", bound)
 	}
-	_, err = repo.GetRecordTaskNodeBinding(ctx, worker, project.ID, parent.ID, task.ID)
+	_, err = store.PlanningForTest(repo).GetRecordTaskNodeBinding(ctx, worker, project.ID, parent.ID, task.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
 	_, err = move(worker, task.ID, "", original.BindingRevision)
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
@@ -186,7 +186,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	if !appPage.CanManage || len(appPage.Items) != 1 || appPage.Items[0].ID != locked.ID || appPage.Items[0].CanMove {
 		t.Fatalf("application list bypassed record or app-specific action scope: %+v", appPage)
 	}
-	_, err = repo.ListRecordNodeTasks(ctx, application, project.ID, parent.ID, "build")
+	_, err = store.PlanningForTest(repo).ListRecordNodeTasks(ctx, application, project.ID, parent.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
 	appUnbound := get(application, ordinary.ID)
 	readOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead})
@@ -194,7 +194,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	if got := get(readOnly, ordinary.ID); got != appUnbound {
 		t.Fatalf("the same installation did not retain its binding precondition: %+v", got)
 	}
-	_, err = repo.GetRecordTaskNodeBinding(ctx, writeOnly, project.ID, parent.ID, ordinary.ID)
+	_, err = store.PlanningForTest(repo).GetRecordTaskNodeBinding(ctx, writeOnly, project.ID, parent.ID, ordinary.ID)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	for _, restricted := range []store.Principal{readOnly, writeOnly} {
 		_, err = move(restricted, ordinary.ID, "intake", appUnbound.BindingRevision)

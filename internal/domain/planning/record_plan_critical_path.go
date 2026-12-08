@@ -1,4 +1,4 @@
-package store
+package planning
 
 import (
 	"cmp"
@@ -8,35 +8,15 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
-
-type RecordPlanOptions struct {
-	CriticalPath bool
-	BaselineID   string
-}
-
-type RecordPlanRowCriticalPath struct {
-	TotalFloatWorkdays *int `json:"totalFloatWorkdays,omitempty"`
-	Critical           bool `json:"critical"`
-	Skipped            bool `json:"skipped,omitempty"`
-}
-
-type RecordPlanCriticalEdge struct {
-	PredecessorID string `json:"predecessorId"`
-	SuccessorID   string `json:"successorId"`
-	Kind          string `json:"kind"`
-}
-
-type RecordPlanCriticalPath struct {
-	ProjectEndDate   string                   `json:"projectEndDate,omitempty"`
-	CriticalRowCount int                      `json:"criticalRowCount"`
-	CriticalEdges    []RecordPlanCriticalEdge `json:"criticalEdges"`
-	Partial          bool                     `json:"partial,omitempty"`
-}
 
 type planCriticalExternalConstraint struct {
 	localRowID string
-	isPred     bool // true: peer -> localRow; false: localRow -> peer
+	isPred     bool
 	kind       string
 	peerStart  time.Time
 	peerFinish time.Time
@@ -53,7 +33,6 @@ func buildWorkdayCalendarIndex(calendar workCalendarEvaluator, minDay, maxDay in
 	if maxDay < minDay {
 		maxDay = minDay
 	}
-	// Pad slightly so snapping at boundaries always resolves cleanly.
 	minDay -= 14
 	maxDay += 14
 	length := int(maxDay - minDay + 1)
@@ -83,7 +62,7 @@ func buildWorkdayCalendarIndex(calendar workCalendarEvaluator, minDay, maxDay in
 }
 
 func (index workdayCalendarIndex) next(day time.Time) int {
-	offset := int(workCalendarDayNumber(day) - index.minDay)
+	offset := int(WorkCalendarDayNumber(day) - index.minDay)
 	if offset < 0 {
 		return 0
 	}
@@ -94,7 +73,7 @@ func (index workdayCalendarIndex) next(day time.Time) int {
 }
 
 func (index workdayCalendarIndex) prev(day time.Time) int {
-	offset := int(workCalendarDayNumber(day) - index.minDay)
+	offset := int(WorkCalendarDayNumber(day) - index.minDay)
 	if offset < 0 {
 		return -1
 	}
@@ -104,9 +83,25 @@ func (index workdayCalendarIndex) prev(day time.Time) int {
 	return index.prevOrd[offset]
 }
 
+func countRecordPlanWorkdays(ctx context.Context, calendar workCalendarEvaluator, from, until time.Time) (int, error) {
+	var workdays int
+	for day := from; !day.After(until); day = day.AddDate(0, 0, 1) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if calendar.isWorking(day) {
+			workdays++
+			if workdays > planningkit.MaxRecordPlanWorkdays {
+				break
+			}
+		}
+	}
+	return workdays, nil
+}
+
 func rowCompletedForCriticalPath(row RecordPlanRow) bool {
 	if row.Kind == "node" {
-		return row.Status == nodeCompleted || row.ActualEndAt != nil
+		return row.Status == workitemkit.NodeCompleted || row.ActualEndAt != nil
 	}
 	if row.Kind == "task" || row.Kind == "work_item" {
 		return row.StatusCategory == "done"
@@ -182,7 +177,7 @@ func computeRecordPlanCriticalPath(
 	var minDay, maxDay int64
 	hasDate := false
 	trackDate := func(d time.Time) {
-		num := workCalendarDayNumber(d)
+		num := WorkCalendarDayNumber(d)
 		if !hasDate {
 			minDay, maxDay, hasDate = num, num, true
 			return
@@ -250,7 +245,6 @@ func computeRecordPlanCriticalPath(
 			n.startOrd = sOrd
 			n.finishOrd = fOrd
 			n.span = fOrd - sOrd
-			// Check if row has a planned due date for project end date calculation.
 			if rows[n.rowIndex].Schedule != nil && rows[n.rowIndex].Schedule.DueDate != "" && validScheduleDate(rows[n.rowIndex].Schedule.DueDate) {
 				pd, _ := time.Parse(time.DateOnly, rows[n.rowIndex].Schedule.DueDate)
 				if !hasPlannedEnd || pd.After(projectEndDate) {
@@ -316,7 +310,6 @@ func computeRecordPlanCriticalPath(
 		inDegree[to]++
 	}
 
-	// Topological sort (Kahn's algorithm) with cycle detection.
 	order := make([]int, 0, len(nodes))
 	queue := make([]int, 0, len(nodes))
 	remInDegree := slices.Clone(inDegree)
@@ -341,7 +334,7 @@ func computeRecordPlanCriticalPath(
 	}
 	if len(order) != len(nodes) {
 		cycleIDs := extractCriticalPathCycleRowIDs(nodes, remInDegree, outgoing, func(edgeIdx int) int { return activeEdges[edgeIdx].to }, func(nodeIdx int) string { return nodes[nodeIdx].rowID })
-		return RecordPlanCriticalPath{}, &Error{
+		return RecordPlanCriticalPath{}, &errs.Error{
 			Code:    "plan_dependency_cycle",
 			Message: "计划表依赖存在循环，无法计算关键路径",
 			Status:  http.StatusConflict,
@@ -349,7 +342,6 @@ func computeRecordPlanCriticalPath(
 		}
 	}
 
-	// Collect external cross-project constraints per local node.
 	extPreds := make([][]planCriticalExternalConstraint, len(nodes))
 	extSuccs := make([][]planCriticalExternalConstraint, len(nodes))
 	for _, ext := range externals {
@@ -364,7 +356,6 @@ func computeRecordPlanCriticalPath(
 		}
 	}
 
-	// Forward pass: compute ES and EF in workday ordinals.
 	for _, u := range order {
 		n := &nodes[u]
 		if n.completed {
@@ -404,7 +395,6 @@ func computeRecordPlanCriticalPath(
 		n.ef = es + n.span
 	}
 
-	// Backward pass: compute LF and LS in workday ordinals.
 	for i := len(order) - 1; i >= 0; i-- {
 		u := order[i]
 		n := &nodes[u]
@@ -498,7 +488,7 @@ func extractCriticalPathCycleRowIDs[T any](
 	edgeTarget func(edgeIdx int) int,
 	rowID func(nodeIdx int) string,
 ) []string {
-	state := make([]uint8, len(nodes)) // 0: unvisited, 1: visiting, 2: done
+	state := make([]uint8, len(nodes))
 	stack := make([]int, 0, len(nodes))
 	pos := make([]int, len(nodes))
 	for i := range pos {
@@ -542,13 +532,12 @@ func extractCriticalPathCycleRowIDs[T any](
 
 func attachRecordPlanCriticalPath(
 	ctx context.Context,
-	access recordAccess,
-	holidays RegionalHolidayReader,
-	root Record,
+	access planAccess,
+	root workitemkit.Record,
 	truncated bool,
 	rows []RecordPlanRow,
 ) (*RecordPlanCriticalPath, error) {
-	calendar, err := loadTenantWorkCalendarWithHolidays(ctx, access.tx, holidays, access.actor.TenantID)
+	calendar, err := loadTenantWorkCalendarTx(ctx, access.tx, access.actor.TenantID())
 	if err != nil {
 		return nil, err
 	}
@@ -569,7 +558,6 @@ func attachRecordPlanCriticalPath(
 	if err != nil {
 		return nil, err
 	}
-	// Completeness describes the visible plan and the read scope used to compute it.
 	partial := truncated || !access.admin || access.actor.IsApplication() || limitedVisiblePeer
 	result, err := computeRecordPlanCriticalPath(ctx, newWorkCalendarEvaluator(calendar), rows, visibleEdges, externals, partial)
 	if err != nil {
@@ -580,25 +568,18 @@ func attachRecordPlanCriticalPath(
 
 func loadCrossProjectCriticalConstraints(
 	ctx context.Context,
-	access recordAccess,
+	access planAccess,
 	rootID string,
 	visibleRows map[string]RecordPlanRow,
 ) ([]planCriticalExternalConstraint, bool, error) {
-	projects, identity, _ := crossSpaceAccessibleProjects(access.actor)
 	type incidentEdge struct {
 		kind              string
-		local, peer       planActivityEndpoint
+		local, peer       planningkit.PlanActivityEndpoint
 		peerRef           CrossProjectPlanEndpoint
 		peerIsPredecessor bool
 		peerAdmin         bool
 	}
-	candidates, err := queryRows(ctx, access.tx, func(row scanner) (incidentEdge, error) {
-		var edge incidentEdge
-		err := row.Scan(&edge.kind, &edge.local.recordID, &edge.local.nodeID, &edge.peerRef.ProjectID,
-			&edge.peerRef.RootRecordID, &edge.peer.recordID, &edge.peer.nodeID, &edge.peerIsPredecessor, &edge.peerAdmin)
-		edge.peerRef.ActivityID = edge.peer.id()
-		return edge, err
-	}, `WITH `+projects+`
+	const tailSQL = `
 	SELECT d.kind, d.target_record_id, d.target_node_id,
 		d.predecessor_project_id, d.predecessor_root_record_id, d.predecessor_record_id, d.predecessor_node_id,
 		true, peer.admin
@@ -611,16 +592,37 @@ func loadCrossProjectCriticalConstraints(
 		false, peer.admin
 	FROM cross_project_plan_dependencies d
 	JOIN accessible_projects peer ON peer.id=d.target_project_id
-	WHERE (d.tenant_id,d.predecessor_project_id,d.predecessor_root_record_id)=($1,$3,$4) AND d.schedule_linked`,
-		access.actor.TenantID, identity, access.projectID, rootID)
+	WHERE (d.tenant_id,d.predecessor_project_id,d.predecessor_root_record_id)=($1,$3,$4) AND d.schedule_linked`
+	var _qRows *sql.Rows
+	var _qErr error
+	if access.actor.IsApplication() {
+		_qRows, _qErr = access.tx.QueryContext(ctx, `WITH `+accessibleProjectsAppCTE+tailSQL,
+			access.actor.TenantID(), access.actor.InstallationID(), access.projectID, rootID)
+	} else {
+		_qRows, _qErr = access.tx.QueryContext(ctx, `WITH `+accessibleProjectsMemberCTE+tailSQL,
+			access.actor.TenantID(), access.actor.MemberID(), access.projectID, rootID)
+	}
+	candidates, err := scanRows(_qRows, _qErr, func(row scanner) (incidentEdge, error) {
+		var edge incidentEdge
+		err := row.Scan(&edge.kind, &edge.local.RecordID, &edge.local.NodeID, &edge.peerRef.ProjectID,
+			&edge.peerRef.RootRecordID, &edge.peer.RecordID, &edge.peer.NodeID, &edge.peerIsPredecessor, &edge.peerAdmin)
+		edge.peerRef.ActivityID = edge.peer.ID()
+		return edge, err
+	})
 	if err != nil {
 		return nil, false, err
 	}
-	reader := crossProjectPlanEndpointReader{tx: access.tx, actor: access.actor, visibility: make(map[CrossProjectPlanEndpoint]bool)}
+	reader := crossProjectPlanEndpointReader{
+		tx:         access.tx,
+		actor:      access.actor,
+		workItem:   access.workItem,
+		events:     access.events,
+		visibility: make(map[CrossProjectPlanEndpoint]bool),
+	}
 	var constraints []planCriticalExternalConstraint
 	limitedVisiblePeer := false
 	for _, edge := range candidates {
-		localRowID := edge.local.id()
+		localRowID := edge.local.ID()
 		if _, localVisible := visibleRows[localRowID]; !localVisible {
 			continue
 		}
@@ -632,7 +634,7 @@ func loadCrossProjectCriticalConstraints(
 			continue
 		}
 		limitedVisiblePeer = limitedVisiblePeer || !edge.peerAdmin
-		start, finish, ok, err := loadVisiblePeerActivityDates(ctx, access.tx, access.actor.TenantID, edge.peerRef.ProjectID, edge.peer)
+		start, finish, ok, err := loadVisiblePeerActivityDates(ctx, access.tx, access.actor.TenantID(), edge.peerRef.ProjectID, edge.peer)
 		if err != nil {
 			return nil, false, err
 		}
@@ -650,12 +652,12 @@ func loadCrossProjectCriticalConstraints(
 	return constraints, limitedVisiblePeer, nil
 }
 
-func loadVisiblePeerActivityDates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ep planActivityEndpoint) (time.Time, time.Time, bool, error) {
-	if ep.nodeID == "" {
+func loadVisiblePeerActivityDates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ep planningkit.PlanActivityEndpoint) (time.Time, time.Time, bool, error) {
+	if ep.NodeID == "" {
 		var startStr, dueStr string
 		err := tx.QueryRowContext(ctx, `SELECT COALESCE(to_char(planned_start_date,'YYYY-MM-DD'),''), COALESCE(to_char(planned_due_date,'YYYY-MM-DD'),'')
 			FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3) AND archived_at IS NULL AND deleted_at IS NULL`,
-			tenantID, projectID, ep.recordID).Scan(&startStr, &dueStr)
+			tenantID, projectID, ep.RecordID).Scan(&startStr, &dueStr)
 		if errors.Is(err, sql.ErrNoRows) {
 			return time.Time{}, time.Time{}, false, nil
 		}
@@ -669,12 +671,12 @@ func loadVisiblePeerActivityDates(ctx context.Context, tx *sql.Tx, tenantID, pro
 		f, _ := time.Parse(time.DateOnly, dueStr)
 		return s, f, true, nil
 	}
-	settings, err := loadRecordPlanSettings(ctx, tx, tenantID, projectID, ep.recordID)
+	settings, err := loadRecordPlanSettings(ctx, tx, tenantID, projectID, ep.RecordID)
 	if err != nil {
 		return time.Time{}, time.Time{}, false, err
 	}
 	for _, ns := range settings.NodeSchedules {
-		if ns.NodeID != ep.nodeID {
+		if ns.NodeID != ep.NodeID {
 			continue
 		}
 		startStr, dueStr := ns.Schedule.StartDate, ns.Schedule.DueDate

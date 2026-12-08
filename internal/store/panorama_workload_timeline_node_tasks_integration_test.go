@@ -64,7 +64,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	schedule := func(start, due string, minutes int) *store.Schedule {
 		return &store.Schedule{StartDate: start, DueDate: due, EstimateMinutes: &minutes}
 	}
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, parent.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, parent.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, parent.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{
 			{NodeID: "intake", Schedule: *schedule(monday, wednesday, 160)},
 			{NodeID: "build", Schedule: *schedule(tuesday, tuesday, 90)},

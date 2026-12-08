@@ -50,7 +50,7 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	task := func(id string) string { return "record:" + id }
 	read := func(actor store.Principal) store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, actor, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		return plan
 	}
@@ -72,10 +72,10 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	}
 	settings := store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: dates("2027-01-11")},
 		{NodeID: "build", Schedule: dates("2027-01-12")}}}
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID), RecordPlanSettings: settings})
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID), RecordPlanSettings: settings})
 	must(t, err)
 	plan := read(admin)
-	_, err = repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
 		RecordRevision: plan.WorkItemRevision, Revision: planSettingsRevisionValueFixture(plan), Rules: &[]store.RecordPlanDateRule{{
 			SourceRowID: node("build"), SourceDate: "finish", TargetRowID: task(pack.ID), TargetDate: "start",
 		}}})
@@ -124,7 +124,7 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 			before.Settings.NodeSchedules[index].Schedule.EstimateMinutes = &work
 		}
 	}
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: before.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(before), RecordPlanSettings: before.Settings.RecordPlanSettings})
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: before.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(before), RecordPlanSettings: before.Settings.RecordPlanSettings})
 	must(t, err)
 	editorRequest := store.PreviewRecordPlanDraftInput{Revision: readDraft(editor).Revision, Direction: "forward"}
 	_, err = repo.PreviewRecordPlanDraft(ctx, editor, project.ID, root.ID, editorRequest)

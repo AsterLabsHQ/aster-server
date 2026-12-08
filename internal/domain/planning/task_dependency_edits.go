@@ -1,57 +1,43 @@
-package store
+package planning
 
 import (
 	"context"
 	"database/sql"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
-	taskDependencyFinishToStart  = "finish_to_start"
-	taskDependencyFinishToFinish = "finish_to_finish"
+	taskDependencyFinishToStart  = planningkit.TaskDependencyFinishToStart
+	taskDependencyFinishToFinish = planningkit.TaskDependencyFinishToFinish
 )
 
-type TaskDependency struct {
-	PredecessorID  string `json:"predecessorId"`
-	Kind           string `json:"kind"`
-	ScheduleLinked *bool  `json:"scheduleLinked,omitempty"`
-}
-
 func scheduleLinkEnabled(value *bool) bool {
-	return value == nil || *value
-}
-
-type UpdateRecordPlanTaskDependenciesInput struct {
-	Revision PlanActivityRevision `json:"revision"`
-	Set      []TaskDependency     `json:"set,omitempty"`
-	Remove   []string             `json:"remove,omitempty"`
-}
-
-type RecordPlanTaskDependencyResult struct {
-	TaskID           string               `json:"taskId"`
-	Revision         int64                `json:"-"`
-	ActivityRevision PlanActivityRevision `json:"revision"`
+	return planningkit.ScheduleLinkEnabled(value)
 }
 
 func loadTaskDependencies(ctx context.Context, tx *sql.Tx, tenantID, projectID, taskID string) ([]TaskDependency, error) {
-	return queryRows(ctx, tx, func(row scanner) (TaskDependency, error) {
+	_qRows, _qErr := tx.QueryContext(ctx, `SELECT predecessor_id, kind, schedule_linked FROM task_dependencies
+		WHERE (tenant_id, project_id, task_id)=($1,$2,$3) ORDER BY predecessor_id`, tenantID, projectID, taskID)
+	return scanRows(_qRows, _qErr, func(row scanner) (TaskDependency, error) {
 		var dependency TaskDependency
 		err := row.Scan(&dependency.PredecessorID, &dependency.Kind, &dependency.ScheduleLinked)
 		return dependency, err
-	}, `SELECT predecessor_id, kind, schedule_linked FROM task_dependencies
-		WHERE (tenant_id, project_id, task_id)=($1,$2,$3) ORDER BY predecessor_id`, tenantID, projectID, taskID)
+	})
 }
 
-func (s *Store) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Principal, projectID, rootID, taskID string, input UpdateRecordPlanTaskDependenciesInput) (RecordPlanTaskDependencyResult, error) {
-	ctx = s.withNotificationWriter(ctx)
+// UpdateRecordPlanTaskDependencies patches a task's task-level dependencies within one plan tree.
+func (s *Service) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Actor, projectID, rootID, taskID string, input UpdateRecordPlanTaskDependenciesInput) (RecordPlanTaskDependencyResult, error) {
+	ctx = planningkit.WithWriter(ctx, s.Writer())
 	endpoints, err := taskDependencyEditEndpoints(taskID, input)
 	if err != nil {
 		return RecordPlanTaskDependencyResult{}, err
 	}
 	var result RecordPlanTaskDependencyResult
-	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, _ int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, applicationScopeWorkItemsWrite, true, func(tx *sql.Tx, _ int64) error {
+		access, err := s.loadPlanWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
 		}
@@ -61,7 +47,7 @@ func (s *Store) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Prin
 		if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
 			return err
 		}
-		root, err := findRecord(ctx, tx, actor.TenantID, projectID, rootID)
+		root, err := findRecord(ctx, tx, actor.TenantID(), projectID, rootID)
 		if err != nil {
 			return err
 		}
@@ -76,7 +62,7 @@ func (s *Store) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Prin
 		}
 		target := root
 		if taskID != rootID {
-			target, err = findRecord(ctx, tx, actor.TenantID, projectID, taskID)
+			target, err = findRecord(ctx, tx, actor.TenantID(), projectID, taskID)
 			if err != nil {
 				return err
 			}
@@ -84,13 +70,13 @@ func (s *Store) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Prin
 				return err
 			}
 		}
-		if err := access.requirePlanActivityRevision(ctx, rootID, planActivityEndpoint{recordID: target.ID}, input.Revision); err != nil {
+		if err := access.requirePlanActivityRevision(ctx, rootID, planningkit.PlanActivityEndpoint{RecordID: target.ID}, input.Revision); err != nil {
 			return err
 		}
 		if err := applyTaskDependencyEdits(ctx, access, &target, input); err != nil {
 			return err
 		}
-		revision, err := access.planActivityRevision(ctx, rootID, planActivityEndpoint{recordID: target.ID})
+		revision, err := access.planActivityRevision(ctx, rootID, planningkit.PlanActivityEndpoint{RecordID: target.ID})
 		result = RecordPlanTaskDependencyResult{TaskID: target.ID, Revision: target.Revision, ActivityRevision: revision}
 		return err
 	})
@@ -104,7 +90,7 @@ func taskDependencyEditEndpoints(taskID string, input UpdateRecordPlanTaskDepend
 	if !input.Revision.Valid() {
 		return nil, invalid("invalid_revision", "须提供有效的任务修订号")
 	}
-	if !ValidWorkItemID(taskID) {
+	if !validWorkItemID(taskID) {
 		return nil, invalid("invalid_task_dependency", "须提供有效的任务 ID")
 	}
 	if len(input.Set)+len(input.Remove) > 100 {
@@ -113,7 +99,7 @@ func taskDependencyEditEndpoints(taskID string, input UpdateRecordPlanTaskDepend
 	endpoints := []string{taskID}
 	seen := map[string]bool{taskID: true}
 	add := func(id string) error {
-		if !ValidWorkItemID(id) || seen[id] {
+		if !validWorkItemID(id) || seen[id] {
 			return invalid("invalid_task_dependency", "前置任务 ID 须有效、不可重复且不能指向任务本身")
 		}
 		seen[id] = true
@@ -136,7 +122,7 @@ func taskDependencyEditEndpoints(taskID string, input UpdateRecordPlanTaskDepend
 	return endpoints, nil
 }
 
-func requireTaskDependencyUpdate(ctx context.Context, access recordAccess, record Record) error {
+func requireTaskDependencyUpdate(ctx context.Context, access planAccess, record workitemkit.Record) error {
 	action, err := access.loadRecordActionAccess(ctx, record.ID)
 	if err != nil {
 		return err
@@ -156,17 +142,11 @@ const planTaskEndpointAncestrySQL = `WITH RECURSIVE ancestry(endpoint, id) AS (
 	WHERE ancestry.id<>$3 AND t.owner_id IS NOT NULL
 )`
 
-// A predecessor contributes to a public revision only if its ownership path
-// reaches the plan root and every non-root record in that path is readable.
-func (access recordAccess) readablePlanTaskEndpoints(ctx context.Context, rootID string, endpoints []string) (map[string]bool, error) {
+func (access planAccess) readablePlanTaskEndpoints(ctx context.Context, rootID string, endpoints []string) (map[string]bool, error) {
 	if len(endpoints) == 0 {
 		return nil, nil
 	}
-	admitted, err := queryRows(ctx, access.tx, func(row scanner) (string, error) {
-		var endpoint string
-		err := row.Scan(&endpoint)
-		return endpoint, err
-	}, planTaskEndpointAncestrySQL+`, ancestor_ids AS (
+	_qRows, _qErr := access.tx.QueryContext(ctx, planTaskEndpointAncestrySQL+`, ancestor_ids AS (
 		SELECT DISTINCT id FROM ancestry WHERE id<>$3
 	), visible_ancestors AS MATERIALIZED (
 		SELECT r.id FROM ancestor_ids needed
@@ -174,8 +154,12 @@ func (access recordAccess) readablePlanTaskEndpoints(ctx context.Context, rootID
 		WHERE r.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
 	)
 	SELECT a.endpoint FROM ancestry a LEFT JOIN visible_ancestors visible ON visible.id=a.id
-	GROUP BY a.endpoint HAVING bool_or(a.id=$3) AND bool_and(a.id=$3 OR visible.id IS NOT NULL)`,
-		access.actor.TenantID, access.projectID, rootID, endpoints, access.memberID(), access.admin)
+	GROUP BY a.endpoint HAVING bool_or(a.id=$3) AND bool_and(a.id=$3 OR visible.id IS NOT NULL)`, access.actor.TenantID(), access.projectID, rootID, endpoints, access.memberID(), access.admin)
+	admitted, err := scanRows(_qRows, _qErr, func(row scanner) (string, error) {
+		var endpoint string
+		err := row.Scan(&endpoint)
+		return endpoint, err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -186,13 +170,14 @@ func (access recordAccess) readablePlanTaskEndpoints(ctx context.Context, rootID
 	return readable, nil
 }
 
-func (access recordAccess) requirePlanTaskEndpoints(ctx context.Context, rootID string, endpoints []string) error {
+func (access planAccess) requirePlanTaskEndpoints(ctx context.Context, rootID string, endpoints []string) error {
 	type ancestor struct{ endpoint, id string }
-	ancestors, err := queryRows(ctx, access.tx, func(row scanner) (ancestor, error) {
+	_qRows, _qErr := access.tx.QueryContext(ctx, planTaskEndpointAncestrySQL+` SELECT endpoint, id FROM ancestry`, access.actor.TenantID(), access.projectID, rootID, endpoints)
+	ancestors, err := scanRows(_qRows, _qErr, func(row scanner) (ancestor, error) {
 		var link ancestor
 		err := row.Scan(&link.endpoint, &link.id)
 		return link, err
-	}, planTaskEndpointAncestrySQL+` SELECT endpoint, id FROM ancestry`, access.actor.TenantID, access.projectID, rootID, endpoints)
+	})
 	if err != nil {
 		return err
 	}
@@ -213,22 +198,23 @@ func (access recordAccess) requirePlanTaskEndpoints(ctx context.Context, rootID 
 	return access.requirePlanTaskAncestorsVisible(ctx, ids)
 }
 
-func (access recordAccess) requirePlanTaskAncestorsVisible(ctx context.Context, ids []string) error {
+func (access planAccess) requirePlanTaskAncestorsVisible(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
 	const visible = ` FROM records r WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])
 		AND r.archived_at IS NULL AND `
-	args := []any{access.actor.TenantID, access.projectID, ids, access.memberID(), access.admin}
+	args := []any{access.actor.TenantID(), access.projectID, ids, access.memberID(), access.admin}
 	if access.writing && !access.admin && !access.actor.IsApplication() {
-		groups, err := queryRows(ctx, access.tx, func(row scanner) (string, error) {
+		_qRows, _qErr := access.tx.QueryContext(ctx, `SELECT DISTINCT group_id FROM records r
+			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
+			CROSS JOIN LATERAL unnest(kind.read_group_ids || `+authzsql.RecordAudienceGroupIDsSQL+`) group_ids(group_id)
+			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])`, args[:3]...)
+		groups, err := scanRows(_qRows, _qErr, func(row scanner) (string, error) {
 			var id string
 			err := row.Scan(&id)
 			return id, err
-		}, `SELECT DISTINCT group_id FROM records r
-			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
-			CROSS JOIN LATERAL unnest(kind.read_group_ids || `+recordAudienceGroupIDsSQL+`) group_ids(group_id)
-			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])`, args[:3]...)
+		})
 		if err != nil {
 			return err
 		}
@@ -246,9 +232,9 @@ func (access recordAccess) requirePlanTaskAncestorsVisible(ctx context.Context, 
 	return nil
 }
 
-func applyTaskDependencyEdits(ctx context.Context, access recordAccess, target *Record, input UpdateRecordPlanTaskDependenciesInput) error {
+func applyTaskDependencyEdits(ctx context.Context, access planAccess, target *workitemkit.Record, input UpdateRecordPlanTaskDependenciesInput) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
-	current, err := loadTaskDependencies(ctx, tx, actor.TenantID, projectID, target.ID)
+	current, err := loadTaskDependencies(ctx, tx, actor.TenantID(), projectID, target.ID)
 	if err != nil {
 		return err
 	}
@@ -292,26 +278,26 @@ func applyTaskDependencyEdits(ctx context.Context, access recordAccess, target *
 			return err
 		}
 		if len(added) != 0 {
-			if err := preventTaskDependencyCycles(graph, tx, actor.TenantID, projectID, target.ID, added); err != nil {
+			if err := preventTaskDependencyCycles(graph, tx, actor.TenantID(), projectID, target.ID, added); err != nil {
 				return err
 			}
 		}
 	}
-	if err := validateTaskDependencyBoundaries(ctx, tx, actor.TenantID, projectID, *target, runtimeSet); err != nil {
+	if err := validateTaskDependencyBoundaries(ctx, tx, actor.TenantID(), projectID, statusCategory(target.Workflow, target.Status), runtimeSet); err != nil {
 		return err
 	}
-	if err := writeTaskDependencyRows(ctx, tx, actor.TenantID, projectID, target.ID, set, remove); err != nil {
+	if err := writeTaskDependencyRows(ctx, tx, actor.TenantID(), projectID, target.ID, set, remove); err != nil {
 		return err
 	}
-	if err := bumpPlanDependencyRevision(ctx, tx, actor.TenantID, projectID, target); err != nil {
+	if err := bumpPlanDependencyRevision(ctx, access, target); err != nil {
 		return err
 	}
-	if err := appendEvent(ctx, tx, actor, projectID, "work_item.task_dependencies_updated", recordResource(*target),
+	if err := access.appendRecordEvent(ctx, *target, "work_item.task_dependencies_updated",
 		map[string]any{"setCount": len(set), "removeCount": len(remove), "recordRevision": target.Revision}); err != nil {
 		return err
 	}
 	if len(runtimeSet)+len(remove) != 0 {
-		return refreshPlanDependencyRevisionAfterDeliverables(ctx, tx, actor, projectID, target)
+		return refreshPlanDependencyRevisionAfterDeliverables(ctx, access, target)
 	}
 	return nil
 }
@@ -335,22 +321,21 @@ func writeTaskDependencyRows(ctx context.Context, tx *sql.Tx, tenantID, projectI
 }
 
 func preventTaskDependencyCycles(ctx context.Context, tx *sql.Tx, tenantID, projectID, taskID string, added []string) error {
-	endpoints := make([]planActivityEndpoint, 0, len(added))
+	endpoints := make([]planningkit.PlanActivityEndpoint, 0, len(added))
 	for _, predecessor := range added {
-		endpoints = append(endpoints, planActivityEndpoint{recordID: predecessor})
+		endpoints = append(endpoints, planningkit.PlanActivityEndpoint{RecordID: predecessor})
 	}
-	cycle, err := planDependencyCycle(ctx, tx, tenantID, projectID, planActivityEndpoint{recordID: taskID}, endpoints)
+	cycle, err := planDependencyCycle(ctx, tx, tenantID, projectID, planningkit.PlanActivityEndpoint{RecordID: taskID}, endpoints)
 	if err == nil && cycle {
 		return conflict("task_dependency_cycle", "任务依赖不能形成循环")
 	}
 	return err
 }
 
-func validateTaskDependencyBoundaries(ctx context.Context, tx *sql.Tx, tenantID, projectID string, target Record, set []TaskDependency) error {
-	category := statusCategory(target.Workflow, target.Status)
+func validateTaskDependencyBoundaries(ctx context.Context, tx *sql.Tx, tenantID, projectID, targetCategory string, set []TaskDependency) error {
 	var ids []string
 	for _, edge := range set {
-		if category == "done" || (category != "todo" && edge.Kind == taskDependencyFinishToStart) {
+		if targetCategory == "done" || (targetCategory != "todo" && edge.Kind == taskDependencyFinishToStart) {
 			ids = append(ids, edge.PredecessorID)
 		}
 	}

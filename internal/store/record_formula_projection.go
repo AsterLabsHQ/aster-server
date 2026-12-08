@@ -69,41 +69,6 @@ func (row recordFormulaProjectionRow) canRead(id string) bool {
 	return fieldReadableByID(row.readable, id)
 }
 
-func (access recordAccess) projectRecordsFormulaValues(ctx context.Context, records []Record) error {
-	if len(records) == 0 {
-		return nil
-	}
-	kinds, err := access.formulaFields(ctx)
-	if err != nil {
-		return err
-	}
-	rows := make([]recordFormulaProjectionRow, 0, len(records))
-	for i := range records {
-		record := &records[i]
-		if len(kinds[record.TypeID]) == 0 {
-			record.Values, err = access.projectFieldValues(ctx, *record, record.Values)
-			if err != nil {
-				return err
-			}
-			continue
-		}
-		readable, err := access.readableFieldIDs(ctx, *record)
-		if err != nil {
-			return err
-		}
-		values := make(map[string]json.RawMessage, len(record.Values))
-		for id, value := range record.Values {
-			if fieldReadableByID(readable, id) {
-				values[id] = value
-			}
-		}
-		record.Values = values
-		rows = append(rows, recordFormulaProjectionRow{id: record.ID, typeID: record.TypeID, values: values,
-			readable: readable, archived: record.ArchivedAt != nil})
-	}
-	return access.projectFormulaRows(ctx, rows, kinds, nil, false)
-}
-
 func projectFormulaFields(fields []Field, values map[string]json.RawMessage, canRead func(string) bool,
 	rollups map[formulaRollupRef]formulaValue, csv bool) {
 	for _, field := range fields {

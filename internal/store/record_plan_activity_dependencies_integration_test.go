@@ -48,7 +48,7 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	const fs = "finish_to_start"
 	set := func(actor store.Principal, target string, revision int64, pred, kind string) (store.RecordPlanActivityDependencyResult, error) {
 		t.Helper()
-		return repo.UpdateRecordPlanActivityDependencies(ctx, actor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+		return store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, actor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 			TargetID: target, Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, target), Set: []store.PlanActivityDependency{{PredecessorID: pred, Kind: kind}},
 		})
 	}
@@ -63,7 +63,7 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	_, err = set(editor, buildID, root.Revision, "record:"+hidden.ID, ff)
 	requireDomainError(t, err, http.StatusNotFound, "plan_activity_dependency_endpoint_not_found")
 
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, hidden.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, hidden.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+hidden.ID), Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: ff}},
 	})
 	must(t, err)
@@ -75,11 +75,11 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	if rootEdit.RecordID != root.ID || rootEdit.Revision != root.Revision+1 || taskEdit.RecordID != second.ID || taskEdit.Revision != second.Revision+1 {
 		t.Fatalf("unexpected mixed edit revisions: root=%+v task=%+v", rootEdit, taskEdit)
 	}
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, first.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, first.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+first.ID), Set: []store.TaskDependency{{PredecessorID: second.ID, Kind: ff}},
 	})
 	requireDomainError(t, err, http.StatusConflict, "task_dependency_cycle")
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		TargetID: "record:" + second.ID, Revision: oldEditorRevision, Set: []store.PlanActivityDependency{{PredecessorID: buildID, Kind: ff}},
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
@@ -89,7 +89,7 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 		noOp.ActivityRevision != planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+second.ID) {
 		t.Fatalf("identical patch changed revision: %+v", noOp)
 	}
-	plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, editor, project.ID, root.ID)
 	must(t, err)
 	rows := make(map[string]store.RecordPlanRow, len(plan.Rows))
 	for _, row := range plan.Rows {
@@ -119,7 +119,7 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = set(editor, "record:"+second.ID, progress.Revision, buildID, fs)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_predecessor_incomplete")
-	removed, err := repo.UpdateRecordPlanActivityDependencies(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	removed, err := store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		TargetID: "record:" + second.ID, Revision: planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+second.ID), Remove: []string{buildID},
 	})
 	must(t, err)

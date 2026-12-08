@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 )
 
@@ -216,7 +217,7 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 	if reset.Revision == populatedAgain.Revision || len(reset.Changes) != 0 {
 		t.Fatalf("administrator reset did not clear only the draft: %+v", reset)
 	}
-	plan := configurationHTTPDecode[store.RecordPlan](h, http.MethodGet, planPath, readWrite, nil, http.StatusOK)
+	plan := configurationHTTPDecode[domainplanning.RecordPlan](h, http.MethodGet, planPath, readWrite, nil, http.StatusOK)
 	for _, row := range plan.Rows {
 		if row.RecordID == task.ID && row.Kind == "task" && row.Schedule != nil &&
 			row.Schedule.StartDate == firstDay && row.Schedule.DueDate == firstDay {

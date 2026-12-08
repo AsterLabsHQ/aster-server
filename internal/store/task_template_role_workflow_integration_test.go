@@ -90,12 +90,12 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	}, "")
 	must(t, err)
 	manualInput := store.ApplyTaskTemplateInput{AssigneeIDs: sharedAssignees, ItemAssignments: itemAssignments}
-	manual, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, "inherited", manualInput)
+	manual, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, "inherited", manualInput)
 	must(t, err)
 	assertRoleWorkflowChildren(t, manual.Items, manualParent.ID, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
 	_, err = updateRecordForTest(repo, ctx, admin, project.ID, manualParent.ID, store.UpdateRecordInput{Revision: manualParent.Revision, RoleAssignments: reassignedRoles})
 	must(t, err)
-	manualReplay, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, "inherited", manualInput)
+	manualReplay, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, "inherited", manualInput)
 	must(t, err)
 	assertRoleWorkflowChildren(t, manualReplay.Items, manualParent.ID, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
 	for i, task := range manual.Items {
@@ -209,7 +209,7 @@ func exerciseInheritedTaskTemplateApplicationACL(t *testing.T, repo *store.Store
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, admin, project, "无人员指派应用", "editor", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
-	catalog, err := repo.TaskTemplateCatalog(ctx, app, project.ID)
+	catalog, err := store.PlanningForTest(repo).TaskTemplateCatalog(ctx, app, project.ID)
 	must(t, err)
 	if len(catalog.Items) != 1 || catalog.Items[0].ID != "public" || catalog.Items[0].Items[0].WorkflowID != "verification" {
 		t.Fatalf("application catalog should offer only the template without inherited assignees: %+v", catalog)
@@ -235,9 +235,9 @@ func exerciseInheritedTaskTemplateApplicationACL(t *testing.T, repo *store.Store
 	if skipped.TaskTemplateApplication != nil {
 		t.Fatalf("application skip instantiated an inherited template: %+v", skipped)
 	}
-	_, err = repo.ApplyTaskTemplate(ctx, app, project.ID, skipped.ID, "inherited", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, app, project.ID, skipped.ID, "inherited", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
-	batch, err := repo.ApplyTaskTemplate(ctx, app, project.ID, skipped.ID, "public", store.ApplyTaskTemplateInput{})
+	batch, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, app, project.ID, skipped.ID, "public", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(batch.Items) != 1 || batch.Items[0].WorkflowID != "verification" || len(batch.Items[0].AssigneeIDs) != 0 {
 		t.Fatalf("application was unable to apply the safe pack: %+v", batch)
@@ -264,10 +264,10 @@ func exerciseInheritedTaskTemplateInactiveMembers(t *testing.T, repo *store.Stor
 	application := store.ApplyTaskTemplateInput{AssigneeIDs: shared,
 		ItemAssignments: map[string]store.TaskTemplateItemAssignments{"check": {AssigneeIDs: &disabled}},
 	}
-	_, err = repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "inherited", application)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "inherited", application)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_assignee")
 	application.ItemAssignments = nil
-	result, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "inherited", application)
+	result, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "inherited", application)
 	must(t, err)
 	assertRoleWorkflowChildren(t, result.Items, parent.ID, "review-ready", [][]string{{"lin"}, shared, {"lin"}, shared})
 }

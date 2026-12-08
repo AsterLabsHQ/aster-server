@@ -125,6 +125,7 @@ func (reader crossProjectPlanEndpointReader) visible(ctx context.Context, ref Cr
 }
 
 func (s *Store) ListCrossProjectPlanDependencies(ctx context.Context, actor Principal, projectID, rootID string, input CrossProjectPlanDependencyQuery) (CrossProjectPlanDependencyPage, error) {
+	ctx = s.withPlanningWriter(ctx)
 	if automationExecutionForActor(ctx, actor) != nil {
 		return CrossProjectPlanDependencyPage{}, applicationOperationForbidden()
 	}

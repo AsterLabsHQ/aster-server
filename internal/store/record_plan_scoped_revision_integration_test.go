@@ -36,7 +36,7 @@ func TestRecordPlanRestrictedSettingsAndActivityRevisionOnPostgres(t *testing.T)
 	targetID, restrictedNode := "record:"+target.ID, "node:"+root.ID+":build"
 	read := func(actor store.Principal) (store.RecordPlan, []byte) {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, actor, project.ID, root.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		body, err := json.Marshal(plan)
 		must(t, err)
@@ -44,7 +44,7 @@ func TestRecordPlanRestrictedSettingsAndActivityRevisionOnPostgres(t *testing.T)
 	}
 	proof := func(actor store.Principal) store.PlanActivityRevision {
 		t.Helper()
-		result, err := repo.RecordPlanActivityRevision(ctx, actor, project.ID, root.ID, targetID)
+		result, err := store.PlanningForTest(repo).RecordPlanActivityRevision(ctx, actor, project.ID, root.ID, targetID)
 		must(t, err)
 		if !result.Revision.Valid() {
 			t.Fatalf("missing scoped activity revision: %+v", result)
@@ -57,16 +57,16 @@ func TestRecordPlanRestrictedSettingsAndActivityRevisionOnPostgres(t *testing.T)
 	if beforePlan.Settings.FullRevision != nil || completeBefore.Settings.FullRevision == nil || !beforePlan.WorkItemRevision.Valid() {
 		t.Fatalf("unexpected ordinary and administrative revision scopes: %+v / %+v", beforePlan.Settings, completeBefore.Settings)
 	}
-	_, err = repo.RecordPlanActivityRevision(ctx, editor, project.ID, root.ID, restrictedNode)
+	_, err = store.PlanningForTest(repo).RecordPlanActivityRevision(ctx, editor, project.ID, root.ID, restrictedNode)
 	requireDomainError(t, err, http.StatusNotFound, "plan_activity_dependency_endpoint_not_found")
 	estimate := 45
 	adminSettings := store.UpdateRecordPlanInput{RecordRevision: completeBefore.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(completeBefore), RecordPlanSettings: store.RecordPlanSettings{
 		NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "build",
 			Schedule: store.Schedule{EstimateMinutes: &estimate}}},
 	}}
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, adminSettings)
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, root.ID, adminSettings)
 	must(t, err)
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		Revision: proof(admin), TargetID: targetID, Set: []store.PlanActivityDependency{{PredecessorID: restrictedNode, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
@@ -79,32 +79,32 @@ func TestRecordPlanRestrictedSettingsAndActivityRevisionOnPostgres(t *testing.T)
 	if !bytes.Equal(before, after) || proof(editor) != beforeActivity {
 		t.Fatalf("restricted schedule or dependency changed the ordinary projection\nBefore: %s\nAfter: %s", before, after)
 	}
-	_, err = repo.UpdateRecordPlan(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: beforePlan.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(beforePlan)})
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: beforePlan.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(beforePlan)})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
-	_, err = repo.UpdateRecordPlanDateRules(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{RecordRevision: beforePlan.WorkItemRevision, Revision: unauthorizedPlanRevisionFixture})
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanDateRules(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{RecordRevision: beforePlan.WorkItemRevision, Revision: unauthorizedPlanRevisionFixture})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 
 	link := store.TaskDependency{PredecessorID: predecessor.ID, Kind: "finish_to_finish"}
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, target.ID,
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, target.ID,
 		store.UpdateRecordPlanTaskDependenciesInput{Revision: beforeActivity, Set: []store.TaskDependency{link}})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID,
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID,
 		store.UpdateRecordPlanTaskDependenciesInput{Revision: proof(admin), Set: []store.TaskDependency{link}})
 	must(t, err)
 	begin := proof(editor)
 	if begin == beforeActivity {
 		t.Fatal("visible edge failed to advance the editor's revision")
 	}
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, target.ID,
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, target.ID,
 		store.UpdateRecordPlanTaskDependenciesInput{Revision: begin, Remove: []string{predecessor.ID}})
 	must(t, err)
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID,
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID,
 		store.UpdateRecordPlanTaskDependenciesInput{Revision: proof(admin), Set: []store.TaskDependency{link}})
 	must(t, err)
 	if begin == proof(editor) {
 		t.Fatal("visible remove/re-add reproduced the old activity revision")
 	}
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, target.ID,
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, target.ID,
 		store.UpdateRecordPlanTaskDependenciesInput{Revision: begin, Remove: []string{predecessor.ID}})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 }

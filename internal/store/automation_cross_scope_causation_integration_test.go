@@ -128,7 +128,7 @@ func (f crossScopeCauseFixture) activate(t *testing.T, project store.Project, re
 func (f crossScopeCauseFixture) closeProof(t *testing.T, project store.Project, review store.Record) {
 	t.Helper()
 	ctx := t.Context()
-	plan, err := f.RecordPlan(ctx, f.owner, project.ID, review.ID)
+	plan, err := store.PlanningForTest(f.Store).RecordPlan(ctx, f.owner, project.ID, review.ID)
 	must(t, err)
 	for _, row := range plan.Rows {
 		if row.NodeID == causeProofNode && len(row.GeneratedDeliverables) == 1 {
@@ -336,7 +336,7 @@ func TestAutomationCausationThroughLocalTaskDependencyOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	f.nodeState(t, target, second, causeProofNode, "active")
-	_, err = f.UpdateRecordPlanTaskDependencies(ctx, f.owner, target.ID, plan.ID, second.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(f.Store).UpdateRecordPlanTaskDependencies(ctx, f.owner, target.ID, plan.ID, second.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, f.Store, f.owner, target.ID, plan.ID, "record:"+second.ID), Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
@@ -380,7 +380,7 @@ func TestAutomationCausationAtMixedScopeStartGateOnPostgres(t *testing.T) {
 		must(t, err)
 		targetNode := "node:" + receiver.ID + ":" + causeProofNode
 		f.nodeState(t, target, receiver, "prepare", "active")
-		dependency, err := f.UpdateRecordPlanActivityDependencies(ctx, f.owner, target.ID, receiver.ID, store.UpdateRecordPlanActivityDependenciesInput{
+		dependency, err := store.PlanningForTest(f.Store).UpdateRecordPlanActivityDependencies(ctx, f.owner, target.ID, receiver.ID, store.UpdateRecordPlanActivityDependenciesInput{
 			TargetID: targetNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, target.ID, receiver.ID, targetNode), Set: []store.PlanActivityDependency{{PredecessorID: "record:" + local.ID, Kind: "finish_to_start"}},
 		})
 		must(t, err)

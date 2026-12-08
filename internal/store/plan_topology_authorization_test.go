@@ -1,12 +1,12 @@
 package store
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"testing"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/planningkit"
 )
 
 func TestPlanTopologyProofIsBoundToItsTransactionAndTenant(t *testing.T) {
@@ -20,7 +20,7 @@ func TestPlanTopologyProofIsBoundToItsTransactionAndTenant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authorized := context.WithValue(t.Context(), planTopologyContextKey{}, scope)
+	authorized := planningkit.WithPlanTopologyContext(t.Context(), scope)
 	if err := requirePlanTopology(authorized, tx, actor.TenantID); err != nil {
 		t.Fatal(err)
 	}

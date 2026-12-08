@@ -190,4 +190,9 @@ type RecordPipeline interface {
 	ValidateLinkTx(ctx context.Context, tx *sql.Tx, access AccessContext, link Link, creating bool) (configmodel.Relation, error)
 	ValidateLinkDefinitionTx(ctx context.Context, tx *sql.Tx, access AccessContext, link Link, creating bool) (configmodel.Relation, error)
 	WriteRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, access AccessContext, record *Record, nodeID string, before, members []string, state *RecordNodeState, current int, phase string) error
+	LoadWorkItemRevisionsTx(ctx context.Context, tx *sql.Tx, access AccessContext, recordIDs []string, activeOnly bool) (map[string]WorkItemRevision, error)
+	RequireWorkItemRevisionTx(ctx context.Context, tx *sql.Tx, access AccessContext, recordID string, expected WorkItemRevision) error
+	ProjectRecordsTx(ctx context.Context, tx *sql.Tx, access AccessContext, records []Record) error
+	RequireRecordAudienceAfterWriteTx(ctx context.Context, tx *sql.Tx, access AccessContext, recordID string) error
+	CheckExpectedRoleDefaultsRevisionTx(ctx context.Context, tx *sql.Tx, access AccessContext, expected *int64) error
 }

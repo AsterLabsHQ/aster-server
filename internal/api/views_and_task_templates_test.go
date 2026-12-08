@@ -10,11 +10,14 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const savedViewSettingsRevisionFixture = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -23,6 +26,7 @@ type viewsAndTemplatesTestStore struct {
 	Store
 	viewsWriteTestService
 	workItemTestService
+	taskTemplatesTestStore
 	view             store.ViewInput
 	settingsRevision store.ProjectViewSettingsRevision
 	viewID           string
@@ -31,7 +35,7 @@ type viewsAndTemplatesTestStore struct {
 	project          string
 	parent           string
 	template         string
-	application      store.ApplyTaskTemplateInput
+	application      domainplanning.ApplyTaskTemplateInput
 	creation         domainworkitem.CreateWorkItemInput
 	membership       *store.FixedViewMembershipInput
 }
@@ -193,14 +197,14 @@ func (s *viewsAndTemplatesTestStore) DeleteView(_ context.Context, _ viewskit.Ac
 	return nil
 }
 
-func (s *viewsAndTemplatesTestStore) TaskTemplateCatalog(_ context.Context, actor store.Principal, project string) (store.TaskTemplateCatalog, error) {
-	s.actor, s.project = actor, project
-	return store.TaskTemplateCatalog{ConfigRevision: 7}, nil
+func (s *viewsAndTemplatesTestStore) TaskTemplateCatalog(_ context.Context, actor planningkit.Actor, project string) (domainplanning.TaskTemplateCatalog, error) {
+	s.actor, s.project = planningActorPrincipal(actor), project
+	return domainplanning.TaskTemplateCatalog{ConfigRevision: 7}, nil
 }
 
-func (s *viewsAndTemplatesTestStore) ApplyTaskTemplate(_ context.Context, actor store.Principal, project, parent, template string, input store.ApplyTaskTemplateInput) (store.ApplyTaskTemplateResult, error) {
-	s.actor, s.project, s.parent, s.template, s.application = actor, project, parent, template, input
-	return store.ApplyTaskTemplateResult{Items: []store.Record{}}, nil
+func (s *viewsAndTemplatesTestStore) ApplyTaskTemplate(_ context.Context, actor planningkit.Actor, project, parent, template string, input domainplanning.ApplyTaskTemplateInput) (domainplanning.ApplyTaskTemplateResult, error) {
+	s.actor, s.project, s.parent, s.template, s.application = planningActorPrincipal(actor), project, parent, template, input
+	return domainplanning.ApplyTaskTemplateResult{Items: []workitemkit.Record{}}, nil
 }
 
 func (s *viewsAndTemplatesTestStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {

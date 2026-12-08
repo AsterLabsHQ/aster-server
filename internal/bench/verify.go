@@ -12,13 +12,13 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/notification"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	querypanorama "ones.local/backend/internal/query/panorama"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 )
 
 // VerifyDSN validates that dsn points to ones_bench and runs VerifySeededData.
@@ -171,7 +171,9 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	if len(hist.Items) < 20 {
 		return fmt.Errorf("expected at least 20 history items on detail record, got %d", len(hist.Items))
 	}
-	plan, err := repo.RecordPlanWithOptions(ctx, m.Admin, m.LargestProjectID, m.PlanRootRecordID, store.RecordPlanOptions{CriticalPath: true})
+	planningSvc := api.NewPlanningService(txMgr)
+	planningSvc.BindWorkItemWriter(workItems.Writer())
+	plan, err := planningSvc.RecordPlanWithOptions(ctx, planningkit.Actor{Subject: adminWorkItemSubject, RequestID: m.Admin.RequestID}, m.LargestProjectID, m.PlanRootRecordID, planningkit.RecordPlanOptions{CriticalPath: true})
 	if err != nil {
 		return fmt.Errorf("verify plan with criticalPath: %w", err)
 	}

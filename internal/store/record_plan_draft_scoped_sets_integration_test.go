@@ -47,7 +47,7 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 	hiddenLink, pendingLink := create("set-artifact", "受限交付件", ""), create("set-artifact", "待发布受限交付件", "")
 
 	const finishStart = "finish_to_start"
-	currentTask, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	currentTask, err := store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+target.ID), Set: []store.TaskDependency{{PredecessorID: oldTask.ID, Kind: finishStart}, {PredecessorID: hiddenTask.ID, Kind: finishStart}},
 	})
 	must(t, err)
@@ -91,7 +91,7 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 		t.Fatalf("draft fixture did not stage just concealed differences for the editor: %+v", pending)
 	}
 
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: currentTask.ActivityRevision, Set: []store.TaskDependency{{PredecessorID: liveTask.ID, Kind: finishStart}}, Remove: []string{oldTask.ID},
 	})
 	must(t, err)
@@ -131,7 +131,7 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if test.catchUp {
-				_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID, store.UpdateRecordPlanTaskDependenciesInput{
+				_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID, store.UpdateRecordPlanTaskDependenciesInput{
 					Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+target.ID), Set: []store.TaskDependency{{PredecessorID: pendingTask.ID, Kind: finishStart}}, Remove: []string{hiddenTask.ID},
 				})
 				must(t, err)

@@ -106,7 +106,7 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 		{NodeID: "handoff", Schedule: store.Schedule{StartDate: day.Format(time.DateOnly)}},
 		{NodeID: "review", Schedule: store.Schedule{StartDate: day.Format(time.DateOnly)}},
 	}
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: plan},
 	})
 	must(t, err)

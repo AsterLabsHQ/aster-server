@@ -104,7 +104,7 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	}
 	elements := func(item store.Record) []store.RecordPlanGeneratedDeliverable {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, item.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, item.ID)
 		must(t, err)
 		for _, row := range plan.Rows {
 			if row.Kind == "node" && row.NodeID == "review" {

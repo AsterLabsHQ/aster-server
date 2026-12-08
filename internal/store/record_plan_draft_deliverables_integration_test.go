@@ -74,7 +74,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	checkReplacement(publishable.ID, root.ID)
 
 	rowID := "node:" + root.ID + ":intake"
-	plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, editor, project.ID, root.ID)
 	must(t, err)
 	var options *store.RecordPlanDeliverableOptions
 	for _, row := range plan.Rows {

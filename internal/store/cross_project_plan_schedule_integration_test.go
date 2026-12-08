@@ -216,7 +216,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 		TypeID: "date-task", Title: "关联的兄弟计划", OwnerID: parent.ID,
 	}, "")
 	must(t, err)
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, third.ID, parent.ID, sibling.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, third.ID, parent.ID, sibling.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, third.ID, parent.ID, "record:"+sibling.ID), Set: []store.TaskDependency{{PredecessorID: branch.ID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
@@ -248,7 +248,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 		TypeID: "date-task", Title: "兄弟计划里的任务", OwnerID: sibling.ID,
 	}, "")
 	must(t, err)
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, third.ID, parent.ID, siblingChild.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, third.ID, parent.ID, siblingChild.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, third.ID, parent.ID, "record:"+siblingChild.ID), Set: []store.TaskDependency{{PredecessorID: branch.ID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
@@ -275,7 +275,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 
 	// A child can be the first native activity reached, with its plan root
 	// only discoverable through a later native dependency in that branch.
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, third.ID, parent.ID, sibling.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, third.ID, parent.ID, sibling.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, third.ID, parent.ID, "record:"+sibling.ID), Remove: []string{branch.ID},
 		Set: []store.TaskDependency{{PredecessorID: siblingChild.ID, Kind: "finish_to_start"}},
 	})

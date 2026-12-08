@@ -52,34 +52,6 @@ type recordAccess struct {
 	fieldAccess      map[string]map[string]recordFieldAccess
 	groupAccess      *recordGroupAccess
 	formulaAccess    *recordFormulaAccess
-	roleDefaults     *recordRoleDefaultsSnapshot
-}
-
-type recordRoleDefaultsSnapshot struct {
-	revision int64
-	bindings map[string][]string
-}
-
-func (access recordAccess) checkExpectedRoleDefaultsRevision(ctx context.Context, expected *int64) error {
-	if expected == nil {
-		return nil
-	}
-	snapshot := access.roleDefaults
-	if snapshot.bindings == nil {
-		bindings, err := loadProjectRoleDefaultBindings(ctx, access.tx, access.actor.TenantID, access.projectID)
-		if err != nil {
-			return err
-		}
-		snapshot.revision = bindings.Revision
-		snapshot.bindings = make(map[string][]string, len(bindings.Bindings))
-		for _, binding := range bindings.Bindings {
-			snapshot.bindings[binding.Key] = binding.MemberIDs
-		}
-	}
-	if snapshot.revision != *expected {
-		return conflict("stale_role_defaults_revision", "项目默认人员映射已更新，请刷新创建表单后重试")
-	}
-	return nil
 }
 
 type recordGroupAccess struct {
@@ -89,7 +61,7 @@ type recordGroupAccess struct {
 
 func newRecordAccess(tx *sql.Tx, actor Principal, projectID string) recordAccess {
 	return recordAccess{tx: tx, actor: actor, projectID: projectID, fieldAccess: make(map[string]map[string]recordFieldAccess),
-		groupAccess: &recordGroupAccess{}, formulaAccess: &recordFormulaAccess{}, roleDefaults: &recordRoleDefaultsSnapshot{}}
+		groupAccess: &recordGroupAccess{}, formulaAccess: &recordFormulaAccess{}}
 }
 
 func loadRecordAccess(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) (recordAccess, error) {
@@ -336,23 +308,6 @@ func (access recordAccess) readableFieldIDs(ctx context.Context, record Record) 
 	return readable, nil
 }
 
-func (access recordAccess) projectFieldValues(ctx context.Context, record Record, values map[string]json.RawMessage) (map[string]json.RawMessage, error) {
-	if access.admin || len(values) == 0 {
-		return values, nil
-	}
-	readable, err := access.readableFieldIDs(ctx, record)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[string]json.RawMessage, len(values))
-	for id, value := range values {
-		if readable[id] {
-			result[id] = value
-		}
-	}
-	return result, nil
-}
-
 func fieldWriteForbidden() error {
 	return &Error{Code: "field_write_forbidden", Message: "当前身份没有部分字段的读写权限", Status: 403}
 }
@@ -380,86 +335,4 @@ func (access recordAccess) checkFieldWrites(ctx context.Context, record Record, 
 		}
 	}
 	return nil
-}
-
-func (access recordAccess) projectFieldForm(ctx context.Context, record Record, form *RecordTransitionForm) (*RecordTransitionForm, error) {
-	if access.admin || form == nil {
-		return form, nil
-	}
-	readable, err := access.readableFieldIDs(ctx, record)
-	if err != nil {
-		return nil, err
-	}
-	projected := *form
-	projected.Fields = make([]Field, 0, len(form.Fields))
-	for _, field := range form.Fields {
-		if !readable[field.ID] {
-			continue
-		}
-		allowed, err := access.allowsField(ctx, record, fieldDefinitionAccess(field).read, false)
-		if err != nil {
-			return nil, err
-		}
-		if allowed {
-			projected.Fields = append(projected.Fields, field)
-		}
-	}
-	return &projected, nil
-}
-
-func (access recordAccess) projectRecords(ctx context.Context, records []Record) error {
-	if err := access.projectRecordsFormulaValues(ctx, records); err != nil {
-		return err
-	}
-	for i, record := range records {
-		projected, err := access.projectRecordAfterValues(ctx, record)
-		if err != nil {
-			return err
-		}
-		records[i] = projected
-	}
-	return nil
-}
-
-func (access recordAccess) projectRecordAfterValues(ctx context.Context, record Record) (Record, error) {
-	record.inactiveRoleIDs = nil
-	if access.admin {
-		return record, nil
-	}
-	record.FlowTransitions = slices.Clone(record.FlowTransitions)
-	for index := range record.FlowTransitions {
-		transition := &record.FlowTransitions[index]
-		form, err := access.projectFieldForm(ctx, record, transition.Form)
-		if err != nil {
-			return Record{}, err
-		}
-		transition.Form = form
-	}
-	return access.projectRecordReferences(ctx, record)
-}
-
-func (access recordAccess) projectRecordReferences(ctx context.Context, record Record) (Record, error) {
-	if record.OwnerID == "" && len(record.PredecessorIDs) == 0 {
-		return record, nil
-	}
-	references := record.PredecessorIDs
-	if record.OwnerID != "" {
-		references = append(slices.Clone(references), record.OwnerID)
-	}
-	visible, err := queryRows(ctx, access.tx, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	}, `SELECT r.id FROM records r WHERE r.tenant_id = $1 AND r.project_id = $2 AND `+
-		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Ref("false"), authzsql.NotDeleted)+` AND r.id = ANY($4::uuid[])`, access.actor.TenantID, access.projectID, access.memberID(), references)
-	if err != nil {
-		return Record{}, err
-	}
-	if !slices.Contains(visible, record.OwnerID) {
-		record.OwnerID = ""
-	}
-	record.PredecessorIDs = slices.DeleteFunc(slices.Clone(record.PredecessorIDs), func(id string) bool {
-		return !slices.Contains(visible, id)
-	})
-	return record, nil
 }

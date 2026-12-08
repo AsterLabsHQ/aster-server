@@ -129,7 +129,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		t.Run("automatic wake by "+closeBy, func(t *testing.T) {
 			record := create(t, "automatic")
 			issue := raise(t, record.ID)
-			plan, err := repo.RecordPlan(ctx, admin, project.ID, record.ID)
+			plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, record.ID)
 			must(t, err)
 			for _, row := range plan.Rows {
 				if row.NodeID == "review" && len(row.GeneratedDeliverables) == 1 {

@@ -72,7 +72,7 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, newRelease.Revision)
 	must(t, err)
-	plan, err := repo.RecordPlan(ctx, viewer, project.ID, root.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, viewer, project.ID, root.ID)
 	must(t, err)
 	if plan.RecordID != root.ID || plan.RecordRevision != root.Revision || plan.CanEdit || plan.Truncated ||
 		plan.Settings.Revision != 0 || len(plan.Rows) != 8 || plan.Rows[0].ID != "record:"+root.ID {
@@ -105,9 +105,9 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 			t.Fatalf("plan exposed out-of-scope row %q", omitted.Title)
 		}
 	}
-	_, err = repo.RecordPlan(ctx, viewer, project.ID, hidden.ID)
+	_, err = store.PlanningForTest(repo).RecordPlan(ctx, viewer, project.ID, hidden.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	editorPlan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+	editorPlan, err := store.PlanningForTest(repo).RecordPlan(ctx, editor, project.ID, root.ID)
 	must(t, err)
 	if editorPlan.CanEdit {
 		t.Fatal("a project editor without the update action was offered plan editing")
@@ -117,10 +117,10 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 			t.Fatalf("a task inside a plan with a read-only root was offered dependency editing: %+v", row)
 		}
 	}
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, visibleNested.ID,
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, visibleNested.ID,
 		store.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+visibleNested.ID), Remove: []string{visible.ID}})
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	adminPlan, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
+	adminPlan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, root.ID)
 	must(t, err)
 	if !adminPlan.CanEdit || len(adminPlan.Rows) != 10 {
 		t.Fatalf("admin did not see both task subtrees: %+v", adminPlan)
@@ -144,7 +144,7 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 	) INSERT INTO tasks (tenant_id, project_id, id, owner_id) SELECT tenant_id, project_id, id, $4 FROM bulk`,
 		admin.TenantID, project.ID, visible.ID, root.ID)
 	must(t, err)
-	capped, err := repo.RecordPlan(ctx, viewer, project.ID, root.ID)
+	capped, err := store.PlanningForTest(repo).RecordPlan(ctx, viewer, project.ID, root.ID)
 	must(t, err)
 	if !capped.Truncated || len(capped.Rows) != 506 {
 		t.Fatalf("expected the bounded plan to report 500 descendants and six root/activity rows, got %d, truncated=%t",
@@ -172,7 +172,7 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 	for i := 1; i <= 501; i++ {
 		id := fmt.Sprintf("019232bc-0080-7000-8002-%012x", i)
 		if !seen["record:"+id] {
-			changed, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, id,
+			changed, err := store.PlanningForTest(repo).UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, id,
 				store.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+id), Set: []store.TaskDependency{{PredecessorID: visible.ID, Kind: "finish_to_finish"}}})
 			must(t, err)
 			if changed.TaskID != id || changed.Revision != 2 {

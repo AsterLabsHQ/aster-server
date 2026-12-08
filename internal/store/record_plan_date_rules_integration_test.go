@@ -42,14 +42,14 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 	}
 	getPlan := func(actor store.Principal, recordID string) store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, actor, project.ID, recordID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, actor, project.ID, recordID)
 		must(t, err)
 		return plan
 	}
 	update := func(actor store.Principal, recordID string, rules *[]store.RecordPlanDateRule) (store.UpdateRecordPlanDateRulesResult, error) {
 		t.Helper()
 		plan := getPlan(actor, recordID)
-		return repo.UpdateRecordPlanDateRules(ctx, actor, project.ID, recordID, store.UpdateRecordPlanDateRulesInput{
+		return store.PlanningForTest(repo).UpdateRecordPlanDateRules(ctx, actor, project.ID, recordID, store.UpdateRecordPlanDateRulesInput{
 			RecordRevision: plan.WorkItemRevision, Revision: planSettingsRevisionValueFixture(plan), Rules: rules,
 		})
 	}
@@ -88,7 +88,7 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 	must(t, err)
 	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, nested.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, nested.ID)))
 	plan := getPlan(admin, root.ID)
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		TargetID: buildID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, buildID),
 		Set: []store.PlanActivityDependency{{PredecessorID: verifyID, Kind: "finish_to_finish"}},
 	})

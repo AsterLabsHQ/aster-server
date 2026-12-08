@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -17,7 +19,7 @@ type recordNodeTaskHTTPStore struct {
 	testStore
 	actor  store.Principal
 	node   string
-	input  store.SetRecordTaskNodeInput
+	input  domainplanning.SetRecordTaskNodeInput
 	writes int
 }
 
@@ -25,20 +27,20 @@ func (s *recordNodeTaskHTTPStore) ResolveApplicationToken(ctx context.Context, t
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *recordNodeTaskHTTPStore) ListRecordNodeTasks(_ context.Context, actor store.Principal, _, _, node string) (store.RecordNodeTasks, error) {
-	s.actor, s.node = actor, node
-	return store.RecordNodeTasks{Items: []store.RecordNodeTask{}, CanManage: true}, nil
+func (s *recordNodeTaskHTTPStore) ListRecordNodeTasks(_ context.Context, actor planningkit.Actor, _, _, node string) (domainplanning.RecordNodeTasks, error) {
+	s.actor, s.node = planningActorPrincipal(actor), node
+	return domainplanning.RecordNodeTasks{Items: []domainplanning.RecordNodeTask{}, CanManage: true}, nil
 }
 
-func (s *recordNodeTaskHTTPStore) GetRecordTaskNodeBinding(_ context.Context, actor store.Principal, _, _, task string) (store.RecordTaskNodeBinding, error) {
-	s.actor = actor
-	return store.RecordTaskNodeBinding{TaskID: task, BindingRevision: testTaskNodeBindingRevision}, nil
+func (s *recordNodeTaskHTTPStore) GetRecordTaskNodeBinding(_ context.Context, actor planningkit.Actor, _, _, task string) (domainplanning.RecordTaskNodeBinding, error) {
+	s.actor = planningActorPrincipal(actor)
+	return domainplanning.RecordTaskNodeBinding{TaskID: task, BindingRevision: testTaskNodeBindingRevision}, nil
 }
 
-func (s *recordNodeTaskHTTPStore) SetRecordTaskNode(_ context.Context, actor store.Principal, _, _, task string, input store.SetRecordTaskNodeInput) (store.RecordTaskNodeBinding, error) {
-	s.actor, s.input = actor, input
+func (s *recordNodeTaskHTTPStore) SetRecordTaskNode(_ context.Context, actor planningkit.Actor, _, _, task string, input domainplanning.SetRecordTaskNodeInput) (domainplanning.RecordTaskNodeBinding, error) {
+	s.actor, s.input = planningActorPrincipal(actor), input
 	s.writes++
-	return store.RecordTaskNodeBinding{TaskID: task, NodeID: input.NodeID, BindingRevision: input.BindingRevision}, nil
+	return domainplanning.RecordTaskNodeBinding{TaskID: task, NodeID: input.NodeID, BindingRevision: input.BindingRevision}, nil
 }
 
 func TestRecordNodeTaskHTTP(t *testing.T) {

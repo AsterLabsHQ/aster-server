@@ -81,7 +81,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	downstream := createRecord(projectB, "peer-task", "下游接收")
 	readPlan := func(project store.Project, item store.Record) store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, item.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, item.ID)
 		must(t, err)
 		return plan
 	}

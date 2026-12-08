@@ -169,6 +169,8 @@ var buildToolEdges = map[packagePair]string{
 	{"internal/testworld/metricsfixture", "internal/notificationkit"}:              "integration fixtures share metric chart reference types",
 	{"internal/testworld/planningfixture", "internal/domain/planning"}:             "integration fixtures exercise the planning service",
 	{"internal/testworld/planningfixture", "internal/planningkit"}:                 "integration fixtures share planning transaction contracts",
+	{"internal/testworld/planningfixture", "internal/workitemkit"}:                 "integration fixtures wire work-item transactional pipelines into planning",
+	{"internal/testworld/planningfixture", "internal/definitionkit/configmodel"}:   "integration fixtures share task template and plan configuration models",
 	{"internal/testworld/planningfixture", "internal/platform/db"}:                 "integration fixtures use the domain transaction manager",
 	{"internal/testworld/planningfixture", "internal/authz"}:                       "integration fixtures construct planning subjects",
 	{"internal/testworld/reviewfixture", "internal/domain/review"}:                 "integration fixtures exercise the review service",

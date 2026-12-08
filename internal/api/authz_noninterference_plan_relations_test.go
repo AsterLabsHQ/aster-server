@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -77,9 +78,9 @@ func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *t
 	}
 }
 
-func authzPlanDeliverableRelation(t *testing.T, body []byte, rootID string, port store.ProjectPlanDeliverableRelation) store.RecordPlanDeliverableRelation {
+func authzPlanDeliverableRelation(t *testing.T, body []byte, rootID string, port store.ProjectPlanDeliverableRelation) domainplanning.RecordPlanDeliverableRelation {
 	t.Helper()
-	var plan store.RecordPlan
+	var plan domainplanning.RecordPlan
 	if err := json.Unmarshal(body, &plan); err != nil {
 		t.Fatalf("decode plan: %v", err)
 	}
@@ -94,7 +95,7 @@ func authzPlanDeliverableRelation(t *testing.T, body []byte, rootID string, port
 		}
 	}
 	t.Fatalf("configured relation %s is missing from the plan: %s", port.RelationID, body)
-	return store.RecordPlanDeliverableRelation{}
+	return domainplanning.RecordPlanDeliverableRelation{}
 }
 
 func authzPlanDeliverableRelationDefinition() store.ProjectDefinition {

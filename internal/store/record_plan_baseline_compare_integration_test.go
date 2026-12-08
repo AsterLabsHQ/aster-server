@@ -56,7 +56,7 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Capture Baseline 1.
-	b1, err := repo.CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "初版基线"})
+	b1, err := store.PlanningForTest(repo).CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "初版基线"})
 	must(t, err)
 
 	// Mutate live plan: delay tKeep to 06-02..06-09 (+2d due, +60m est, assignee changed), archive tRemove (becomes removed), add tNew (added).
@@ -76,11 +76,11 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Capture Baseline 2.
-	b2, err := repo.CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "调整后基线"})
+	b2, err := store.PlanningForTest(repo).CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "调整后基线"})
 	must(t, err)
 
 	// Viewer (no edit permission) CAN compare b1 vs current plan and b1 vs b2; hidden tSecret omitted with partial=true!
-	vsLive, err := repo.CompareRecordPlanBaselines(ctx, viewer, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
+	vsLive, err := store.PlanningForTest(repo).CompareRecordPlanBaselines(ctx, viewer, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
 		BaselineID: b1.ID,
 	})
 	must(t, err)
@@ -118,7 +118,7 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 
 	// Compare baseline1 vs baseline2 with filters.
 	min2 := 2
-	vsB2, err := repo.CompareRecordPlanBaselines(ctx, viewer, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
+	vsB2, err := store.PlanningForTest(repo).CompareRecordPlanBaselines(ctx, viewer, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
 		BaselineID:          b1.ID,
 		TargetBaselineID:    b2.ID,
 		ChangedOnly:         true,
@@ -134,7 +134,7 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	}
 
 	// Read plan with baselineId overlay + criticalPath=true together!
-	plan, err := repo.RecordPlanWithOptions(ctx, viewer, project.ID, root.ID, store.RecordPlanOptions{
+	plan, err := store.PlanningForTest(repo).RecordPlanWithOptions(ctx, viewer, project.ID, root.ID, store.RecordPlanOptions{
 		CriticalPath: true,
 		BaselineID:   b1.ID,
 	})
@@ -165,14 +165,14 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 		Schedule: &store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
 	}, "")
 	must(t, err)
-	b3, err := repo.CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "删除前基线"})
+	b3, err := store.PlanningForTest(repo).CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "删除前基线"})
 	must(t, err)
 
 	// Delete both the visible task and the restricted secret task into recycle bin.
 	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, tDelVisible.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, tDelVisible.ID)))
 	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, tSecret.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, tSecret.ID)))
 
-	viewerAfterDel, err := repo.CompareRecordPlanBaselines(ctx, viewer, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
+	viewerAfterDel, err := store.PlanningForTest(repo).CompareRecordPlanBaselines(ctx, viewer, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
 		BaselineID: b3.ID,
 	})
 	must(t, err)
@@ -195,7 +195,7 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 		t.Fatalf("soft-deleted visible task did not appear as removed in baseline compare")
 	}
 
-	adminAfterDel, err := repo.CompareRecordPlanBaselines(ctx, admin, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
+	adminAfterDel, err := store.PlanningForTest(repo).CompareRecordPlanBaselines(ctx, admin, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
 		BaselineID: b3.ID,
 	})
 	must(t, err)
@@ -217,7 +217,7 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = db.ExecContext(ctx, `DELETE FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, tDelVisible.ID)
 	must(t, err)
-	adminAfterPurge, err := repo.CompareRecordPlanBaselines(ctx, admin, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
+	adminAfterPurge, err := store.PlanningForTest(repo).CompareRecordPlanBaselines(ctx, admin, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
 		BaselineID: b3.ID,
 	})
 	must(t, err)

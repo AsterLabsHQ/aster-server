@@ -26,7 +26,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	parent, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
-	pack, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
+	pack, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(pack.Items) != 2 || !slices.Equal(pack.Items[1].PredecessorIDs, []string{pack.Items[0].ID}) {
 		t.Fatalf("fixture did not create dependent work items: %+v", pack.Items)

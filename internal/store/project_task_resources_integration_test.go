@@ -88,7 +88,7 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 	}
 	apply := func(project store.Project, parent store.Record, packID string) store.Record {
 		t.Helper()
-		result, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, packID, store.ApplyTaskTemplateInput{})
+		result, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, packID, store.ApplyTaskTemplateInput{})
 		must(t, err)
 		if len(result.Items) != 1 {
 			t.Fatalf("expected one applied task, got %+v", result)
@@ -106,7 +106,7 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 	}
 	_, err = readWorkItemWorkspace(repo, ctx, editor, project.ID)
 	must(t, err)
-	catalog, err := repo.TaskTemplateCatalog(ctx, editor, project.ID)
+	catalog, err := store.PlanningForTest(repo).TaskTemplateCatalog(ctx, editor, project.ID)
 	must(t, err)
 	if len(catalog.Items) != 2 || catalog.Items[0].Items[0].ResourceID != "" || !slices.Equal(catalog.Items[0].Items[0].InputFieldIDs, []string{"note"}) {
 		t.Fatalf("ordinary catalog must retain effective authorized inputs only: %+v", catalog)

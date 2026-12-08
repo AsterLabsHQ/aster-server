@@ -52,7 +52,7 @@ func TestRecordPlanActivityRevisionsBatchLocalTaskPredecessorsOnPostgres(t *test
 		var plan store.RecordPlan
 		statements, err := tracer.capture(func() error {
 			var err error
-			plan, err = repo.RecordPlanWithOptions(ctx, actor, project.ID, root, store.RecordPlanOptions{CriticalPath: true})
+			plan, err = store.PlanningForTest(repo).RecordPlanWithOptions(ctx, actor, project.ID, root, store.RecordPlanOptions{CriticalPath: true})
 			return err
 		})
 		must(t, err)
@@ -83,7 +83,7 @@ func TestRecordPlanActivityRevisionsBatchLocalTaskPredecessorsOnPostgres(t *test
 	if after, _ := readPlan(editor, len(peers)); after != revision {
 		t.Fatal("a predecessor with an invisible ancestor changed the activity revision")
 	}
-	single, err := repo.RecordPlanActivityRevision(ctx, editor, project.ID, root, "record:"+target)
+	single, err := store.PlanningForTest(repo).RecordPlanActivityRevision(ctx, editor, project.ID, root, "record:"+target)
 	must(t, err)
 	if single.Revision != revision {
 		t.Fatal("the plan and single-activity query returned different revisions")

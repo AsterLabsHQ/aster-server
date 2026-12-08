@@ -197,7 +197,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	readBinding("required", "detached")
 	_, err = readWorkItemRecord(repo, ctx, admin, project.ID, requiredID)
 	must(t, err)
-	plan, err := repo.RecordPlan(ctx, admin, project.ID, parent.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, parent.ID)
 	must(t, err)
 	for _, row := range plan.Rows {
 		for _, item := range row.GeneratedDeliverables {

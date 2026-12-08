@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	planningapi "ones.local/backend/internal/api/planning"
 	"ones.local/backend/internal/store"
 )
 
@@ -155,7 +156,7 @@ func validateRecordPlanDraftReviewJSON(raw []byte, publishing bool) error {
 			return errors.New("a valid draft preview hash is required")
 		}
 		if value, present := fields["createBaseline"]; present {
-			if err := validateCreatePlanBaselineJSON(value); err != nil {
+			if err := planningapi.ValidateCreatePlanBaselineJSON(value); err != nil {
 				return err
 			}
 		}

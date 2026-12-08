@@ -173,7 +173,7 @@ func exerciseTemplateFlowGuards(t *testing.T, repo *store.Store, admin, qa store
 		}}}
 	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), projectID, projectContent(config))
 	must(t, err)
-	application, err := repo.ApplyTaskTemplate(ctx, qa, projectID, parentID, "guarded-pack", store.ApplyTaskTemplateInput{})
+	application, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, qa, projectID, parentID, "guarded-pack", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(application.Items) != 2 || application.Items[1].WorkflowID != "guarded-flow" {
 		t.Fatalf("generated tasks did not use the current adopted definition: %+v", application.Items)

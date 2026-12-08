@@ -106,19 +106,19 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	}
 
 	apply := store.ApplyTaskTemplateInput{AnchorDate: "2026-11-25"}
-	catalog, err := repo.TaskTemplateCatalog(ctx, lead, project.ID)
+	catalog, err := store.PlanningForTest(repo).TaskTemplateCatalog(ctx, lead, project.ID)
 	must(t, err)
 	if len(catalog.Items) != 1 || len(catalog.Items[0].Items[0].Values) != 0 {
 		t.Fatal("task template catalog exposed a protected configured value")
 	}
-	_, err = repo.ApplyTaskTemplate(ctx, lead, project.ID, item.ID, "protected-template", apply)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, lead, project.ID, item.ID, "protected-template", apply)
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-	batch, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, item.ID, "protected-template", apply)
+	batch, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, item.ID, "protected-template", apply)
 	must(t, err)
 	if len(batch.Items) != 1 || string(batch.Items[0].Values["evidence"]) != `"template-protected-value"` {
 		t.Fatal("administrator could not apply an authorized task template")
 	}
-	_, err = repo.ApplyTaskTemplate(ctx, lead, project.ID, item.ID, "protected-template", apply)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, lead, project.ID, item.ID, "protected-template", apply)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
 	title := "更新后的私有标题"

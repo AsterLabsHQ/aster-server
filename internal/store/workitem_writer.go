@@ -12,7 +12,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
-	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -92,6 +92,7 @@ func mergeWorkItemWriter(dst *workitemkit.Writer, src workitemkit.Writer) {
 }
 
 func (s *Store) withWorkItemWriter(ctx context.Context) context.Context {
+	ctx = s.withPlanningWriter(ctx)
 	writer := defaultTestWorkItemWriter
 	mergeWorkItemWriter(&writer, workitemkit.WriterFrom(ctx))
 	if s != nil {
@@ -345,10 +346,17 @@ func createRecordInputFromWorkItem(input workitemkit.CreateWorkItemInput) Create
 // pointing to unextracted planning tables (tasks, pending cross-project date
 // rules, node preset dependencies, deleted-record plan cleanup, and plan
 // deliverables / schedule / task templates).
-func WorkItemPlanningHooks(repo *Store) workitemkit.PlanningHooks {
+func WorkItemPlanningHooks(repo *Store, planningWriters ...planningkit.Writer) workitemkit.PlanningHooks {
+	var fallbackPlanning planningkit.Writer
+	if len(planningWriters) > 0 {
+		fallbackPlanning = planningWriters[0]
+	}
 	bindCtx := func(ctx context.Context) context.Context {
 		if repo != nil {
-			return repo.withNotificationWriter(ctx)
+			ctx = repo.withNotificationWriter(ctx)
+		}
+		if planningkit.WriterFrom(ctx).PlanCore == nil && fallbackPlanning.PlanCore != nil {
+			ctx = planningkit.WithWriter(ctx, fallbackPlanning)
 		}
 		return ctx
 	}
@@ -455,16 +463,20 @@ func WorkItemPlanningHooks(repo *Store) workitemkit.PlanningHooks {
 			},
 		},
 		InsertNodePresetDependencies: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, flow ProjectNodeFlow) error {
+			ctx = bindCtx(ctx)
 			return insertRecordNodePresets(ctx, tx, tenantID, projectID, recordID, flow)
 		},
 		CleanupDeletedRecordPlanData: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {
+			ctx = bindCtx(ctx)
 			if _, err := tx.ExecContext(ctx, `DELETE FROM cross_project_node_start_jobs
 				WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, tenantID, projectID, recordID); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, `DELETE FROM record_plan_baselines
-				WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, tenantID, projectID, recordID)
-			return err
+			writer, err := planCoreWriterFrom(ctx)
+			if err != nil {
+				return err
+			}
+			return writer.DeleteRecordPlanBaselinesForRecordTx(ctx, tx, tenantID, projectID, recordID)
 		},
 		PlanDeliverableAndSchedule: workitemkit.PlanDeliverableAndScheduleHooks{
 			NormalizeCreateTaskTemplate: func(actor workitemkit.Actor, selection *CreateRecordTaskTemplateInput) (*CreateRecordTaskTemplateInput, error) {
@@ -546,9 +558,11 @@ func WorkItemPlanningHooks(repo *Store) workitemkit.PlanningHooks {
 				return validateAutomationPlanDeliverables(ctx, access, sourceFromDeliverable(source), remaining)
 			},
 			RequirePlanDeliverablesCompleted: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitemkit.Record, nodeID string, taskDeliverables *ProjectPlanDeliverables) error {
+				ctx = bindCtx(ctx)
 				return requirePlanDeliverablesCompleted(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(record), nodeID, taskDeliverables)
 			},
 			CheckTaskPlanDeliverablesCompleted: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemkit.Record, collectCause bool) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkTaskPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(before), nil, collectCause)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
@@ -577,6 +591,7 @@ func WorkItemPlanningHooks(repo *Store) workitemkit.PlanningHooks {
 				return validateRecordMilestoneTaskDue(ctx, access, storeRecordFromWorkItem(before), due)
 			},
 			CheckRecordTransitionPredecessors: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemkit.Record, targetStatus string, collectCause bool) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkRecordTransitionPredecessors(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(before), targetStatus, collectCause)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
@@ -607,18 +622,22 @@ func WorkItemPlanningHooks(repo *Store) workitemkit.PlanningHooks {
 				return wakePlanNodeStarts(ctx, tx, principal, projectID, completedTaskIDs)
 			},
 			CheckTaskPredecessors: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemkit.Record, checkStart, checkFinish, collectCause bool) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkTaskPredecessors(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(before), checkStart, checkFinish, collectCause)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
 			CheckPlanActivityPredecessors: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, checkStart, checkFinish, collectCause bool) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkPlanActivityPredecessors(ctx, tx, tenantID, projectID, recordID, nodeID, checkStart, checkFinish, collectCause)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
 			CheckPlanActivityPredecessorsWithLocalNodes: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, checkStart, checkFinish, collectCause bool, completedLocalNodes []string) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkPlanActivityPredecessorsWithLocalNodes(ctx, tx, tenantID, projectID, recordID, nodeID, checkStart, checkFinish, collectCause, completedLocalNodes)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
 			LoadTaskDependencies: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, taskID string) ([]workitemkit.TaskDependencyEdge, error) {
+				ctx = bindCtx(ctx)
 				deps, err := loadTaskDependencies(ctx, tx, tenantID, projectID, taskID)
 				if err != nil {
 					return nil, err
@@ -630,10 +649,12 @@ func WorkItemPlanningHooks(repo *Store) workitemkit.PlanningHooks {
 				return edges, nil
 			},
 			CheckPlanDeliverablesCompleted: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitemkit.Record, nodeID string, taskDeliverables *ProjectPlanDeliverables, collectCause bool) (workitemkit.AutomationCause, error) {
+				ctx = bindCtx(ctx)
 				cause, err := checkPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(record), nodeID, taskDeliverables, nil, collectCause)
 				return workitemkit.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
 			},
 			RequireTaskPlanDeliverablesCompletedStatuses: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemkit.Record, plannedCategories map[string]string) error {
+				ctx = bindCtx(ctx)
 				return requireTaskPlanDeliverablesCompletedWithStatuses(ctx, tx, tenantID, projectID, storeRecordFromWorkItem(before), plannedCategories)
 			},
 			ValidatePlanDeliverableGeneration: func(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID string, admin, writing bool, source workitemkit.DeliverableSource, remaining *int, checkAudience bool) error {
@@ -653,9 +674,11 @@ func WorkItemPlanningHooks(repo *Store) workitemkit.PlanningHooks {
 				return generateRecordPlanDeliverablesAtEpoch(ctx, access, sourceFromDeliverable(source), epoch)
 			},
 			RecordHasPlanNodeDependencies: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (bool, error) {
+				ctx = bindCtx(ctx)
 				return recordHasPlanNodeDependencies(ctx, tx, tenantID, projectID, recordID)
 			},
 			AdvanceRecordNodeStartsWithCauses: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, graph workitemkit.RecordNodeGraph, state *workitemkit.RecordNodeState, current map[string]int, now time.Time, collectCause bool) error {
+				ctx = bindCtx(ctx)
 				return advanceRecordNodeStartsWithCauses(ctx, tx, tenantID, projectID, recordID, graph, state, current, now, collectCause)
 			},
 			RecordPlanDraftPermissions: func(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID string, admin, projectEditor, writing bool, record workitemkit.Record, flow *workitemkit.RecordFlowSnapshot) (bool, bool, error) {
@@ -968,9 +991,7 @@ func applyRecordRoleDefaultsFromBindings(kind ProjectWorkItemType, explicit map[
 func validateExpectedRoleDefaultsRevision(expected *int64) error {
 	return storeWorkItemErr(workitemkit.ValidateExpectedRoleDefaultsRevision(expected))
 }
-func normalizeRecordNodeRevisionIDs(ids []string) []string {
-	return workitemkit.NormalizeRecordNodeRevisionIDs(ids)
-}
+
 func buildRecordFlow(config ProjectDefinition, kind ProjectWorkItemType, workflowID string, fallback *Workflow) (recordFlowSnapshot, error) {
 	res, err := workitemkit.BuildRecordFlow(config, kind, workflowID, fallback)
 	return res, storeWorkItemErr(err)
@@ -999,9 +1020,7 @@ func applyRecordTransitionForm(values map[string]json.RawMessage, currentFields 
 func projectRecordNodeFlow(record Record, flow recordFlowSnapshot, state recordNodeState) RecordNodeFlow {
 	return workitemkit.ProjectRecordNodeFlow(workItemRecordFrom(record), flow, state)
 }
-func directedInitialLink(relationID, direction, recordID, peerID string) Link {
-	return workitemkit.DirectedInitialLink(relationID, direction, recordID, peerID)
-}
+
 func recordHasNewWorkflowVersionAtSQL(projectSource, definitionRevision string) string {
 	return workitemkit.RecordHasNewWorkflowVersionAtSQL(projectSource, definitionRevision)
 }
@@ -1039,11 +1058,6 @@ func confirmRecordNodeAttempt(attempt *RecordNodeAttempt, memberID string, alrea
 func newIdempotencyReceiptScope(actor Principal, projectID, operation, key string) idempotencyReceiptScope {
 	wiActor, _ := workItemActorFromPrincipal(actor)
 	return workitemkit.NewIdempotencyReceiptScope(wiActor, projectID, operation, key)
-}
-
-func appendLinkEvent(ctx context.Context, tx *sql.Tx, principal Principal, projectID, name string, link Link) error {
-	resource := eventResource{Type: "record_link", ID: eventkit.RecordLinkResourceID(principal.TenantID, projectID, link.RelationID, link.SourceID, link.TargetID)}
-	return appendEvent(ctx, tx, principal, projectID, name, resource, link)
 }
 
 func recordNodeFlow(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (*recordFlowSnapshot, error) {
@@ -1268,18 +1282,6 @@ func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx,
 		return nil, err
 	}
 	return pipeline.ReconcileDeliverableNodesWithCauseEvidenceTx(ctx, tx, wiActor, projectID, evidence, recordIDs...)
-}
-
-func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]Link, error) {
-	pipeline, err := recordPipelineFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	accessCtx, err := workItemAccessFromRecordAccess(access)
-	if err != nil {
-		return nil, err
-	}
-	return pipeline.InsertInitialRecordLinksTx(ctx, access.tx, accessCtx, links, newRecords, newParentID, publicationRevision)
 }
 
 func insertRecordLinkWithEvent(ctx context.Context, access recordAccess, link Link, definition Relation) error {

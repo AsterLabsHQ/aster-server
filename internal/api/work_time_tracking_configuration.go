@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	planningapi "ones.local/backend/internal/api/planning"
 	"ones.local/backend/internal/store"
 )
 
@@ -32,7 +33,7 @@ func validateDefinitionWorkPolicies(raw []byte) error {
 				if name != "baseline" {
 					return errors.New("use the baseline work item type property")
 				}
-				return validateDefinitionBaselinePolicyJSON(value)
+				return planningapi.ValidateDefinitionBaselinePolicyJSON(value)
 			}
 			if strings.EqualFold(name, "overallSchedule") {
 				if name != "overallSchedule" {

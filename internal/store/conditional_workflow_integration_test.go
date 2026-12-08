@@ -170,7 +170,7 @@ func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing
 	config.TaskTemplates[0].Items[1].InputFieldIDs = []string{"switch"}
 	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 	must(t, err)
-	_, err = repo.ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, "order-pack", store.ApplyTaskTemplateInput{
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, "order-pack", store.ApplyTaskTemplateInput{
 		ItemValues: map[string]map[string]json.RawMessage{"second": selectActive},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_dependency")
@@ -179,7 +179,7 @@ func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing
 	if count != 1 {
 		t.Fatalf("workflow selected by a predecessor task left a partial batch: %d", count)
 	}
-	applied, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, "order-pack", store.ApplyTaskTemplateInput{})
+	applied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, "order-pack", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(applied.Items) != 2 || applied.Items[1].WorkflowID != "guarded-flow" ||
 		!slices.Equal(applied.Items[1].PredecessorIDs, []string{applied.Items[0].ID}) {

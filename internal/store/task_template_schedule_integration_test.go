@@ -38,7 +38,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 		t.Fatalf("parent should not apply a template automatically: %+v", manualParent)
 	}
 	manualChild := create(store.CreateRecordInput{TypeID: "task", Title: "实施", OwnerID: manualParent.ID})
-	applied, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, config.TaskTemplates[0].ID, store.ApplyTaskTemplateInput{})
+	applied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, config.TaskTemplates[0].ID, store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(applied.Items) != 2 || applied.Items[0].Schedule != nil || applied.Items[0].Revision != 1 {
 		t.Fatalf("pinning a baseline should leave dates and task revision unchanged: %+v", applied)
@@ -59,7 +59,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	if newTask.Schedule != nil || newTask.Revision != 1 {
 		t.Fatalf("default application added a schedule or a revision: %+v", newTask)
 	}
-	retry, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, config.TaskTemplates[0].ID, store.ApplyTaskTemplateInput{})
+	retry, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, config.TaskTemplates[0].ID, store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(retry.Items) != 2 || retry.Items[0].ID != oldTask.ID {
 		t.Fatalf("replay did not retain original tasks: %+v", retry)
@@ -130,7 +130,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "研发计划"}, "")
 	must(t, err)
 	preview := func(actor store.Principal, date, direction string) (store.TaskTemplateSchedulePreview, error) {
-		return repo.PreviewTaskTemplateSchedule(ctx, actor, project.ID, parent.ID, templateID,
+		return store.PlanningForTest(repo).PreviewTaskTemplateSchedule(ctx, actor, project.ID, parent.ID, templateID,
 			store.TaskTemplateScheduleInput{AnchorDate: date, ScheduleDirection: direction})
 	}
 	assertDates := func(result store.TaskTemplateSchedulePreview, expected [][3]string) {
@@ -171,7 +171,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 
 	applyInput := store.ApplyTaskTemplateInput{AnchorDate: "2026-11-27", ScheduleDirection: "forward",
 		ExpectedCalendarRevision: &forward.CalendarRevision, ExpectedConfigRevision: &forward.ConfigRevision}
-	applied, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, templateID, applyInput)
+	applied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, templateID, applyInput)
 	must(t, err)
 	if applied.CalendarRevision == nil || *applied.CalendarRevision != calendar.Revision || len(applied.Items) != len(forward.Items) {
 		t.Fatalf("application did not record the exact preview calendar: %+v", applied)
@@ -192,7 +192,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	calendar.Rules = append(calendar.Rules, planningfixture.WorkCalendarRule{Date: "2026-11-27", Working: false})
 	updated, err := store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, calendar)
 	must(t, err)
-	replayed, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, templateID, applyInput)
+	replayed, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, templateID, applyInput)
 	must(t, err)
 	if !reflect.DeepEqual(applied, replayed) {
 		t.Fatalf("calendar update changed an existing application receipt: %+v", replayed)
@@ -229,7 +229,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{Name: "复制计划", SpaceID: project.SpaceID, TemplateID: snapshot.ID})
 	must(t, err)
-	copied, err := repo.TaskTemplateCatalog(ctx, admin, clone.ID)
+	copied, err := store.PlanningForTest(repo).TaskTemplateCatalog(ctx, admin, clone.ID)
 	must(t, err)
 	if !reflect.DeepEqual(copied.Items, config.TaskTemplates) {
 		t.Fatalf("project template copy lost baseline workdays: %+v", copied.Items)
@@ -239,10 +239,10 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
-	_, err = repo.PreviewTaskTemplateSchedule(ctx, admin, project.ID, archived.ID, templateID,
+	_, err = store.PlanningForTest(repo).PreviewTaskTemplateSchedule(ctx, admin, project.ID, archived.ID, templateID,
 		store.TaskTemplateScheduleInput{AnchorDate: applyInput.AnchorDate, ScheduleDirection: applyInput.ScheduleDirection})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.ApplyTaskTemplate(ctx, admin, project.ID, archived.ID, templateID, applyInput)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, archived.ID, templateID, applyInput)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 }
 
@@ -277,7 +277,7 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 	pending := create("待套用任务模板", nil, "")
 	preview := func(parentID, anchor, direction string) store.TaskTemplateSchedulePreview {
 		t.Helper()
-		result, err := repo.PreviewTaskTemplateSchedule(ctx, admin, project.ID, parentID, templateID,
+		result, err := store.PlanningForTest(repo).PreviewTaskTemplateSchedule(ctx, admin, project.ID, parentID, templateID,
 			store.TaskTemplateScheduleInput{AnchorDate: anchor, ScheduleDirection: direction})
 		must(t, err)
 		return result
@@ -302,11 +302,11 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 	})
 	input := store.ApplyTaskTemplateInput{AnchorDate: "2026-12-07", ScheduleDirection: "forward",
 		ExpectedConfigRevision: &forward.ConfigRevision, ExpectedCalendarRevision: &forward.CalendarRevision}
-	applied, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, templateID, input)
+	applied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, templateID, input)
 	must(t, err)
 	assertGenerated := func(rootID string, ids []string, items []store.TaskTemplateScheduleItem) {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, rootID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, rootID)
 		must(t, err)
 		rows := make(map[string]store.RecordPlanRow, len(plan.Rows))
 		for _, row := range plan.Rows {
@@ -346,9 +346,9 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 	config.TaskTemplates[0].Items[1].ScheduleExcludedPredecessorIDs = nil
 	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
-	_, err = repo.ApplyTaskTemplate(ctx, admin, project.ID, pending.ID, templateID, input)
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, pending.ID, templateID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
-	replayed, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, templateID, input)
+	replayed, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, templateID, input)
 	must(t, err)
 	if !reflect.DeepEqual(replayed, applied) {
 		t.Fatalf("publishing new settings changed the original manual receipt: %+v", replayed)

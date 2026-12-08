@@ -152,7 +152,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	cutoff := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -2)
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, record.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID), RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: store.Schedule{DueDate: cutoff.Format(time.DateOnly)}}},
 		},
@@ -225,7 +225,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 				},
 			}, "")
 			must(t, err)
-			plan, err := repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
+			plan, err := store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
 				RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID), RecordPlanSettings: store.RecordPlanSettings{
 					NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: store.Schedule{DueDate: cutoff.Format(time.DateOnly)}}},
 				},

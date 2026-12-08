@@ -30,7 +30,9 @@ import (
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainopenplatform "ones.local/backend/internal/domain/openplatform"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	querymetrics "ones.local/backend/internal/query/metrics"
@@ -43,31 +45,11 @@ import (
 )
 
 type Store interface {
-	TaskTemplateCatalog(context.Context, store.Principal, string) (store.TaskTemplateCatalog, error)
-	PreviewTaskTemplateSchedule(context.Context, store.Principal, string, string, string, store.TaskTemplateScheduleInput) (store.TaskTemplateSchedulePreview, error)
-	ApplyTaskTemplate(context.Context, store.Principal, string, string, string, store.ApplyTaskTemplateInput) (store.ApplyTaskTemplateResult, error)
-	RecordPlan(context.Context, store.Principal, string, string) (store.RecordPlan, error)
-	RecordPlanWithOptions(context.Context, store.Principal, string, string, store.RecordPlanOptions) (store.RecordPlan, error)
-	RecordPlanActivityRevision(context.Context, store.Principal, string, string, string) (store.RecordPlanActivityRevisionResult, error)
-	UpdateRecordPlan(context.Context, store.Principal, string, string, store.UpdateRecordPlanInput) (store.RecordPlanSettings, error)
-	ListRecordPlanBaselines(context.Context, store.Principal, string, string) (store.RecordPlanBaselineList, error)
-	RecordPlanBaseline(context.Context, store.Principal, string, string, string) (store.RecordPlanBaseline, error)
-	CreateRecordPlanBaseline(context.Context, store.Principal, string, string, store.CreateRecordPlanBaselineInput) (store.RecordPlanBaselineSummary, error)
-	UpdateRecordPlanBaseline(context.Context, store.Principal, string, string, string, store.UpdateRecordPlanBaselineInput) (store.RecordPlanBaselineSummary, error)
-	DeleteRecordPlanBaseline(context.Context, store.Principal, string, string, string) error
-	BatchCreateRecordPlanBaselines(context.Context, store.Principal, string, store.BatchCreateRecordPlanBaselinesInput) (store.BatchCreateRecordPlanBaselinesResult, error)
-	CompareRecordPlanBaselines(context.Context, store.Principal, string, string, store.CompareRecordPlanBaselinesInput) (store.RecordPlanBaselineCompareResult, error)
 	RecordPlanDraft(context.Context, store.Principal, string, string) (store.RecordPlanDraft, error)
 	SaveRecordPlanDraft(context.Context, store.Principal, string, string, store.SaveRecordPlanDraftInput) (store.RecordPlanDraft, error)
 	ResetRecordPlanDraft(context.Context, store.Principal, string, string, store.ResetRecordPlanDraftInput) (store.RecordPlanDraft, error)
 	PreviewRecordPlanDraft(context.Context, store.Principal, string, string, store.PreviewRecordPlanDraftInput) (store.RecordPlanDraftPreview, error)
 	PublishRecordPlanDraft(context.Context, store.Principal, string, string, store.PublishRecordPlanDraftInput) (store.RecordPlanDraftPublishResult, error)
-	ListRecordNodeTasks(context.Context, store.Principal, string, string, string) (store.RecordNodeTasks, error)
-	GetRecordTaskNodeBinding(context.Context, store.Principal, string, string, string) (store.RecordTaskNodeBinding, error)
-	SetRecordTaskNode(context.Context, store.Principal, string, string, string, store.SetRecordTaskNodeInput) (store.RecordTaskNodeBinding, error)
-	UpdateRecordPlanDateRules(context.Context, store.Principal, string, string, store.UpdateRecordPlanDateRulesInput) (store.UpdateRecordPlanDateRulesResult, error)
-	UpdateRecordPlanTaskDependencies(context.Context, store.Principal, string, string, string, store.UpdateRecordPlanTaskDependenciesInput) (store.RecordPlanTaskDependencyResult, error)
-	UpdateRecordPlanActivityDependencies(context.Context, store.Principal, string, string, store.UpdateRecordPlanActivityDependenciesInput) (store.RecordPlanActivityDependencyResult, error)
 	ListCrossProjectPlanDependencies(context.Context, store.Principal, string, string, store.CrossProjectPlanDependencyQuery) (store.CrossProjectPlanDependencyPage, error)
 	UpdateCrossProjectPlanDependency(context.Context, store.Principal, string, string, store.UpdateCrossProjectPlanDependencyInput) (store.RecordPlanActivityDependencyResult, error)
 	ListCrossProjectPlanDateRules(context.Context, store.Principal, string, string, store.CrossProjectPlanDateRuleQuery) (store.CrossProjectPlanDateRulePage, error)
@@ -105,6 +87,10 @@ type Config struct {
 	WorkTime         planningapi.WorkTimeStore
 	DateRuleBindings planningapi.DateRuleBindingsStore
 	PersonalPlan     planningapi.PersonalPlanStore
+	TaskTemplates    planningapi.TaskTemplatesStore
+	NodeTasks        planningapi.NodeTasksStore
+	RecordPlan       planningapi.RecordPlanStore
+	PlanBaselines    planningapi.PlanBaselinesStore
 	Planning         planningapi.Service
 	OpenPlatform     openplatformapi.Service
 	Automation       automationapi.Service
@@ -185,6 +171,10 @@ type service struct {
 	workTime         planningapi.WorkTimeStore
 	dateRuleBindings planningapi.DateRuleBindingsStore
 	personalPlan     planningapi.PersonalPlanStore
+	taskTemplates    planningapi.TaskTemplatesStore
+	nodeTasks        planningapi.NodeTasksStore
+	recordPlan       planningapi.RecordPlanStore
+	planBaselines    planningapi.PlanBaselinesStore
 	planning         planningapi.Service
 	views            viewsapi.Reader
 	viewsWrite       viewsapi.WriteService
@@ -213,6 +203,14 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	if len(cfg.WebhookSigningKey) != 0 && len(cfg.WebhookSigningKey) != 32 {
 		return errors.New("api webhook signing key must contain 32 bytes")
 	}
+	if planningSvc, ok := cfg.Planning.(*domainplanning.Service); ok && planningSvc != nil {
+		if workItemSvc, ok := cfg.WorkItem.(*domainworkitem.Service); ok && workItemSvc != nil {
+			planningSvc.BindWorkItemWriter(workItemSvc.Writer())
+		}
+		if repo, ok := storage.(*store.Store); ok && repo != nil {
+			repo.BindPlanningWriter(planningSvc.Writer())
+		}
+	}
 	svc := service{
 		storage:          storage,
 		healthCheck:      cfg.HealthCheck,
@@ -222,6 +220,10 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		workTime:         cfg.WorkTime,
 		dateRuleBindings: cfg.DateRuleBindings,
 		personalPlan:     cfg.PersonalPlan,
+		taskTemplates:    cfg.TaskTemplates,
+		nodeTasks:        cfg.NodeTasks,
+		recordPlan:       cfg.RecordPlan,
+		planBaselines:    cfg.PlanBaselines,
 		planning:         cfg.Planning,
 		views:            cfg.Views,
 		viewsWrite:       cfg.ViewsWrite,

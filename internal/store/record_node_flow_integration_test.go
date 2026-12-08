@@ -487,7 +487,7 @@ func exerciseNodeTaskPredecessors(t *testing.T, repo *store.Store, actor store.P
 		}}}
 	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), projectID, projectContent(config))
 	must(t, err)
-	application, err := repo.ApplyTaskTemplate(ctx, actor, projectID, parentID, "node-steps", store.ApplyTaskTemplateInput{})
+	application, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, actor, projectID, parentID, "node-steps", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(application.Items) != 2 || application.Items[1].WorkflowID != "step-flow" ||
 		!slices.Equal(application.Items[1].PredecessorIDs, []string{application.Items[0].ID}) {

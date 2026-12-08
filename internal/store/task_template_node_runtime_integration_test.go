@@ -104,7 +104,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	}
 	assertDependencies := func(record store.Record, rowID string, expected ...store.PlanActivityDependency) {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, owner, project.ID, record.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, owner, project.ID, record.ID)
 		must(t, err)
 		for _, row := range plan.Rows {
 			if row.ID == rowID && reflect.DeepEqual(row.ActivityDependencies, expected) {
@@ -136,7 +136,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	brief, verify, announce := parent.TaskTemplateApplication.TaskIDs[0], parent.TaskTemplateApplication.TaskIDs[1], parent.TaskTemplateApplication.TaskIDs[2]
 	assertNodeTasks := func(actor store.Principal, record, nodeID string, ids ...string) {
 		t.Helper()
-		listed, err := repo.ListRecordNodeTasks(ctx, actor, project.ID, record, nodeID)
+		listed, err := store.PlanningForTest(repo).ListRecordNodeTasks(ctx, actor, project.ID, record, nodeID)
 		must(t, err)
 		got := make([]string, 0, len(listed.Items))
 		for _, item := range listed.Items {
@@ -194,7 +194,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 
 	removedParent := create("解除首节点前置", "", &store.CreateRecordTaskTemplateInput{ID: "scoped"}, "")
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, removedParent.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, removedParent.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, owner, project.ID, removedParent.ID, "node:"+removedParent.ID+":intake"), TargetID: "node:" + removedParent.ID + ":intake",
 		Remove: []string{"record:" + removedParent.TaskTemplateApplication.TaskIDs[0]},
 	})
@@ -216,11 +216,11 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if visibleFallback.TaskTemplateApplication == nil || visibleFallback.TaskTemplateApplication.TemplateID != "generic" {
 		t.Fatalf("unreadable scoped fallback blocked the readable generic fallback: %+v", visibleFallback)
 	}
-	_, err = repo.PreviewTaskTemplateSchedule(ctx, owner, project.ID, other.ID, "scoped", store.TaskTemplateScheduleInput{
+	_, err = store.PlanningForTest(repo).PreviewTaskTemplateSchedule(ctx, owner, project.ID, other.ID, "scoped", store.TaskTemplateScheduleInput{
 		AnchorDate: "2026-11-26", ScheduleDirection: "forward",
 	})
 	requireDomainError(t, err, http.StatusConflict, "task_template_parent_workflow_mismatch")
-	_, err = repo.ApplyTaskTemplate(ctx, owner, project.ID, other.ID, "scoped", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, other.ID, "scoped", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusConflict, "task_template_parent_workflow_mismatch")
 
 	existing := create("已启动的交付事项", "", &store.CreateRecordTaskTemplateInput{Skip: true}, "")
@@ -231,7 +231,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if fresh.TaskTemplateApplication == nil || len(fresh.TaskTemplateApplication.TaskIDs) != 3 {
 		t.Fatalf("a fresh isolated template graph must remain usable by an editor: %+v", fresh.TaskTemplateApplication)
 	}
-	_, err = repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "scoped", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "scoped", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_predecessor_incomplete")
 	var children int
 	err = db.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE tenant_id=$1 AND project_id=$2 AND owner_id=$3`,
@@ -240,25 +240,25 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if children != 0 {
 		t.Fatalf("rejected template left child tasks: %d", children)
 	}
-	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "manual", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "manual", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
-	manual, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "manual", store.ApplyTaskTemplateInput{})
+	manual, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "manual", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(manual.Items) != 1 || getFlow(existing).Revision != existing.Revision+1 {
 		t.Fatalf("manual node dependency should advance parent exactly once: %+v", manual)
 	}
 	assertDependencies(existing, "node:"+existing.ID+":review", store.PlanActivityDependency{PredecessorID: "record:" + manual.Items[0].ID, Kind: ff, ScheduleLinked: &unlinked})
-	repeated, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "manual", store.ApplyTaskTemplateInput{})
+	repeated, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "manual", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(repeated.Items) != 1 || repeated.Items[0].ID != manual.Items[0].ID || getFlow(existing).Revision != existing.Revision+1 {
 		t.Fatalf("manual replay duplicated application or advanced the parent: %+v", repeated)
 	}
-	overlay, err := repo.UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, existing.ID, store.UpdateRecordPlanActivityDependenciesInput{
+	overlay, err := store.PlanningForTest(repo).UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, existing.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, owner, project.ID, existing.ID, "node:"+existing.ID+":review"), TargetID: "node:" + existing.ID + ":review",
 		Set: []store.PlanActivityDependency{{PredecessorID: "node:" + existing.ID + ":finance", Kind: ff}},
 	})
 	must(t, err)
-	_, err = repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "cycle-on-overlay", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "cycle-on-overlay", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_cycle")
 	err = db.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE tenant_id=$1 AND project_id=$2 AND owner_id=$3`,
 		owner.TenantID, project.ID, existing.ID).Scan(&children)
@@ -267,19 +267,19 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 		t.Fatalf("runtime cycle left child tasks or advanced the parent: %d", children)
 	}
 	assertNodeTasks(owner, existing.ID, "finance")
-	_, err = repo.PreviewTaskTemplateSchedule(ctx, editor, project.ID, existing.ID, "node-owned", store.TaskTemplateScheduleInput{
+	_, err = store.PlanningForTest(repo).PreviewTaskTemplateSchedule(ctx, editor, project.ID, existing.ID, "node-owned", store.TaskTemplateScheduleInput{
 		AnchorDate: "2026-11-26", ScheduleDirection: "forward",
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "node-owned", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "node-owned", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	_, err = repo.PreviewTaskTemplateSchedule(ctx, editor, project.ID, existing.ID, "restricted-node-owned", store.TaskTemplateScheduleInput{
+	_, err = store.PlanningForTest(repo).PreviewTaskTemplateSchedule(ctx, editor, project.ID, existing.ID, "restricted-node-owned", store.TaskTemplateScheduleInput{
 		AnchorDate: "2026-11-26", ScheduleDirection: "forward",
 	})
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
-	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "restricted-node-owned", store.ApplyTaskTemplateInput{})
+	_, err = store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "restricted-node-owned", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
-	restricted, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "restricted-node-owned", store.ApplyTaskTemplateInput{})
+	restricted, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "restricted-node-owned", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(restricted.Items) != 1 {
 		t.Fatalf("restricted preset did not create a task: %+v", restricted)
@@ -288,30 +288,30 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 		t.Fatalf("fixture needs a normally visible child record: %v", err)
 	}
 	for _, retry := range []store.ApplyTaskTemplateInput{{}, {AnchorDate: "2026-11-26"}} {
-		denied, err := repo.ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "restricted-node-owned", retry)
+		denied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "restricted-node-owned", retry)
 		requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
 		if len(denied.Items) != 0 {
 			t.Fatalf("replay returned restricted application mapping: %+v", denied)
 		}
 	}
-	allowedRetry, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "restricted-node-owned", store.ApplyTaskTemplateInput{})
+	allowedRetry, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "restricted-node-owned", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(allowedRetry.Items) != 1 || allowedRetry.Items[0].ID != restricted.Items[0].ID {
 		t.Fatalf("authorized retry did not replay existing task: %+v", allowedRetry)
 	}
-	dateApplied, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "restricted-date-rule", store.ApplyTaskTemplateInput{})
+	dateApplied, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "restricted-date-rule", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(dateApplied.Items) != 1 {
 		t.Fatalf("restricted date rule did not create its child: %+v", dateApplied)
 	}
 	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, dateApplied.Items[0].ID)
 	must(t, err)
-	deniedDateReplay, err := repo.ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "restricted-date-rule", store.ApplyTaskTemplateInput{})
+	deniedDateReplay, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "restricted-date-rule", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
 	if len(deniedDateReplay.Items) != 0 {
 		t.Fatalf("replay exposed a task bound by a restricted date rule: %+v", deniedDateReplay)
 	}
-	dateReplay, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "restricted-date-rule", store.ApplyTaskTemplateInput{})
+	dateReplay, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "restricted-date-rule", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(dateReplay.Items) != 1 || dateReplay.Items[0].ID != dateApplied.Items[0].ID {
 		t.Fatalf("authorized date rule application replay changed its child: %+v", dateReplay)
@@ -345,14 +345,14 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if redacted.ID != createdRestricted.ID || redacted.TaskTemplateApplication != nil {
 		t.Fatalf("create replay leaked former restricted application metadata: %+v", redacted)
 	}
-	preview, err := repo.PreviewTaskTemplateSchedule(ctx, owner, project.ID, existing.ID, "node-owned", store.TaskTemplateScheduleInput{
+	preview, err := store.PlanningForTest(repo).PreviewTaskTemplateSchedule(ctx, owner, project.ID, existing.ID, "node-owned", store.TaskTemplateScheduleInput{
 		AnchorDate: "2026-11-26", ScheduleDirection: "forward",
 	})
 	must(t, err)
 	if len(preview.Items) != 1 || preview.Items[0].OwnerNodeID != "review" {
 		t.Fatalf("schedule preview lost template ownership: %+v", preview)
 	}
-	bound, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "node-owned", store.ApplyTaskTemplateInput{})
+	bound, err := store.PlanningForTest(repo).ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "node-owned", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(bound.Items) != 1 || getFlow(existing).Revision != overlay.Revision {
 		t.Fatalf("applying ownership-only template mutated the parent's dependency revision: %+v", bound)

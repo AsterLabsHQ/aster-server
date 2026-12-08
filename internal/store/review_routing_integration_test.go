@@ -114,7 +114,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 			Values:          map[string]json.RawMessage{"highload": json.RawMessage("false")},
 			RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 		must(t, err)
-		plan, err := repo.RecordPlan(ctx, admin, project.ID, item.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, item.ID)
 		must(t, err)
 		for _, row := range plan.Rows {
 			if row.Kind != "node" || row.NodeID != "review" {
@@ -143,7 +143,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 	blocked := requirement("要素未通过", "nogo")
 	requireDomainError(t, act(blocked.ID, "review", "go"), http.StatusConflict, "plan_deliverable_conclusion_unmet")
 	requireNodeState(t, nodeFlow(blocked.ID), "review", "active")
-	plan, err := repo.RecordPlan(ctx, admin, project.ID, blocked.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, project.ID, blocked.ID)
 	must(t, err)
 	for _, row := range plan.Rows {
 		for _, element := range row.GeneratedDeliverables {

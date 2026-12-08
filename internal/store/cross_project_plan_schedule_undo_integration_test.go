@@ -43,7 +43,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	}
 	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, downstream.ID, edge)
 	must(t, err)
-	_, err = repo.UpdateRecordPlan(ctx, admin, target.ID, downstream.ID, store.UpdateRecordPlanInput{
+	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, target.ID, downstream.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, target.ID, downstream.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, target.ID, downstream.ID),
 		RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: store.Schedule{EstimateMinutes: &estimate}}},
@@ -88,7 +88,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 		t.Helper()
 		current, err := readWorkItemRecord(repo, ctx, admin, source.ID, upstream.ID)
 		must(t, err)
-		plan, err := repo.RecordPlan(ctx, admin, target.ID, downstream.ID)
+		plan, err := store.PlanningForTest(repo).RecordPlan(ctx, admin, target.ID, downstream.ID)
 		must(t, err)
 		return scheduleState{upstream: current, target: plan}
 	}

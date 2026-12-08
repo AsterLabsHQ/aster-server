@@ -143,7 +143,7 @@ func TestRecordPlanDraftRevisionFencesMilestoneEndpointOnPostgres(t *testing.T) 
 	must(t, err)
 
 	intake, milestone, taskRow := "node:"+root.ID+":intake", "node:"+root.ID+":review", "record:"+task.ID
-	plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+	plan, err := store.PlanningForTest(repo).RecordPlan(ctx, editor, project.ID, root.ID)
 	must(t, err)
 	flags := make(map[string]bool)
 	var nodes int

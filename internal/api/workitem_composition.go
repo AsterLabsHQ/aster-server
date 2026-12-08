@@ -3,30 +3,68 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
+	planningapi "ones.local/backend/internal/api/planning"
 	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/domain/notification"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/notificationkit"
+	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/workitemkit"
 )
 
+func newEmbeddedPlanningService(repo *store.Store, crossSpace crossspacekit.Hooks) *domainplanning.Service {
+	var svc *domainplanning.Service
+	svc = domainplanning.NewService(nil, domainplanning.WorkTimeCollaborators{},
+		domainplanning.WithProjectEvents(planningkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, projectID, eventType, resourceType, resourceID string, revision int64, details any) error {
+			if _, ok := notificationkit.WriterFrom(ctx); !ok {
+				ctx = notificationkit.WithWriter(ctx, notification.Writer())
+			}
+			if svc != nil && planningkit.WriterFrom(ctx).PlanCore == nil {
+				ctx = planningkit.WithWriter(ctx, svc.Writer())
+			}
+			if crossSpace.OnProjectEvent != nil && crossspacekit.HooksFrom(ctx).OnProjectEvent == nil {
+				ctx = crossspacekit.WithHooks(ctx, crossSpace)
+			}
+			return store.AppendPlanningProjectEventTx(ctx, tx, actor, projectID, eventType, resourceType, resourceID, revision, details)
+		})),
+		domainplanning.WithWorkItemWriter(domainworkitem.Writer()),
+	)
+	if repo != nil {
+		// Ensure standalone repo callers also have planning contracts if not already set.
+		_ = repo
+	}
+	return svc
+}
+
 // NewWorkItemService connects the workitem domain directly to domain/search,
 // domain/definition record flow pinning, domain/review issue gates,
 // domain/crossspace hooks, and narrow unextracted planning hooks, and binds its
 // transactional RecordPipeline onto repo.
 func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...domainworkitem.Option) *domainworkitem.Service {
+	var crossSpace crossspacekit.Hooks
+	if repo != nil {
+		crossSpace = repo.CrossSpaceHooks()
+	} else if tx != nil && tx.DB() != nil {
+		crossSpace = NewCrossSpaceService(tx.DB()).Hooks()
+	}
+	embeddedPlanning := newEmbeddedPlanningService(repo, crossSpace)
 	all := make([]domainworkitem.Option, 0, len(opts)+8)
 	all = append(all,
 		domainworkitem.WithSearchWriter(domainsearch.Writer()),
@@ -34,17 +72,14 @@ func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...dom
 		domainworkitem.WithReviewWriter(review.Writer()),
 		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
 		domainworkitem.WithLinkCollaborators(store.WorkItemLinkCollaborators(repo)),
-		domainworkitem.WithPlanningHooks(store.WorkItemPlanningHooks(repo)),
+		domainworkitem.WithPlanningHooks(store.WorkItemPlanningHooks(repo, embeddedPlanning.Writer())),
 	)
-	if repo != nil {
-		if hooks := repo.CrossSpaceHooks(); hooks.Writer.WriteInitialLinks != nil || hooks.OnProjectEvent != nil {
-			all = append(all, domainworkitem.WithCrossSpaceHooks(hooks))
-		}
-	} else if tx != nil && tx.DB() != nil {
-		all = append(all, domainworkitem.WithCrossSpaceHooks(NewCrossSpaceService(tx.DB()).Hooks()))
+	if crossSpace.Writer.WriteInitialLinks != nil || crossSpace.OnProjectEvent != nil {
+		all = append(all, domainworkitem.WithCrossSpaceHooks(crossSpace))
 	}
 	all = append(all, opts...)
 	svc := domainworkitem.NewService(tx, all...)
+	embeddedPlanning.BindWorkItemWriter(svc.Writer())
 	if repo != nil {
 		repo.BindWorkItemPipeline(svc.Pipeline())
 	}
@@ -52,17 +87,20 @@ func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...dom
 }
 
 func newWorkItemPipelineService(tx *platformdb.TxManager, repo *store.Store, crossSpace crossspacekit.Hooks) *domainworkitem.Service {
+	embeddedPlanning := newEmbeddedPlanningService(repo, crossSpace)
 	opts := []domainworkitem.Option{
 		domainworkitem.WithSearchWriter(domainsearch.Writer()),
 		domainworkitem.WithRecordFlowWriter(definition.RecordFlowWriter()),
 		domainworkitem.WithReviewWriter(review.Writer()),
 		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
-		domainworkitem.WithPlanningHooks(store.WorkItemPlanningHooks(repo)),
+		domainworkitem.WithPlanningHooks(store.WorkItemPlanningHooks(repo, embeddedPlanning.Writer())),
 	}
 	if crossSpace.Writer.WriteInitialLinks != nil || crossSpace.OnProjectEvent != nil {
 		opts = append(opts, domainworkitem.WithCrossSpaceHooks(crossSpace))
 	}
-	return domainworkitem.NewService(tx, opts...)
+	svc := domainworkitem.NewService(tx, opts...)
+	embeddedPlanning.BindWorkItemWriter(svc.Writer())
+	return svc
 }
 
 func workItemPrincipal(actor workitemkit.Actor) (store.Principal, error) {
@@ -196,4 +234,91 @@ func (svc service) bindWorkItem(method, path string, credentials authz.Credentia
 
 func invalidWorkItemApplicationToken() error {
 	return &errs.Error{Status: http.StatusUnauthorized, Code: "invalid_token", Message: "应用访问令牌无效或已过期"}
+}
+
+func validateCreateRecordJSON(raw []byte) error {
+	var hasBusinessLine, skipBusinessLineDefault bool
+	err := validateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
+		for _, character := range name {
+			if character > 0x7f {
+				return errors.New("work item property names must be ASCII")
+			}
+		}
+		switch name {
+		case "ownernodeid":
+			var id string
+			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
+				return errors.New("invalid owner node identifier")
+			}
+		case "businesslineid":
+			var id string
+			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
+				return errors.New("invalid business line identifier")
+			}
+			hasBusinessLine = true
+		case "expectedbusinesslinedirectoryrevision":
+			if !nonnegativeJSONRevision(value) {
+				return errors.New("expected business line directory revision must be nonnegative")
+			}
+		case "skipbusinesslinedefault":
+			if err := json.Unmarshal(value, &skipBusinessLineDefault); err != nil {
+				return err
+			}
+		case "roleappearanceoverrides":
+			return validateRoleAppearanceOverridesJSON(value, false)
+		case "tasktemplate":
+			return planningapi.ValidateTaskTemplateRequestJSON(value)
+		case "crossspacefieldvalues":
+			return crossSpaceJSONValidation().ValidateCrossSpaceFieldValuesJSON(value)
+		case "crossspacerelatedview":
+			return crossSpaceJSONValidation().ValidateCreateRecordCrossSpaceViewJSON(value)
+		case "initiallinks":
+			var links []json.RawMessage
+			if err := json.Unmarshal(value, &links); err != nil {
+				return err
+			}
+			for _, link := range links {
+				if err := validateCreateRecordInitialLinkJSON(link); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if hasBusinessLine && skipBusinessLineDefault {
+		return errors.New("supply a business line identifier or skip the default")
+	}
+	return nil
+}
+
+func validateCreateRecordInitialLinkJSON(raw json.RawMessage) error {
+	if err := validateObjectProperties(raw, "relationId", "direction", "recordId", "viewId", "sourceId", "expectedFormId", "expectedAnchorRevision"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	view := fields["viewId"] != nil
+	if (fields["sourceId"] != nil) != view || (fields["expectedFormId"] != nil) != view || (fields["expectedAnchorRevision"] != nil) != view {
+		return errors.New("initial links require the view, source, expected form and expected anchor revision together")
+	}
+	return nil
+}
+
+func validateUpdateRecordJSON(raw []byte) error {
+	return validateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
+		for _, character := range name {
+			if character > 0x7f {
+				return errors.New("work item property names must be ASCII")
+			}
+		}
+		if name == "roleappearanceoverrides" {
+			return validateRoleAppearanceOverridesJSON(value, true)
+		}
+		return nil
+	})
 }

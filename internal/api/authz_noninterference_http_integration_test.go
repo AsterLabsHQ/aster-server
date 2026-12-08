@@ -21,6 +21,7 @@ import (
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -39,6 +40,7 @@ type authzWorkItemWorld struct {
 	identity    *domainidentity.Service
 	importer    *domainimportexport.Service
 	workItems   *domainworkitem.Service
+	planning    *domainplanning.Service
 	platform    *domain.Service
 	admin       store.Principal
 	adminActor  definition.Actor
@@ -99,10 +101,11 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	}
 	serverOptions := append([]kratoshttp.ServerOption{kratoshttp.Timeout(10 * time.Second)}, options...)
 	handler := kratoshttp.NewServer(serverOptions...)
+	planningSvc := api.NewPlanningService(platformdb.NewTxManager(db))
 	if err := api.Register(handler, repo, api.Config{
 		HealthCheck: db.PingContext,
 		Identity:    identity, Definition: definitions,
-		OpenPlatform: platform, Planning: api.NewPlanningService(platformdb.NewTxManager(db)),
+		OpenPlatform: platform, Planning: planningSvc,
 		Views: api.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), SearchWriter: api.NewSearchWriter(db),
 		Panorama: api.NewPanoramaReader(db), Metrics: api.NewMetricsReader(db),
@@ -114,7 +117,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return authzWorkItemWorld{
-		ctx: ctx, db: db, repo: repo, definitions: definitions, identity: identity, importer: importer, workItems: workItems, platform: platform, admin: admin, adminActor: adminActor, editor: editor, project: project,
+		ctx: ctx, db: db, repo: repo, definitions: definitions, identity: identity, importer: importer, workItems: workItems, planning: planningSvc, platform: platform, admin: admin, adminActor: adminActor, editor: editor, project: project,
 		owner: auth(admin), reader: auth(editor), readOnly: auth(viewer), http: configurationHTTP{t, ctx, server},
 	}
 }
