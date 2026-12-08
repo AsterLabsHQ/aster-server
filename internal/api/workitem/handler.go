@@ -1,6 +1,6 @@
-// Package workitem serves the work-item collaboration (comments, followers),
-// project attachment, project role default bindings, record links, and local
-// related view HTTP routes.
+// Package workitem serves the work-item lifecycle, batch, node-flow, workflow
+// migration, read, collaboration, attachment, role default bindings, links,
+// and local related view HTTP routes.
 package workitem
 
 import (
@@ -52,6 +52,27 @@ type Service interface {
 	RecordRollups(context.Context, domain.Actor, string, string) (domain.RecordRollups, error)
 	ArchivedRecords(context.Context, domain.Actor, string, domain.RecordPageQuery) (domain.ArchivedRecordPage, error)
 	RecordHistory(context.Context, domain.Actor, string, string, domain.RecordPageQuery) (domain.RecordHistoryPage, error)
+	CreateWorkItem(context.Context, domain.Actor, string, domain.CreateWorkItemInput, string) (domain.Record, error)
+	UpdateWorkItem(context.Context, domain.Actor, string, string, domain.UpdateWorkItemInput) (domain.Record, error)
+	SetRecordArchived(context.Context, domain.Actor, string, string, domain.WorkItemRevision, bool) (domain.Record, error)
+	DeleteRecord(context.Context, domain.Actor, string, string, domain.WorkItemRevision) error
+	RecordRecycleBin(context.Context, domain.Actor, string, domain.RecordPageQuery) (domain.RecordRecycleBinPage, error)
+	RestoreRecordFromRecycleBin(context.Context, domain.Actor, string, string, domain.WorkItemRevision) (domain.RecordRecycleBinEntry, error)
+	PreviewRecordBatchUpdate(context.Context, domain.Actor, string, domain.RecordBatchUpdateInput) (domain.RecordBatchUpdatePreview, error)
+	ApplyRecordBatchUpdate(context.Context, domain.Actor, string, domain.RecordBatchUpdateInput) (domain.WorkItemBatchResult, error)
+	PreviewRecordBatchTransition(context.Context, domain.Actor, string, domain.RecordBatchTransitionInput) (domain.RecordBatchUpdatePreview, error)
+	ApplyRecordBatchTransition(context.Context, domain.Actor, string, domain.RecordBatchTransitionInput) (domain.WorkItemBatchResult, error)
+	PreviewRecordBatchLifecycle(context.Context, domain.Actor, string, domain.RecordBatchLifecycleInput) (domain.RecordBatchLifecyclePreview, error)
+	ApplyRecordBatchLifecycle(context.Context, domain.Actor, string, domain.RecordBatchLifecycleInput) (domain.RecordBatchLifecycleResult, error)
+	PreviewRecordNodeIntentBatch(context.Context, domain.Actor, string, domain.RecordBatchNodeActionInput) (domain.RecordBatchUpdatePreview, error)
+	EnqueueRecordNodeIntentBatch(context.Context, domain.Actor, string, domain.RecordBatchNodeActionInput) (domain.RecordNodeIntentReceipt, error)
+	RecordNodeSubmissionFlow(context.Context, domain.Actor, string, string) (domain.RecordNodeFlow, error)
+	EnqueueRecordNodeIntent(context.Context, domain.Actor, string, string, string, string, domain.RecordNodeActionInput) (domain.RecordNodeIntentReceipt, error)
+	EnqueueRecordNodeNotificationIntent(context.Context, domain.Actor, string, string, string, string, string, domain.RecordNodeActionInput) (domain.RecordNodeIntentReceipt, error)
+	WithdrawRecordNodeIntent(context.Context, domain.Actor, string, string) (domain.RecordNodeIntentReceipt, error)
+	SetRecordNodeAssignees(context.Context, domain.Actor, string, string, string, domain.SetRecordNodeAssigneesInput) (domain.RecordNodeFlow, error)
+	PreviewRecordWorkflowMigration(context.Context, domain.Actor, string, domain.RecordWorkflowMigrationInput) (domain.RecordWorkflowMigrationPreview, error)
+	ApplyRecordWorkflowMigration(context.Context, domain.Actor, string, domain.RecordWorkflowMigrationInput, string) (domain.RecordWorkflowMigrationResult, error)
 }
 
 // CrossSpaceAttachService dispatches the cross-space branch of detail related-view
@@ -70,16 +91,22 @@ type Hooks struct {
 	ValidateObject                      func([]byte) error
 	ValidateObjectMembers               func([]byte, bool, func(string, json.RawMessage) error, ...string) error
 	ValidateObjectProperties            func([]byte, ...string) error
+	ValidateCreateRecordJSON            func([]byte) error
+	ValidateUpdateRecordJSON            func([]byte) error
+	ValidateFieldAssignmentsJSON        func([]byte) error
+	ValidateConfigurationJSON           func([]byte) error
 	ValidateMappedViewOperationProperty func(string, json.RawMessage) error
 	ValidateRecordTreeQueryProperty     func(string, json.RawMessage) (bool, error)
 	ValidIdentifier                     func(string) bool
 	ValidIdentifiers                    func([]string) bool
+	ValidRoleAssignments                func(map[string][]string) bool
 	ValidRecordPlanPreviewHash          func(string) bool
 	LimitRequestBody                    func(kratoshttp.Context, int64) io.ReadCloser
 	RequestHasBody                      func(*http.Request) bool
 	ReadIdempotencyKey                  func(kratoshttp.Context) (string, bool)
 	ReadRecordPage                      func(kratoshttp.Context) (domain.RecordPageQuery, bool)
 	ReadRecordPageValues                func(kratoshttp.Context, url.Values, int) (domain.RecordPageQuery, bool)
+	ReadRecycleBinPage                  func(kratoshttp.Context) (domain.RecordPageQuery, bool)
 	CrossSpaceAttach                    CrossSpaceAttachService
 	WriteError                          func(kratoshttp.Context, int, string, string) error
 	HandleError                         func(kratoshttp.Context, string, error) error

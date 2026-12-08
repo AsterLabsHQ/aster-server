@@ -1,0 +1,202 @@
+package workitem
+
+import (
+	"net/http"
+	"net/url"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	domain "ones.local/backend/internal/domain/workitem"
+)
+
+// CreateWorkItem handles POST /open/v1/projects/{projectId}/records.
+func (h *Handler) CreateWorkItem(ctx kratoshttp.Context, actor domain.Actor) error {
+	input, ok := readJSON[domain.CreateWorkItemInput](h, ctx, h.hooks.RecordValueJSONBodyLimit, h.hooks.ValidateCreateRecordJSON)
+	if !ok {
+		return nil
+	}
+	if !h.hooks.ValidIdentifier(input.TypeID) ||
+		(input.OwnerID != "" && !domain.ValidWorkItemID(input.OwnerID)) ||
+		(input.WorkflowID != "" && !h.hooks.ValidIdentifier(input.WorkflowID)) ||
+		!h.hooks.ValidIdentifiers(input.AssigneeIDs) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid record type, workflow, owner or member identifier")
+	}
+	if input.OwnerNodeID != "" && input.OwnerID == "" {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_task_owner_node", "an owner work item is required for a task's node")
+	}
+	if !h.hooks.ValidRoleAssignments(input.RoleAssignments) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_role_assignments", "use role identifiers and arrays of member identifiers")
+	}
+	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive expected config revision")
+	}
+	if input.ExpectedRoleDefaultsRevision != nil && *input.ExpectedRoleDefaultsRevision < 0 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply a nonnegative role defaults revision")
+	}
+	if input.ExpectedCrossSpaceFieldBindingsRevision != nil && *input.ExpectedCrossSpaceFieldBindingsRevision < 0 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply a nonnegative cross-space field bindings revision")
+	}
+	key, ok := h.hooks.ReadIdempotencyKey(ctx)
+	if !ok {
+		return nil
+	}
+	projectID := ctx.Vars().Get("projectId")
+	if guard := input.CrossSpaceRelatedView; guard != nil {
+		if err := guard.ValidateForProject(projectID); err != nil {
+			return h.hooks.HandleError(ctx, actor.RequestID, err)
+		}
+		if key == "" {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_idempotency_key", "supply Idempotency-Key for a cross-space view creation")
+		}
+		if input.ExpectedConfigRevision == nil {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the peer project's expected config revision")
+		}
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	result, err := h.service.CreateWorkItem(ctx, actor, projectID, input, key)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusCreated, domain.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
+}
+
+// UpdateWorkItem handles PATCH /open/v1/projects/{projectId}/records/{recordId}.
+func (h *Handler) UpdateWorkItem(ctx kratoshttp.Context, actor domain.Actor) error {
+	input, ok := readJSON[domain.UpdateWorkItemInput](h, ctx, h.hooks.RecordValueJSONBodyLimit, h.hooks.ValidateUpdateRecordJSON)
+	if !ok {
+		return nil
+	}
+	if !input.Revision.Valid() {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the scoped work item revision")
+	}
+	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive expected config revision")
+	}
+	if !h.hooks.ValidIdentifiers(input.AssigneeIDs) || (input.Status != nil && !h.hooks.ValidIdentifier(*input.Status)) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid status or member identifier")
+	}
+	if input.BusinessLineID != nil && *input.BusinessLineID != "" && !h.hooks.ValidIdentifier(*input.BusinessLineID) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid business line identifier")
+	}
+	if !h.hooks.ValidRoleAssignments(input.RoleAssignments) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_role_assignments", "use role identifiers and arrays of member identifiers")
+	}
+	for fieldID := range input.TransitionValues {
+		if !h.hooks.ValidIdentifier(fieldID) {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid transition field identifier")
+		}
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	result, err := h.service.UpdateWorkItem(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, domain.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
+}
+
+// ArchiveRecord handles POST /open/v1/projects/{projectId}/records/{recordId}:archive.
+func (h *Handler) ArchiveRecord(ctx kratoshttp.Context, actor domain.Actor) error {
+	return h.setRecordArchived(ctx, actor, true)
+}
+
+// RestoreArchivedRecord handles POST /open/v1/projects/{projectId}/records/{recordId}:restore.
+func (h *Handler) RestoreArchivedRecord(ctx kratoshttp.Context, actor domain.Actor) error {
+	return h.setRecordArchived(ctx, actor, false)
+}
+
+func (h *Handler) setRecordArchived(ctx kratoshttp.Context, actor domain.Actor, archived bool) error {
+	revision, ok := h.readWorkItemLifecycleRevision(ctx)
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	record, err := h.service.SetRecordArchived(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), revision, archived)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, domain.WorkItemSnapshot{Record: record, Revision: record.WorkItemRevision})
+}
+
+func (h *Handler) readWorkItemLifecycleRevision(ctx kratoshttp.Context) (domain.WorkItemRevision, bool) {
+	input, ok := readJSON[struct {
+		Revision domain.WorkItemRevision `json:"revision"`
+	}](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, "revision")
+	})
+	if !ok {
+		return "", false
+	}
+	if !input.Revision.Valid() {
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current work item revision")
+		return "", false
+	}
+	return input.Revision, true
+}
+
+// DeleteRecord handles DELETE /open/v1/projects/{projectId}/records/{recordId}.
+func (h *Handler) DeleteRecord(ctx kratoshttp.Context, actor domain.Actor) error {
+	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current work item revision")
+	}
+	revision := domain.WorkItemRevision(query.Get("revision"))
+	if !revision.Valid() {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current work item revision")
+	}
+	if h.hooks.RequestHasBody(ctx.Request()) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_request_body", "deleting a work item takes no request body")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	if err := h.service.DeleteRecord(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), revision); err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// RecordRecycleBin handles GET /open/v1/projects/{projectId}/record-recycle-bin.
+func (h *Handler) RecordRecycleBin(ctx kratoshttp.Context, actor domain.Actor) error {
+	query, ok := h.hooks.ReadRecycleBinPage(ctx)
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	page, err := h.service.RecordRecycleBin(ctx, actor, ctx.Vars().Get("projectId"), query)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	if page.Items == nil {
+		page.Items = []domain.RecordRecycleBinEntry{}
+	}
+	return ctx.JSON(http.StatusOK, page)
+}
+
+// RestoreRecordFromRecycleBin handles POST /open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore.
+func (h *Handler) RestoreRecordFromRecycleBin(ctx kratoshttp.Context, actor domain.Actor) error {
+	revision, ok := h.readWorkItemLifecycleRevision(ctx)
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	entry, err := h.service.RestoreRecordFromRecycleBin(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), revision)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, entry)
+}

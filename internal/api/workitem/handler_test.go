@@ -256,6 +256,111 @@ func (s *stubService) RecordHistory(_ context.Context, _ domain.Actor, projectID
 	return s.historyPage, s.err
 }
 
+func (s *stubService) CreateWorkItem(_ context.Context, _ domain.Actor, projectID string, _ domain.CreateWorkItemInput, key string) (domain.Record, error) {
+	s.lastProjectID, s.lastIdempotency = projectID, key
+	return s.record, s.err
+}
+
+func (s *stubService) UpdateWorkItem(_ context.Context, _ domain.Actor, projectID, recordID string, _ domain.UpdateWorkItemInput) (domain.Record, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.record, s.err
+}
+
+func (s *stubService) SetRecordArchived(_ context.Context, _ domain.Actor, projectID, recordID string, _ domain.WorkItemRevision, _ bool) (domain.Record, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.record, s.err
+}
+
+func (s *stubService) DeleteRecord(_ context.Context, _ domain.Actor, projectID, recordID string, _ domain.WorkItemRevision) error {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.err
+}
+
+func (s *stubService) RecordRecycleBin(_ context.Context, _ domain.Actor, projectID string, input domain.RecordPageQuery) (domain.RecordRecycleBinPage, error) {
+	s.lastProjectID, s.lastPageQuery = projectID, input
+	return domain.RecordRecycleBinPage{}, s.err
+}
+
+func (s *stubService) RestoreRecordFromRecycleBin(_ context.Context, _ domain.Actor, projectID, recordID string, rev domain.WorkItemRevision) (domain.RecordRecycleBinEntry, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return domain.RecordRecycleBinEntry{ID: recordID, Revision: rev}, s.err
+}
+
+func (s *stubService) PreviewRecordBatchUpdate(_ context.Context, _ domain.Actor, projectID string, _ domain.RecordBatchUpdateInput) (domain.RecordBatchUpdatePreview, error) {
+	s.lastProjectID = projectID
+	return domain.RecordBatchUpdatePreview{CanApply: true}, s.err
+}
+
+func (s *stubService) ApplyRecordBatchUpdate(_ context.Context, _ domain.Actor, projectID string, input domain.RecordBatchUpdateInput) (domain.WorkItemBatchResult, error) {
+	s.lastProjectID, s.lastIdempotency = projectID, input.IdempotencyKey
+	return domain.WorkItemBatchResult{ConfigRevision: input.ExpectedConfigRevision}, s.err
+}
+
+func (s *stubService) PreviewRecordBatchTransition(_ context.Context, _ domain.Actor, projectID string, _ domain.RecordBatchTransitionInput) (domain.RecordBatchUpdatePreview, error) {
+	s.lastProjectID = projectID
+	return domain.RecordBatchUpdatePreview{CanApply: true}, s.err
+}
+
+func (s *stubService) ApplyRecordBatchTransition(_ context.Context, _ domain.Actor, projectID string, input domain.RecordBatchTransitionInput) (domain.WorkItemBatchResult, error) {
+	s.lastProjectID, s.lastIdempotency = projectID, input.IdempotencyKey
+	return domain.WorkItemBatchResult{ConfigRevision: input.ExpectedConfigRevision}, s.err
+}
+
+func (s *stubService) PreviewRecordBatchLifecycle(_ context.Context, _ domain.Actor, projectID string, input domain.RecordBatchLifecycleInput) (domain.RecordBatchLifecyclePreview, error) {
+	s.lastProjectID = projectID
+	return domain.RecordBatchLifecyclePreview{Action: input.Action, CanApply: true}, s.err
+}
+
+func (s *stubService) ApplyRecordBatchLifecycle(_ context.Context, _ domain.Actor, projectID string, input domain.RecordBatchLifecycleInput) (domain.RecordBatchLifecycleResult, error) {
+	s.lastProjectID, s.lastIdempotency = projectID, input.IdempotencyKey
+	return domain.RecordBatchLifecycleResult{Action: input.Action, ConfigRevision: input.ExpectedConfigRevision}, s.err
+}
+
+func (s *stubService) PreviewRecordNodeIntentBatch(_ context.Context, _ domain.Actor, projectID string, _ domain.RecordBatchNodeActionInput) (domain.RecordBatchUpdatePreview, error) {
+	s.lastProjectID = projectID
+	return domain.RecordBatchUpdatePreview{CanApply: true}, s.err
+}
+
+func (s *stubService) EnqueueRecordNodeIntentBatch(_ context.Context, _ domain.Actor, projectID string, input domain.RecordBatchNodeActionInput) (domain.RecordNodeIntentReceipt, error) {
+	s.lastProjectID, s.lastIdempotency = projectID, input.IdempotencyKey
+	return domain.RecordNodeIntentReceipt{ID: "intent-batch"}, s.err
+}
+
+func (s *stubService) RecordNodeSubmissionFlow(_ context.Context, _ domain.Actor, projectID, recordID string) (domain.RecordNodeFlow, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return domain.RecordNodeFlow{}, s.err
+}
+
+func (s *stubService) EnqueueRecordNodeIntent(_ context.Context, _ domain.Actor, projectID, recordID, _, key string, _ domain.RecordNodeActionInput) (domain.RecordNodeIntentReceipt, error) {
+	s.lastProjectID, s.lastRecordID, s.lastIdempotency = projectID, recordID, key
+	return domain.RecordNodeIntentReceipt{ID: "intent-1"}, s.err
+}
+
+func (s *stubService) EnqueueRecordNodeNotificationIntent(_ context.Context, _ domain.Actor, projectID, recordID, _, key, _ string, _ domain.RecordNodeActionInput) (domain.RecordNodeIntentReceipt, error) {
+	s.lastProjectID, s.lastRecordID, s.lastIdempotency = projectID, recordID, key
+	return domain.RecordNodeIntentReceipt{ID: "intent-notif"}, s.err
+}
+
+func (s *stubService) WithdrawRecordNodeIntent(_ context.Context, _ domain.Actor, projectID, id string) (domain.RecordNodeIntentReceipt, error) {
+	s.lastProjectID = projectID
+	return domain.RecordNodeIntentReceipt{ID: id}, s.err
+}
+
+func (s *stubService) SetRecordNodeAssignees(_ context.Context, _ domain.Actor, projectID, recordID, _ string, _ domain.SetRecordNodeAssigneesInput) (domain.RecordNodeFlow, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return domain.RecordNodeFlow{}, s.err
+}
+
+func (s *stubService) PreviewRecordWorkflowMigration(_ context.Context, _ domain.Actor, projectID string, _ domain.RecordWorkflowMigrationInput) (domain.RecordWorkflowMigrationPreview, error) {
+	s.lastProjectID = projectID
+	return domain.RecordWorkflowMigrationPreview{CanApply: true}, s.err
+}
+
+func (s *stubService) ApplyRecordWorkflowMigration(_ context.Context, _ domain.Actor, projectID string, _ domain.RecordWorkflowMigrationInput, _ string) (domain.RecordWorkflowMigrationResult, error) {
+	s.lastProjectID = projectID
+	return domain.RecordWorkflowMigrationResult{Items: []domain.Record{s.record}}, s.err
+}
+
 type stubCrossSpaceAttach struct {
 	preview crossspacekit.RelatedViewAttachPreview
 	links   []crossspacekit.CrossSpaceRecordLink
@@ -305,6 +410,10 @@ func testHooks() Hooks {
 			return nil
 		},
 		ValidateObjectProperties:            func(_ []byte, _ ...string) error { return nil },
+		ValidateCreateRecordJSON:            func(_ []byte) error { return nil },
+		ValidateUpdateRecordJSON:            func(_ []byte) error { return nil },
+		ValidateFieldAssignmentsJSON:        func(_ []byte) error { return nil },
+		ValidateConfigurationJSON:           func(_ []byte) error { return nil },
 		ValidateMappedViewOperationProperty: func(string, json.RawMessage) error { return nil },
 		ValidateRecordTreeQueryProperty:     func(string, json.RawMessage) (bool, error) { return false, nil },
 		ValidIdentifier:                     func(s string) bool { return s != "" && !strings.Contains(s, " ") },
@@ -316,6 +425,7 @@ func testHooks() Hooks {
 			}
 			return true
 		},
+		ValidRoleAssignments:       func(_ map[string][]string) bool { return true },
 		ValidRecordPlanPreviewHash: func(h string) bool { return len(h) == 64 },
 		LimitRequestBody: func(ctx kratoshttp.Context, maxBytes int64) io.ReadCloser {
 			return http.MaxBytesReader(ctx.Response(), ctx.Request().Body, maxBytes)
@@ -331,6 +441,9 @@ func testHooks() Hooks {
 		},
 		ReadRecordPageValues: func(_ kratoshttp.Context, values url.Values, _ int) (domain.RecordPageQuery, bool) {
 			return domain.RecordPageQuery{Cursor: values.Get("cursor")}, true
+		},
+		ReadRecycleBinPage: func(_ kratoshttp.Context) (domain.RecordPageQuery, bool) {
+			return domain.RecordPageQuery{}, true
 		},
 		WriteError: writeErr,
 		HandleError: func(ctx kratoshttp.Context, _ string, err error) error {
@@ -661,6 +774,96 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/records/"+recID+"/history", nil))
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
 			t.Fatalf("history got %d %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("write lifecycle batch node and workflow migration routes", func(t *testing.T) {
+		recID := "019b76da-a803-7a87-858d-000000000012"
+		rev := domain.WorkItemRevision(strings.Repeat("b", 64))
+		nodeRev := domain.RecordNodeRevision(strings.Repeat("c", 64))
+		hash := strings.Repeat("d", 64)
+		wStub := &stubService{record: domain.Record{ID: recID, Title: "Item", WorkItemRevision: rev}}
+		wSrv := kratoshttp.NewServer()
+		h := NewHandler(wStub, testHooks())
+		r := wSrv.Route("/")
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records", func(ctx kratoshttp.Context) error { return h.CreateWorkItem(ctx, actor) })
+		r.Handle(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.UpdateWorkItem(ctx, actor) })
+		r.Handle(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.DeleteRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:archive", func(ctx kratoshttp.Context) error { return h.ArchiveRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:restore", func(ctx kratoshttp.Context) error { return h.RestoreArchivedRecord(ctx, actor) })
+		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/record-recycle-bin", func(ctx kratoshttp.Context) error { return h.RecordRecycleBin(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore", func(ctx kratoshttp.Context) error { return h.RestoreRecordFromRecycleBin(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-update:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchUpdate(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-update:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchUpdate(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchTransition(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchTransition(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchLifecycle(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchLifecycle(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-node-action:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchNodeAction(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-node-action:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchNodeAction(ctx, actor) })
+		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/node-flow", func(ctx kratoshttp.Context) error { return h.RecordNodeFlow(ctx, actor) })
+		r.Handle(http.MethodPut, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/assignees", func(ctx kratoshttp.Context) error { return h.SetRecordNodeAssignees(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:act", func(ctx kratoshttp.Context) error { return h.ActOnRecordNode(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:actFromNotification", func(ctx kratoshttp.Context) error { return h.ActOnRecordNodeFromNotification(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/record-node-intents/{intentId}:withdraw", func(ctx kratoshttp.Context) error { return h.WithdrawRecordNodeIntent(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/workflow-migrations:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordWorkflowMigration(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/workflow-migrations:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordWorkflowMigration(ctx, actor) })
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records", strings.NewReader(`{"typeId":"task","title":"Hello"}`))
+		req.Header.Set("Idempotency-Key", "k1")
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated || wStub.lastIdempotency != "k1" || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
+			t.Fatalf("create got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		wSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/open/v1/projects/p1/records/"+recID, strings.NewReader(`{"revision":"`+string(rev)+`"}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("update got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		wSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":archive", strings.NewReader(`{"revision":"`+string(rev)+`"}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("archive got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		wSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/open/v1/projects/p1/records/"+recID+"?revision="+string(rev), nil))
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("delete got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		wSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/record-recycle-bin", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
+			t.Fatalf("recycle bin got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		wSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/record-recycle-bin/"+recID+":restore", strings.NewReader(`{"revision":"`+string(rev)+`"}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("restore recycle got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/batch-lifecycle:apply", strings.NewReader(`{"action":"archive","expectedConfigRevision":1,"previewHash":"`+hash+`","items":[{"id":"`+recID+`","revision":"`+string(rev)+`"}]}`))
+		req.Header.Set("Idempotency-Key", "k2")
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastIdempotency != "k2" {
+			t.Fatalf("batch lifecycle apply got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+"/node-flow/nodes/n1:act", strings.NewReader(`{"revision":"`+string(nodeRev)+`","attempt":1,"action":"confirm"}`))
+		req.Header.Set("Idempotency-Key", "k3")
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted || wStub.lastIdempotency != "k3" {
+			t.Fatalf("act node got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		wSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/record-node-intents/"+recID+":withdraw", nil))
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("withdraw got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		wSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/workflow-migrations:apply", strings.NewReader(`{"expectedConfigRevision":1,"records":[{"recordId":"`+recID+`","expectedRevision":"`+string(rev)+`"}],"previewHash":"`+hash+`"}`)))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
+			t.Fatalf("workflow migration apply got %d %s", rec.Code, rec.Body.String())
 		}
 	})
 

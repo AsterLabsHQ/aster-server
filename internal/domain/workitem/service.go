@@ -157,6 +157,7 @@ type Service struct {
 	searchWriter      searchkit.Writer
 	projectEvents     workitemkit.ProjectEventWriter
 	linkCollaborators workitemkit.LinkCollaborators
+	commands          workitemkit.RecordCommandEngine
 }
 
 // NewService constructs a workitem Service backed by tx and options.
