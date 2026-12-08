@@ -68,16 +68,31 @@ type LinkWriter interface {
 // Writer bundles transaction-bound write contracts owned by the workitem
 // domain and injected into legacy Store or cross-domain collaborators.
 type Writer struct {
-	AttachmentClaims    AttachmentClaimWriter
-	RoleDefaultBindings RoleDefaultBindingsWriter
-	Links               LinkWriter
+	AttachmentClaims         AttachmentClaimWriter
+	RoleDefaultBindings      RoleDefaultBindingsWriter
+	Links                    LinkWriter
+	RecordCommands           RecordCommandWriter
+	RecordLifecycle          RecordLifecycleWriter
+	RecordNumbering          RecordNumberingWriter
+	IdempotencyReceipts      IdempotencyReceiptWriter
+	RecordAssignments        RecordAssignmentWriter
+	RecordNodes              RecordNodeWriter
+	RecordNodeIntents        RecordNodeIntentWriter
+	RecordWorkflowMigrations RecordWorkflowMigrationWriter
+}
+
+func (writer Writer) empty() bool {
+	return writer.AttachmentClaims == nil && writer.RoleDefaultBindings == nil && writer.Links == nil &&
+		writer.RecordCommands == nil && writer.RecordLifecycle == nil && writer.RecordNumbering == nil &&
+		writer.IdempotencyReceipts == nil && writer.RecordAssignments == nil && writer.RecordNodes == nil &&
+		writer.RecordNodeIntents == nil && writer.RecordWorkflowMigrations == nil
 }
 
 type writerKey struct{}
 
 // WithWriter attaches writer to ctx for transaction-bound workitem writes.
 func WithWriter(ctx context.Context, writer Writer) context.Context {
-	if writer.AttachmentClaims == nil && writer.RoleDefaultBindings == nil && writer.Links == nil {
+	if writer.empty() {
 		return ctx
 	}
 	return context.WithValue(ctx, writerKey{}, writer)

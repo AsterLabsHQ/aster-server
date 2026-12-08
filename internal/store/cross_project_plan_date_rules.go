@@ -32,6 +32,7 @@ type UpdateCrossProjectPlanDateRuleInput struct {
 }
 
 func (s *Store) UpdateCrossProjectPlanDateRule(ctx context.Context, actor Principal, projectID, rootID string, input UpdateCrossProjectPlanDateRuleInput) (RecordPlanActivityDependencyResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	target, source, plans, projects, err := parseCrossProjectPlanDateRuleInput(projectID, rootID, input)
 	if err != nil {
 		return RecordPlanActivityDependencyResult{}, err

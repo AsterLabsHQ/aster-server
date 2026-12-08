@@ -174,9 +174,17 @@ func NewService(tx *platformdb.TxManager, opts ...Option) *Service {
 // injection into legacy Store and cross-domain collaborators.
 func Writer() workitemkit.Writer {
 	return workitemkit.Writer{
-		AttachmentClaims:    attachmentClaimWriter{},
-		RoleDefaultBindings: roleDefaultBindingsWriter{},
-		Links:               linkWriter{},
+		AttachmentClaims:         attachmentClaimWriter{},
+		RoleDefaultBindings:      roleDefaultBindingsWriter{},
+		Links:                    linkWriter{},
+		RecordCommands:           recordCommandWriter{},
+		RecordLifecycle:          recordLifecycleWriter{},
+		RecordNumbering:          recordNumberingWriter{},
+		IdempotencyReceipts:      idempotencyReceiptWriter{},
+		RecordAssignments:        recordAssignmentWriter{},
+		RecordNodes:              recordNodeWriter{},
+		RecordNodeIntents:        recordNodeIntentWriter{},
+		RecordWorkflowMigrations: recordWorkflowMigrationWriter{},
 	}
 }
 

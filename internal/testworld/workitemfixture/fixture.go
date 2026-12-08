@@ -111,14 +111,16 @@ type (
 )
 
 var (
-	WithSearchWriter                = domainworkitem.WithSearchWriter
-	WithProjectEvents               = domainworkitem.WithProjectEvents
-	WithLinkCollaborators           = domainworkitem.WithLinkCollaborators
-	ValidRecordCommentID            = domainworkitem.ValidRecordCommentID
-	ValidWorkItemID                 = domainworkitem.ValidWorkItemID
-	ValidateRecordCommentMentionIDs = domainworkitem.ValidateRecordCommentMentionIDs
-	ProjectRoleDefaultKeyLimits     = domainworkitem.ProjectRoleDefaultKeyLimits
-	ClearProjectRoleDefaultMemberTx = domainworkitem.ClearProjectRoleDefaultMemberTx
+	WithSearchWriter                 = domainworkitem.WithSearchWriter
+	WithProjectEvents                = domainworkitem.WithProjectEvents
+	WithLinkCollaborators            = domainworkitem.WithLinkCollaborators
+	ValidRecordCommentID             = domainworkitem.ValidRecordCommentID
+	ValidWorkItemID                  = domainworkitem.ValidWorkItemID
+	ValidateRecordCommentMentionIDs  = domainworkitem.ValidateRecordCommentMentionIDs
+	ProjectRoleDefaultKeyLimits      = domainworkitem.ProjectRoleDefaultKeyLimits
+	ClearProjectRoleDefaultMemberTx  = domainworkitem.ClearProjectRoleDefaultMemberTx
+	PersistRecordNumberSeriesTx      = domainworkitem.PersistRecordNumberSeriesTx
+	ClearInactiveMemberAssignmentsTx = domainworkitem.ClearInactiveMemberAssignmentsTx
 )
 
 // New constructs a workitem Service backed by conn with domain/search comment indexing wired.

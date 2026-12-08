@@ -1,0 +1,180 @@
+package workitem
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"ones.local/backend/internal/workitemkit"
+)
+
+// recordNodeWriter owns record_node_attempts snapshots and
+// record_node_assignees sets.
+type recordNodeWriter struct{}
+
+// The locked project serializes node commands. Only changed attempts are rewritten;
+// inserting a later attempt never removes or reorders the earlier ones.
+func (recordNodeWriter) SaveRecordNodeAttemptsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, attempts string) error {
+	_, err := tx.ExecContext(ctx, `WITH supplied AS MATERIALIZED (
+		SELECT entry->>'nodeId' AS node_id, (entry->>'attempt')::integer AS attempt, entry, position
+		FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS items(entry, position)
+	), changed AS (
+		UPDATE record_node_attempts prior SET snapshot = supplied.entry FROM supplied
+		WHERE prior.tenant_id = $1 AND prior.project_id = $2 AND prior.record_id = $3
+		AND (prior.node_id, prior.attempt) = (supplied.node_id, supplied.attempt)
+		AND prior.snapshot IS DISTINCT FROM supplied.entry
+	)
+	INSERT INTO record_node_attempts (tenant_id, project_id, record_id, node_id, attempt, snapshot)
+	SELECT $1, $2, $3, supplied.node_id, supplied.attempt, supplied.entry FROM supplied
+	WHERE NOT EXISTS (SELECT 1 FROM record_node_attempts prior
+		WHERE prior.tenant_id = $1 AND prior.project_id = $2 AND prior.record_id = $3
+		AND (prior.node_id, prior.attempt) = (supplied.node_id, supplied.attempt))
+	ORDER BY supplied.position`, tenantID, projectID, recordID, attempts)
+	return err
+}
+
+func (recordNodeWriter) InsertRecordNodeAssigneeSetsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, sets map[string][]string) error {
+	raw, err := json.Marshal(sets)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO record_node_assignees
+		(tenant_id,project_id,record_id,type_id,flow_config_revision,flow_key,node_id,member_id)
+		SELECT r.tenant_id,r.project_id,r.id,r.type_id,r.flow_config_revision,r.flow_key,node.id,member.id
+		FROM records r CROSS JOIN jsonb_each($4::jsonb) node(id,members)
+		CROSS JOIN LATERAL jsonb_array_elements_text(node.members) member(id)
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, tenantID, projectID, recordID, string(raw))
+	return err
+}
+
+func (recordNodeWriter) DeleteRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string, memberIDs []string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM record_node_assignees owner USING records r
+		WHERE (r.tenant_id,r.project_id,r.id,owner.node_id)=($1,$2,$3,$4)
+		AND (owner.tenant_id,owner.project_id,owner.record_id,owner.flow_config_revision,owner.flow_key)
+		 = (r.tenant_id,r.project_id,r.id,r.flow_config_revision,r.flow_key) AND owner.member_id=ANY($5::text[])`,
+		tenantID, projectID, recordID, nodeID, memberIDs)
+	return err
+}
+
+// Independent assignees must be selected again for a migrated node. Remove
+// the old sets so migrating back to the same pin cannot revive them.
+func (recordNodeWriter) ClearRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM record_node_assignees
+		WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, tenantID, projectID, recordID)
+	return err
+}
+
+// recordNodeIntentWriter owns the record_node_intents queue and its
+// record_node_intent_items payload.
+type recordNodeIntentWriter struct{}
+
+func (recordNodeIntentWriter) InsertNodeIntentTx(ctx context.Context, tx *sql.Tx, row workitemkit.NodeIntentRow) (time.Time, time.Time, error) {
+	var acceptedAt, expiresAt time.Time
+	err := tx.QueryRowContext(ctx, `WITH admission AS (SELECT clock_timestamp() accepted_at)
+        INSERT INTO record_node_intents (tenant_id,project_id,id,actor_member_id,operation,idempotency_key,request_digest,
+            project_config_revision,member_fence,item_count,accepted_at,expires_at,next_attempt_at)
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,accepted_at,
+            LEAST(accepted_at + interval '30 minutes', $11::timestamptz),accepted_at
+        FROM admission WHERE $11::timestamptz IS NULL OR $11 > accepted_at
+        RETURNING accepted_at,expires_at`, row.TenantID, row.ProjectID, row.ID, row.ActorMemberID, row.Operation, row.IdempotencyKey,
+		row.RequestDigest, row.ProjectConfigRevision, row.MemberFence, row.ItemCount, row.ExpiresAt).Scan(&acceptedAt, &expiresAt)
+	return acceptedAt, expiresAt, err
+}
+
+func (recordNodeIntentWriter) InsertNodeIntentItemsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, intentID string, items []byte) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO record_node_intent_items
+            (tenant_id,project_id,intent_id,record_id,node_id,attempt,authorization_fence,input)
+        SELECT $1,$2,$3,item.record_id,item.node_id,item.attempt,decode(item.fence,'hex'),item.input
+        FROM jsonb_to_recordset($4::jsonb) AS item(record_id uuid,node_id text,attempt integer,fence text,input jsonb)`,
+		tenantID, projectID, intentID, string(items))
+	return err
+}
+
+// A newly accepted opinion supersedes this member's earlier single
+// opinion as part of the same admission. Replays cannot reverse it.
+func (recordNodeIntentWriter) SupersedeSingleNodeConsentTx(ctx context.Context, tx *sql.Tx, input workitemkit.NodeConsentSupersession) error {
+	_, err := tx.ExecContext(ctx, `WITH superseded AS (
+        UPDATE record_node_intents intent SET state='revoked',next_attempt_at=NULL,
+            finished_at=clock_timestamp(),diagnostic_code='superseded'
+        FROM record_node_intent_items prior
+        WHERE (prior.tenant_id,prior.project_id,prior.intent_id)=(intent.tenant_id,intent.project_id,intent.id)
+            AND (prior.tenant_id,prior.project_id,prior.record_id,prior.node_id,prior.attempt)=($1,$2,$3,$4,$5)
+            AND intent.actor_member_id=$6 AND intent.id<>$7 AND intent.operation IN ('node_action','notification_node_action')
+            AND intent.state='pending' AND prior.input->>'action'='confirm'
+        RETURNING intent.id
+    )
+    DELETE FROM record_node_intent_items
+    WHERE (tenant_id,project_id)=($1,$2) AND intent_id IN (SELECT id FROM superseded)`,
+		input.TenantID, input.ProjectID, input.RecordID, input.NodeID, input.Attempt, input.ActorMemberID, input.IntentID)
+	return err
+}
+
+func (recordNodeIntentWriter) WithdrawNodeIntentTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, intentID string) (int64, error) {
+	result, err := tx.ExecContext(ctx, `UPDATE record_node_intents
+        SET state='revoked',next_attempt_at=NULL,finished_at=clock_timestamp(),diagnostic_code='withdrawn'
+        WHERE (tenant_id,project_id,id)=($1,$2,$3) AND state='pending'`, tenantID, projectID, intentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+func (recordNodeIntentWriter) ClearNodeIntentPayloadTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, intentID string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM record_node_intent_items
+        WHERE (tenant_id,project_id,intent_id)=($1,$2,$3)`, tenantID, projectID, intentID)
+	return err
+}
+
+func (writer recordNodeIntentWriter) PersistNodeIntentOutcomeTx(ctx context.Context, tx *sql.Tx, outcome workitemkit.NodeIntentOutcome) error {
+	result, err := tx.ExecContext(ctx, `UPDATE record_node_intents
+        SET state=$4, diagnostic_code=NULLIF($5,''), failures=$6,
+            next_attempt_at=CASE WHEN $4='pending' THEN LEAST(expires_at,clock_timestamp()+make_interval(secs=>$7)) END,
+            finished_at=CASE WHEN $4<>'pending' THEN clock_timestamp() END
+        WHERE (tenant_id,project_id,id)=($1,$2,$3) AND state='pending'`,
+		outcome.TenantID, outcome.ProjectID, outcome.ID, outcome.State, outcome.Diagnostic, outcome.Failures, outcome.DelaySeconds)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return errors.New("node intent lost its claimed row")
+	}
+	if outcome.State != "pending" {
+		return writer.ClearNodeIntentPayloadTx(ctx, tx, outcome.TenantID, outcome.ProjectID, outcome.ID)
+	}
+	return nil
+}
+
+// recordWorkflowMigrationWriter owns records workflow re-pins and the
+// record_workflow_migrations receipts.
+type recordWorkflowMigrationWriter struct{}
+
+func (recordWorkflowMigrationWriter) RepinRecordWorkflowTx(ctx context.Context, tx *sql.Tx, row workitemkit.RecordWorkflowMigrationRow) (string, error) {
+	var sourceWorkflowID string
+	result := tx.QueryRowContext(ctx, `WITH previous AS MATERIALIZED (
+		SELECT flow_key FROM records WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $7)
+	), changed AS (
+		UPDATE records SET flow_key = $4, flow_revision_override = $5, status = $6, inactive_role_ids = $9, revision = revision + 1
+		WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $7) AND archived_at IS NULL
+		RETURNING revision
+	)
+	SELECT previous.flow_key FROM previous CROSS JOIN changed WHERE changed.revision = $8`,
+		row.TenantID, row.ProjectID, row.RecordID, row.TargetWorkflowID, row.TargetConfigRevision, row.TargetStatusID, row.ExpectedRevision, row.RecordRevision, row.InactiveRoleIDs)
+	err := result.Scan(&sourceWorkflowID)
+	return sourceWorkflowID, err
+}
+
+func (recordWorkflowMigrationWriter) InsertRecordWorkflowMigrationTx(ctx context.Context, tx *sql.Tx, row workitemkit.RecordWorkflowMigrationRow, sourceWorkflowID string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO record_workflow_migrations
+		(tenant_id, project_id, record_id, id, type_id, record_revision, source_config_revision, target_config_revision,
+		 source_workflow_id, target_workflow_id, source_status_id, target_status_id, actor_member_id, details)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		row.TenantID, row.ProjectID, row.RecordID, row.MigrationID, row.TypeID, row.RecordRevision, row.SourceConfigRevision, row.TargetConfigRevision,
+		sourceWorkflowID, row.TargetWorkflowID, row.SourceStatusID, row.TargetStatusID, row.ActorMemberID, row.Details)
+	return err
+}

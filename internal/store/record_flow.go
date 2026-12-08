@@ -191,26 +191,11 @@ func replaceRecordRoles(ctx context.Context, tx *sql.Tx, tenantID, projectID, re
 }
 
 func replaceRecordRoleAssignments(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, roleID string, assignments map[string][]string) error {
-	var roles, members []string
-	for role, ids := range assignments {
-		for _, id := range ids {
-			roles, members = append(roles, role), append(members, id)
-		}
+	writer, err := recordAssignmentWriterFrom(ctx)
+	if err != nil {
+		return err
 	}
-	_, err := tx.ExecContext(ctx, `WITH requested AS MATERIALIZED (
-		SELECT role_id, member_id FROM unnest($5::text[], $6::text[]) AS assignment(role_id, member_id)
-	), removed AS (
-		DELETE FROM record_role_assignments current_assignment
-		WHERE (current_assignment.tenant_id,current_assignment.project_id,current_assignment.record_id)=($1,$2,$3)
-			AND ($4='' OR current_assignment.role_id=$4)
-			AND NOT EXISTS (SELECT 1 FROM requested w
-				WHERE (w.role_id,w.member_id)=(current_assignment.role_id,current_assignment.member_id))
-	)
-	INSERT INTO record_role_assignments (tenant_id, project_id, record_id, role_id, member_id)
-	SELECT $1, $2, $3, role_id, member_id FROM requested WHERE true
-	ON CONFLICT (tenant_id, project_id, record_id, role_id, member_id) DO NOTHING`,
-		tenantID, projectID, recordID, roleID, roles, members)
-	return err
+	return writer.ReplaceRecordRoleAssignmentsTx(ctx, tx, tenantID, projectID, recordID, roleID, assignments)
 }
 
 func changedRecordRoles(before, after map[string][]string) []string {
@@ -255,38 +240,29 @@ func appendRecordRolesChangedFrom(ctx context.Context, tx *sql.Tx, actor Princip
 }
 
 func clearMemberRecordRoles(ctx context.Context, tx *sql.Tx, actor Principal, projectID, memberID string) error {
-	type roleChange struct {
-		recordID string
-		roleIDs  []string
+	assignmentWriter, err := recordAssignmentWriterFrom(ctx)
+	if err != nil {
+		return err
 	}
-	changes, err := queryRows(ctx, tx, func(row scanner) (roleChange, error) {
-		var item roleChange
-		var roleIDs []byte
-		if err := row.Scan(&item.recordID, &roleIDs); err != nil {
-			return roleChange{}, err
-		}
-		err := json.Unmarshal(roleIDs, &item.roleIDs)
-		return item, err
-	}, `WITH removed AS (
-		DELETE FROM record_role_assignments WHERE tenant_id = $1 AND project_id = $2 AND member_id = $3
-		RETURNING record_id, role_id
-	) SELECT record_id, jsonb_agg(role_id ORDER BY role_id) FROM removed GROUP BY record_id ORDER BY record_id`,
-		actor.TenantID, projectID, memberID)
+	recordWriter, err := recordCommandWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	changes, err := assignmentWriter.RemoveMemberRecordRolesTx(ctx, tx, actor.TenantID, projectID, memberID)
 	if err != nil {
 		return err
 	}
 	for _, item := range changes {
-		record := Record{ID: item.recordID}
+		record := Record{ID: item.RecordID}
 		attempts, err := invalidateRecordNodeMemberVotes(ctx, tx, actor.TenantID, projectID, record.ID, memberID)
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `UPDATE records SET revision = revision + 1
-			WHERE tenant_id = $1 AND project_id = $2 AND id = $3 RETURNING revision`,
-			actor.TenantID, projectID, record.ID).Scan(&record.Revision); err != nil {
+		record.Revision, err = recordWriter.IncrementRecordRevisionTx(ctx, tx, actor.TenantID, projectID, record.ID)
+		if err != nil {
 			return err
 		}
-		if err := appendRecordRolesChanged(ctx, tx, actor, projectID, record, item.roleIDs); err != nil {
+		if err := appendRecordRolesChanged(ctx, tx, actor, projectID, record, item.RoleIDs); err != nil {
 			return err
 		}
 		if err := appendRecordNodeConfirmationsRevoked(ctx, tx, actor, projectID, record, attempts); err != nil {

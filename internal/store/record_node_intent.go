@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -117,6 +119,7 @@ func (s *Store) PreviewRecordNodeIntentBatch(ctx context.Context, actor Principa
 func (s *Store) enqueueRecordNodeIntent(ctx context.Context, actor Principal, projectID string,
 	plan nodeIntentPlan,
 ) (RecordNodeIntentReceipt, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if !configIdentifier.MatchString(plan.idempotencyKey) {
 		return RecordNodeIntentReceipt{}, invalid("invalid_idempotency_key", "幂等键须使用 1 至 128 个有效字符")
 	}
@@ -209,15 +212,16 @@ func (s *Store) enqueueRecordNodeIntent(ctx context.Context, actor Principal, pr
 	if err != nil {
 		return RecordNodeIntentReceipt{}, err
 	}
+	intentWriter, err := recordNodeIntentWriterFrom(ctx)
+	if err != nil {
+		return RecordNodeIntentReceipt{}, err
+	}
 	receipt.ID = id
-	err = tx.QueryRowContext(ctx, `WITH admission AS (SELECT clock_timestamp() accepted_at)
-        INSERT INTO record_node_intents (tenant_id,project_id,id,actor_member_id,operation,idempotency_key,request_digest,
-            project_config_revision,member_fence,item_count,accepted_at,expires_at,next_attempt_at)
-        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,accepted_at,
-            LEAST(accepted_at + interval '30 minutes', $11::timestamptz),accepted_at
-        FROM admission WHERE $11::timestamptz IS NULL OR $11 > accepted_at
-        RETURNING accepted_at,expires_at`, actor.TenantID, projectID, id, actor.MemberID, plan.operation, plan.idempotencyKey,
-		digest[:], revision, memberFence[:], len(items), expires).Scan(&receipt.AcceptedAt, &receipt.ExpiresAt)
+	receipt.AcceptedAt, receipt.ExpiresAt, err = intentWriter.InsertNodeIntentTx(ctx, tx, workitemkit.NodeIntentRow{
+		TenantID: actor.TenantID, ProjectID: projectID, ID: id, ActorMemberID: actor.MemberID,
+		Operation: plan.operation, IdempotencyKey: plan.idempotencyKey, RequestDigest: digest[:],
+		ProjectConfigRevision: revision, MemberFence: memberFence[:], ItemCount: len(items), ExpiresAt: expires,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return RecordNodeIntentReceipt{}, invalidAttachmentReference()
 	}
@@ -237,31 +241,22 @@ func (s *Store) enqueueRecordNodeIntent(ctx context.Context, actor Principal, pr
 }
 
 func (access recordAccess) supersedeSingleNodeConsent(ctx context.Context, id string, item RecordBatchNodeActionItem) error {
-	// A newly accepted opinion supersedes this member's earlier single
-	// opinion as part of the same admission. Replays cannot reverse it.
-	_, err := access.tx.ExecContext(ctx, `WITH superseded AS (
-        UPDATE record_node_intents intent SET state='revoked',next_attempt_at=NULL,
-            finished_at=clock_timestamp(),diagnostic_code='superseded'
-        FROM record_node_intent_items prior
-        WHERE (prior.tenant_id,prior.project_id,prior.intent_id)=(intent.tenant_id,intent.project_id,intent.id)
-            AND (prior.tenant_id,prior.project_id,prior.record_id,prior.node_id,prior.attempt)=($1,$2,$3,$4,$5)
-            AND intent.actor_member_id=$6 AND intent.id<>$7 AND intent.operation IN ('node_action','notification_node_action')
-            AND intent.state='pending' AND prior.input->>'action'='confirm'
-        RETURNING intent.id
-    )
-    DELETE FROM record_node_intent_items
-    WHERE (tenant_id,project_id)=($1,$2) AND intent_id IN (SELECT id FROM superseded)`,
-		access.actor.TenantID, access.projectID, item.ID, item.NodeID, item.Attempt, access.actor.MemberID, id)
-	return err
+	intentWriter, err := recordNodeIntentWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	return intentWriter.SupersedeSingleNodeConsentTx(ctx, access.tx, workitemkit.NodeConsentSupersession{
+		TenantID: access.actor.TenantID, ProjectID: access.projectID, RecordID: item.ID,
+		NodeID: item.NodeID, Attempt: item.Attempt, ActorMemberID: access.actor.MemberID, IntentID: id,
+	})
 }
 
 func execNodeIntentItems(ctx context.Context, tx *sql.Tx, tenantID, projectID, id string, payload []byte) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO record_node_intent_items
-            (tenant_id,project_id,intent_id,record_id,node_id,attempt,authorization_fence,input)
-        SELECT $1,$2,$3,item.record_id,item.node_id,item.attempt,decode(item.fence,'hex'),item.input
-        FROM jsonb_to_recordset($4::jsonb) AS item(record_id uuid,node_id text,attempt integer,fence text,input jsonb)`,
-		tenantID, projectID, id, string(payload))
-	return err
+	intentWriter, err := recordNodeIntentWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	return intentWriter.InsertNodeIntentItemsTx(ctx, tx, tenantID, projectID, id, payload)
 }
 
 func (access recordAccess) replayNodeIntent(ctx context.Context, plan nodeIntentPlan,
@@ -305,6 +300,7 @@ func authorizeNodeIntentWrite(ctx context.Context, tx *sql.Tx, actor Principal, 
 }
 
 func (s *Store) WithdrawRecordNodeIntent(ctx context.Context, actor Principal, projectID, id string) (RecordNodeIntentReceipt, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if !ValidWorkItemID(id) {
 		return RecordNodeIntentReceipt{}, invalid("invalid_identifier", "节点提交标识无效")
 	}
@@ -333,13 +329,11 @@ func (s *Store) WithdrawRecordNodeIntent(ctx context.Context, actor Principal, p
 	if err != nil {
 		return RecordNodeIntentReceipt{}, err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE record_node_intents
-        SET state='revoked',next_attempt_at=NULL,finished_at=clock_timestamp(),diagnostic_code='withdrawn'
-        WHERE (tenant_id,project_id,id)=($1,$2,$3) AND state='pending'`, actor.TenantID, projectID, id)
+	intentWriter, err := recordNodeIntentWriterFrom(ctx)
 	if err != nil {
 		return RecordNodeIntentReceipt{}, err
 	}
-	affected, err := result.RowsAffected()
+	affected, err := intentWriter.WithdrawNodeIntentTx(ctx, tx, actor.TenantID, projectID, id)
 	if err != nil {
 		return RecordNodeIntentReceipt{}, err
 	}
@@ -352,7 +346,9 @@ func (s *Store) WithdrawRecordNodeIntent(ctx context.Context, actor Principal, p
 }
 
 func clearNodeIntentPayload(ctx context.Context, tx *sql.Tx, coordinate nodeIntentCoordinate) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM record_node_intent_items
-        WHERE (tenant_id,project_id,intent_id)=($1,$2,$3)`, coordinate.tenantID, coordinate.projectID, coordinate.id)
-	return err
+	intentWriter, err := recordNodeIntentWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	return intentWriter.ClearNodeIntentPayloadTx(ctx, tx, coordinate.tenantID, coordinate.projectID, coordinate.id)
 }

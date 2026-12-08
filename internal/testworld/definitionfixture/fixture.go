@@ -68,12 +68,13 @@ type (
 
 func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Service {
 	tx := platformdb.NewTxManager(conn)
-	all := make([]Option, 0, len(options)+5)
+	all := make([]Option, 0, len(options)+6)
 	all = append(all,
 		definition.WithSpacePermissionGroupMutations(identity.NewService(tx)),
 		definition.WithProjectBusinessLineAccess(access),
 		definition.WithSearchWriter(domainsearch.Writer()),
 		definition.WithViewsWriter(domainviews.Writer()),
+		definition.WithRecordNumberSeriesWriter(domainworkitem.PersistRecordNumberSeriesTx),
 		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),
 	)
 	all = append(all, options...)

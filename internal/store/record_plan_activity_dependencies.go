@@ -369,8 +369,11 @@ func validatePlanActivityBoundaries(ctx context.Context, tx *sql.Tx, tenantID, p
 }
 
 func bumpPlanDependencyRevision(ctx context.Context, tx *sql.Tx, tenantID, projectID string, target *Record) error {
-	err := tx.QueryRowContext(ctx, `UPDATE records SET revision=revision+1
-		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) RETURNING revision`, tenantID, projectID, target.ID, target.Revision).Scan(&target.Revision)
+	recordWriter, err := recordCommandWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	target.Revision, err = recordWriter.BumpRecordRevisionTx(ctx, tx, tenantID, projectID, target.ID, target.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}

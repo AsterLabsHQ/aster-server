@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
@@ -227,30 +229,18 @@ func nodeIntentDomainError(err error) bool {
 func persistNodeIntentOutcome(ctx context.Context, tx *sql.Tx, job nodeIntentJob, state, diagnostic string,
 	technical bool,
 ) error {
+	intentWriter, err := recordNodeIntentWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
 	failures := 0
 	delay := 30
 	if technical {
 		failures = job.failures + 1
 		delay = min(120, 1<<min(failures, 7))
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE record_node_intents
-        SET state=$4, diagnostic_code=NULLIF($5,''), failures=$6,
-            next_attempt_at=CASE WHEN $4='pending' THEN LEAST(expires_at,clock_timestamp()+make_interval(secs=>$7)) END,
-            finished_at=CASE WHEN $4<>'pending' THEN clock_timestamp() END
-        WHERE (tenant_id,project_id,id)=($1,$2,$3) AND state='pending'`,
-		job.tenantID, job.projectID, job.id, state, diagnostic, failures, delay)
-	if err != nil {
-		return err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected != 1 {
-		return errors.New("node intent lost its claimed row")
-	}
-	if state != "pending" {
-		return clearNodeIntentPayload(ctx, tx, job.nodeIntentCoordinate)
-	}
-	return nil
+	return intentWriter.PersistNodeIntentOutcomeTx(ctx, tx, workitemkit.NodeIntentOutcome{
+		TenantID: job.tenantID, ProjectID: job.projectID, ID: job.id,
+		State: state, Diagnostic: diagnostic, Failures: failures, DelaySeconds: delay,
+	})
 }

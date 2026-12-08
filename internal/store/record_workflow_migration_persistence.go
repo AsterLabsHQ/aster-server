@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 // A retired source epoch cannot read the child conclusion again. The current
@@ -55,25 +57,40 @@ func persistRecordWorkflowMigration(ctx context.Context, tx *sql.Tx, actor Princ
 	if err != nil {
 		return err
 	}
-	var sourceWorkflowID string
-	result := tx.QueryRowContext(ctx, `WITH previous AS MATERIALIZED (
-		SELECT flow_key FROM records WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $7)
-	), changed AS (
-		UPDATE records SET flow_key = $4, flow_revision_override = $5, status = $6, inactive_role_ids = $9, revision = revision + 1
-		WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $7) AND archived_at IS NULL
-		RETURNING revision
-	)
-	SELECT previous.flow_key FROM previous CROSS JOIN changed WHERE changed.revision = $8`,
-		actor.TenantID, projectID, before.ID, after.WorkflowID, targetRevision, after.Status, before.Revision, after.Revision, inactive)
-	if err := result.Scan(&sourceWorkflowID); errors.Is(err, sql.ErrNoRows) {
+	migrationWriter, err := recordWorkflowMigrationWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	nodeWriter, err := recordNodeWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	row := workitemkit.RecordWorkflowMigrationRow{
+		TenantID:             actor.TenantID,
+		ProjectID:            projectID,
+		RecordID:             before.ID,
+		MigrationID:          migrationID,
+		TypeID:               before.TypeID,
+		ExpectedRevision:     before.Revision,
+		RecordRevision:       after.Revision,
+		SourceConfigRevision: sourceRevision,
+		TargetConfigRevision: targetRevision,
+		TargetWorkflowID:     after.WorkflowID,
+		SourceStatusID:       before.Status,
+		TargetStatusID:       after.Status,
+		InactiveRoleIDs:      inactive,
+		ActorMemberID:        actor.MemberID,
+		Details:              string(details),
+	}
+	sourceWorkflowID, err := migrationWriter.RepinRecordWorkflowTx(ctx, tx, row)
+	if errors.Is(err, sql.ErrNoRows) {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")
 	} else if err != nil {
 		return err
 	}
 	// Independent assignees must be selected again for a migrated node. Remove
 	// the old sets so migrating back to the same pin cannot revive them.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM record_node_assignees
-		WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, actor.TenantID, projectID, before.ID); err != nil {
+	if err := nodeWriter.ClearRecordNodeAssigneesTx(ctx, tx, actor.TenantID, projectID, before.ID); err != nil {
 		return err
 	}
 	if err := saveRecordNodeState(ctx, tx, actor.TenantID, projectID, before.ID, state); err != nil {
@@ -84,11 +101,5 @@ func persistRecordWorkflowMigration(ctx context.Context, tx *sql.Tx, actor Princ
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO record_workflow_migrations
-		(tenant_id, project_id, record_id, id, type_id, record_revision, source_config_revision, target_config_revision,
-		 source_workflow_id, target_workflow_id, source_status_id, target_status_id, actor_member_id, details)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-		actor.TenantID, projectID, before.ID, migrationID, before.TypeID, after.Revision, sourceRevision, targetRevision,
-		sourceWorkflowID, after.WorkflowID, before.Status, after.Status, actor.MemberID, string(details))
-	return err
+	return migrationWriter.InsertRecordWorkflowMigrationTx(ctx, tx, row, sourceWorkflowID)
 }

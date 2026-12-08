@@ -77,26 +77,15 @@ func saveRecordNodeState(ctx context.Context, tx *sql.Tx, tenantID, projectID, r
 	if len(state.Attempts) == 0 {
 		return nil
 	}
+	nodeWriter, err := recordNodeWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
 	raw, err := json.Marshal(state.Attempts)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `WITH supplied AS MATERIALIZED (
-		SELECT entry->>'nodeId' AS node_id, (entry->>'attempt')::integer AS attempt, entry, position
-		FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS items(entry, position)
-	), changed AS (
-		UPDATE record_node_attempts prior SET snapshot = supplied.entry FROM supplied
-		WHERE prior.tenant_id = $1 AND prior.project_id = $2 AND prior.record_id = $3
-		AND (prior.node_id, prior.attempt) = (supplied.node_id, supplied.attempt)
-		AND prior.snapshot IS DISTINCT FROM supplied.entry
-	)
-	INSERT INTO record_node_attempts (tenant_id, project_id, record_id, node_id, attempt, snapshot)
-	SELECT $1, $2, $3, supplied.node_id, supplied.attempt, supplied.entry FROM supplied
-	WHERE NOT EXISTS (SELECT 1 FROM record_node_attempts prior
-		WHERE prior.tenant_id = $1 AND prior.project_id = $2 AND prior.record_id = $3
-		AND (prior.node_id, prior.attempt) = (supplied.node_id, supplied.attempt))
-	ORDER BY supplied.position`, tenantID, projectID, recordID, string(raw))
-	return err
+	return nodeWriter.SaveRecordNodeAttemptsTx(ctx, tx, tenantID, projectID, recordID, string(raw))
 }
 
 func appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, attempt RecordNodeAttempt) error {
@@ -199,9 +188,13 @@ func invalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor Principal,
 			return err
 		}
 		if len(attempts) > 0 {
+			recordWriter, err := recordCommandWriterFrom(ctx)
+			if err != nil {
+				return err
+			}
 			record := Record{ID: id}
-			if err := tx.QueryRowContext(ctx, `UPDATE records SET revision = revision + 1
-				WHERE tenant_id = $1 AND project_id = $2 AND id = $3 RETURNING revision`, tenantID, projectID, id).Scan(&record.Revision); err != nil {
+			record.Revision, err = recordWriter.IncrementRecordRevisionTx(ctx, tx, tenantID, projectID, id)
+			if err != nil {
 				return err
 			}
 			if err := appendRecordNodeConfirmationsRevoked(ctx, tx, actor, projectID, record, attempts); err != nil {

@@ -646,9 +646,11 @@ func persistRecordNodeMutation(ctx context.Context, access recordAccess, before 
 	if err != nil {
 		return err
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE records SET status = $4, attributes = $5, revision = revision + 1
-		WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND revision = $6 AND archived_at IS NULL RETURNING revision`,
-		actor.TenantID, projectID, record.ID, record.Status, string(attributes), before.Revision).Scan(&record.Revision)
+	recordWriter, err := recordCommandWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	record.Revision, err = recordWriter.UpdateRecordNodeOutcomeTx(ctx, tx, actor.TenantID, projectID, record.ID, record.Status, string(attributes), before.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}

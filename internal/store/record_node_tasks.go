@@ -264,6 +264,7 @@ func (s *Store) GetRecordTaskNodeBinding(ctx context.Context, actor Principal, p
 
 func (s *Store) SetRecordTaskNode(ctx context.Context, actor Principal, projectID, recordID, taskID string,
 	input SetRecordTaskNodeInput) (RecordTaskNodeBinding, error) {
+	ctx = s.withNotificationWriter(ctx)
 	if !input.BindingRevision.Valid() {
 		return RecordTaskNodeBinding{}, invalid("invalid_revision", "须提供任务节点归属的当前修订")
 	}

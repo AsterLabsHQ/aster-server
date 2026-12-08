@@ -5,8 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 const idempotencyConflictMessage = "该幂等键已用于不同的请求"
@@ -75,13 +76,13 @@ func lookupIdempotencyReceipt(ctx context.Context, tx *sql.Tx, scope idempotency
 }
 
 func saveIdempotencyReceipt(ctx context.Context, tx *sql.Tx, scope idempotencyReceiptScope, digest [sha256.Size]byte, response any) error {
-	payload, err := json.Marshal(response)
+	writer, err := idempotencyReceiptWriterFrom(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO idempotency_keys
-		(tenant_id,project_id,operation,key,member_id,installation_id,record_id,request_hash,response)
-		VALUES ($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),NULLIF($7,'')::uuid,$8,$9)`,
-		scope.tenantID, scope.projectID, scope.operation, scope.key, scope.memberID, scope.installationID, scope.recordID, digest[:], string(payload))
-	return err
+	return writer.SaveIdempotencyReceiptTx(ctx, tx, workitemkit.IdempotencyReceipt{
+		TenantID: scope.tenantID, ProjectID: scope.projectID, Operation: scope.operation, Key: scope.key,
+		MemberID: scope.memberID, InstallationID: scope.installationID, RecordID: scope.recordID,
+		RequestHash: digest, Response: response,
+	})
 }

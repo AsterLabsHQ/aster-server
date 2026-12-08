@@ -30,6 +30,7 @@ type UpdateCrossProjectPlanDependencyInput struct {
 }
 
 func (s *Store) UpdateCrossProjectPlanDependency(ctx context.Context, actor Principal, projectID, rootID string, input UpdateCrossProjectPlanDependencyInput) (RecordPlanActivityDependencyResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	target, predecessor, err := parseCrossProjectPlanDependencyInput(projectID, rootID, input)
 	if err != nil {
 		return RecordPlanActivityDependencyResult{}, err

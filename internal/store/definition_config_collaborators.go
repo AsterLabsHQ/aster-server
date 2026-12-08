@@ -25,34 +25,6 @@ func principalFromConfigActor(actor configmodel.Actor) (Principal, error) {
 	return principal, nil
 }
 
-// PersistRecordNumberSeriesTx writes immutable work-item number series rows
-// inside the caller's definition publication transaction until workitem extracts.
-func PersistRecordNumberSeriesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, series []RecordNumberSeries) error {
-	if len(series) == 0 {
-		return nil
-	}
-	ids, prefixes := make([]string, 0, len(series)), make([]string, 0, len(series))
-	for _, entry := range series {
-		ids, prefixes = append(ids, entry.ID), append(prefixes, entry.Prefix)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_record_number_series (tenant_id, project_id, id, prefix, next_number)
-		SELECT $1, $2, series.id, series.prefix, 1 FROM unnest($3::text[], $4::text[]) AS series(id, prefix)
-		ON CONFLICT DO NOTHING`, tenantID, projectID, ids, prefixes); err != nil {
-		return err
-	}
-	// Verify immutable associations, including series absent from the current configuration.
-	var exact bool
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) = $5 FROM project_record_number_series stored
-		JOIN unnest($3::text[], $4::text[]) AS series(id, prefix) USING (id, prefix)
-		WHERE stored.tenant_id = $1 AND stored.project_id = $2`, tenantID, projectID, ids, prefixes, int64(len(series))).Scan(&exact); err != nil {
-		return err
-	}
-	if !exact {
-		return conflict("record_number_series_conflict", "编号系列的前缀不能修改，已使用的前缀不能分配给新系列")
-	}
-	return nil
-}
-
 // DefinitionTemplateSampleSeeder returns the work-item sample seeder bound to
 // repo's notification and record-flow writers for project creation.
 func DefinitionTemplateSampleSeeder(repo *Store) configmodel.TemplateSampleSeeder {

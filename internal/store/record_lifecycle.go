@@ -156,9 +156,11 @@ func (access recordAccess) writeLifecycleChange(ctx context.Context, record Reco
 		eventType, dateField = "work_item.restored", "previousArchivedAt"
 		eventDate, result.ArchivedAt = *record.ArchivedAt, nil
 	}
-	err := access.tx.QueryRowContext(ctx, `UPDATE records SET archived_at = $4, revision = revision + 1
-		WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND revision = $5 RETURNING revision`,
-		access.actor.TenantID, access.projectID, record.ID, result.ArchivedAt, record.Revision).Scan(&result.Revision)
+	lifecycleWriter, err := recordLifecycleWriterFrom(ctx)
+	if err != nil {
+		return Record{}, err
+	}
+	result.Revision, err = lifecycleWriter.SetRecordArchivedAtTx(ctx, access.tx, access.actor.TenantID, access.projectID, record.ID, result.ArchivedAt, record.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
