@@ -88,6 +88,7 @@ func normalizeCompareRecordPlanBaselinesInput(input CompareRecordPlanBaselinesIn
 }
 
 func (s *Store) CompareRecordPlanBaselines(ctx context.Context, actor Principal, projectID, recordID string, input CompareRecordPlanBaselinesInput) (RecordPlanBaselineCompareResult, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	if !ValidWorkItemID(recordID) {
 		return RecordPlanBaselineCompareResult{}, invisibleRecord()
 	}

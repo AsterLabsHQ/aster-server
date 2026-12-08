@@ -185,14 +185,17 @@ func (f NativeNodeFixture) ApplyNativeBatchNodeActions(ctx context.Context, acto
 func (f NativeNodeFixture) AdmitRecordNodeSubmission(ctx context.Context, actor Actor, projectID, recordID, nodeID string,
 	input RecordNodeActionInput, batch bool,
 ) error {
-	return f.s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		access, _, err := loadNodeActionMemberAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
-		_, err = access.admitRecordNodeAction(ctx, recordID, nodeID, input, batch)
+	tx, err := f.s.tx.DB().BeginTx(ctx, nil)
+	if err != nil {
 		return err
-	})
+	}
+	defer tx.Rollback()
+	access, _, err := loadNodeActionMemberAccess(ctx, tx, actor, projectID)
+	if err != nil {
+		return err
+	}
+	_, err = access.admitRecordNodeAction(ctx, recordID, nodeID, input, batch)
+	return err
 }
 
 func (f NativeNodeFixture) prepareNativeRecordNodeAction(ctx context.Context, access recordAccess, configRevision int64,

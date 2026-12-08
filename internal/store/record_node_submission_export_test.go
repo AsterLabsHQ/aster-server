@@ -6,6 +6,7 @@ import (
 
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/workitemkit"
 )
 
 // NodeSubmissionProjectionForTest pairs the deferred work-item projection with the
@@ -13,6 +14,7 @@ import (
 func NodeSubmissionProjectionForTest(ctx context.Context, db *sql.DB, actor Principal, projectID, recordID string,
 	notification notificationfixture.MemberNotification,
 ) (RecordNodeFlow, notificationfixture.MemberNotification, error) {
+	ctx = workitemkit.WithWriter(ctx, workitemkit.Writer{RecordPipeline: workitemfixture.New(db).Pipeline()})
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return RecordNodeFlow{}, notificationfixture.MemberNotification{}, err

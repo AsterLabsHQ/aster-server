@@ -201,6 +201,7 @@ type RecordPlanActivityRevisionResult struct {
 }
 
 func (s *Store) RecordPlanActivityRevision(ctx context.Context, actor Principal, projectID, rootID, activityID string) (RecordPlanActivityRevisionResult, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	endpoint, valid := parsePlanActivityEndpoint(activityID)
 	if !valid || !ValidWorkItemID(rootID) {
 		return RecordPlanActivityRevisionResult{}, missingPlanActivityEndpoint()

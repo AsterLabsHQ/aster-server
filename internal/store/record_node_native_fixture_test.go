@@ -17,6 +17,9 @@ func (s *Store) RecordNodeFlow(ctx context.Context, actor Principal, projectID, 
 }
 
 func (s *Store) ActOnRecordNode(ctx context.Context, actor Principal, projectID, recordID, nodeID string, input RecordNodeActionInput) (RecordNodeFlow, error) {
+	if actor.IsApplication() && actor.MemberID != "" {
+		return RecordNodeFlow{}, invalidApplicationToken()
+	}
 	flow, err := workitemfixture.NewNativeNodeFixture(WorkItemServiceForTest(s)).ActOnRecordNode(s.withNotificationWriter(ctx), WorkItemActorForTest(actor), projectID, recordID, nodeID, input)
 	if err != nil {
 		return RecordNodeFlow{}, mapWorkItemTestError(err)

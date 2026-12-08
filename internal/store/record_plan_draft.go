@@ -72,6 +72,7 @@ type recordPlanDraftAccess struct {
 }
 
 func (s *Store) RecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string) (RecordPlanDraft, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	var result RecordPlanDraft
 	err := s.readRecordPlanDraft(ctx, actor, projectID, recordID, func(draft recordPlanDraftAccess) error {
 		if !draft.canEdit {
@@ -93,6 +94,7 @@ func (s *Store) RecordPlanDraft(ctx context.Context, actor Principal, projectID,
 }
 
 func (s *Store) SaveRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input SaveRecordPlanDraftInput) (RecordPlanDraft, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	edits, err := normalizeRecordPlanDraftEdits(input.Changes)
 	if err != nil || !input.Revision.valid() {
 		if err == nil {
@@ -138,6 +140,7 @@ func (s *Store) SaveRecordPlanDraft(ctx context.Context, actor Principal, projec
 }
 
 func (s *Store) ResetRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input ResetRecordPlanDraftInput) (RecordPlanDraft, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	var result RecordPlanDraft
 	err := s.writeRecordPlanDraft(ctx, actor, projectID, recordID, input.Revision, resetPlanDraft, func(ctx context.Context, draft recordPlanDraftAccess, state recordPlanDraftState) error {
 		if len(state.head.cells) != 0 {
@@ -153,6 +156,7 @@ func (s *Store) ResetRecordPlanDraft(ctx context.Context, actor Principal, proje
 }
 
 func (s *Store) PreviewRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input PreviewRecordPlanDraftInput) (RecordPlanDraftPreview, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	if !input.valid() {
 		return RecordPlanDraftPreview{}, invalidRecordPlanDraft()
 	}
@@ -195,6 +199,7 @@ func (s *Store) PreviewRecordPlanDraft(ctx context.Context, actor Principal, pro
 
 func (s *Store) PublishRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input PublishRecordPlanDraftInput) (RecordPlanDraftPublishResult, error) {
 	ctx = s.withNotificationWriter(ctx)
+	ctx = s.withWorkItemWriter(ctx)
 	decoded, err := hex.DecodeString(input.PreviewHash)
 	if !input.valid() || err != nil || len(decoded) != sha256.Size || hex.EncodeToString(decoded) != input.PreviewHash {
 		return RecordPlanDraftPublishResult{}, invalidRecordPlanDraft()

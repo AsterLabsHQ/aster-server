@@ -27,6 +27,7 @@ type RecordPlanScheduleScopeActivity struct {
 }
 
 func (s *Store) DiscoverRecordPlanScheduleScope(ctx context.Context, actor Principal, projectID, recordID string) (RecordPlanScheduleScope, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	if !configIdentifier.MatchString(projectID) || !ValidWorkItemID(recordID) {
 		return RecordPlanScheduleScope{}, invalid("invalid_record_plan_schedule", "请选择有效的排期计划根")
 	}

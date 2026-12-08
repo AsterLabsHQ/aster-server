@@ -20,7 +20,7 @@ const (
 	recordNodeConfirmationOverrideEvent = workitemkit.RecordNodeConfirmationOverrideEvent
 	recordNodeConfirmedEvent            = workitemkit.RecordNodeConfirmedEvent
 	reviewIssuesOpenCode                = "review_issues_open"
-	reviewIssuesBlockOpen               = "block_open"
+	reviewIssuesBlockOpen               = "open_issues"
 	planDeliverableConclusionUnmetCode  = "plan_deliverable_conclusion_unmet"
 
 	recordNodeAssigneeRevision    recordNodeRevisionPurpose = "assignees"

@@ -100,7 +100,7 @@ type UpdateRecordPlanInput struct {
 }
 
 func (s *Store) UpdateRecordPlan(ctx context.Context, actor Principal, projectID, recordID string, input UpdateRecordPlanInput) (RecordPlanSettings, error) {
-	ctx = s.withCrossSpaceHooks(ctx)
+	ctx = s.withWorkItemWriter(s.withCrossSpaceHooks(ctx))
 	if !input.RecordRevision.Valid() || !input.SettingsRevision.Valid() {
 		return RecordPlanSettings{}, invalid("invalid_revision", "须提供有效的工作项和计划表修订号")
 	}

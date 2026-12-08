@@ -90,6 +90,7 @@ func authorizePlanRecordRead(ctx context.Context, tx *sql.Tx, actor Principal, p
 }
 
 func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, projectID, recordID string, options RecordPlanOptions) (RecordPlan, error) {
+	ctx = s.withWorkItemWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return RecordPlan{}, err

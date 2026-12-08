@@ -382,7 +382,8 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	panoramaReader := querypanorama.NewService(txManager)
 	metricsReader := querymetrics.NewService(txManager)
 	workItemQueryReader := queryworkitem.NewService(txManager)
-	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader)
+	repo := newStore(txManager.DB(), crossSpace.Hooks())
+	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader, api.WithNotificationStore(repo))
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
 		HealthCheck:       txManager.Ping,
@@ -407,7 +408,6 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
-	repo := newStore(txManager.DB(), crossSpace.Hooks())
 	definitions := api.NewDefinitionService(txManager, identities,
 		api.WithDefinitionStore(repo),
 		definition.WithCrossSpaceHooks(crossSpace.Hooks()),

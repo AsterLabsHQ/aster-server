@@ -26,7 +26,7 @@ const (
 	recordNodeAttemptPage       = 100
 	maxRecordNodeAssignees      = 50
 	nodeAssigneeDefaultsUnion   = "union"
-	recordNodeOverrideAction    = "override"
+	recordNodeOverrideAction    = workitemkit.RecordNodeOverrideAction
 	recordRolesChangedEvent     = eventkit.RecordRolesChangedEvent
 	recordRoleAppearanceEvent   = eventkit.RecordRoleAppearanceChangedEvent
 	recordNodeAssigneesEvent    = eventkit.RecordNodeAssigneesChangedEvent
