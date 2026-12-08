@@ -80,10 +80,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Go 1.25.0
+      - name: Setup Go (version from go.mod)
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.0'
+          go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             tools.sum
@@ -139,10 +139,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Go 1.25.0
+      - name: Setup Go (version from go.mod)
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.0'
+          go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             tools.sum

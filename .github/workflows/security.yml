@@ -45,10 +45,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Go 1.25.0
+      - name: Setup Go (version from go.mod)
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.0'
+          go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             tools.sum
@@ -72,5 +72,6 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           cat /tmp/govulncheck.txt
           if [ "$status" -ne 0 ]; then
-            echo "::warning::govulncheck reported advisories (exit=$status); review Step Summary and schedule dependency/Go patch bump."
+            echo "::error::govulncheck reported reachable vulnerabilities (exit=$status); upgrade the affected modules or the Go version in go.mod."
+            exit "$status"
           fi
