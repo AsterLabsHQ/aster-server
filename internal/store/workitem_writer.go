@@ -92,6 +92,7 @@ func mergeWorkItemWriter(dst *workitemkit.Writer, src workitemkit.Writer) {
 }
 
 func (s *Store) withWorkItemWriter(ctx context.Context) context.Context {
+	ctx = s.withPlanningWriter(ctx)
 	writer := defaultTestWorkItemWriter
 	mergeWorkItemWriter(&writer, workitemkit.WriterFrom(ctx))
 	if s != nil {
