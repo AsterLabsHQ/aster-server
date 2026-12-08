@@ -58,7 +58,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Helper()
 		project, err := createProjectInOwnSpace(repo, ctx, admin, projectInput(name))
 		must(t, err)
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "peer-task", Title: name,
 			Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 		}, "")
@@ -89,7 +89,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Fatalf("preflight omitted valid schedule binding slots: %+v", preview)
 	}
 	newTitle := "输入任务更新"
-	_, err = repo.UpdateRecord(ctx, admin, source.ID, upstream.ID, store.UpdateRecordInput{Revision: upstream.Revision, Title: &newTitle})
+	_, err = updateRecordForTest(repo, ctx, admin, source.ID, upstream.ID, store.UpdateRecordInput{Revision: upstream.Revision, Title: &newTitle})
 	must(t, err)
 	input.PreviewHash = preview.PreviewHash
 	_, err = createProjectInOwnSpace(repo, ctx, admin, input)
@@ -156,7 +156,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_auto_date_rules
 		CHECK (event_type <> 'work_item.cross_project_plan_date_rule_updated') NOT VALID`)
 	must(t, err)
-	if _, err := repo.CreateRecord(ctx, operator, main.ID, create, "auto-first"); err == nil {
+	if _, err := createRecordForTest(repo, ctx, operator, main.ID, create, "auto-first"); err == nil {
 		t.Fatal("outbox failure should abort record creation and default rules")
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_auto_date_rules`)
@@ -168,7 +168,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if len(workspace.Records) != 0 || peerAfterFailure.Revision != downstream.Revision {
 		t.Fatal("failed automatic binding left a record or peer revision")
 	}
-	first, err := repo.CreateRecord(ctx, operator, main.ID, create, "auto-first")
+	first, err := createRecordForTest(repo, ctx, operator, main.ID, create, "auto-first")
 	must(t, err)
 	if first.Revision != 2 || first.WorkflowID != workflow || first.BusinessLineID != "release-team" {
 		t.Fatalf("create response did not return latest revision after incoming rule: %+v", first)
@@ -194,7 +194,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Fatalf("creation did not initialize the visible nodes from stored source dates: %+v", dueByNode)
 	}
 	create.Title = "第二个交付"
-	second, err := repo.CreateRecord(ctx, operator, main.ID, create, "auto-second")
+	second, err := createRecordForTest(repo, ctx, operator, main.ID, create, "auto-second")
 	must(t, err)
 	if len(rules(second)) != 2 {
 		t.Fatal("the second create failed to inherit the full existing peer scope")
@@ -216,20 +216,20 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if len(hidden.Unavailable) != 1 || hidden.Unavailable[0].Key != "upstream" || !reflect.DeepEqual(hidden.Bindings, []store.ProjectCrossProjectDateRuleBinding{downBinding}) {
 		t.Fatalf("read lost peer authorization but exposed its endpoint: %+v", hidden)
 	}
-	replayed, err := repo.CreateRecord(ctx, operator, main.ID, create, "auto-second")
+	replayed, err := createRecordForTest(repo, ctx, operator, main.ID, create, "auto-second")
 	must(t, err)
 	if replayed.ID != second.ID || replayed.Revision != second.Revision || len(rules(second)) != 2 {
 		t.Fatalf("idempotent replay under peer revocation changed the stored result: %+v", replayed)
 	}
 	create.Title = "来源不可读，排期留待处理"
-	deferred, err := repo.CreateRecord(ctx, operator, main.ID, create, "auto-deferred")
+	deferred, err := createRecordForTest(repo, ctx, operator, main.ID, create, "auto-deferred")
 	must(t, err)
 	workspace, err = readWorkItemWorkspace(repo, ctx, admin, main.ID)
 	must(t, err)
 	if len(workspace.Records) != 3 || deferred.Revision != 1 || len(rules(deferred)) != 0 {
 		t.Fatalf("peer authorization affected normal creation or left a partial rule batch: %+v", deferred)
 	}
-	unrelated, err := repo.CreateRecord(ctx, operator, main.ID, store.CreateRecordInput{
+	unrelated, err := createRecordForTest(repo, ctx, operator, main.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "无此预设的工作项", SkipBusinessLineDefault: true,
 	}, "plain")
 	must(t, err)
@@ -243,7 +243,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Fatalf("clearing defaults did not save a fresh revision: %+v", cleared)
 	}
 	create.Title = "停用默认绑定后创建"
-	plain, err := repo.CreateRecord(ctx, operator, main.ID, create, "defaults-cleared")
+	plain, err := createRecordForTest(repo, ctx, operator, main.ID, create, "defaults-cleared")
 	must(t, err)
 	if len(rules(plain)) != 0 || len(rules(first)) != 2 {
 		t.Fatal("clearing defaults changed already materialized rules")
@@ -253,13 +253,13 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), main.ID, limited.MemberID, "editor")
 	must(t, err)
 	create.Title = "编辑者创建普通交付事项"
-	beforeBinding, err := repo.CreateRecord(ctx, limited, main.ID, create, "editor-before-binding")
+	beforeBinding, err := createRecordForTest(repo, ctx, limited, main.ID, create, "editor-before-binding")
 	must(t, err)
 	_, err = store.PlanningForTest(repo).ReplaceProjectCrossProjectDateRuleBindings(ctx, admin, main.ID,
 		store.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: cleared.Revision,
 			ExpectedConfigRevision: &cleared.ConfigRevision, Bindings: []store.ProjectCrossProjectDateRuleBinding{upBinding, downBinding}})
 	must(t, err)
-	afterBinding, err := repo.CreateRecord(ctx, limited, main.ID, create, "editor-after-binding")
+	afterBinding, err := createRecordForTest(repo, ctx, limited, main.ID, create, "editor-after-binding")
 	must(t, err)
 	if beforeBinding.Revision != 1 || afterBinding.Revision != beforeBinding.Revision ||
 		afterBinding.WorkflowID != beforeBinding.WorkflowID || afterBinding.BusinessLineID != beforeBinding.BusinessLineID ||

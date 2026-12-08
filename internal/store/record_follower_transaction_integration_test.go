@@ -33,7 +33,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, assignee.MemberID, "editor")
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付计划"}, "")
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付计划"}, "")
 	must(t, err)
 	for range 2 {
 		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, record.ID, "", true))
@@ -52,7 +52,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 		CHECK (kind<>'followed_work_item') NOT VALID`)
 	must(t, err)
 	change := store.UpdateRecordInput{Revision: record.Revision, AssigneeIDs: []string{assignee.MemberID}}
-	if _, err := repo.UpdateRecord(ctx, admin, project.ID, record.ID, change); err == nil {
+	if _, err := updateRecordForTest(repo, ctx, admin, project.ID, record.ID, change); err == nil {
 		t.Fatal("an inbox write failure did not roll back the work item update")
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications DROP CONSTRAINT reject_follower_notice`)
@@ -69,7 +69,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	if attempts != 0 {
 		t.Fatalf("assignment event escaped the rolled back transaction: %d", attempts)
 	}
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, change)
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, record.ID, change)
 	must(t, err)
 	page, err := notifications.MemberNotifications(ctx, openPlatformSubject(follower), notificationfixture.MemberNotificationQuery{})
 	must(t, err)
@@ -86,12 +86,12 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 		t.Fatalf("unfollowing twice produced %d events", attempts)
 	}
 
-	private, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	private, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "private", Title: "参与者事项", RoleAssignments: map[string][]string{"reviewer": {assignee.MemberID}},
 	}, "")
 	must(t, err)
 	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(assignee), project.ID, private.ID, "", true))
-	revoked, err := repo.UpdateRecord(ctx, admin, project.ID, private.ID, store.UpdateRecordInput{
+	revoked, err := updateRecordForTest(repo, ctx, admin, project.ID, private.ID, store.UpdateRecordInput{
 		Revision: private.Revision, AssigneeIDs: []string{admin.MemberID}, RoleAssignments: map[string][]string{},
 	})
 	must(t, err)
@@ -106,7 +106,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	if count := countPrivateNotices(); count != 0 {
 		t.Fatalf("combined change dispatched using the previous role assignments: %d", count)
 	}
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, private.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, private.ID, store.UpdateRecordInput{
 		Revision: revoked.Revision, AssigneeIDs: []string{}, RoleAssignments: map[string][]string{"reviewer": {assignee.MemberID}},
 	})
 	must(t, err)

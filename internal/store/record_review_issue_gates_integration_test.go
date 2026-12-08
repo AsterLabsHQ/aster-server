@@ -62,7 +62,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		if kind == "manual" {
 			input.RoleAssignments = map[string][]string{"owner": {admin.MemberID}}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -86,7 +86,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		t.Helper()
 		item, err := readWorkItemRecord(repo, ctx, admin, project.ID, id)
 		must(t, err)
-		_, err = repo.UpdateRecord(ctx, admin, project.ID, id, store.UpdateRecordInput{Revision: item.Revision, Status: &status})
+		_, err = updateRecordForTest(repo, ctx, admin, project.ID, id, store.UpdateRecordInput{Revision: item.Revision, Status: &status})
 		must(t, err)
 	}
 	confirm := func(t *testing.T, id string, wantBlock bool) {

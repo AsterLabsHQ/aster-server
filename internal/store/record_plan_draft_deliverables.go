@@ -9,6 +9,8 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 const maxPlanDeliverableTargets = 100
@@ -628,20 +630,32 @@ func (draft recordPlanDraftAccess) applyDraftWorkItemEdits(ctx context.Context, 
 	// changes before removing links, then verify the final record audience.
 	updatedRecords := slices.Sorted(maps.Keys(updates))
 	deferAudienceCheck := len(change.removed)+len(change.added) != 0
+	pipeline, err := recordPipelineFrom(ctx)
+	if err != nil {
+		return err
+	}
+	accessCtx, err := workItemAccessFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
 	for _, recordID := range updatedRecords {
 		current, err := findRecord(ctx, access.tx, access.actor.TenantID, access.projectID, recordID)
 		if err != nil {
 			return err
 		}
 		update := updates[recordID]
-		update.Revision = current.Revision
-		input, err := normalizeRecordUpdate(access.actor, update)
-		if err != nil {
-			return err
-		}
-		input.removedDeliverableLinks = change.removedByTarget[recordID]
-		input.deferRecordAudienceCheck = deferAudienceCheck
-		if _, err := updateRecordInTransaction(ctx, access, draft.configRevision, recordID, input, false); err != nil {
+		if _, err := pipeline.UpdateRecordTx(ctx, access.tx, workitemkit.UpdateRecordTxRequest{
+			Access:         accessCtx,
+			ConfigRevision: draft.configRevision,
+			RecordID:       recordID,
+			Input: workitemkit.UpdateRecordTxInput{
+				Revision:                 current.Revision,
+				Values:                   update.Values,
+				AssigneeIDs:              update.AssigneeIDs,
+				RemovedDeliverableLinks:  change.removedByTarget[recordID],
+				DeferRecordAudienceCheck: deferAudienceCheck,
+			},
+		}); err != nil {
 			return err
 		}
 	}

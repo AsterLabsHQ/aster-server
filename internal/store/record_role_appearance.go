@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"maps"
 	"slices"
 
 	"ones.local/backend/internal/workitemkit"
@@ -55,64 +54,6 @@ func canOverrideRecordRoleAppearance(policy RoleAppearancePolicy) bool {
 }
 
 type RecordRoleAppearanceOption = workitemkit.RecordRoleAppearanceOption
-
-func loadRecordRoleAppearanceDefinition(ctx context.Context, access recordAccess, record Record) ([]ProjectRoleDefinition, map[string]RoleAppearancePolicy, error) {
-	if len(record.RoleDefinitions)+len(record.inactiveRoleIDs) == 0 {
-		return nil, nil, nil
-	}
-	revision, flow, err := recordWorkflowMigrationOrigin(ctx, access.tx, access.actor.TenantID, access.projectID, record.ID)
-	if err != nil || flow == nil || len(flow.Roles) == 0 {
-		return nil, nil, err
-	}
-	definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
-	if err != nil {
-		return nil, nil, err
-	}
-	kind, err := configuredProjectType(definition, record.TypeID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return flow.Roles, kind.RoleAppearancePolicies, nil
-}
-
-func applyRecordRoleAppearance(ctx context.Context, access recordAccess, record *Record, overrides map[string]bool) (activated, deactivated []string, err error) {
-	if len(overrides) == 0 {
-		return nil, nil, nil
-	}
-	roles, policies, err := loadRecordRoleAppearanceDefinition(ctx, access, *record)
-	if err != nil {
-		return nil, nil, err
-	}
-	roleByID := indexBy(roles, func(role ProjectRoleDefinition) string { return role.ID })
-	inactive := make(map[string]bool, len(record.inactiveRoleIDs))
-	for _, id := range record.inactiveRoleIDs {
-		inactive[id] = true
-	}
-	for _, id := range slices.Sorted(maps.Keys(overrides)) {
-		if roleByID[id].ID == "" || !canOverrideRecordRoleAppearance(policies[id]) {
-			return nil, nil, invalidRecordRoleAppearanceOverride()
-		}
-		switch {
-		case overrides[id] && inactive[id]:
-			delete(inactive, id)
-			activated = append(activated, id)
-		case !overrides[id] && !inactive[id]:
-			inactive[id] = true
-			deactivated = append(deactivated, id)
-		}
-	}
-	if len(activated)+len(deactivated) != 0 {
-		record.inactiveRoleIDs = slices.Sorted(maps.Keys(inactive))
-		record.RoleDefinitions = activeRecordRoles(roles, record.inactiveRoleIDs)
-	}
-	if len(deactivated) != 0 && len(record.RoleAssignments) != 0 {
-		record.RoleAssignments = maps.Clone(record.RoleAssignments)
-		for _, id := range deactivated {
-			delete(record.RoleAssignments, id)
-		}
-	}
-	return activated, deactivated, nil
-}
 
 func validateInactiveRoleAssignments(assignments map[string][]string, inactive []string) error {
 	for _, id := range inactive {

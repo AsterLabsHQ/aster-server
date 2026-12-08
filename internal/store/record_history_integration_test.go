@@ -29,7 +29,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	const changedTitle = "private history title after"
 	const beforeValue = `"private history field before"`
 	const afterValue = `"private history field after"`
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: originalTitle, Values: map[string]json.RawMessage{
 			"requirement_acceptance": json.RawMessage(beforeValue), "requirement_priority": json.RawMessage(`"high"`),
 		},
@@ -53,10 +53,10 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	assertHistoryChange(t, created.Items[0].Changes[1], "value", "requirement_acceptance", "null", beforeValue)
 	assertHistoryChange(t, created.Items[0].Changes[2], "value", "requirement_priority", "null", `"high"`)
 
-	target, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "关联缺陷"}, "")
+	target, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "关联缺陷"}, "")
 	must(t, err)
 	status, title := "review", changedTitle
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: item.Revision, Title: &title, Status: &status, AssigneeIDs: []string{viewer.MemberID},
 		Schedule: &store.Schedule{StartDate: "2026-12-15"},
 		Values: map[string]json.RawMessage{
@@ -182,7 +182,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 		CHECK (event_type <> 'work_item.updated') NOT VALID`)
 	must(t, err)
 	rejectedTitle := "事务失败不得保留"
-	_, updateErr := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: restored.Revision, Title: &rejectedTitle})
+	_, updateErr := updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: restored.Revision, Title: &rejectedTitle})
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_history_outbox_reject_edit`)
 	must(t, err)
 	if updateErr == nil {
@@ -214,11 +214,11 @@ func TestRecordHistoryDoesNotExposeFollowerIdentityOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 	}
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "关注动态"}, "")
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "关注动态"}, "")
 	must(t, err)
 	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, item.ID, "", true))
 	title := "更新关注动态"
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
 	must(t, err)
 	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, item.ID, "", false))
 	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(admin), project.ID, item.ID, follower.MemberID, true))

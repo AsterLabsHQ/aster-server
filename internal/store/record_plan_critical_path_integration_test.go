@@ -35,7 +35,7 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	must(t, err)
 	// Intentionally do NOT add editor to projectB yet, to test inaccessible cross-project peer!
 
-	root, err := repo.CreateRecord(ctx, admin, projectA.ID, store.CreateRecordInput{
+	root, err := createRecordForTest(repo, ctx, admin, projectA.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "主需求",
 	}, "")
 	must(t, err)
@@ -43,27 +43,27 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	// Non-critical chain: t3 (06-01..06-01) -FF-> t4 (06-02..06-03)
 	// Unscheduled: tUnsched
 	// Hidden restricted task (only admin sees it): tSecret (06-01..06-12 -> much later end date!)
-	t1, err := repo.CreateRecord(ctx, admin, projectA.ID, store.CreateRecordInput{
+	t1, err := createRecordForTest(repo, ctx, admin, projectA.ID, store.CreateRecordInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "关键一", Schedule: &store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
 	}, "")
 	must(t, err)
-	t2, err := repo.CreateRecord(ctx, admin, projectA.ID, store.CreateRecordInput{
+	t2, err := createRecordForTest(repo, ctx, admin, projectA.ID, store.CreateRecordInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "关键二", Schedule: &store.Schedule{StartDate: "2026-06-03", DueDate: "2026-06-05"},
 	}, "")
 	must(t, err)
-	t3, err := repo.CreateRecord(ctx, admin, projectA.ID, store.CreateRecordInput{
+	t3, err := createRecordForTest(repo, ctx, admin, projectA.ID, store.CreateRecordInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "支线一", Schedule: &store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-01"},
 	}, "")
 	must(t, err)
-	t4, err := repo.CreateRecord(ctx, admin, projectA.ID, store.CreateRecordInput{
+	t4, err := createRecordForTest(repo, ctx, admin, projectA.ID, store.CreateRecordInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "支线二", Schedule: &store.Schedule{StartDate: "2026-06-02", DueDate: "2026-06-03"},
 	}, "")
 	must(t, err)
-	tUnsched, err := repo.CreateRecord(ctx, admin, projectA.ID, store.CreateRecordInput{
+	tUnsched, err := createRecordForTest(repo, ctx, admin, projectA.ID, store.CreateRecordInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "未排期任务",
 	}, "")
 	must(t, err)
-	tSecret, err := repo.CreateRecord(ctx, admin, projectA.ID, store.CreateRecordInput{
+	tSecret, err := createRecordForTest(repo, ctx, admin, projectA.ID, store.CreateRecordInput{
 		TypeID: "secret-task", OwnerID: root.ID, Title: "机密任务", Schedule: &store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-12"},
 	}, "")
 	must(t, err)
@@ -119,11 +119,11 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	}
 
 	// Now add a cross-project predecessor in projectB (ends 2026-06-04) -> FS -> t4 (2026-06-02..2026-06-03).
-	peerRoot, err := repo.CreateRecord(ctx, admin, projectB.ID, store.CreateRecordInput{
+	peerRoot, err := createRecordForTest(repo, ctx, admin, projectB.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "外部主需求",
 	}, "")
 	must(t, err)
-	peerTask, err := repo.CreateRecord(ctx, admin, projectB.ID, store.CreateRecordInput{
+	peerTask, err := createRecordForTest(repo, ctx, admin, projectB.ID, store.CreateRecordInput{
 		TypeID: "open-task", OwnerID: peerRoot.ID, Title: "外部前置任务", Schedule: &store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-04"},
 	}, "")
 	must(t, err)

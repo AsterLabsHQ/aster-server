@@ -88,7 +88,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(projectID, kind, title string, values map[string]json.RawMessage) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, projectID, store.CreateRecordInput{TypeID: kind, Title: title, Values: values}, "")
+		record, err := createRecordForTest(repo, ctx, admin, projectID, store.CreateRecordInput{TypeID: kind, Title: title, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -198,7 +198,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		return err
 	}
 	requireDomainError(t, crossWrite(editor, deniedCross.ViewGuard, remote.candidateA.ID), http.StatusConflict, "cross_space_related_view_filter_mismatch")
-	_, err = repo.UpdateRecord(ctx, admin, left.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, left.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision,
 		Values: map[string]json.RawMessage{anchorField: stringValue(beta)}})
 	must(t, err)
 	_, err = workItemServiceForTest(repo).ConfirmLocalRelatedViewAttach(ctx, workItemActorForTest(reviewer), left.ID, anchor.ID, localGuard, []string{local.candidateA.ID}, preview.PreviewHash)
@@ -250,7 +250,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		return result
 	}
 	localCreate := func(value string) (store.Record, error) {
-		return repo.CreateRecord(ctx, reviewer, left.ID, store.CreateRecordInput{
+		return createRecordForTest(repo, ctx, reviewer, left.ID, store.CreateRecordInput{
 			TypeID: localOptions.TypeID, Title: "关联视图内新建同项目交付",
 			Values:                 map[string]json.RawMessage{localField: stringValue(value), localFlag: json.RawMessage(`false`)},
 			ExpectedConfigRevision: &localOptions.ExpectedConfigRevision,
@@ -258,7 +258,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		}, createKey)
 	}
 	crossCreate := func(value string) (store.Record, error) {
-		return repo.CreateRecord(ctx, reviewer, right.ID, store.CreateRecordInput{
+		return createRecordForTest(repo, ctx, reviewer, right.ID, store.CreateRecordInput{
 			TypeID: peer.TypeID, Title: "关联视图内新建跨空间交付",
 			Values:                                  map[string]json.RawMessage{peerField: stringValue(value), peerFlag: json.RawMessage(`false`)},
 			ExpectedConfigRevision:                  &peer.ConfigRevision,

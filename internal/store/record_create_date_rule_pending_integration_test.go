@@ -60,7 +60,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	projectInput := store.CreateProjectInput{Name: "上游项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
 	upstreamProject, err := createProjectInOwnSpace(repo, ctx, admin, projectInput)
 	must(t, err)
-	upstream, err := repo.CreateRecord(ctx, admin, upstreamProject.ID, store.CreateRecordInput{
+	upstream, err := createRecordForTest(repo, ctx, admin, upstreamProject.ID, store.CreateRecordInput{
 		TypeID: "restricted-task", Title: "预备交付", Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 	}, "")
 	must(t, err)
@@ -151,7 +151,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	first, firstSchedule := create(createCtx, "hidden-date-before")
 	must(t, peerLock.Rollback())
 	firstError := assertInvalidCreate()
-	_, err = repo.UpdateRecord(ctx, admin, upstreamProject.ID, upstream.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, upstreamProject.ID, upstream.ID, store.UpdateRecordInput{
 		Revision: upstream.Revision, Schedule: &store.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
 	})
 	must(t, err)

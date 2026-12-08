@@ -8,11 +8,16 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/importexportkit"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 // ImportExportProjectCollaborators binds import reads to the existing project
 // authorization, definition, and work item preparation rules.
-func ImportExportProjectCollaborators() importexportkit.Collaborators {
+func ImportExportProjectCollaborators(pipelines ...workitemkit.RecordPipeline) importexportkit.Collaborators {
+	var pipeline workitemkit.RecordPipeline
+	if len(pipelines) > 0 {
+		pipeline = pipelines[0]
+	}
 	return importexportkit.Collaborators{
 		CellRules: importexportkit.CellRules{
 			NormalizeTitle:     normalizeTitle,
@@ -24,9 +29,11 @@ func ImportExportProjectCollaborators() importexportkit.Collaborators {
 		},
 		RejectAutomationExecution: rejectImportExportAutomationExecution,
 		AuthorizeRecordForm:       authorizeImportExportRecordForm,
-		LoadAccess:                loadImportExportProjectAccess,
-		LoadMemberDirectory:       loadImportExportMemberDirectory,
-		LoadCrossSpaceRelation:    loadImportExportCrossSpaceRelation,
+		LoadAccess: func(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (importexportkit.ProjectAccess, error) {
+			return loadImportExportProjectAccess(ctx, tx, actor, projectID, pipeline)
+		},
+		LoadMemberDirectory:    loadImportExportMemberDirectory,
+		LoadCrossSpaceRelation: loadImportExportCrossSpaceRelation,
 	}
 }
 
@@ -72,7 +79,7 @@ func authorizeImportExportRecordForm(ctx context.Context, tx *sql.Tx, actor impo
 	return revision, err
 }
 
-func loadImportExportProjectAccess(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (importexportkit.ProjectAccess, error) {
+func loadImportExportProjectAccess(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string, pipeline workitemkit.RecordPipeline) (importexportkit.ProjectAccess, error) {
 	principal, err := importExportPrincipal(actor)
 	if err != nil {
 		return importexportkit.ProjectAccess{}, err
@@ -81,10 +88,10 @@ func loadImportExportProjectAccess(ctx context.Context, tx *sql.Tx, actor import
 	if err != nil {
 		return importexportkit.ProjectAccess{}, err
 	}
-	return bindImportExportProjectAccess(access), nil
+	return bindImportExportProjectAccess(access, pipeline), nil
 }
 
-func bindImportExportProjectAccess(access recordAccess) importexportkit.ProjectAccess {
+func bindImportExportProjectAccess(access recordAccess, pipeline workitemkit.RecordPipeline) importexportkit.ProjectAccess {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	definitions := make(map[int64]ProjectDefinition)
 	loadDefinition := func(ctx context.Context, revision int64) (ProjectDefinition, error) {
@@ -166,12 +173,28 @@ func bindImportExportProjectAccess(access recordAccess) importexportkit.ProjectA
 			return missingFields, nil
 		},
 		PrepareCreation: func(ctx context.Context, revision int64, input importexportkit.CreateRecordInput) (importexportkit.Record, error) {
-			normalized, err := normalizeCreateRecordInput(actor, projectID, fromImportExportCreateInput(input))
+			activePipeline := pipeline
+			if activePipeline == nil {
+				var err error
+				activePipeline, err = recordPipelineFrom(ctx)
+				if err != nil {
+					return importexportkit.Record{}, err
+				}
+			}
+			accessCtx, err := workItemAccessFromRecordAccess(access)
 			if err != nil {
 				return importexportkit.Record{}, err
 			}
-			creation, err := prepareRecordCreation(ctx, tx, access, actor, projectID, revision, normalized, false)
-			return projectImportExportRecord(creation.Record), err
+			normalized, err := activePipeline.NormalizeCreateInput(accessCtx.Actor, projectID, workItemCreateInputFrom(fromImportExportCreateInput(input)))
+			if err != nil {
+				return importexportkit.Record{}, err
+			}
+			creation, err := activePipeline.PrepareRecordCreationTx(ctx, tx, workitemkit.CreateRecordTxRequest{
+				Access:         accessCtx,
+				ConfigRevision: revision,
+				Input:          normalized,
+			}, false)
+			return projectImportExportRecord(storeRecordFromWorkItem(creation.Record)), err
 		},
 		CheckProspectiveAudience: func(ctx context.Context, record importexportkit.Record) error {
 			return checkProspectiveImportRecordAudience(ctx, access, Record{ID: record.ID, TypeID: record.TypeID, Values: record.Values})

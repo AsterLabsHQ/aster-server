@@ -46,7 +46,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 	}
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "固定清单条目"}, "")
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "固定清单条目"}, "")
 	must(t, err)
 	assertEntry := func(entry store.ViewRecycleBinEntry, id, name, visibility, by string) {
 		t.Helper()

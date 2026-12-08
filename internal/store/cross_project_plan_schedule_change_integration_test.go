@@ -38,7 +38,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	source, target := createProject("上游"), createProject("下游")
 	create := func(project store.Project, kind, owner, title string, dates *store.Schedule) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, OwnerID: owner, Title: title, Schedule: dates,
 		}, "")
 		must(t, err)
@@ -221,7 +221,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	title := "无关联活动已改名"
-	spare, err = repo.UpdateRecord(ctx, admin, source.ID, spare.ID, store.UpdateRecordInput{Revision: spare.Revision, Title: &title})
+	spare, err = updateRecordForTest(repo, ctx, admin, source.ID, spare.ID, store.UpdateRecordInput{Revision: spare.Revision, Title: &title})
 	must(t, err)
 	_, err = apply(input, first.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_project_plan_schedule_preview")

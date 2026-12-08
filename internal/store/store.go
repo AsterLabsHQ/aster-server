@@ -41,6 +41,18 @@ func invalid(code, message string) error  { return &Error{Code: code, Message: m
 func conflict(code, message string) error { return &Error{Code: code, Message: message, Status: 409} }
 func missing(code, message string) error  { return &Error{Code: code, Message: message, Status: 404} }
 
+const (
+	recordDisplayCodeSQL  = workitemkit.RecordDisplayCodeSQL
+	recordDeleteAction    = workitemkit.RecordDeleteAction
+	recordRecoverAction   = workitemkit.RecordRecoverAction
+	createRecordOperation = "create_record"
+)
+
+func normalizeTitle(title string) (string, error) { return workitemkit.NormalizeTitle(title) }
+func normalizeAssignees(memberIDs []string) ([]string, error) {
+	return workitemkit.NormalizeAssignees(memberIDs)
+}
+
 func projectAccess(ctx context.Context, tx *sql.Tx, principal Principal, projectID string, write bool) (Project, int64, error) {
 	project, revision, _, err := projectAccessWithRole(ctx, tx, principal, projectID, write)
 	return project, revision, err

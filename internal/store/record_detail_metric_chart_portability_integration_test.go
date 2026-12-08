@@ -25,7 +25,7 @@ func TestDetailMetricChartIDsStayLocalToTemplateAndTypeReuseTargetsOnPostgres(t 
 	must(t, err)
 	createAnchor := func(projectID, typeID string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, projectID, store.CreateRecordInput{TypeID: typeID, Title: "详情页锚点"}, "")
+		record, err := createRecordForTest(repo, ctx, admin, projectID, store.CreateRecordInput{TypeID: typeID, Title: "详情页锚点"}, "")
 		must(t, err)
 		return record
 	}

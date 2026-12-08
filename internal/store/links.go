@@ -11,14 +11,6 @@ import (
 	"ones.local/backend/internal/workitemkit"
 )
 
-func createLinkInTransaction(ctx context.Context, access recordAccess, input CreateLinkInput) error {
-	definition, err := validateLink(ctx, access, input, true)
-	if err != nil {
-		return err
-	}
-	return insertRecordLinkWithEvent(ctx, access, input, definition)
-}
-
 func insertRecordLinkWithEvent(ctx context.Context, access recordAccess, input Link, definition Relation) error {
 	created, err := insertRecordLink(ctx, access, input, definition, workitemkit.LinkCapacity{ExactReplay: true})
 	if err != nil || !created {

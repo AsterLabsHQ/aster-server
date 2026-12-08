@@ -38,7 +38,7 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	row, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	row, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "Node revision subject",
 		Values:          map[string]json.RawMessage{"extended": json.RawMessage("false")},
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {other.MemberID}, "qa": {other.MemberID}},
@@ -60,7 +60,7 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 		t.Helper()
 		current, err := readWorkItemRecord(repo, ctx, owner, project.ID, row.ID)
 		must(t, err)
-		_, err = repo.UpdateRecord(ctx, owner, project.ID, row.ID, store.UpdateRecordInput{
+		_, err = updateRecordForTest(repo, ctx, owner, project.ID, row.ID, store.UpdateRecordInput{
 			Revision: current.Revision, Values: map[string]json.RawMessage{fieldID: json.RawMessage(value)},
 		})
 		must(t, err)
@@ -139,7 +139,7 @@ func TestRecordNodeScopedOpinionABAOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "Scoped review opinion",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {first.MemberID, second.MemberID}},
 	}, "")

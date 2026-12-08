@@ -90,7 +90,7 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -111,7 +111,7 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	}
 	changeStatus := func(record store.Record, status string) {
 		t.Helper()
-		_, err := repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		_, err := updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 	}
 	root := create(store.CreateRecordInput{TypeID: "portfolio", Title: "汇总起点"})

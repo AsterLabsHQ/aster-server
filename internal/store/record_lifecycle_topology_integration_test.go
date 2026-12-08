@@ -37,7 +37,7 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "公开项"}, "")
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "公开项"}, "")
 	must(t, err)
 
 	const authorityRequired = "record_lifecycle_topology_authority_required"
@@ -92,7 +92,7 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	if plan := preview(owner, "archive", lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID)); !plan.CanApply {
 		t.Fatalf("the initial graph should permit the authorized owner to archive: %+v", plan)
 	}
-	child, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "private-step", OwnerID: item.ID, Title: "只有管理员可见的子项"}, "")
+	child, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "private-step", OwnerID: item.ID, Title: "只有管理员可见的子项"}, "")
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")

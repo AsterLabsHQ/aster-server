@@ -61,7 +61,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 		if allowField {
 			recordInput.RoleAssignments = map[string][]string{"qa": {recipient.MemberID}}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, recordInput, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, recordInput, "")
 		must(t, err)
 		return project, record
 	}
@@ -102,7 +102,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 	requireValue(visible[first.ID], first, "private-evidence")
 	requireValue(visible[second.ID], second, "***")
 
-	_, err = repo.UpdateRecord(ctx, admin, first.ID, firstRecord.ID,
+	_, err = updateRecordForTest(repo, ctx, admin, first.ID, firstRecord.ID,
 		store.UpdateRecordInput{Revision: firstRecord.Revision, AssigneeIDs: []string{}, RoleAssignments: map[string][]string{}})
 	must(t, err)
 	marked, err := notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(recipient), visible[first.ID].ID)

@@ -69,29 +69,29 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 		malformed.CrossSpaceFieldValues = map[string][]store.CrossSpaceFieldValue{
 			"delivery": {{ProjectID: other.ID, RecordID: "business-code"}},
 		}
-		_, err = repo.CreateRecord(ctx, admin, project.ID, malformed, "")
+		_, err = createRecordForTest(repo, ctx, admin, project.ID, malformed, "")
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_field_values")
 
-		root, err := repo.CreateRecord(ctx, admin, project.ID, initial, replayKey)
+		root, err := createRecordForTest(repo, ctx, admin, project.ID, initial, replayKey)
 		must(t, err)
-		replay, err := repo.CreateRecord(ctx, admin, project.ID, initial, replayKey)
+		replay, err := createRecordForTest(repo, ctx, admin, project.ID, initial, replayKey)
 		must(t, err)
 		if replay.ID != root.ID || replay.Revision != root.Revision {
 			t.Fatalf("create replay changed work item identity or revision: %q revision %d", replay.ID, replay.Revision)
 		}
 		title := "Native identity updated"
-		updated, err := repo.UpdateRecord(ctx, admin, project.ID, root.ID,
+		updated, err := updateRecordForTest(repo, ctx, admin, project.ID, root.ID,
 			store.UpdateRecordInput{Revision: root.Revision, Title: &title})
 		must(t, err)
 		if updated.ID != root.ID || updated.Title != title || updated.Revision != root.Revision+1 {
 			t.Fatalf("update replaced native identity or did not update the record: %+v", updated)
 		}
 		childInput := store.CreateRecordInput{TypeID: "task", Title: "Native identity child", OwnerID: root.ID}
-		child, err := repo.CreateRecord(ctx, admin, project.ID, childInput, "")
+		child, err := createRecordForTest(repo, ctx, admin, project.ID, childInput, "")
 		must(t, err)
-		bug, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "Native identity related"}, "")
+		bug, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "Native identity related"}, "")
 		must(t, err)
-		foreignRoot, err := repo.CreateRecord(ctx, admin, other.ID, initial, "")
+		foreignRoot, err := createRecordForTest(repo, ctx, admin, other.ID, initial, "")
 		must(t, err)
 		for _, id := range []string{root.ID, child.ID, bug.ID, foreignRoot.ID} {
 			parsed, err := uuid.Parse(id)

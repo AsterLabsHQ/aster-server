@@ -25,7 +25,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	v1 := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "流程升级交付物", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "可升级工作项", TypeID: "delivery",
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: "可升级工作项", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}}, "")
 	must(t, err)
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, root.ID, "intake", store.RecordNodeActionInput{
@@ -108,7 +108,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	artifact, err := readWorkItemRecord(repo, ctx, admin, project.ID, current.RecordID)
 	must(t, err)
 	for _, status := range []string{"in_progress", "done"} {
-		artifact, err = repo.UpdateRecord(ctx, admin, project.ID, artifact.ID, store.UpdateRecordInput{Revision: artifact.Revision, Status: &status})
+		artifact, err = updateRecordForTest(repo, ctx, admin, project.ID, artifact.ID, store.UpdateRecordInput{Revision: artifact.Revision, Status: &status})
 		must(t, err)
 	}
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, root.ID, "intake", confirm)

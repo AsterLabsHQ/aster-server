@@ -51,7 +51,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}, "developer": {assignee}, "qa": {assignee}}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		_, err = db.ExecContext(ctx, `UPDATE records SET created_at=$4 WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
 			admin.TenantID, project.ID, record.ID, created)

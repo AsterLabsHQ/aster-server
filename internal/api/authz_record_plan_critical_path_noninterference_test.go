@@ -20,13 +20,13 @@ func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testin
 	donor := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor,
 		store.CreateProjectInput{Name: "外部依赖项目", SpaceID: world.project.SpaceID}, definition)).require(t)
 	root := world.ticket("本地关键路径", "", "1", false)
-	donorRoot := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, donor.ID, store.CreateRecordInput{
+	donorRoot := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, donor.ID, store.CreateRecordInput{
 		TypeID: "ticket-donor", Title: "外部计划",
 		Values: map[string]json.RawMessage{"state-donor": json.RawMessage(`"done-donor"`)},
 	}, "")).require(t)
 	createTask := func(projectID, rootID, title, start, due string) store.Record {
 		t.Helper()
-		return authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, projectID, store.CreateRecordInput{
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, projectID, store.CreateRecordInput{
 			TypeID: "public-plan-task", OwnerID: rootID, Title: title,
 			Schedule: &store.Schedule{StartDate: start, DueDate: due},
 		}, "")).require(t)

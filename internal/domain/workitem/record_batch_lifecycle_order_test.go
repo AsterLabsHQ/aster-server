@@ -1,4 +1,4 @@
-package store
+package workitem
 
 import "testing"
 
@@ -8,6 +8,7 @@ func TestRecordBatchLifecycleReportsDependencyCycle(t *testing.T) {
 		"owner": {ID: "owner", Workflow: workflow, Status: "in_progress", PredecessorIDs: []string{"task"}},
 		"task":  {ID: "task", Workflow: workflow, Status: "in_progress", OwnerID: "owner"},
 	}
+	svc := NewService(nil)
 	for _, archived := range []bool{false, true} {
 		plan := recordBatchLifecyclePlan{
 			changes: changes,
@@ -15,7 +16,7 @@ func TestRecordBatchLifecycleReportsDependencyCycle(t *testing.T) {
 				{ID: "owner", Allowed: true}, {ID: "task", Allowed: true},
 			}},
 		}
-		if err := (recordAccess{}).planRecordLifecycleOrder(t.Context(), &plan, archived); err != nil {
+		if err := svc.planRecordLifecycleOrder(t.Context(), recordAccess{}, &plan, archived); err != nil {
 			t.Fatal(err)
 		}
 		if plan.blocked == nil || len(plan.preview.ExecutionOrder) != 0 {

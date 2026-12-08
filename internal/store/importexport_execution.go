@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/importexportkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 // ImportExportExecutionCollaborators joins the import worker's transaction
@@ -49,11 +50,18 @@ func (s *Store) loadImportExportWriteAccess(ctx context.Context, tx *sql.Tx, act
 		return importexportkit.WriteProjectAccess{}, err
 	}
 	return importexportkit.WriteProjectAccess{
-		ProjectAccess: bindImportExportProjectAccess(access),
+		ProjectAccess: bindImportExportProjectAccess(access, nil),
 		CreateRecord: func(ctx context.Context, revision int64, importID string, input importexportkit.CreateRecordInput, datePlan importexportkit.DateRulePlan, lockedProjects map[string]bool) (string, error) {
-			command := fromImportExportCreateInput(input)
-			command.importID = importID
-			normalized, err := normalizeCreateRecordInput(principal, projectID, command)
+			pipeline, err := recordPipelineFrom(ctx)
+			if err != nil {
+				return "", err
+			}
+			accessCtx, err := workItemAccessFromRecordAccess(access)
+			if err != nil {
+				return "", err
+			}
+			command := workItemCreateInputFrom(fromImportExportCreateInput(input))
+			normalized, err := pipeline.NormalizeCreateInput(accessCtx.Actor, projectID, command)
 			if err != nil {
 				return "", err
 			}
@@ -71,7 +79,12 @@ func (s *Store) loadImportExportWriteAccess(ctx context.Context, tx *sql.Tx, act
 				_, locked := lockedProjects[id]
 				return !locked
 			})
-			record, _, err := s.createRecordWithPipelineInTransaction(ctx, tx, access, principal, projectID, revision, normalized, plan, dateProjectsLocked)
+			record, _, err := pipeline.CreateRecordWithPipelineTx(ctx, tx, workitemkit.CreateRecordTxRequest{
+				Access:         accessCtx,
+				ConfigRevision: revision,
+				Input:          normalized,
+				ImportID:       importID,
+			}, plan, dateProjectsLocked)
 			return record.ID, err
 		},
 	}, nil

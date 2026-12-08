@@ -73,7 +73,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	}
 	makeRecord := func(projectID, kind, title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, projectID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
+		record, err := createRecordForTest(repo, ctx, owner, projectID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return record
 	}

@@ -105,7 +105,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 
 	create := func(actor store.Principal, input store.CreateRecordInput, key string) (store.Record, error) {
 		input.TypeID, input.Title = "issue", "角色条件验收"
-		return repo.CreateRecord(ctx, actor, project.ID, input, key)
+		return createRecordForTest(repo, ctx, actor, project.ID, input, key)
 	}
 	_, err = create(editor, store.CreateRecordInput{BusinessLineID: "target-line"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_role")
@@ -161,7 +161,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	ordinary, err = readWorkItemRecord(repo, ctx, admin, project.ID, ordinary.ID)
 	must(t, err)
 	assertRoles(ordinary)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, ordinary.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, ordinary.ID, store.UpdateRecordInput{
 		Revision: ordinary.Revision, RoleAssignments: map[string][]string{roleID: {"zhou"}},
 	})
 	requireStatus(t, err, http.StatusBadRequest)

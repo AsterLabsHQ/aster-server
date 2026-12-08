@@ -45,16 +45,16 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 
 	create := func(actor store.Principal, projectID string) store.Record {
 		t.Helper()
-		result, err := repo.CreateRecord(ctx, actor, projectID, input, key)
+		result, err := createRecordForTest(repo, ctx, actor, projectID, input, key)
 		must(t, err)
-		replay, err := repo.CreateRecord(ctx, actor, projectID, input, key)
+		replay, err := createRecordForTest(repo, ctx, actor, projectID, input, key)
 		must(t, err)
 		if replay.ID != result.ID || replay.Revision != result.Revision || replay.Title != result.Title {
 			t.Fatalf("create replay changed the receipt: original=%+v replay=%+v", result, replay)
 		}
 		different := input
 		different.Title = "请求哈希不同"
-		_, err = repo.CreateRecord(ctx, actor, projectID, different, key)
+		_, err = createRecordForTest(repo, ctx, actor, projectID, different, key)
 		requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 		return result
 	}
@@ -138,7 +138,7 @@ func TestIdempotencyReceiptRollsBackWithBusinessAtCommitOnPostgres(t *testing.T)
 			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.key='rollback-at-commit')
 			EXECUTE FUNCTION reject_idempotency_fixture_commit()`)
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, owner, project.ID, input, key)
+	_, err = createRecordForTest(repo, ctx, owner, project.ID, input, key)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Message != "idempotency receipt commit rollback fixture" {
 		t.Fatalf("expected receipt trigger to reject commit, got %v", err)
@@ -150,9 +150,9 @@ func TestIdempotencyReceiptRollsBackWithBusinessAtCommitOnPostgres(t *testing.T)
 	_, err = db.ExecContext(ctx, `DROP TRIGGER reject_idempotency_fixture_commit ON idempotency_keys;
 		DROP FUNCTION reject_idempotency_fixture_commit()`)
 	must(t, err)
-	created, err := repo.CreateRecord(ctx, owner, project.ID, input, key)
+	created, err := createRecordForTest(repo, ctx, owner, project.ID, input, key)
 	must(t, err)
-	replay, err := repo.CreateRecord(ctx, owner, project.ID, input, key)
+	replay, err := createRecordForTest(repo, ctx, owner, project.ID, input, key)
 	must(t, err)
 	if replay.ID != created.ID {
 		t.Fatalf("retry did not reuse the new committed receipt: created=%s replay=%s", created.ID, replay.ID)

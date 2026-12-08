@@ -1,4 +1,4 @@
-package store
+package workitem
 
 import (
 	"context"
@@ -7,12 +7,6 @@ import (
 	"strconv"
 )
 
-const recordDisplayCodeSQL = `COALESCE((
-	SELECT series.prefix || '-' || r.record_number::text
-	FROM project_record_number_series series
-	WHERE (series.tenant_id, series.project_id, series.id) = (r.tenant_id, r.project_id, r.number_series_id)
-), '')`
-
 type allocatedRecordNumber struct {
 	seriesID    string
 	number      sql.NullInt64
@@ -20,11 +14,7 @@ type allocatedRecordNumber struct {
 }
 
 func allocateRecordNumber(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, typeID string) (allocatedRecordNumber, error) {
-	writer, err := recordNumberingWriterFrom(ctx)
-	if err != nil {
-		return allocatedRecordNumber{}, err
-	}
-	issue, err := writer.IssueRecordNumberTx(ctx, tx, tenantID, projectID, configRevision, typeID)
+	issue, err := recordNumberingWriter{}.IssueRecordNumberTx(ctx, tx, tenantID, projectID, configRevision, typeID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && issue.Assigned && !issue.Available) {
 		return allocatedRecordNumber{}, conflict("record_number_series_unavailable", "工作项编号配置不可用，请联系项目管理员")
 	}

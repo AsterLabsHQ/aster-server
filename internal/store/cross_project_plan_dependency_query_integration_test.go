@@ -44,7 +44,7 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 		if typeID == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}}
 		}
-		row, err := repo.CreateRecord(ctx, admin, projectID, input, "")
+		row, err := createRecordForTest(repo, ctx, admin, projectID, input, "")
 		must(t, err)
 		return row
 	}

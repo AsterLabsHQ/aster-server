@@ -32,7 +32,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title string) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
+		row, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {owner.MemberID}}}, "")
 		must(t, err)
 		return row

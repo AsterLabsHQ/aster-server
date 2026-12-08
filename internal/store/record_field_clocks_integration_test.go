@@ -15,7 +15,7 @@ func TestRecordClocksAdvanceOnlyChangedCoordinatesOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project := newSearchAcceptanceProject(t, repo, admin, "字段变化时钟", sampleProjectDefinition())
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "时钟校验", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"original"`)},
 	}, "")
 	must(t, err)
@@ -58,7 +58,7 @@ func TestRecordClocksAdvanceOnlyChangedCoordinatesOnPostgres(t *testing.T) {
 	untouched := fields["priority"]
 	updateEvidence := func(value json.RawMessage) {
 		t.Helper()
-		record, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{
+		record, err = updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{
 			Revision: record.Revision, Values: map[string]json.RawMessage{"evidence": value},
 		})
 		must(t, err)
@@ -85,7 +85,7 @@ func TestRecordClocksAdvanceOnlyChangedCoordinatesOnPostgres(t *testing.T) {
 	}
 
 	title := "更新公开标题"
-	record, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Title: &title})
+	record, err = updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Title: &title})
 	must(t, err)
 	header, latest, _ = readHeader()
 	if header != 2 || !latest.Valid || latest.Time.Before(createdAt) {

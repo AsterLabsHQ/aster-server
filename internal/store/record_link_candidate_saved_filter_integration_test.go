@@ -52,11 +52,11 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "请求"}, "")
+	anchor, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "请求"}, "")
 	must(t, err)
 	issue := func(title, review, alternate string) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title,
+		row, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title,
 			Values: map[string]json.RawMessage{
 				"review": json.RawMessage(`"` + review + `"`), "alternate-review": json.RawMessage(`"` + alternate + `"`),
 			},

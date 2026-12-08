@@ -16,10 +16,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/reviewkit"
 	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -85,9 +88,10 @@ type (
 	RecordTreePage                         = workitemkit.RecordTreePage
 	RecordTreeRow                          = workitemkit.RecordTreeRow
 	WorkItemQuerySnapshot                  = workitemkit.WorkItemQuerySnapshot
-	RecordValuesUpdateInput                = workitemkit.RecordValuesUpdateInput
+	RecordValuesUpdateInput                = workitemkit.UpdateRecordTxInput
 	DetailTreeQueryInput                   = workitemkit.DetailTreeQueryInput
 	LinkCollaborators                      = workitemkit.LinkCollaborators
+	PlanningHooks                          = workitemkit.PlanningHooks
 	Schedule                               = workitemkit.Schedule
 	RecordHierarchyParent                  = workitemkit.RecordHierarchyParent
 	CreatedTaskTemplateApplication         = workitemkit.CreatedTaskTemplateApplication
@@ -144,19 +148,45 @@ func WithProjectEvents(writer workitemkit.ProjectEventWriter) Option {
 }
 
 // WithLinkCollaborators connects narrow transaction-bound hooks for unextracted
-// record updates, plan deliverable publication checks, and detail-tree queries.
+// plan deliverable publication checks and detail-tree queries.
 func WithLinkCollaborators(collaborators workitemkit.LinkCollaborators) Option {
 	return func(s *Service) { s.linkCollaborators = collaborators }
 }
 
-// Service owns work-item collaboration (comments, @-mentions, followers),
-// project attachments, project role default bindings, record links, and local
-// related views.
+// WithRecordFlowWriter connects project_record_flows pinning directly to domain/definition.
+func WithRecordFlowWriter(writer definitionkit.ProjectRecordFlowWriter) Option {
+	return func(s *Service) { s.recordFlowWriter = writer }
+}
+
+// WithReviewWriter connects review issue gate queries directly to domain/review.
+func WithReviewWriter(writer reviewkit.Writer) Option {
+	return func(s *Service) { s.reviewWriter = writer }
+}
+
+// WithCrossSpaceHooks connects cross-space initial link writes directly to domain/crossspace.
+func WithCrossSpaceHooks(hooks crossspacekit.Hooks) Option {
+	return func(s *Service) { s.crossSpaceHooks = hooks }
+}
+
+// WithPlanningHooks connects the 5 narrow cross-domain write hooks pointing to
+// unextracted planning (tasks, pending cross-project date rules, node preset
+// dependencies, deleted-record plan cleanup, and plan deliverables/schedules).
+func WithPlanningHooks(hooks workitemkit.PlanningHooks) Option {
+	return func(s *Service) { s.planningHooks = hooks }
+}
+
+// Service owns work-item core writes, lifecycle/recycle bin, batch commands,
+// collaboration (comments, @-mentions, followers), project attachments,
+// project role default bindings, record links, and local related views.
 type Service struct {
 	tx                *platformdb.TxManager
 	searchWriter      searchkit.Writer
+	recordFlowWriter  definitionkit.ProjectRecordFlowWriter
+	reviewWriter      reviewkit.Writer
+	crossSpaceHooks   crossspacekit.Hooks
 	projectEvents     workitemkit.ProjectEventWriter
 	linkCollaborators workitemkit.LinkCollaborators
+	planningHooks     workitemkit.PlanningHooks
 	commands          workitemkit.RecordCommandEngine
 }
 
@@ -189,6 +219,19 @@ func Writer() workitemkit.Writer {
 	}
 }
 
+// Writer returns the workitem domain's write contracts bound to this Service's
+// transactional record pipeline.
+func (s *Service) Writer() workitemkit.Writer {
+	w := Writer()
+	w.RecordPipeline = s.Pipeline()
+	return w
+}
+
+// Pipeline returns the L2 RecordPipeline backed directly by this Service.
+func (s *Service) Pipeline() workitemkit.RecordPipeline {
+	return recordPipelineAdapter{service: s}
+}
+
 // ProjectRoleDefaultCollaborator returns the definition publication collaborator
 // that validates and prunes work-item project role default bindings.
 func ProjectRoleDefaultCollaborator() configmodel.ProjectRoleDefaultCollaborator {
@@ -196,10 +239,83 @@ func ProjectRoleDefaultCollaborator() configmodel.ProjectRoleDefaultCollaborator
 }
 
 func (s *Service) appendProjectEvent(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType string, resource ProjectEventResource, data any) error {
+	return s.appendProjectEventWithChanges(ctx, tx, actor, projectID, eventType, resource, data, nil, nil)
+}
+
+func (s *Service) appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType string,
+	resource ProjectEventResource, data any, changes []RecordHistoryChange, syncAudit *workitemkit.CrossSpaceStatusAudit,
+) error {
 	if s.projectEvents == nil {
 		return nil
 	}
+	if extended, ok := s.projectEvents.(workitemkit.ProjectEventWriterWithChanges); ok {
+		return extended.AppendProjectEventWithChanges(ctx, tx, actor, projectID, eventType, resource, data, changes, syncAudit)
+	}
 	return s.projectEvents.AppendProjectEvent(ctx, tx, actor, projectID, eventType, resource, data)
+}
+
+func recordResource(record Record) ProjectEventResource {
+	return ProjectEventResource{Type: "work_item", ID: record.ID, Revision: record.Revision}
+}
+
+func (s *Service) syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record Record, titleChanged bool, fieldIDs []string) error {
+	writer := s.searchWriter
+	if writer == nil {
+		writer = searchkit.WriterFrom(ctx)
+	}
+	if writer == nil {
+		return nil
+	}
+	return writer.SyncRecordText(ctx, tx, tenantID, projectID, searchkit.RecordTextInput{
+		ID: record.ID, TypeID: record.TypeID, Title: record.Title, Values: record.Values,
+	}, titleChanged, fieldIDs)
+}
+
+func (s *Service) removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
+	writer := s.searchWriter
+	if writer == nil {
+		writer = searchkit.WriterFrom(ctx)
+	}
+	if writer == nil {
+		return nil
+	}
+	return writer.RemoveRecordDocuments(ctx, tx, tenantID, projectID, recordIDs)
+}
+
+func (s *Service) syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
+	writer := s.searchWriter
+	if writer == nil {
+		writer = searchkit.WriterFrom(ctx)
+	}
+	if writer == nil {
+		return nil
+	}
+	return writer.SyncRecordDocumentsBatch(ctx, tx, tenantID, projectID, recordIDs)
+}
+
+func (s *Service) pinRecordFlowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, typeID, flowKey string, snapshot []byte) error {
+	writer := s.recordFlowWriter
+	if writer == nil {
+		writer = definitionkit.ProjectRecordFlowWriterFrom(ctx)
+	}
+	if writer == nil {
+		return errs.Invalid("missing_record_flow_writer", "workitem record flow writer is not configured")
+	}
+	return writer.PinRecordFlow(ctx, tx, tenantID, projectID, configRevision, typeID, flowKey, snapshot)
+}
+
+func (s *Service) crossSpaceHooksFor(ctx context.Context) crossspacekit.Hooks {
+	if hooks := crossspacekit.HooksFrom(ctx); hooks.Writer.WriteInitialLinks != nil || hooks.OnProjectEvent != nil {
+		return hooks
+	}
+	return s.crossSpaceHooks
+}
+
+func (s *Service) reviewWriterFor(ctx context.Context) reviewkit.Writer {
+	if w := reviewkit.WriterFrom(ctx); w.ClosedIssueSources != nil || w.HasOpenReviewIssues != nil {
+		return w
+	}
+	return s.reviewWriter
 }
 
 func (s *Service) appendLinkEvent(ctx context.Context, tx *sql.Tx, actor Actor, projectID, eventType string, link Link) error {

@@ -49,11 +49,11 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 			ProjectID: project.ID, Query: workitemqueryfixture.RecordQueryInput{TypeIDs: []string{"bug"}},
 		})
 	}
-	target, err := repo.CreateRecord(ctx, owner, first.ID, store.CreateRecordInput{
+	target, err := createRecordForTest(repo, ctx, owner, first.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "Assigned toward the first project", AssigneeIDs: []string{member.MemberID},
 	}, "")
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, owner, second.ID, store.CreateRecordInput{
+	_, err = createRecordForTest(repo, ctx, owner, second.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "Visible in the second project",
 	}, "")
 	must(t, err)
@@ -136,7 +136,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = readWorkItemRecordHistory(repo, ctx, member, first.ID, target.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.CreateRecord(ctx, member, first.ID, store.CreateRecordInput{TypeID: "bug", Title: "Denied write"}, "")
+	_, err = createRecordForTest(repo, ctx, member, first.ID, store.CreateRecordInput{TypeID: "bug", Title: "Denied write"}, "")
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = queryRecordsAcrossProjects(repo, ctx, member, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")

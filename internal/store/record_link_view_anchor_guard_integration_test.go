@@ -59,11 +59,11 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
+	anchor, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
 	severity := map[string]json.RawMessage{"severity": json.RawMessage(`"critical"`)}
 	for _, title := range []string{"缺陷甲", "缺陷乙"} {
-		_, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title, Values: severity}, "")
+		_, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title, Values: severity}, "")
 		must(t, err)
 	}
 	query := workitemfixture.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 1}
@@ -97,7 +97,7 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	}
 	title := "改名后的需求"
-	anchor, err = repo.UpdateRecord(ctx, admin, project.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision, Title: &title})
+	anchor, err = updateRecordForTest(repo, ctx, admin, project.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision, Title: &title})
 	must(t, err)
 	staleAttach(command(first))
 	staleCursor(first.NextCursor)
@@ -105,7 +105,7 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	if renamed.FormID != first.FormID || renamed.AnchorRevision == first.AnchorRevision || renamed.ConfigRevision != first.ConfigRevision {
 		t.Fatalf("isolated anchor revision scenario changed its form or config: %+v", renamed)
 	}
-	anchor, err = repo.UpdateRecord(ctx, admin, project.ID, anchor.ID, store.UpdateRecordInput{
+	anchor, err = updateRecordForTest(repo, ctx, admin, project.ID, anchor.ID, store.UpdateRecordInput{
 		Revision: anchor.Revision, RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	})
 	must(t, err)
@@ -122,11 +122,11 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 		InitialLinks: []store.CreateRecordInitialLink{{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID,
 			ViewID: viewID, SourceID: sourceID, ExpectedFormID: defaultForm, ExpectedAnchorRevision: current.AnchorRevision}},
 	}
-	_, err = repo.CreateRecord(ctx, editor, project.ID, createInput, "stale-form")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, createInput, "stale-form")
 	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
 	createInput.InitialLinks[0].ExpectedFormID = reviewForm
 	createInput.InitialLinks[0].ExpectedAnchorRevision = renamed.AnchorRevision
-	_, err = repo.CreateRecord(ctx, editor, project.ID, createInput, "stale-anchor")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, createInput, "stale-anchor")
 	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
 	var created, links, events int
 	must(t, db.QueryRowContext(ctx, `SELECT
@@ -141,6 +141,6 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	_, err = workItemServiceForTest(repo).CreateRecordLinkFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, command(current))
 	must(t, err)
 	createInput.InitialLinks[0].ExpectedAnchorRevision = current.AnchorRevision
-	_, err = repo.CreateRecord(ctx, editor, project.ID, createInput, "current-view")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, createInput, "current-view")
 	must(t, err)
 }

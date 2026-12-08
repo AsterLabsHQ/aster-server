@@ -73,14 +73,14 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	}
 	create := func(project store.Project, title, workflow string, roles map[string][]string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, WorkflowID: workflow, RoleAssignments: roles}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, WorkflowID: workflow, RoleAssignments: roles}, "")
 		must(t, err)
 		return item
 	}
 	anchor := create(source, "需求交付", "regular", map[string][]string{"qa": {reviewer.MemberID}})
 	first := create(firstPeer, "北区交付", "regular", nil)
 	second := create(firstPeer, "北区第二交付", "regular", nil)
-	private, err := repo.CreateRecord(ctx, admin, firstPeer.ID, store.CreateRecordInput{TypeID: "bug", Title: "未授权交付", WorkflowID: "regular",
+	private, err := createRecordForTest(repo, ctx, admin, firstPeer.ID, store.CreateRecordInput{TypeID: "bug", Title: "未授权交付", WorkflowID: "regular",
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"保密"`)}}, "")
 	must(t, err)
 	otherPeer := create(firstPeer, "非当前关系交付", "regular", nil)

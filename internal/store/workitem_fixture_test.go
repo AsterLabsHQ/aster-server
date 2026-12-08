@@ -150,12 +150,17 @@ func readWorkItemRecordRollups(repo *store.Store, ctx context.Context, actor sto
 	return rollups, nil
 }
 
-func readWorkItemArchivedRecords(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, query store.RecordPageQuery) (store.ArchivedRecordPage, error) {
+type testArchivedRecordPage struct {
+	Items      []store.Record
+	NextCursor string
+}
+
+func readWorkItemArchivedRecords(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, query store.RecordPageQuery) (testArchivedRecordPage, error) {
 	page, err := workItemServiceForTest(repo).ArchivedRecords(ctx, workItemActorForTest(actor), projectID, query)
 	if err != nil {
-		return store.ArchivedRecordPage{}, workItemQueryTestError(err)
+		return testArchivedRecordPage{}, workItemQueryTestError(err)
 	}
-	return store.ArchivedRecordPage{
+	return testArchivedRecordPage{
 		Items:      fromWorkItemRecords(page.Items),
 		NextCursor: page.NextCursor,
 	}, nil
@@ -223,29 +228,36 @@ func toWorkItemUpdateInput(in store.UpdateWorkItemInput) workitemfixture.UpdateW
 	}
 }
 
-func toWorkItemBatchUpdateInput(in store.RecordBatchUpdateInput) workitemfixture.RecordBatchUpdateInput {
-	return workitemfixture.RecordBatchUpdateInput{
-		ExpectedConfigRevision: in.ExpectedConfigRevision,
-		Items:                  in.Items,
-		Values:                 in.Values,
-		AssigneeIDs:            in.AssigneeIDs,
-		Schedule:               toWorkItemSchedule(in.Schedule),
-		PreviewHash:            in.PreviewHash,
-		IdempotencyKey:         in.IdempotencyKey,
+func toWorkItemUpdateRecordInput(in store.UpdateRecordInput) workitemfixture.UpdateRecordTxInput {
+	return workitemfixture.UpdateRecordTxInput{
+		ExpectedConfigRevision:  in.ExpectedConfigRevision,
+		Revision:                in.Revision,
+		Title:                   in.Title,
+		BusinessLineID:          in.BusinessLineID,
+		Values:                  in.Values,
+		Status:                  in.Status,
+		AssigneeIDs:             in.AssigneeIDs,
+		Schedule:                toWorkItemSchedule(in.Schedule),
+		RoleAssignments:         in.RoleAssignments,
+		RoleAppearanceOverrides: in.RoleAppearanceOverrides,
+		TransitionValues:        in.TransitionValues,
 	}
 }
 
-func fromWorkItemRecycleBinEntry(in workitemfixture.RecordRecycleBinEntry) store.RecordRecycleBinEntry {
-	return store.RecordRecycleBinEntry{
-		ID:                in.ID,
-		TypeID:            in.TypeID,
-		Title:             in.Title,
-		DisplayCode:       in.DisplayCode,
-		Revision:          in.Revision,
-		DeletedAt:         in.DeletedAt,
-		DeletedByMemberID: in.DeletedByMemberID,
-		ArchivedAt:        in.ArchivedAt,
+func createRecordForTest(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.CreateRecordInput, key string) (store.Record, error) {
+	record, err := workItemServiceForTest(repo).CreateRecord(ctx, workItemActorForTest(actor), projectID, toWorkItemCreateInput(input), key)
+	if err != nil {
+		return store.Record{}, workItemQueryTestError(err)
 	}
+	return fromWorkItemRecord(record), nil
+}
+
+func updateRecordForTest(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID string, input store.UpdateRecordInput) (store.Record, error) {
+	record, err := workItemServiceForTest(repo).UpdateRecord(ctx, workItemActorForTest(actor), projectID, recordID, toWorkItemUpdateRecordInput(input))
+	if err != nil {
+		return store.Record{}, workItemQueryTestError(err)
+	}
+	return fromWorkItemRecord(record), nil
 }
 
 func createWorkItemRecord(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.CreateRecordInput, key string) (store.Record, error) {
@@ -276,36 +288,32 @@ func deleteWorkItemRecord(repo *store.Store, ctx context.Context, actor store.Pr
 	return workItemQueryTestError(workItemServiceForTest(repo).DeleteRecord(ctx, workItemActorForTest(actor), projectID, recordID, revision))
 }
 
-func readWorkItemRecycleBin(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordPageQuery) (store.RecordRecycleBinPage, error) {
+func readWorkItemRecycleBin(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordPageQuery) (workitemfixture.RecordRecycleBinPage, error) {
 	page, err := workItemServiceForTest(repo).RecordRecycleBin(ctx, workItemActorForTest(actor), projectID, input)
 	if err != nil {
-		return store.RecordRecycleBinPage{}, workItemQueryTestError(err)
+		return workitemfixture.RecordRecycleBinPage{}, workItemQueryTestError(err)
 	}
-	items := make([]store.RecordRecycleBinEntry, len(page.Items))
-	for i, item := range page.Items {
-		items[i] = fromWorkItemRecycleBinEntry(item)
-	}
-	return store.RecordRecycleBinPage{Items: items, NextCursor: page.NextCursor}, nil
+	return page, nil
 }
 
-func restoreWorkItemFromRecycleBin(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID string, revision store.WorkItemRevision) (store.RecordRecycleBinEntry, error) {
+func restoreWorkItemFromRecycleBin(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID string, revision store.WorkItemRevision) (workitemfixture.RecordRecycleBinEntry, error) {
 	entry, err := workItemServiceForTest(repo).RestoreRecordFromRecycleBin(ctx, workItemActorForTest(actor), projectID, recordID, revision)
 	if err != nil {
-		return store.RecordRecycleBinEntry{}, workItemQueryTestError(err)
+		return workitemfixture.RecordRecycleBinEntry{}, workItemQueryTestError(err)
 	}
-	return fromWorkItemRecycleBinEntry(entry), nil
+	return entry, nil
 }
 
-func previewWorkItemBatchUpdate(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error) {
-	res, err := workItemServiceForTest(repo).PreviewRecordBatchUpdate(ctx, workItemActorForTest(actor), projectID, toWorkItemBatchUpdateInput(input))
+func previewWorkItemBatchUpdate(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input workitemfixture.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error) {
+	res, err := workItemServiceForTest(repo).PreviewRecordBatchUpdate(ctx, workItemActorForTest(actor), projectID, input)
 	if err != nil {
 		return store.RecordBatchUpdatePreview{}, workItemQueryTestError(err)
 	}
 	return res, nil
 }
 
-func applyWorkItemBatchUpdate(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error) {
-	res, err := workItemServiceForTest(repo).ApplyRecordBatchUpdate(ctx, workItemActorForTest(actor), projectID, toWorkItemBatchUpdateInput(input))
+func applyWorkItemBatchUpdate(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input workitemfixture.RecordBatchUpdateInput) (store.WorkItemBatchResult, error) {
+	res, err := workItemServiceForTest(repo).ApplyRecordBatchUpdate(ctx, workItemActorForTest(actor), projectID, input)
 	if err != nil {
 		return store.WorkItemBatchResult{}, workItemQueryTestError(err)
 	}

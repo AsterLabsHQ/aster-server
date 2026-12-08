@@ -73,7 +73,7 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 		if amount != "" {
 			input.Values = map[string]json.RawMessage{"amount": json.RawMessage(amount)}
 		}
-		item, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return item
 	}
@@ -138,7 +138,7 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 	assertRollupStatus(t, read(viewer, root, "3", "13.5"), 3, 0, 0)
 	assertRollupStatus(t, read(admin, root, "5", "1113.5"), 5, 0, 0)
 
-	leaf, err = repo.UpdateRecord(ctx, admin, project.ID, leaf.ID, store.UpdateRecordInput{
+	leaf, err = updateRecordForTest(repo, ctx, admin, project.ID, leaf.ID, store.UpdateRecordInput{
 		Revision: leaf.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("4.8")},
 	})
 	must(t, err)
@@ -195,11 +195,11 @@ func TestDescendantsRollupsCapOnlyCountsVisibleUniqueRecordsOnPostgres(t *testin
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "portfolio", Title: "宽后代汇总"}, "")
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "portfolio", Title: "宽后代汇总"}, "")
 	must(t, err)
-	sample, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: "批量样本"}, "")
+	sample, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: "批量样本"}, "")
 	must(t, err)
-	hidden, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "private-gate", Title: "不计入普通读者的上限"}, "")
+	hidden, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "private-gate", Title: "不计入普通读者的上限"}, "")
 	must(t, err)
 	storeReplacementTestLink(t, repo, admin, project.ID, "private-branch", root.ID, hidden.ID)
 	_, err = db.ExecContext(ctx, `WITH added AS (
@@ -243,11 +243,11 @@ func TestDescendantsRollupsDeduplicateOverlappingPathsAtMaximumDepthOnPostgres(t
 	}
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "portfolio", Title: "汇总起点"}, "")
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "portfolio", Title: "汇总起点"}, "")
 	must(t, err)
 	chain := make([]store.Record, 11)
 	for i := range chain {
-		chain[i], err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		chain[i], err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "work", Title: "链工作项 " + strconv.Itoa(i+1),
 		}, "")
 		must(t, err)

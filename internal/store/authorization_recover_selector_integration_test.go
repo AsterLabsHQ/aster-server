@@ -47,7 +47,7 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 
 	createDeleted := func(actor store.Principal, input store.CreateRecordInput) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, actor, project.ID, input, "")
+		item, err := createRecordForTest(repo, ctx, actor, project.ID, input, "")
 		must(t, err)
 		must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
 		return item

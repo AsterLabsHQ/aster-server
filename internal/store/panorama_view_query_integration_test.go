@@ -56,7 +56,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 		if qa && kind == "bug" {
 			input.RoleAssignments = map[string][]string{"qa": {viewer.MemberID}}
 		}
-		record, err := repo.CreateRecord(ctx, owner, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, input, "")
 		must(t, err)
 		_, err = db.ExecContext(ctx, "UPDATE records SET created_at = '2026-01-01T12:30:00Z' WHERE tenant_id=$1 AND project_id=$2 AND id=$3",
 			owner.TenantID, project.ID, record.ID)

@@ -15,6 +15,7 @@ import (
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/importexportkit"
 	"ones.local/backend/internal/platform/errs"
 )
 
@@ -168,6 +169,9 @@ func liveApplicationScopesForActor(ctx context.Context, tx *sql.Tx, actor Actor)
 }
 
 func appInstallationAccess(ctx context.Context, tx *sql.Tx, actor Actor, requiredScope string, lock bool) error {
+	if execution := importexportkit.ApplicationExecutionFrom(ctx); execution != nil {
+		return execution.RequireInstallation(tx, actor.Subject, actor.Bearer.TokenDigest(), requiredScope, lock)
+	}
 	if !validApplicationActor(actor) {
 		return invalidApplicationToken()
 	}
@@ -194,6 +198,18 @@ func appInstallationAccess(ctx context.Context, tx *sql.Tx, actor Actor, require
 }
 
 func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Actor, projectID, scope string, write bool) (int64, error) {
+	if execution := automationExecutionForActor(ctx, actor); execution != nil {
+		// Only the worker's action command can perform a mutation.
+		if write {
+			return 0, automationkit.AuthorityUnavailable()
+		}
+		return automationProjectAccess(ctx, execution, tx, actor, projectID, scope)
+	}
+	if execution := importexportkit.ApplicationExecutionFrom(ctx); execution != nil {
+		if err := execution.RequireProject(tx, actor.Subject, actor.Bearer.TokenDigest(), projectID, write); err != nil {
+			return 0, err
+		}
+	}
 	found := true
 	if write {
 		// Match grant changes and other command paths by locking the project before the installation.
@@ -676,49 +692,54 @@ func recordActionForbidden() error {
 }
 
 func (access recordAccess) loadCreatableRecordType(ctx context.Context, typeID string, lockGroups bool) error {
-	var disabled bool
+	_, _, err := access.loadCreatableRecordTypeWithWorkflow(ctx, typeID, lockGroups)
+	return err
+}
+
+func (access recordAccess) loadCreatableRecordTypeWithWorkflow(ctx context.Context, typeID string, lockGroups bool) (bool, []byte, error) {
+	var isTask, disabled bool
 	var visibility string
-	var rawPolicy, rawGroups []byte
-	err := access.tx.QueryRowContext(ctx, `SELECT disabled, visibility, action_policy, to_jsonb(read_group_ids) FROM entity_types
+	var workflowJSON, rawPolicy, rawGroups []byte
+	err := access.tx.QueryRowContext(ctx, `SELECT is_task, disabled, visibility, workflow, action_policy, to_jsonb(read_group_ids) FROM entity_types
 		WHERE tenant_id = $1 AND project_id = $2 AND id = $3`, access.actor.TenantID(), access.projectID, typeID).
-		Scan(&disabled, &visibility, &rawPolicy, &rawGroups)
+		Scan(&isTask, &disabled, &visibility, &workflowJSON, &rawPolicy, &rawGroups)
 	if errors.Is(err, sql.ErrNoRows) {
-		return invalid("unknown_type", "请选择当前项目的工作项类型")
+		return false, nil, invalid("unknown_type", "请选择当前项目的工作项类型")
 	}
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	if access.actor.IsApplication() && visibility == participantsRecordVisibility {
-		return forbidden("record_type_access_forbidden", "应用不能创建仅对参与人员可见的工作项")
+		return false, nil, forbidden("record_type_access_forbidden", "应用不能创建仅对参与人员可见的工作项")
 	}
 	var groups []string
 	if err := json.Unmarshal(rawGroups, &groups); err != nil {
-		return err
+		return false, nil, err
 	}
 	allowed, err := access.canReadTypeGroups(ctx, groups, lockGroups)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	if !allowed {
-		return forbidden("record_type_access_forbidden", "当前身份无法访问此工作项类型")
+		return false, nil, forbidden("record_type_access_forbidden", "当前身份无法访问此工作项类型")
 	}
 	if !access.admin && len(rawPolicy) != 0 {
 		var policy configmodel.WorkItemActionPolicy
 		if err := json.Unmarshal(rawPolicy, &policy); err != nil {
-			return err
+			return false, nil, err
 		}
 		allowed, err := access.allowsCreateAction(ctx, policy.Create, lockGroups)
 		if err != nil {
-			return err
+			return false, nil, err
 		}
 		if !allowed {
-			return recordActionForbidden()
+			return false, nil, recordActionForbidden()
 		}
 	}
 	if disabled {
-		return workItemTypeDisabled()
+		return false, nil, workItemTypeDisabled()
 	}
-	return nil
+	return isTask, workflowJSON, nil
 }
 
 func (access recordAccess) allowsCreateAction(ctx context.Context, rule *configmodel.WorkItemActionRule, lockGroups bool) (bool, error) {

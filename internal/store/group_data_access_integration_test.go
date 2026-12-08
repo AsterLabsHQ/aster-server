@@ -64,7 +64,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	must(t, err)
 	create := func(typeID string, assignees ...string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: typeID, AssigneeIDs: assignees}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: typeID, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return item
 	}
@@ -103,7 +103,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	shotViewVisible(chen, true)
 	shotInMyWork(chen, true)
 	change := func(member store.Principal, record store.Record, value string) (store.Record, error) {
-		return repo.UpdateRecord(ctx, member, project.ID, record.ID, store.UpdateRecordInput{
+		return updateRecordForTest(repo, ctx, member, project.ID, record.ID, store.UpdateRecordInput{
 			Revision: record.Revision, Values: map[string]json.RawMessage{"budget": json.RawMessage(value)},
 		})
 	}
@@ -166,7 +166,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		_, err := readWorkItemRecord(repo, ctx, member, project.ID, shot.ID)
 		requireStatus(t, err, http.StatusNotFound)
 	}
-	_, err = repo.CreateRecord(ctx, chen, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "越权创建"}, "")
+	_, err = createRecordForTest(repo, ctx, chen, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "越权创建"}, "")
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(chen), project.ID, store.ViewInput{
 		Name: "越权创建", Visibility: "private", TypeID: "shot", Mode: "list",

@@ -39,7 +39,7 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, who.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "工时提交验证",
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "工时提交验证",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {reviewer.MemberID, peer.MemberID}, "qa": {admin.MemberID}},
 	}, "")
 	must(t, err)
@@ -172,7 +172,7 @@ func TestRequiredNodeWorkTimeMigrationGuardOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "仍保有停用类型的项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "停用前的工作项"}, "")
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "停用前的工作项"}, "")
 	must(t, err)
 	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)

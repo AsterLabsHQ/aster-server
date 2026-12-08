@@ -105,7 +105,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	}
 	create := func(title, eligible, sealed string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title,
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title,
 			Values: map[string]json.RawMessage{"eligible": json.RawMessage(eligible), "sealed": json.RawMessage(sealed)}}, "")
 		must(t, err)
 		return record
@@ -179,7 +179,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 		t.Fatalf("schedule did not expose a new in-progress batch: %+v", opened)
 	}
 	create("批次打开后创建，不应纳入", "true", "false")
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, withdrawn.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, withdrawn.ID, store.UpdateRecordInput{
 		Revision: withdrawn.Revision, Values: map[string]json.RawMessage{"eligible": json.RawMessage("false")},
 	})
 	must(t, err)

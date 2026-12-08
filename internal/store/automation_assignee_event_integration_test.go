@@ -42,11 +42,11 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 		},
 	})
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "初稿", AssigneeIDs: []string{retained.MemberID},
 	}, "")
 	must(t, err)
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{
+	updated, err := updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{
 		Revision: record.Revision, AssigneeIDs: []string{retained.MemberID, assignee.MemberID, removed.MemberID},
 	})
 	must(t, err)
@@ -57,7 +57,7 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 	if !published {
 		t.Fatal("assignment changes must emit a scoped event without the assignees' identities")
 	}
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{
 		Revision: updated.Revision, AssigneeIDs: []string{retained.MemberID, assignee.MemberID},
 	})
 	must(t, err)

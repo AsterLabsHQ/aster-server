@@ -32,19 +32,19 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		}
 	})
 	must(t, err)
-	shot, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "归档角色镜头"}, "")
+	shot, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "归档角色镜头"}, "")
 	must(t, err)
 	const startDate = "2026-12-05"
 	assetInput := store.CreateRecordInput{TypeID: "asset", Title: "已关联素材",
 		Values:      map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)},
 		AssigneeIDs: []string{editor.MemberID, "chen"}, Schedule: &store.Schedule{StartDate: startDate},
 	}
-	asset, err := repo.CreateRecord(ctx, actor, project.ID, assetInput, "")
+	asset, err := createRecordForTest(repo, ctx, actor, project.ID, assetInput, "")
 	must(t, err)
 	assetInput.Title, assetInput.AssigneeIDs = "第二个素材", nil
-	other, err := repo.CreateRecord(ctx, actor, project.ID, assetInput, "")
+	other, err := createRecordForTest(repo, ctx, actor, project.ID, assetInput, "")
 	must(t, err)
-	task, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+	task, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "task", Title: "可归档任务", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
@@ -75,7 +75,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		t.Fatalf("active workspace leaked an archived work item or its connection: %+v", workspace)
 	}
 	name := "不应允许编辑归档项"
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, asset.ID, store.UpdateRecordInput{Revision: archivedAsset.Revision, Title: &name})
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, asset.ID, store.UpdateRecordInput{Revision: archivedAsset.Revision, Title: &name})
 	requireLifecycleError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, link)
 	requireLifecycleError(t, err, http.StatusNotFound, "record_not_found")
@@ -174,7 +174,7 @@ func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.P
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "归档前后置依赖", TemplateID: "software"})
 	must(t, err)
-	parent, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
+	parent, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
 	pack, err := repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
 	must(t, err)
@@ -187,7 +187,7 @@ func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.P
 	}
 	move := func(record store.Record, status string) store.Record {
 		t.Helper()
-		updated, err := repo.UpdateRecord(ctx, actor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		updated, err := updateRecordForTest(repo, ctx, actor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return updated
 	}
@@ -199,7 +199,7 @@ func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.P
 	first = archive(first, true)
 	second = archive(second, false)
 	inProgress := "in_progress"
-	_, err = repo.UpdateRecord(ctx, actor, project.ID, second.ID, store.UpdateRecordInput{Revision: second.Revision, Status: &inProgress})
+	_, err = updateRecordForTest(repo, ctx, actor, project.ID, second.ID, store.UpdateRecordInput{Revision: second.Revision, Status: &inProgress})
 	requireLifecycleError(t, err, http.StatusConflict, "task_predecessors_incomplete")
 	first = archive(first, false)
 	first = move(move(first, "in_progress"), "done")
@@ -221,7 +221,7 @@ func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.P
 		t.Fatalf("dependency or state lost after restoration: %+v", second)
 	}
 
-	parentRace, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "并发归档"}, "")
+	parentRace, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "并发归档"}, "")
 	must(t, err)
 	archiving, creating := make(chan error, 1), make(chan error, 1)
 	go func() {
@@ -229,7 +229,7 @@ func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.P
 		archiving <- err
 	}()
 	go func() {
-		_, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "task", Title: "并发子任务", OwnerID: parentRace.ID}, "")
+		_, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "task", Title: "并发子任务", OwnerID: parentRace.ID}, "")
 		creating <- err
 	}()
 	archiveErr, createErr := <-archiving, <-creating

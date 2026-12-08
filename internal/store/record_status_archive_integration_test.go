@@ -54,14 +54,14 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	const open, closed = "open", "closed"
 	create := func(title string) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		row, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: "bug", Title: title, RoleAssignments: map[string][]string{"qa": {qa.MemberID}, "developer": {developer.MemberID}},
 		}, "")
 		must(t, err)
 		return row
 	}
 	pinned := create("沿用归档状态的旧工作项")
-	child, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "step", OwnerID: pinned.ID, Title: "尚未归档的子任务"}, "")
+	child, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "step", OwnerID: pinned.ID, Title: "尚未归档的子任务"}, "")
 	must(t, err)
 
 	// The new definition disables auto-archive and changes the current action policy.
@@ -71,9 +71,9 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	fresh := create("使用取消自动归档的新工作项")
 	changeStatus := func(actor store.Principal, record store.Record, to string) (store.Record, error) {
 		t.Helper()
-		return repo.UpdateRecord(ctx, actor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &to})
+		return updateRecordForTest(repo, ctx, actor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &to})
 	}
-	archivePage := func() store.ArchivedRecordPage {
+	archivePage := func() testArchivedRecordPage {
 		t.Helper()
 		page, err := readWorkItemArchivedRecords(repo, ctx, viewer, project.ID, store.RecordPageQuery{})
 		must(t, err)
@@ -211,10 +211,10 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 	createRule(ordinaryRule, ordinaryType, accepted)
 	reviewItem := func(typeID, title string) (store.Record, string) {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title}, "")
 		must(t, err)
 		target := review
-		item, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &target})
+		item, err = updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &target})
 		must(t, err)
 		return item, statusAutomationEventID(t, db, owner, project, item, "work_item.status_changed")
 	}

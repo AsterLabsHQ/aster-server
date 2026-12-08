@@ -1,0 +1,1690 @@
+package workitem
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
+)
+
+const createRecordOperation = "create_record"
+
+var errMissingCrossSpaceWriter = errors.New("cross-space writer is required")
+
+func newSystemID() (string, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return "", err
+	}
+	return id.String(), nil
+}
+
+type recordCreationOptions struct {
+	importID                 string
+	taskTemplateBaseDuration *int
+	taskTemplateNewParent    bool
+	deliverableBudget        *int
+	crossSpaceViewAttachment *resolvedCrossSpaceViewAttachment
+}
+
+func (s *Service) normalizeCreateRecordInput(actor Actor, projectID string, input CreateWorkItemInput) (CreateWorkItemInput, error) {
+	if actor.IsApplication() && (input.AssigneeIDs != nil || input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil) {
+		return CreateWorkItemInput{}, applicationOperationForbidden()
+	}
+	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
+		return CreateWorkItemInput{}, invalid("invalid_revision", "预期配置修订号须为正整数")
+	}
+	if err := validateExpectedRoleDefaultsRevision(input.ExpectedRoleDefaultsRevision); err != nil {
+		return CreateWorkItemInput{}, err
+	}
+	if input.ExpectedCrossSpaceFieldBindingsRevision != nil && *input.ExpectedCrossSpaceFieldBindingsRevision < 0 {
+		return CreateWorkItemInput{}, invalid("invalid_revision", "预期跨空间关联字段绑定修订号须为非负整数")
+	}
+	title, err := workitemkit.NormalizeTitle(input.Title)
+	if err != nil {
+		return CreateWorkItemInput{}, err
+	}
+	input.Title = title
+	if input.Values == nil {
+		input.Values = make(map[string]json.RawMessage)
+	}
+	members, err := workitemkit.NormalizeAssignees(input.AssigneeIDs)
+	if err != nil {
+		return CreateWorkItemInput{}, err
+	}
+	input.AssigneeIDs = members
+	if input.BusinessLineID != "" && !configIdentifier.MatchString(input.BusinessLineID) {
+		return CreateWorkItemInput{}, invalid("invalid_business_line", "业务线标识无效")
+	}
+	if expected := input.ExpectedBusinessLineDirectoryRevision; expected != nil && *expected < 0 {
+		return CreateWorkItemInput{}, invalid("invalid_revision", "预期业务线目录修订号须为非负整数")
+	}
+	if input.SkipBusinessLineDefault && input.BusinessLineID != "" {
+		return CreateWorkItemInput{}, invalid("invalid_business_line_default_choice", "业务线选择与跳过默认值须择一提交")
+	}
+	if input.WorkflowID != "" && !configIdentifier.MatchString(input.WorkflowID) {
+		return CreateWorkItemInput{}, invalid("invalid_workflow", "流程标识无效")
+	}
+	if input.ExpectedWorkflowID != nil && (input.WorkflowID != "" || !configIdentifier.MatchString(*input.ExpectedWorkflowID)) {
+		return CreateWorkItemInput{}, invalid("invalid_expected_workflow", "预期工作流须使用有效标识，且仅适用于自动选择")
+	}
+	input.RoleAssignments, err = normalizeRecordRoles(input.RoleAssignments)
+	if err != nil {
+		return CreateWorkItemInput{}, err
+	}
+	input.Schedule, err = normalizeSchedule(input.Schedule)
+	if err != nil {
+		return CreateWorkItemInput{}, err
+	}
+	if s.planningHooks.PlanDeliverableAndSchedule.NormalizeCreateTaskTemplate != nil {
+		input.TaskTemplate, err = s.planningHooks.PlanDeliverableAndSchedule.NormalizeCreateTaskTemplate(actor, input.TaskTemplate)
+		if err != nil {
+			return CreateWorkItemInput{}, err
+		}
+	}
+	input.InitialLinks, err = normalizeCreateRecordInitialLinks(input.InitialLinks)
+	if err != nil {
+		return CreateWorkItemInput{}, err
+	}
+	input.CrossSpaceFieldValues, err = crossspacekit.NormalizeFieldValues(projectID, input.CrossSpaceFieldValues)
+	if err != nil {
+		return CreateWorkItemInput{}, err
+	}
+	return input, nil
+}
+
+// CreateWorkItem creates one work item, replaying an accepted idempotency key.
+func (s *Service) CreateWorkItem(ctx context.Context, actor Actor, projectID string, input CreateWorkItemInput, idempotencyKey string) (Record, error) {
+	return s.createRecordCommand(ctx, actor, projectID, input, idempotencyKey, true)
+}
+
+// CreateRecord creates one work item without requiring public scoped revision on legacy replays.
+func (s *Service) CreateRecord(ctx context.Context, actor Actor, projectID string, input CreateWorkItemInput, idempotencyKey string) (Record, error) {
+	return s.createRecordCommand(ctx, actor, projectID, input, idempotencyKey, false)
+}
+
+func (s *Service) createRecordCommand(ctx context.Context, actor Actor, projectID string, input CreateWorkItemInput, key string, public bool) (Record, error) {
+	if len(key) > 128 {
+		return Record{}, invalid("invalid_idempotency_key", "幂等键最多 128 字节")
+	}
+	var err error
+	input, err = s.normalizeCreateRecordInput(actor, projectID, input)
+	if err != nil {
+		return Record{}, err
+	}
+	var viewAnchorProject string
+	if guard := input.CrossSpaceRelatedView; guard != nil {
+		if err := guard.ValidateForProject(projectID); err != nil {
+			return Record{}, err
+		}
+		if key == "" {
+			return Record{}, invalid("invalid_idempotency_key", "从跨空间关联视图新建工作项须提供幂等键")
+		}
+		if input.ExpectedConfigRevision == nil {
+			return Record{}, invalid("invalid_revision", "从跨空间关联视图新建工作项须提供目标项目配置修订号")
+		}
+		viewAnchorProject = guard.AnchorProjectID
+	}
+	guardedInitialLinks := slices.ContainsFunc(input.InitialLinks, func(link CreateRecordInitialLink) bool { return link.ViewID != "" })
+	if guardedInitialLinks && input.ExpectedConfigRevision == nil {
+		return Record{}, invalid("invalid_revision", "从关联视图创建工作项须指定预期项目配置修订号")
+	}
+	payload := input
+	payload.ExpectedConfigRevision = nil
+	payload.ExpectedWorkflowID = nil
+	payload.ExpectedRoleDefaultsRevision = nil
+	payload.ExpectedCrossSpaceFieldBindingsRevision = nil
+	payload.ExpectedBusinessLineDirectoryRevision = nil
+	guardCalendar := input.TaskTemplate != nil && input.TaskTemplate.ScheduleDirection != ""
+	if input.TaskTemplate != nil && (guardCalendar || input.TaskTemplate.ExpectedBusinessLineDirectoryRevision != nil) {
+		template := *input.TaskTemplate
+		template.ExpectedCalendarRevision = nil
+		template.ExpectedBusinessLineDirectoryRevision = nil
+		if s.planningHooks.PlanDeliverableAndSchedule.NormalizeCreateTaskTemplate != nil {
+			payload.TaskTemplate, err = s.planningHooks.PlanDeliverableAndSchedule.NormalizeCreateTaskTemplate(actor, &template)
+			if err != nil {
+				return Record{}, err
+			}
+		}
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return Record{}, invalid("invalid_fields", "字段值不是有效的 JSON")
+	}
+	digest := sha256.Sum256(body)
+	receiptScope := newIdempotencyReceiptScope(actor, projectID, createRecordOperation, key)
+	var result Record
+	var dateRules workitemkit.DateRulePlan
+	var dateRuleProjects []string
+	if s.planningHooks.RecordPendingDateRuleOnCreate.Plan != nil {
+		dateRules = s.planningHooks.RecordPendingDateRuleOnCreate.Plan(ctx, actor, projectID, input, key)
+		if dateRules != nil {
+			dateRuleProjects = dateRules.ProjectIDs()
+		}
+	}
+	err = s.writeRecordWithCrossSpaceProjects(ctx, actor, projectID, input.CrossSpaceFieldValues, viewAnchorProject, dateRuleProjects, func(tx *sql.Tx, configRevision int64, targetsLocked, dateRuleProjectsLocked bool) error {
+		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return err
+		}
+		if (public || guardedInitialLinks || input.CrossSpaceRelatedView != nil) && actor.IsApplication() {
+			if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, public); err != nil {
+				return err
+			}
+		}
+		if key != "" {
+			accepted, err := lookupIdempotencyReceipt(ctx, tx, receiptScope)
+			if err != nil {
+				return err
+			}
+			if accepted != nil {
+				var previous createRecordReceipt
+				if err := json.Unmarshal(accepted.response, &previous); err != nil {
+					return err
+				}
+				result, err = s.projectRecordReplay(ctx, tx, access, actor.TenantID(), projectID, previous.Record, false, previous.TaskTemplateSelectorFieldID)
+				if err != nil {
+					return err
+				}
+				if err := accepted.requireHash(digest, idempotencyConflictMessage); err != nil {
+					return err
+				}
+				if public && !previous.WorkItemRevision.Valid() {
+					return errors.New("create work item receipt has no scoped revision")
+				}
+				result.WorkItemRevision = previous.WorkItemRevision
+				return nil
+			}
+		}
+		if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision != configRevision {
+			return conflict("stale_config_revision", "项目配置已更新，请重新加载创建表单后再提交")
+		}
+		if err := access.checkExpectedRoleDefaultsRevision(ctx, input.ExpectedRoleDefaultsRevision); err != nil {
+			return err
+		}
+		if !targetsLocked {
+			return crossSpaceLinkUnavailable()
+		}
+		var opts recordCreationOptions
+		if guard := input.CrossSpaceRelatedView; guard != nil {
+			opts.crossSpaceViewAttachment, err = resolveCrossSpaceViewAttachment(ctx, access, configRevision, input.TypeID, *guard)
+			if err != nil {
+				return err
+			}
+		}
+
+		record, selectorFieldID, err := s.createRecordWithPipelineInTransaction(ctx, tx, access, actor, projectID, configRevision, input, opts, dateRules, dateRuleProjectsLocked)
+		if err != nil {
+			return err
+		}
+		receipt := createRecordReceipt{TaskTemplateSelectorFieldID: selectorFieldID}
+		result, err = access.projectRecord(ctx, record)
+		if err != nil {
+			return err
+		}
+		if public || key != "" {
+			result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, authzsql.NotDeleted)
+			if err != nil {
+				return err
+			}
+		}
+		if key != "" {
+			receipt.Record = recordReceipt(result, record.Values)
+			receipt.WorkItemRevision = result.WorkItemRevision
+			return saveIdempotencyReceipt(ctx, tx, receiptScope, digest, receipt)
+		}
+		return nil
+	})
+	if err != nil {
+		return Record{}, err
+	}
+	return result, nil
+}
+
+type createRecordReceipt struct {
+	Record
+	WorkItemRevision            WorkItemRevision `json:"workItemRevision"`
+	TaskTemplateSelectorFieldID string           `json:"taskTemplateSelectorFieldId,omitempty"`
+}
+
+func recordReceipt(projected Record, attributes map[string]json.RawMessage) Record {
+	values := make(map[string]json.RawMessage, len(projected.Values))
+	for id := range projected.Values {
+		if value, exists := attributes[id]; exists {
+			values[id] = value
+		}
+	}
+	projected.Values = values
+	return projected
+}
+
+func (s *Service) projectRecordReplay(ctx context.Context, tx *sql.Tx, access recordAccess, tenantID, projectID string, receipt Record, useActiveRecord bool, selectorFieldID string) (Record, error) {
+	if err := access.requireRecordVisibility(ctx, receipt.ID, useActiveRecord); err != nil {
+		return Record{}, err
+	}
+	current, err := findFullRecordIncludingArchived(ctx, tx, tenantID, projectID, receipt.ID)
+	if err != nil {
+		return Record{}, err
+	}
+	if useActiveRecord {
+		return access.projectRecord(ctx, current)
+	}
+	receipt.RoleAssignments = current.RoleAssignments
+	if selectorFieldID != "" {
+		allowed, err := access.canReadTaskTemplateSelector(ctx, current, selectorFieldID, true)
+		if err != nil {
+			return Record{}, err
+		}
+		if !allowed {
+			receipt.TaskTemplateApplication = nil
+		}
+	}
+	if application := receipt.TaskTemplateApplication; application != nil {
+		var accessErr error
+		if s.planningHooks.PlanDeliverableAndSchedule.CheckTaskTemplateReplayNodeAccess != nil {
+			accessErr = s.planningHooks.PlanDeliverableAndSchedule.CheckTaskTemplateReplayNodeAccess(ctx, tx, access.actor, projectID, access.admin, access.writing, current.ID, application.TemplateID, false)
+		}
+		if accessErr != nil {
+			var domain *errs.Error
+			if !errors.As(accessErr, &domain) || (domain.Status != 403 && domain.Status != 404) {
+				return Record{}, accessErr
+			}
+			receipt.TaskTemplateApplication = nil
+		} else {
+			for _, id := range application.TaskIDs {
+				if err := access.requireRecordVisibility(ctx, id, access.actor.IsApplication()); err != nil {
+					return Record{}, err
+				}
+			}
+		}
+	}
+	return access.projectRecord(ctx, receipt)
+}
+
+type recordCreation struct {
+	Record
+	isTask                   bool
+	configRevision           int64
+	flow                     *recordFlowSnapshot
+	taskDeliverables         *configmodel.ProjectPlanDeliverables
+	deliverableBudget        *int
+	crossSpaceLinks          []crossspacekit.CreateCrossSpaceRecordLinkInput
+	crossSpaceViewAttachment *resolvedCrossSpaceViewAttachment
+	holdInitialNode          bool
+	businessLineSpaceID      string
+	nodeAssignees            map[string][]string
+	ownerNodeID              string
+	importID                 string
+}
+
+func (creation recordCreation) deliverableSource() workitemkit.DeliverableSource {
+	var nodeFlow *configmodel.ProjectNodeFlow
+	if creation.flow != nil {
+		nodeFlow = creation.flow.NodeFlow
+	}
+	return workitemkit.DeliverableSource{
+		Record:            creation.Record,
+		IsTask:            creation.isTask,
+		ConfigRevision:    creation.configRevision,
+		NodeFlow:          nodeFlow,
+		TaskDeliverables:  creation.taskDeliverables,
+		DeliverableBudget: creation.deliverableBudget,
+	}
+}
+
+func staleWorkflowSelection() error {
+	return conflict("stale_workflow_selection", "自动选择的工作流与预期不一致，请刷新创建表单后重试")
+}
+
+func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, actor Actor, projectID string, configRevision int64,
+	input CreateWorkItemInput, opts recordCreationOptions, write bool,
+) (recordCreation, error) {
+	isTask, workflowJSON, err := access.loadCreatableRecordTypeWithWorkflow(ctx, input.TypeID, write)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	creation := recordCreation{
+		isTask: isTask, configRevision: configRevision, ownerNodeID: input.OwnerNodeID,
+		crossSpaceViewAttachment: opts.crossSpaceViewAttachment, importID: opts.importID,
+		deliverableBudget: opts.deliverableBudget,
+	}
+	if input.OwnerNodeID != "" && (input.OwnerID == "" || !configIdentifier.MatchString(input.OwnerNodeID)) {
+		return recordCreation{}, invalid("invalid_task_owner_node", "请为节点任务提供所属工作项和有效节点")
+	}
+	if input.OwnerID != "" {
+		if !creation.isTask {
+			return recordCreation{}, invalid("task_fields_only", "所属工作项仅适用于任务")
+		}
+		if !ValidWorkItemID(input.OwnerID) {
+			return recordCreation{}, invalid("invalid_owner", "请选择有效的归属工作项")
+		}
+		if err := access.requireVisible(ctx, input.OwnerID); err != nil {
+			return recordCreation{}, err
+		}
+		parent, err := findFullRecord(ctx, tx, actor.TenantID(), projectID, input.OwnerID)
+		if err != nil {
+			return recordCreation{}, err
+		}
+		if input.OwnerNodeID != "" && s.planningHooks.InsertTaskOnCreate.ValidateTaskOwnerNode != nil {
+			if err := s.planningHooks.InsertTaskOnCreate.ValidateTaskOwnerNode(ctx, tx, actor, projectID, access.admin, access.writing, parent, input.OwnerNodeID, !opts.taskTemplateNewParent); err != nil {
+				return recordCreation{}, err
+			}
+		}
+	}
+	if err := validateAssignees(ctx, tx, actor.TenantID(), projectID, input.AssigneeIDs); err != nil {
+		return recordCreation{}, err
+	}
+	workflow, err := decodeWorkflow(workflowJSON)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	if input.Values == nil {
+		input.Values = map[string]json.RawMessage{}
+	}
+	if input.AssigneeIDs == nil {
+		input.AssigneeIDs = []string{}
+	}
+	result := Record{
+		TypeID: input.TypeID, Title: input.Title, Status: workflow.InitialStatusID,
+		Values: input.Values, Revision: 1, OwnerID: input.OwnerID, AssigneeIDs: input.AssigneeIDs, Workflow: workflow,
+		Schedule: input.Schedule,
+	}
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID(), projectID, configRevision)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	kind, err := configuredProjectType(definition, input.TypeID)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	if isTask {
+		creation.taskDeliverables = kind.PlanDeliverables
+	}
+	if len(input.RoleAssignments) > 0 {
+		roles := projectWorkflowRoleDefinitions(definition, kind)
+		result.RoleAssignments, err = validateRecordRoles(ctx, tx, actor, projectID, roles, input.RoleAssignments)
+		if err != nil {
+			return recordCreation{}, err
+		}
+	}
+	if err := access.checkFieldWrites(ctx, result, input.Values); err != nil {
+		return recordCreation{}, err
+	}
+	result.Values, err = recordDefaults(input.Values, definition, kind)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	fields := projectTypeFields(definition, kind)
+	members := make(map[string]struct{})
+	for id, value := range input.Values {
+		collectNewFieldMembers(members, fields[id], nil, value)
+	}
+	if err := validateNewFieldMembers(ctx, tx, actor.TenantID(), projectID, members); err != nil {
+		return recordCreation{}, err
+	}
+	if err := validateCreateFormFields(definition, kind, result.Values); err != nil {
+		return recordCreation{}, err
+	}
+	selection, err := resolveProjectCreateBusinessLine(ctx, tx, actor.TenantID(), projectID, kind.BusinessLineForm, result.Values, businessLineChoiceFromInput(input), write)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	result.BusinessLineID, creation.businessLineSpaceID = selection.id, selection.spaceID
+	workflowID := selectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, result.Values, selection.routingKey)
+	if input.ExpectedWorkflowID != nil && workflowID != *input.ExpectedWorkflowID {
+		return recordCreation{}, staleWorkflowSelection()
+	}
+	inactiveRoles, err := effectiveInactiveRecordRoleIDs(kind, input.RoleAppearanceOverrides, selection.routingKey, result.Values)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	result.SetInactiveRoleIDs(inactiveRoles)
+	if err := validateInactiveRoleAssignments(result.RoleAssignments, inactiveRoles); err != nil {
+		return recordCreation{}, err
+	}
+	flow, err := buildRecordFlow(definition, kind, workflowID, workflow)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	flow.apply(&result, workflowID)
+	creation.crossSpaceLinks, err = prepareCrossSpaceFieldLinks(ctx, access, kind, workflowID, input.CrossSpaceFieldValues,
+		input.ExpectedCrossSpaceFieldBindingsRevision, opts.crossSpaceViewAttachment)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	if err := access.applyRecordRoleDefaults(ctx, kind, input.RoleAssignments, &result, selection.routingKey, selection.ancestorRoutingKeys...); err != nil {
+		return recordCreation{}, err
+	}
+	if err := validateCreateFormRoles(definition, kind, result.RoleAssignments, result.InactiveRoleIDs()...); err != nil {
+		return recordCreation{}, err
+	}
+	creation.nodeAssignees, err = access.planRecordNodeAssigneeDefaults(ctx, flow, result, selection.routingKey)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	result.Status = flow.InitialStatusID
+	creation.flow = &flow
+	creation.Record = result
+	return creation, nil
+}
+
+func (s *Service) createRecordInTransaction(ctx context.Context, tx *sql.Tx, access recordAccess, actor Actor, projectID string, configRevision int64,
+	input CreateWorkItemInput, opts recordCreationOptions,
+) (Record, error) {
+	if automationExecutionForActor(ctx, actor) != nil {
+		if err := requireAutomationRecordCreation(ctx, access, tx, actor, projectID, configRevision, input); err != nil {
+			return Record{}, err
+		}
+	}
+	creation, initialLinks, err := s.stageRecordWithInitialLinks(ctx, tx, access, actor, projectID, configRevision, input, opts)
+	if err != nil {
+		return Record{}, err
+	}
+	if err := s.finishRecordWithInitialLinks(ctx, access, creation, initialLinks); err != nil {
+		return Record{}, err
+	}
+	return creation.Record, nil
+}
+
+func (s *Service) createRecordWithPipelineInTransaction(ctx context.Context, tx *sql.Tx, access recordAccess, actor Actor,
+	projectID string, configRevision int64, input CreateWorkItemInput, opts recordCreationOptions,
+	dateRules workitemkit.DateRulePlan, dateRuleProjectsLocked bool,
+) (Record, string, error) {
+	if automationExecutionForActor(ctx, actor) != nil {
+		return Record{}, "", automationkit.AuthorityUnavailable()
+	}
+	creation, initialLinks, err := s.stageRecordWithInitialLinks(ctx, tx, access, actor, projectID, configRevision, input, opts)
+	if err != nil {
+		return Record{}, "", err
+	}
+	record := creation.Record
+	var selected workitemkit.SelectedTaskTemplate
+	if s.planningHooks.PlanDeliverableAndSchedule.SelectCreateTaskTemplate != nil {
+		selected, err = s.planningHooks.PlanDeliverableAndSchedule.SelectCreateTaskTemplate(ctx, tx, actor, projectID, access.admin, access.writing, configRevision, record, input.TaskTemplate)
+		if err != nil {
+			return Record{}, "", err
+		}
+		if selected.Template != nil && selected.HoldsInitialNode && creation.flow != nil && creation.flow.NodeFlow != nil {
+			creation.holdInitialNode = true
+		}
+	}
+	if err := s.finishRecordWithInitialLinks(ctx, access, creation, initialLinks); err != nil {
+		return Record{}, "", err
+	}
+	var selectorFieldID string
+	if selected.Template != nil && s.planningHooks.PlanDeliverableAndSchedule.ApplyCreateTaskTemplate != nil {
+		record.TaskTemplateApplication, err = s.planningHooks.PlanDeliverableAndSchedule.ApplyCreateTaskTemplate(ctx, tx, actor, projectID, access.admin, access.writing, configRevision, record, selected, input.TaskTemplate)
+		if err != nil {
+			return Record{}, "", err
+		}
+		selectorFieldID = selected.SelectorFieldID
+	}
+	if s.planningHooks.RecordPendingDateRuleOnCreate.Apply != nil && creation.flow != nil && creation.flow.NodeFlow != nil {
+		record, err = s.planningHooks.RecordPendingDateRuleOnCreate.Apply(ctx, tx, actor, projectID, access.admin, access.writing, record, creation.flow.NodeFlow, dateRules, dateRuleProjectsLocked)
+		if err != nil {
+			return Record{}, "", err
+		}
+	}
+	seeds := []string{record.ID}
+	if record.TaskTemplateApplication != nil {
+		seeds = append(seeds, record.TaskTemplateApplication.TaskIDs...)
+	}
+	if s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes != nil {
+		changed, err := s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, seeds...)
+		if err != nil {
+			return Record{}, "", err
+		}
+		if len(changed) != 0 {
+			application := record.TaskTemplateApplication
+			record, err = findFullRecord(ctx, tx, actor.TenantID(), projectID, record.ID)
+			if err != nil {
+				return Record{}, "", err
+			}
+			record.TaskTemplateApplication = application
+		}
+	}
+	return record, selectorFieldID, nil
+}
+
+func (s *Service) stageRecordWithInitialLinks(ctx context.Context, tx *sql.Tx, access recordAccess, actor Actor, projectID string, configRevision int64,
+	input CreateWorkItemInput, opts recordCreationOptions,
+) (recordCreation, []Link, error) {
+	creation, err := s.stageRecordCreation(ctx, tx, access, actor, projectID, configRevision, input, opts)
+	if err != nil {
+		return recordCreation{}, nil, err
+	}
+	initialLinks, err := s.stageInitialRecordLinks(ctx, access, configRevision, creation, input.InitialLinks)
+	if err != nil {
+		return recordCreation{}, nil, err
+	}
+	return creation, initialLinks, nil
+}
+
+func (s *Service) stageInitialRecordLinks(ctx context.Context, access recordAccess, configRevision int64, creation recordCreation, links []CreateRecordInitialLink) ([]Link, error) {
+	initialLinks, err := s.createInitialRecordLinks(ctx, access, configRevision, creation.ID, links)
+	if err != nil {
+		return nil, err
+	}
+	if err := access.requireRecordAudienceAfterWrite(ctx, creation.ID); err != nil {
+		return nil, err
+	}
+	return initialLinks, nil
+}
+
+func (s *Service) finishRecordWithInitialLinks(ctx context.Context, access recordAccess, creation recordCreation, initialLinks []Link) error {
+	if attachment := creation.crossSpaceViewAttachment; attachment != nil {
+		if err := requireCrossSpaceRelatedViewFilterMatch(ctx, access, attachment.filter, creation.ID); err != nil {
+			return err
+		}
+	}
+	if err := s.finishRecordCreation(ctx, access, creation, initialLinks); err != nil {
+		return err
+	}
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	if len(creation.crossSpaceLinks) != 0 {
+		write := s.crossSpaceHooksFor(ctx).Writer.WriteInitialLinks
+		if write == nil {
+			return errMissingCrossSpaceWriter
+		}
+		input := crossspacekit.InitialLinksInput{
+			ProjectID: projectID, RecordID: creation.ID, Links: creation.crossSpaceLinks,
+		}
+		if attachment := creation.crossSpaceViewAttachment; attachment != nil {
+			input.ViewRelationID = attachment.link.RelationID
+			input.ExpectedViewRelationRevision = attachment.relationRevision
+		}
+		if err := write(ctx, tx, crossSpaceActorFor(actor), input); err != nil {
+			return err
+		}
+	}
+	if attachment := creation.crossSpaceViewAttachment; attachment != nil {
+		targets := []RelatedViewAttachTarget{{ProjectID: projectID, RecordID: creation.ID}}
+		return requireCrossSpaceRelatedViewWriteFilter(ctx, tx, actor, attachment.link.TargetProjectID, attachment.link.TargetRecordID, attachment.viewID, targets)
+	}
+	return nil
+}
+
+func (s *Service) stageRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, actor Actor, projectID string, configRevision int64,
+	input CreateWorkItemInput, opts recordCreationOptions,
+) (recordCreation, error) {
+	creation, err := s.prepareRecordCreation(ctx, tx, access, actor, projectID, configRevision, input, opts, true)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	return s.stagePreparedRecordCreation(ctx, tx, access, actor, projectID, configRevision, input, opts, creation)
+}
+
+func (s *Service) stagePreparedRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, actor Actor, projectID string, configRevision int64,
+	input CreateWorkItemInput, opts recordCreationOptions, creation recordCreation,
+) (recordCreation, error) {
+	var err error
+	creation.ID, err = newSystemID()
+	if err != nil {
+		return recordCreation{}, err
+	}
+	number, err := allocateRecordNumber(ctx, tx, actor.TenantID(), projectID, configRevision, creation.TypeID)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	creation.DisplayCode = number.displayCode
+	result := creation.Record
+	if err := s.pinRecordFlow(ctx, tx, actor.TenantID(), projectID, configRevision, result, *creation.flow); err != nil {
+		return recordCreation{}, err
+	}
+	attributes, err := json.Marshal(result.Values)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	inactiveRoleIDs, err := recordInactiveRoleIDsColumn(result.InactiveRoleIDs())
+	if err != nil {
+		return recordCreation{}, err
+	}
+	startDate, dueDate, estimateMinutes := scheduleColumns(result.Schedule)
+	if err := (recordCommandWriter{}).CreateRecordTx(ctx, tx, workitemkit.CreateRecordRow{
+		TenantID: actor.TenantID(), ProjectID: projectID, ID: result.ID, TypeID: result.TypeID, Title: result.Title, Status: result.Status,
+		Attributes: string(attributes), ConfigRevision: configRevision,
+		PlannedStartDate: startDate, PlannedDueDate: dueDate, EstimateMinutes: estimateMinutes, FlowKey: result.WorkflowID,
+		CreatedByMemberID: actor.MemberID(), BusinessLineID: result.BusinessLineID, BusinessLineSpaceID: creation.businessLineSpaceID,
+		InactiveRoleIDs: inactiveRoleIDs, NumberSeriesID: number.seriesID, RecordNumber: number.number,
+	}); err != nil {
+		return recordCreation{}, err
+	}
+	fieldIDs := slices.Sorted(maps.Keys(result.Values))
+	if err := s.syncRecordSearchText(ctx, tx, actor.TenantID(), projectID, result, true, fieldIDs); err != nil {
+		return recordCreation{}, err
+	}
+	if err := claimRecordAttachments(ctx, tx, actor, projectID, result, fieldIDs); err != nil {
+		return recordCreation{}, err
+	}
+	if creation.isTask && s.planningHooks.InsertTaskOnCreate.InsertTask != nil {
+		if err := s.planningHooks.InsertTaskOnCreate.InsertTask(ctx, tx, actor, projectID, access.admin, access.writing, result, input.OwnerID, input.OwnerNodeID, opts.taskTemplateBaseDuration); err != nil {
+			return recordCreation{}, err
+		}
+	}
+	if len(input.AssigneeIDs) > 0 {
+		if err := (recordAssignmentWriter{}).ReplaceRecordAssigneesTx(ctx, tx, actor.TenantID(), projectID, result.ID, input.AssigneeIDs); err != nil {
+			return recordCreation{}, err
+		}
+	}
+	if len(result.RoleAssignments) > 0 {
+		if err := (recordAssignmentWriter{}).ReplaceRecordRoleAssignmentsTx(ctx, tx, actor.TenantID(), projectID, result.ID, "", result.RoleAssignments); err != nil {
+			return recordCreation{}, err
+		}
+	}
+	return creation, nil
+}
+
+func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess, creation recordCreation, initialLinks []Link) error {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	result := creation.Record
+	owners, err := initializeRecordNodeAssignees(ctx, tx, actor.TenantID(), projectID, result.ID, creation.nodeAssignees)
+	if err != nil {
+		return err
+	}
+	var startedNode *configmodel.RecordNodeAttempt
+	if creation.flow != nil && creation.flow.NodeFlow != nil {
+		if s.planningHooks.InsertNodePresetDependencies != nil {
+			if err := s.planningHooks.InsertNodePresetDependencies(ctx, tx, actor.TenantID(), projectID, result.ID, *creation.flow.NodeFlow); err != nil {
+				return err
+			}
+		}
+		if !creation.holdInitialNode {
+			state := newRecordNodeState(*creation.flow.NodeFlow)
+			if err := saveRecordNodeState(ctx, tx, actor.TenantID(), projectID, result.ID, state); err != nil {
+				return err
+			}
+			startedNode = &state.Attempts[0]
+		}
+	}
+	data := map[string]any{"typeId": result.TypeID, "ownerId": result.OwnerID, "assigneeIds": result.AssigneeIDs}
+	if result.DisplayCode != "" {
+		data["displayCode"] = result.DisplayCode
+	}
+	if result.BusinessLineID != "" {
+		data["businessLineId"] = result.BusinessLineID
+	}
+	if result.Schedule != nil {
+		data["schedule"] = result.Schedule
+	}
+	if result.WorkflowID != "" {
+		data["workflowId"] = result.WorkflowID
+	}
+	if creation.importID != "" {
+		data["origin"] = "import"
+		data["importId"] = creation.importID
+	}
+	changes := recordContentChanges(Record{}, result, slices.Sorted(maps.Keys(result.Values)))
+	if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.created", recordResource(result), data, changes, nil); err != nil {
+		return err
+	}
+	if creation.ownerNodeID != "" && s.planningHooks.InsertTaskOnCreate.AppendTaskNodeChanged != nil {
+		if err := s.planningHooks.InsertTaskOnCreate.AppendTaskNodeChanged(ctx, tx, actor, projectID, result.OwnerID, result, "", creation.ownerNodeID); err != nil {
+			return err
+		}
+	}
+	for _, link := range initialLinks {
+		if err := s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", link); err != nil {
+			return err
+		}
+	}
+	if len(result.RoleAssignments) > 0 {
+		if err := s.appendRecordRolesChangedFrom(ctx, tx, actor, projectID, Record{}, result, changedRecordRoles(nil, result.RoleAssignments)); err != nil {
+			return err
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(owners)) {
+		if err := s.appendRecordNodeAssigneesChanged(ctx, tx, actor, projectID, result, id, nil, owners[id]); err != nil {
+			return err
+		}
+	}
+	if startedNode != nil {
+		if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, result, *startedNode); err != nil {
+			return err
+		}
+	}
+	if s.planningHooks.PlanDeliverableAndSchedule.GenerateDeliverables != nil {
+		if err := s.planningHooks.PlanDeliverableAndSchedule.GenerateDeliverables(ctx, tx, actor, projectID, access.admin, access.writing, creation.deliverableSource()); err != nil {
+			return err
+		}
+	}
+	if statusCategory(result.Workflow, result.Status) == "done" && s.planningHooks.PlanDeliverableAndSchedule.RequirePlanDeliverablesCompleted != nil {
+		return s.planningHooks.PlanDeliverableAndSchedule.RequirePlanDeliverablesCompleted(ctx, tx, actor.TenantID(), projectID, result, "", creation.taskDeliverables)
+	}
+	return nil
+}
+
+type recordUpdate struct {
+	workitemkit.UpdateRecordTxInput
+	workItemRevision                WorkItemRevision
+	scheduleProvided                bool
+	batch                           bool
+	batchTransitionAttachmentClaims map[string]string
+	roleAssignmentPatchID           string
+	removedDeliverableLinks         []Link
+	deferRecordAudienceCheck        bool
+}
+
+func normalizeRecordUpdate(actor Actor, input workitemkit.UpdateRecordTxInput) (recordUpdate, error) {
+	return normalizeRecordUpdateInput(actor, input, input.Revision > 0)
+}
+
+func normalizeRecordUpdateInput(actor Actor, input workitemkit.UpdateRecordTxInput, validRevision bool) (recordUpdate, error) {
+	if actor.IsApplication() && (input.AssigneeIDs != nil || input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil || input.Status != nil || input.TransitionValues != nil) {
+		return recordUpdate{}, applicationOperationForbidden()
+	}
+	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
+		return recordUpdate{}, invalid("invalid_revision", "预期配置修订号须为正整数")
+	}
+	if input.TransitionValues != nil && input.Status == nil {
+		return recordUpdate{}, invalid("unexpected_transition_values", "提交流转表单时须选择目标状态")
+	}
+	if input.RoleAssignments != nil && input.Status != nil {
+		return recordUpdate{}, invalid("role_status_update_conflict", "请先更新角色分配，再流转工作项")
+	}
+	if len(input.RoleAppearanceOverrides) > 80 {
+		return recordUpdate{}, invalidRecordRoleAppearanceOverride()
+	}
+	if len(input.RoleAppearanceOverrides) > 0 && (input.Status != nil || input.RoleAssignments != nil) {
+		return recordUpdate{}, invalid("role_appearance_update_conflict", "请先更新角色出现状态，再分配人员或流转工作项")
+	}
+	if !validRevision || (input.Status == nil && input.AssigneeIDs == nil && input.Title == nil && input.Values == nil && input.Schedule == nil && input.RoleAssignments == nil && len(input.RoleAppearanceOverrides) == 0 && input.BusinessLineID == nil) {
+		return recordUpdate{}, invalid("invalid_update", "提交有效修订号和至少一项变更")
+	}
+	if input.BusinessLineID != nil && *input.BusinessLineID != "" && !configIdentifier.MatchString(*input.BusinessLineID) {
+		return recordUpdate{}, invalid("invalid_business_line", "业务线标识无效")
+	}
+	var err error
+	input.RoleAssignments, err = normalizeRecordRoles(input.RoleAssignments)
+	if err != nil {
+		return recordUpdate{}, err
+	}
+	if input.AssigneeIDs != nil {
+		input.AssigneeIDs, err = workitemkit.NormalizeAssignees(input.AssigneeIDs)
+		if err != nil {
+			return recordUpdate{}, err
+		}
+	}
+	scheduleProvided := input.Schedule != nil
+	input.Schedule, err = normalizeSchedule(input.Schedule)
+	if err != nil {
+		return recordUpdate{}, err
+	}
+	return recordUpdate{
+		UpdateRecordTxInput:      input,
+		workItemRevision:         input.WorkItemRevision,
+		scheduleProvided:         scheduleProvided,
+		roleAssignmentPatchID:    input.RoleAssignmentPatchID,
+		removedDeliverableLinks:  input.RemovedDeliverableLinks,
+		deferRecordAudienceCheck: input.DeferRecordAudienceCheck,
+	}, nil
+}
+
+// UpdateWorkItem changes one work item guarded by its scoped revision.
+func (s *Service) UpdateWorkItem(ctx context.Context, actor Actor, projectID, recordID string, input UpdateWorkItemInput) (Record, error) {
+	txInput := workitemkit.UpdateRecordTxInput{
+		ExpectedConfigRevision:  input.ExpectedConfigRevision,
+		Title:                   input.Title,
+		BusinessLineID:          input.BusinessLineID,
+		Values:                  input.Values,
+		Status:                  input.Status,
+		AssigneeIDs:             input.AssigneeIDs,
+		Schedule:                input.Schedule,
+		RoleAssignments:         input.RoleAssignments,
+		RoleAppearanceOverrides: input.RoleAppearanceOverrides,
+		TransitionValues:        input.TransitionValues,
+		WorkItemRevision:        input.Revision,
+	}
+	update, err := normalizeRecordUpdateInput(actor, txInput, input.Revision.Valid())
+	if err != nil {
+		return Record{}, err
+	}
+	update.workItemRevision = input.Revision
+	return s.updateRecordCommand(ctx, actor, projectID, recordID, update)
+}
+
+// UpdateRecord changes one work item guarded by a numeric revision.
+func (s *Service) UpdateRecord(ctx context.Context, actor Actor, projectID, recordID string, input workitemkit.UpdateRecordTxInput) (Record, error) {
+	update, err := normalizeRecordUpdate(actor, input)
+	if err != nil {
+		return Record{}, err
+	}
+	return s.updateRecordCommand(ctx, actor, projectID, recordID, update)
+}
+
+func (s *Service) updateRecordCommand(ctx context.Context, actor Actor, projectID, recordID string, update recordUpdate) (Record, error) {
+	var result Record
+	guardTenant := update.Status != nil && !actor.IsApplication()
+	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, applicationScopeWorkItemsWrite, guardTenant, func(tx *sql.Tx, configRevision int64) error {
+		if update.workItemRevision != "" && actor.IsApplication() {
+			if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, true); err != nil {
+				return err
+			}
+		}
+		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return err
+		}
+		result, err = s.updateRecordInTransaction(ctx, access, configRevision, recordID, update, false)
+		if err == nil && update.workItemRevision != "" {
+			result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, authzsql.NotDeleted)
+		}
+		return err
+	})
+	if err != nil {
+		return Record{}, err
+	}
+	return result, nil
+}
+
+func (s *Service) updateRecordInTransaction(ctx context.Context, access recordAccess, configRevision int64, recordID string, input recordUpdate, dryRun bool) (Record, error) {
+	return s.applyRecordUpdate(ctx, access, configRevision, recordID, input, dryRun, input.CrossSpaceStatus)
+}
+
+func crossSpaceStatusWriteMatches(write *workitemkit.CrossSpaceStatusWriteInput, ctx context.Context, access recordAccess, configRevision int64, recordID string, input recordUpdate, dryRun bool) bool {
+	cause := automationkit.CauseFrom(ctx, access.tx, access.actor.TenantID())
+	return write.Tx != nil && write.Tx == access.tx && write.JobID != "" && write.TenantID != "" &&
+		access.actor.IsSystem() && access.actor.TenantID() == write.TenantID &&
+		cause.ProjectID == write.Cause.ProjectID && cause.RunID == write.Cause.RunID &&
+		access.writing && !access.admin && !access.projectEditor &&
+		write.ProjectID == access.projectID && write.RecordID == recordID &&
+		configRevision == write.ConfigRevision && input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision == write.ConfigRevision &&
+		input.Revision == write.Revision && input.Status != nil && *input.Status == write.ToStatus &&
+		!dryRun && !input.batch && !input.scheduleProvided && !input.deferRecordAudienceCheck &&
+		input.Title == nil && input.Values == nil && input.TransitionValues == nil && input.BusinessLineID == nil &&
+		input.Schedule == nil && input.AssigneeIDs == nil && input.RoleAssignments == nil && input.RoleAppearanceOverrides == nil &&
+		input.roleAssignmentPatchID == "" && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
+}
+
+func crossSpaceStatusAuditFor(write *workitemkit.CrossSpaceStatusWriteInput, archivedAt *time.Time, archiveOnEnter bool, cause automationkit.Cause) *workitemkit.CrossSpaceStatusAudit {
+	audit := &workitemkit.CrossSpaceStatusAudit{
+		Tx:             write.Tx,
+		TenantID:       write.TenantID,
+		ProjectID:      write.ProjectID,
+		JobID:          write.JobID,
+		RecordID:       write.RecordID,
+		RecordRevision: write.Revision + 1,
+		FromStatus:     write.FromStatus,
+		ToStatus:       write.ToStatus,
+		CauseProjectID: cause.ProjectID,
+		CauseRunID:     cause.RunID,
+	}
+	if archiveOnEnter && archivedAt != nil {
+		audit.ArchivedAt = *archivedAt
+	}
+	return audit
+}
+
+func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, configRevision int64, recordID string, input recordUpdate,
+	dryRun bool, crossSpaceStatus *workitemkit.CrossSpaceStatusWriteInput,
+) (Record, error) {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	if crossSpaceStatus != nil && !crossSpaceStatusWriteMatches(crossSpaceStatus, ctx, access, configRevision, recordID, input, dryRun) {
+		return Record{}, crossSpaceSyncWriteDenied()
+	}
+	eventCause := automationkit.CauseFrom(ctx, tx, actor.TenantID())
+	if err := access.requireVisible(ctx, recordID); err != nil {
+		return Record{}, err
+	}
+	before, err := findFullRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+	if err != nil {
+		return Record{}, err
+	}
+	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision != configRevision {
+		return Record{}, conflict("stale_config_revision", "项目配置已更新，请重新加载详情表单后再提交")
+	}
+	if input.workItemRevision == "" && before.Revision != input.Revision {
+		return Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
+	}
+	command := automationActionFrom(ctx, actor)
+	if (actor.IsApplication() && (input.Status != nil || input.TransitionValues != nil)) ||
+		(command != nil && command.Action.Kind == automationTransitionStatus) {
+		if err := requireAutomationStatusTransition(ctx, access, before, input, dryRun); err != nil {
+			return Record{}, err
+		}
+	} else if automationExecutionForActor(ctx, actor) != nil {
+		if err := requireAutomationFieldUpdate(ctx, access, before, input, dryRun); err != nil {
+			return Record{}, err
+		}
+	}
+	if crossSpaceStatus != nil && (before.Status != crossSpaceStatus.FromStatus || before.WorkflowID != crossSpaceStatus.WorkflowID) {
+		return Record{}, conflict("stale_cross_space_flow_status", "目标工作项当前状态已变化")
+	}
+	action, err := access.loadRecordActionAccess(ctx, before.ID)
+	if err != nil {
+		return Record{}, err
+	}
+	lockActionGroups := !dryRun || (input.batch && access.writing)
+	if input.batch {
+		if err := action.require(ctx, access, before, action.policy.BatchUpdate, lockActionGroups); err != nil {
+			return Record{}, err
+		}
+	}
+	ordinaryUpdate := input.Title != nil || input.Values != nil || input.scheduleProvided || input.AssigneeIDs != nil || input.RoleAssignments != nil || len(input.RoleAppearanceOverrides) > 0 || input.BusinessLineID != nil
+	if ordinaryUpdate {
+		if err := action.require(ctx, access, before, action.policy.Update, lockActionGroups); err != nil {
+			return Record{}, err
+		}
+	}
+	if input.Status != nil || input.TransitionValues != nil {
+		if err := action.require(ctx, access, before, action.policy.Transition, lockActionGroups); err != nil {
+			return Record{}, err
+		}
+	}
+	if input.batch && input.Status != nil {
+		if before.HasNodeFlow {
+			return Record{}, conflict("record_uses_node_flow", "节点流程的状态由节点操作更新")
+		}
+		if before.Status == *input.Status {
+			return Record{}, conflict("record_already_in_status", "工作项已处于所选状态")
+		}
+	}
+	if err := access.checkFieldWrites(ctx, before, input.Values); err != nil {
+		return Record{}, err
+	}
+	result := before
+	var businessLineSpaceID, nextLineKey string
+	businessLineChanged := input.BusinessLineID != nil && *input.BusinessLineID != before.BusinessLineID
+	if businessLineChanged {
+		result.BusinessLineID = *input.BusinessLineID
+		if result.BusinessLineID != "" {
+			businessLineSpaceID, nextLineKey, _, err = resolveRecordBusinessLine(ctx, tx, actor.TenantID(), projectID, result.BusinessLineID, !dryRun)
+			if err != nil {
+				return Record{}, err
+			}
+		}
+	}
+	if input.scheduleProvided {
+		if !schedulesEqual(before.Schedule, input.Schedule) && s.planningHooks.PlanDeliverableAndSchedule.RequireRecordSchedulePublication != nil {
+			if err := s.planningHooks.PlanDeliverableAndSchedule.RequireRecordSchedulePublication(ctx, tx, actor, projectID, access.admin, access.writing, before); err != nil {
+				return Record{}, err
+			}
+		}
+		_, previousDue, _ := scheduleColumns(before.Schedule)
+		_, due, _ := scheduleColumns(input.Schedule)
+		if due != previousDue && s.planningHooks.PlanDeliverableAndSchedule.ValidateRecordMilestoneTaskDue != nil {
+			if err := s.planningHooks.PlanDeliverableAndSchedule.ValidateRecordMilestoneTaskDue(ctx, tx, actor, projectID, access.admin, access.writing, before, due); err != nil {
+				return Record{}, err
+			}
+		}
+		result.Schedule = input.Schedule
+	}
+	if input.Title != nil {
+		title, err := workitemkit.NormalizeTitle(*input.Title)
+		if err != nil {
+			return Record{}, err
+		}
+		result.Title = title
+	}
+	if input.Status != nil {
+		if !slices.ContainsFunc(before.Workflow.Statuses, func(status configmodel.WorkflowStatus) bool { return status.ID == *input.Status }) {
+			return Record{}, invalid("unknown_status", "请选择当前工作项流程中的状态")
+		}
+		result.Status = *input.Status
+	}
+	if input.AssigneeIDs != nil {
+		if err := validateAssignees(ctx, tx, actor.TenantID(), projectID, input.AssigneeIDs); err != nil {
+			return Record{}, err
+		}
+		result.AssigneeIDs = input.AssigneeIDs
+	}
+	if input.RoleAssignments != nil {
+		var retained map[string][]string
+		if input.roleAssignmentPatchID != "" {
+			retained = before.RoleAssignments
+		}
+		assignments, err := validateRecordRoleAssignments(ctx, tx, actor, projectID, before.RoleDefinitions, input.RoleAssignments, retained, input.roleAssignmentPatchID != "")
+		if err != nil {
+			return Record{}, err
+		}
+		result.RoleAssignments = assignments
+		if id := input.roleAssignmentPatchID; id != "" {
+			members := assignments[id]
+			if slices.Equal(slices.Sorted(slices.Values(before.RoleAssignments[id])), members) {
+				result.RoleAssignments = before.RoleAssignments
+			} else {
+				result.RoleAssignments = make(map[string][]string, len(before.RoleAssignments)+1)
+				maps.Copy(result.RoleAssignments, before.RoleAssignments)
+				if len(members) == 0 {
+					delete(result.RoleAssignments, id)
+				} else {
+					result.RoleAssignments[id] = members
+				}
+			}
+		}
+	}
+	activatedRoleIDs, deactivatedRoleIDs, err := applyRecordRoleAppearance(ctx, access, &result, input.RoleAppearanceOverrides)
+	if err != nil {
+		return Record{}, err
+	}
+	statusChanged := result.Status != before.Status
+	archiveOnEnter := statusChanged && statusArchivesOnEnter(before.Workflow, result.Status)
+	var form *configmodel.RecordTransitionForm
+	if statusChanged {
+		if before.HasNodeFlow {
+			return Record{}, conflict("record_uses_node_flow", "节点流程的状态由节点操作更新")
+		}
+		form, err = authorizeRecordTransition(actor, before, result.Status)
+		if err != nil {
+			return Record{}, err
+		}
+		if actor.IsApplication() {
+			if err := requireAutomationTransitionForm(form); err != nil {
+				return Record{}, err
+			}
+		}
+		if err := access.checkPinnedFieldWrites(ctx, before, form, input.Values); err != nil {
+			return Record{}, err
+		}
+		if err := access.checkPinnedFieldWrites(ctx, before, form, input.TransitionValues); err != nil {
+			return Record{}, err
+		}
+		if archiveOnEnter {
+			if err := action.require(ctx, access, before, action.policy.Archive, lockActionGroups); err != nil {
+				return Record{}, err
+			}
+			if err := access.requireCompleteRecordLifecycleTopology(ctx); err != nil {
+				return Record{}, err
+			}
+		}
+		if s.planningHooks.PlanDeliverableAndSchedule.CheckRecordTransitionPredecessors != nil {
+			cause, err := s.planningHooks.PlanDeliverableAndSchedule.CheckRecordTransitionPredecessors(ctx, tx, actor.TenantID(), projectID, before, result.Status, crossSpaceStatus != nil)
+			if err != nil {
+				return Record{}, err
+			}
+			eventCause = automationkit.MergeCause(eventCause, automationkit.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
+		}
+	} else if input.TransitionValues != nil {
+		return Record{}, invalid("unexpected_transition_values", "提交流转表单时须变更工作项状态")
+	}
+	values, historicalSubmission, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
+		access.memberID(), before, input, form, input.removedDeliverableLinks)
+	if err != nil {
+		return Record{}, err
+	}
+	if statusChanged {
+		collectCause := crossSpaceStatus != nil
+		if enteredRecordDone(before, result) && s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPlanDeliverablesCompleted != nil {
+			cause, err := s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPlanDeliverablesCompleted(ctx, tx, actor.TenantID(), projectID, before, collectCause)
+			if err != nil {
+				return Record{}, err
+			}
+			eventCause = automationkit.MergeCause(eventCause, automationkit.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
+		}
+		cause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID,
+			crossspacekit.CrossSpaceFlowTarget{FromStatusID: before.Status, ToStatusID: result.Status}, collectCause)
+		if err != nil {
+			return Record{}, err
+		}
+		eventCause = automationkit.MergeCause(eventCause, cause)
+	}
+	if archiveOnEnter {
+		if err := checkRecordArchive(ctx, tx, actor.TenantID(), projectID, result); err != nil {
+			return Record{}, err
+		}
+		archivedAt := recordArchiveTime()
+		result.ArchivedAt = &archivedAt
+	}
+	result.Values = values
+	assigneesChanged := !slices.Equal(before.AssigneeIDs, result.AssigneeIDs)
+	if assigneesChanged {
+		var taskAssigneesChanged bool
+		if err := tx.QueryRowContext(ctx, `SELECT is_task FROM entity_types WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+			actor.TenantID(), projectID, result.TypeID).Scan(&taskAssigneesChanged); err != nil {
+			return Record{}, err
+		}
+		if taskAssigneesChanged && s.planningHooks.PlanDeliverableAndSchedule.RequireRecordSchedulePublication != nil {
+			if err := s.planningHooks.PlanDeliverableAndSchedule.RequireRecordSchedulePublication(ctx, tx, actor, projectID, access.admin, access.writing, before); err != nil {
+				return Record{}, err
+			}
+		}
+	}
+	scheduleChanged := !schedulesEqual(result.Schedule, before.Schedule)
+	titleChanged := result.Title != before.Title
+	changedIDs := changedRecordFields(before.Values, result.Values)
+	if s.planningHooks.PlanDeliverableAndSchedule.RequireDeliverableFieldPublication != nil {
+		if err := s.planningHooks.PlanDeliverableAndSchedule.RequireDeliverableFieldPublication(ctx, tx, actor, projectID, access.admin, access.writing, configRevision, before, changedIDs); err != nil {
+			return Record{}, err
+		}
+	}
+	fieldsChanged := titleChanged || len(changedIDs) > 0
+	changedRoleIDs := changedRecordRoles(before.RoleAssignments, result.RoleAssignments)
+	roleAppearanceChanged := len(activatedRoleIDs)+len(deactivatedRoleIDs) > 0
+	if input.batch {
+		if input.Status == nil {
+			if err := access.checkBatchAttachmentChanges(ctx, result, changedIDs); err != nil {
+				return Record{}, err
+			}
+		}
+		if dryRun {
+			if err := access.checkProspectiveRecordAudience(ctx, result); err != nil {
+				return result, err
+			}
+		}
+	} else if dryRun && automationExecutionForActor(ctx, actor) != nil {
+		if err := access.checkAutomationRecordAudience(ctx, result); err != nil {
+			return Record{}, err
+		}
+	} else if dryRun {
+		if err := access.checkProspectiveRecordAudience(ctx, result); err != nil {
+			return Record{}, err
+		}
+	}
+	var plannedNodeAssignees map[string][]string
+	if before.HasNodeFlow && (len(changedIDs) > 0 || businessLineChanged || roleAppearanceChanged || len(changedRoleIDs) > 0) {
+		var previousLineKey string
+		if businessLineChanged && before.BusinessLineID != "" {
+			previousLineKey, err = readHistoricalRecordBusinessLineRoutingKey(ctx, tx, actor.TenantID(), projectID, before.ID)
+			if err != nil {
+				return Record{}, err
+			}
+		}
+		plannedNodeAssignees, err = planRecordNodeAssigneeRefills(ctx, access, before, result, previousLineKey, nextLineKey)
+		if err != nil {
+			return Record{}, err
+		}
+	}
+	if input.workItemRevision != "" {
+		if err := access.requireWorkItemRevision(ctx, before.ID, input.workItemRevision); err != nil {
+			return Record{}, err
+		}
+	}
+	if dryRun {
+		if input.batch {
+			if input.Status != nil {
+				if err := updateRecordAttachmentClaims(ctx, tx, actor, projectID, result, changedIDs, true, input.batchTransitionAttachmentClaims); err != nil {
+					return Record{}, err
+				}
+			}
+			return result, nil
+		}
+		return access.projectRecord(ctx, result)
+	}
+	if !statusChanged && !assigneesChanged && !fieldsChanged && !scheduleChanged && !businessLineChanged && !roleAppearanceChanged && len(changedRoleIDs) == 0 {
+		if input.batch {
+			return result, nil
+		}
+		return access.projectRecord(ctx, result)
+	}
+	attributes, err := json.Marshal(result.Values)
+	if err != nil {
+		return Record{}, invalid("invalid_fields", "字段值不是有效的 JSON")
+	}
+	var inactiveRoleIDs any
+	if roleAppearanceChanged {
+		inactiveRoleIDs, err = recordInactiveRoleIDsColumn(result.InactiveRoleIDs())
+		if err != nil {
+			return Record{}, err
+		}
+	}
+	startDate, dueDate, estimateMinutes := scheduleColumns(result.Schedule)
+	result.Revision, err = (recordCommandWriter{}).UpdateRecordTx(ctx, tx, workitemkit.UpdateRecordRow{
+		TenantID: actor.TenantID(), ProjectID: projectID, RecordID: recordID, Status: result.Status, Title: result.Title,
+		Attributes: string(attributes), Revision: before.Revision,
+		PlannedStartDate: startDate, PlannedDueDate: dueDate, EstimateMinutes: estimateMinutes,
+		BusinessLineChanged: businessLineChanged, BusinessLineID: result.BusinessLineID, BusinessLineSpaceID: businessLineSpaceID,
+		RoleAppearanceChanged: roleAppearanceChanged, InactiveRoleIDs: inactiveRoleIDs, ArchivedAt: result.ArchivedAt,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
+	}
+	if err != nil {
+		return Record{}, err
+	}
+	if err := s.syncRecordSearchText(ctx, tx, actor.TenantID(), projectID, result, titleChanged, changedIDs); err != nil {
+		return Record{}, err
+	}
+	if err := claimRecordAttachments(ctx, tx, actor, projectID, result, changedIDs); err != nil {
+		return Record{}, err
+	}
+	if assigneesChanged {
+		if err := (recordAssignmentWriter{}).ReplaceRecordAssigneesTx(ctx, tx, actor.TenantID(), projectID, recordID, result.AssigneeIDs); err != nil {
+			return Record{}, err
+		}
+	}
+	var revokedAttempts []recordNodeAttemptRef
+	if len(changedRoleIDs) > 0 {
+		revokedAttempts, err = invalidateRecordNodeRoleVotes(ctx, tx, actor.TenantID(), projectID, recordID, before.RoleAssignments, result.RoleAssignments)
+		if err != nil {
+			return Record{}, err
+		}
+		assignments := result.RoleAssignments
+		if id := input.roleAssignmentPatchID; id != "" {
+			assignments = map[string][]string{id: result.RoleAssignments[id]}
+		}
+		if err := (recordAssignmentWriter{}).ReplaceRecordRoleAssignmentsTx(ctx, tx, actor.TenantID(), projectID, recordID, input.roleAssignmentPatchID, assignments); err != nil {
+			return Record{}, err
+		}
+	}
+	ctx = automationkit.WithCause(ctx, tx, actor.TenantID(), eventCause)
+	if scheduleChanged {
+		if err := s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.schedule_changed", recordResource(result),
+			map[string]any{"previousSchedule": before.Schedule, "schedule": result.Schedule}); err != nil {
+			return Record{}, err
+		}
+	}
+	if businessLineChanged {
+		data := map[string]any{"previousBusinessLineId": nil, "businessLineId": nil}
+		if before.BusinessLineID != "" {
+			data["previousBusinessLineId"] = before.BusinessLineID
+		}
+		if result.BusinessLineID != "" {
+			data["businessLineId"] = result.BusinessLineID
+		}
+		if err := s.appendProjectEvent(ctx, tx, actor, projectID, recordBusinessLineEvent, recordResource(result), data); err != nil {
+			return Record{}, err
+		}
+	}
+	if fieldsChanged {
+		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.updated", recordResource(result),
+			map[string]any{"titleChanged": titleChanged, "fieldIds": changedIDs}, recordContentChanges(before, result, changedIDs), nil); err != nil {
+			return Record{}, err
+		}
+	}
+	if assigneesChanged {
+		if err := s.appendProjectEvent(ctx, tx, actor, projectID, recordAssigneesChangedEvent, recordResource(result),
+			map[string]any{"previousAssigneeIds": before.AssigneeIDs, "assigneeIds": result.AssigneeIDs}); err != nil {
+			return Record{}, err
+		}
+	}
+	if len(changedRoleIDs) > 0 {
+		if err := s.appendRecordRolesChangedFrom(ctx, tx, actor, projectID, before, result, changedRoleIDs); err != nil {
+			return Record{}, err
+		}
+		if err := s.appendRecordNodeConfirmationsRevoked(ctx, tx, actor, projectID, result, revokedAttempts); err != nil {
+			return Record{}, err
+		}
+	}
+	if roleAppearanceChanged {
+		if err := s.appendRecordRoleAppearanceChanged(ctx, tx, actor, projectID, result, activatedRoleIDs, deactivatedRoleIDs); err != nil {
+			return Record{}, err
+		}
+	}
+	if statusChanged {
+		var audit *workitemkit.CrossSpaceStatusAudit
+		if crossSpaceStatus != nil {
+			audit = crossSpaceStatusAuditFor(crossSpaceStatus, result.ArchivedAt, archiveOnEnter, eventCause)
+		}
+		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.status_changed", recordResource(result),
+			map[string]any{"previousStatus": before.Status, "status": result.Status}, historicalSubmission, audit); err != nil {
+			return Record{}, err
+		}
+		if archiveOnEnter {
+			if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.archived", recordResource(result),
+				map[string]time.Time{"archivedAt": *result.ArchivedAt}, nil, audit); err != nil {
+				return Record{}, err
+			}
+		}
+	}
+	if len(plannedNodeAssignees) > 0 {
+		refills, err := initializeRecordNodeAssignees(ctx, tx, actor.TenantID(), projectID, result.ID, plannedNodeAssignees)
+		if err != nil {
+			return Record{}, err
+		}
+		if err := s.appendRecordNodeAssigneeRefillEvents(ctx, tx, actor, projectID, result, refills); err != nil {
+			return Record{}, err
+		}
+	}
+	if !input.deferRecordAudienceCheck {
+		if err := access.requireRecordAudienceAfterWrite(ctx, result.ID); err != nil {
+			return Record{}, err
+		}
+	}
+	if statusChanged {
+		wakeActor := actor
+		collectCause, internal := false, false
+		var inheritedRecordID string
+		var inheritedCause workitemkit.AutomationCause
+		if crossSpaceStatus != nil {
+			wakeActor = Actor{SystemTenantID: actor.TenantID()}
+			collectCause, internal = true, true
+			inheritedRecordID = result.ID
+			inheritedCause = workitemkit.AutomationCause{ProjectID: eventCause.ProjectID, RunID: eventCause.RunID}
+		}
+		if s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask != nil {
+			if err := s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, result, collectCause, internal); err != nil {
+				return Record{}, err
+			}
+		}
+		if enteredRecordDone(before, result) && s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableNodesWithCauseEvidence != nil {
+			changed, err := s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableNodesWithCauseEvidence(ctx, tx, wakeActor, projectID, inheritedRecordID, inheritedCause, collectCause, result.ID)
+			if err != nil {
+				return Record{}, err
+			}
+			if len(changed) != 0 {
+				result, err = findFullRecordIncludingArchived(ctx, tx, actor.TenantID(), projectID, result.ID)
+				if err != nil {
+					return Record{}, err
+				}
+			}
+		}
+	}
+	if input.batch {
+		return result, nil
+	}
+	return access.projectRecord(ctx, result)
+}
+
+// --- L2 RecordPipeline implementation ---
+
+type recordPipelineAdapter struct {
+	service *Service
+}
+
+func recordAccessFromContext(tx *sql.Tx, ctxAccess workitemkit.AccessContext) recordAccess {
+	access := newRecordAccess(tx, ctxAccess.Actor, ctxAccess.ProjectID)
+	access.admin = ctxAccess.Admin
+	access.projectEditor = ctxAccess.ProjectEditor
+	access.writing = ctxAccess.Writing
+	return access
+}
+
+func creationOptionsFromRequest(req workitemkit.CreateRecordTxRequest) recordCreationOptions {
+	opts := recordCreationOptions{
+		importID:                 req.ImportID,
+		taskTemplateBaseDuration: req.TaskTemplateBaseDuration,
+		taskTemplateNewParent:    req.TaskTemplateNewParent,
+		deliverableBudget:        req.DeliverableBudget,
+	}
+	if att := req.CrossSpaceViewAttachment; att != nil {
+		opts.crossSpaceViewAttachment = &resolvedCrossSpaceViewAttachment{
+			link:             att.Link,
+			viewID:           att.ViewID,
+			relationRevision: att.RelationRevision,
+			filter:           att.Filter,
+			workflowIDs:      att.WorkflowIDs,
+		}
+	}
+	return opts
+}
+
+func (a recordPipelineAdapter) NormalizeCreateInput(actor Actor, projectID string, input CreateWorkItemInput) (CreateWorkItemInput, error) {
+	return a.service.normalizeCreateRecordInput(actor, projectID, input)
+}
+
+func (a recordPipelineAdapter) CreateRecordTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest) (Record, error) {
+	access := recordAccessFromContext(tx, req.Access)
+	return a.service.createRecordInTransaction(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req))
+}
+
+func (a recordPipelineAdapter) CreateRecordWithPipelineTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest, datePlan workitemkit.DateRulePlan, dateRuleProjectsLocked bool) (Record, string, error) {
+	access := recordAccessFromContext(tx, req.Access)
+	return a.service.createRecordWithPipelineInTransaction(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req), datePlan, dateRuleProjectsLocked)
+}
+
+func (a recordPipelineAdapter) PrepareRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest, write bool) (workitemkit.PreparedRecordCreation, error) {
+	access := recordAccessFromContext(tx, req.Access)
+	creation, err := a.service.prepareRecordCreation(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req), write)
+	if err != nil {
+		return workitemkit.PreparedRecordCreation{}, err
+	}
+	var nodeFlow *configmodel.ProjectNodeFlow
+	if creation.flow != nil {
+		nodeFlow = creation.flow.NodeFlow
+	}
+	return workitemkit.PreparedRecordCreation{
+		Record:           creation.Record,
+		IsTask:           creation.isTask,
+		ConfigRevision:   creation.configRevision,
+		NodeFlow:         nodeFlow,
+		TaskDeliverables: creation.taskDeliverables,
+		Handle:           creation,
+	}, nil
+}
+
+func (a recordPipelineAdapter) StagePreparedRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest, prepared workitemkit.PreparedRecordCreation, stageInitialLinks bool) (workitemkit.StagedRecordCreation, error) {
+	creation, ok := prepared.Handle.(recordCreation)
+	if !ok {
+		return workitemkit.StagedRecordCreation{}, errors.New("invalid prepared record creation handle")
+	}
+	access := recordAccessFromContext(tx, req.Access)
+	staged, err := a.service.stagePreparedRecordCreation(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req), creation)
+	if err != nil {
+		return workitemkit.StagedRecordCreation{}, err
+	}
+	var links []Link
+	if stageInitialLinks {
+		links, err = a.service.stageInitialRecordLinks(ctx, access, req.ConfigRevision, staged, req.Input.InitialLinks)
+		if err != nil {
+			return workitemkit.StagedRecordCreation{}, err
+		}
+	}
+	return workitemkit.StagedRecordCreation{
+		Record:         staged.Record,
+		IsTask:         staged.isTask,
+		ConfigRevision: staged.configRevision,
+		InitialLinks:   links,
+		Handle:         staged,
+	}, nil
+}
+
+func (a recordPipelineAdapter) StageRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemkit.CreateRecordTxRequest, stageInitialLinks bool) (workitemkit.StagedRecordCreation, error) {
+	access := recordAccessFromContext(tx, req.Access)
+	var staged recordCreation
+	var links []Link
+	var err error
+	if stageInitialLinks {
+		staged, links, err = a.service.stageRecordWithInitialLinks(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req))
+	} else {
+		staged, err = a.service.stageRecordCreation(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req))
+	}
+	if err != nil {
+		return workitemkit.StagedRecordCreation{}, err
+	}
+	return workitemkit.StagedRecordCreation{
+		Record:         staged.Record,
+		IsTask:         staged.isTask,
+		ConfigRevision: staged.configRevision,
+		InitialLinks:   links,
+		Handle:         staged,
+	}, nil
+}
+
+func (a recordPipelineAdapter) FinishRecordCreationTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, staged workitemkit.StagedRecordCreation, withInitialLinks bool) error {
+	creation, ok := staged.Handle.(recordCreation)
+	if !ok {
+		return errors.New("invalid staged record creation handle")
+	}
+	if staged.DeliverableBudget != nil {
+		creation.deliverableBudget = staged.DeliverableBudget
+	}
+	access := recordAccessFromContext(tx, accessCtx)
+	if withInitialLinks {
+		return a.service.finishRecordWithInitialLinks(ctx, access, creation, staged.InitialLinks)
+	}
+	return a.service.finishRecordCreation(ctx, access, creation, staged.InitialLinks)
+}
+
+func (a recordPipelineAdapter) UpdateRecordTx(ctx context.Context, tx *sql.Tx, req workitemkit.UpdateRecordTxRequest) (Record, error) {
+	access := recordAccessFromContext(tx, req.Access)
+	validRev := req.Input.Revision > 0 || req.Input.WorkItemRevision.Valid()
+	update, err := normalizeRecordUpdateInput(req.Access.Actor, req.Input, validRev)
+	if err != nil {
+		return Record{}, err
+	}
+	return a.service.updateRecordInTransaction(ctx, access, req.ConfigRevision, req.RecordID, update, req.DryRun)
+}
+
+func (a recordPipelineAdapter) ProjectRecordReplayTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, receipt Record, useActiveRecord bool, selectorFieldID string) (Record, error) {
+	access := recordAccessFromContext(tx, accessCtx)
+	return a.service.projectRecordReplay(ctx, tx, access, accessCtx.Actor.TenantID(), accessCtx.ProjectID, receipt, useActiveRecord, selectorFieldID)
+}
+
+func (a recordPipelineAdapter) RecordReceipt(projected Record, attributes map[string]json.RawMessage) Record {
+	return recordReceipt(projected, attributes)
+}
+
+func (a recordPipelineAdapter) CheckTaskTemplateBusinessLineDirectoryTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, expected *int64) error {
+	return checkTaskTemplateBusinessLineDirectory(ctx, tx, tenantID, projectID, expected)
+}
+
+func (a recordPipelineAdapter) ResolveProjectCreateBusinessLineRoutingKeyTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, configRevision int64, values map[string]json.RawMessage, lineID string, skipDefault bool, expectedRevision *int64, write bool) (string, error) {
+	definition, err := loadProjectDefinition(ctx, tx, tenantID, projectID, configRevision)
+	if err != nil {
+		return "", err
+	}
+	kind, err := configuredProjectType(definition, typeID)
+	if err != nil {
+		return "", err
+	}
+	selection, err := resolveProjectCreateBusinessLine(ctx, tx, tenantID, projectID, kind.BusinessLineForm, values, createBusinessLineChoice{
+		lineID: lineID, skipDefault: skipDefault, expectedRevision: expectedRevision,
+	}, write)
+	if err != nil {
+		return "", err
+	}
+	return selection.routingKey, nil
+}
+
+func (a recordPipelineAdapter) DeleteTrimmedDeliverableTx(ctx context.Context, tx *sql.Tx, accessCtx workitemkit.AccessContext, recordID string) error {
+	access := recordAccessFromContext(tx, accessCtx)
+	child, err := findFullRecordIncludingArchived(ctx, tx, access.actor.TenantID(), access.projectID, recordID)
+	if err != nil {
+		return err
+	}
+	if err := a.service.checkRecordRecycleChange(ctx, access, child, recordDeleteAction, nil, nil); err != nil {
+		return err
+	}
+	_, err = a.service.writeRecordDeleted(ctx, access, child)
+	return err
+}
+
+// --- Built-in project template sample seeder (wired directly to definition) ---
+
+type projectSampleRecord struct {
+	key   string
+	input CreateWorkItemInput
+}
+
+type projectTemplateSample struct {
+	records []projectSampleRecord
+	links   []CreateLinkInput
+}
+
+var builtinProjectSamples = map[string]func() projectTemplateSample{
+	"software": softwareTemplateSamples,
+	"content":  contentTemplateSamples,
+}
+
+// TemplateSampleSeeder returns a configmodel.TemplateSampleSeeder backed
+// directly by this workitem Service.
+func (s *Service) TemplateSampleSeeder() configmodel.TemplateSampleSeeder {
+	return func(ctx context.Context, tx *sql.Tx, actor configmodel.Actor, projectID string, revision int64, templateID string) error {
+		return s.SeedProjectTemplateSamplesTx(ctx, tx, Actor{
+			Subject:   actor.Subject,
+			Bearer:    actor.Bearer,
+			RequestID: actor.RequestID,
+		}, projectID, revision, templateID)
+	}
+}
+
+// SeedProjectTemplateSamplesTx creates built-in sample work items and links
+// inside the caller's project creation transaction.
+func (s *Service) SeedProjectTemplateSamplesTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, revision int64, templateID string) error {
+	factory := builtinProjectSamples[templateID]
+	if factory == nil {
+		return invalid("sample_data_unavailable", "此模板没有示例数据")
+	}
+	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	if err != nil {
+		return err
+	}
+	sample := factory()
+	recordIDs := make(map[string]string, len(sample.records))
+	seeds := make([]string, 0, len(sample.records))
+	for _, record := range sample.records {
+		input := record.input
+		if input.OwnerID != "" {
+			var exists bool
+			input.OwnerID, exists = recordIDs[input.OwnerID]
+			if !exists {
+				return fmt.Errorf("sample record %q has an unresolved parent", record.key)
+			}
+		}
+		created, err := s.createRecordInTransaction(ctx, tx, access, actor, projectID, revision, input, recordCreationOptions{})
+		if err != nil {
+			return err
+		}
+		recordIDs[record.key] = created.ID
+		seeds = append(seeds, created.ID)
+	}
+	for _, link := range sample.links {
+		link.SourceID, link.TargetID = recordIDs[link.SourceID], recordIDs[link.TargetID]
+		edge := Link{RelationID: link.RelationID, SourceID: link.SourceID, TargetID: link.TargetID}
+		if err := access.requireRecordVisibility(ctx, edge.SourceID, true); err != nil {
+			return err
+		}
+		if err := access.requireRecordVisibility(ctx, edge.TargetID, true); err != nil {
+			return err
+		}
+		definition, err := validateLinkDefinition(ctx, access, edge, true)
+		if err != nil {
+			return err
+		}
+		if err := s.insertRecordLinkWithEvent(ctx, access, edge, definition); err != nil {
+			return err
+		}
+	}
+	if s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes != nil {
+		_, err = s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, seeds...)
+		return err
+	}
+	return nil
+}
+
+func softwareTemplateSamples() projectTemplateSample {
+	return projectTemplateSample{
+		records: []projectSampleRecord{
+			{key: "iteration", input: CreateWorkItemInput{TypeID: "iteration", Title: "示例 · 工作台体验迭代",
+				Values: map[string]json.RawMessage{"iteration_goal": json.RawMessage(`"让成员更容易找到自己的工作项"`)}}},
+			{key: "requirement", input: CreateWorkItemInput{TypeID: "requirement", Title: "示例 · 为待办列表增加状态筛选",
+				Values: map[string]json.RawMessage{"requirement_priority": json.RawMessage(`"normal"`),
+					"requirement_acceptance": json.RawMessage(`"按待处理、进行中和已完成筛选，清除筛选可恢复原列表。"`)}}},
+			{key: "bug", input: CreateWorkItemInput{TypeID: "bug", Title: "示例 · 清除筛选后状态列未恢复",
+				Values: map[string]json.RawMessage{"bug_severity": json.RawMessage(`"minor"`),
+					"bug_steps": json.RawMessage(`"打开待办列表，选择进行中，再清除筛选，检查状态列。"`)}}},
+			{key: "development", input: CreateWorkItemInput{TypeID: "task", OwnerID: "requirement", Title: "示例 · 实现状态筛选",
+				Values: map[string]json.RawMessage{"task_estimate": json.RawMessage(`4`)}}},
+			{key: "testing", input: CreateWorkItemInput{TypeID: "task", OwnerID: "requirement", Title: "示例 · 验收筛选与清除流程",
+				Values: map[string]json.RawMessage{"task_estimate": json.RawMessage(`2`)}}},
+		},
+		links: []CreateLinkInput{
+			{RelationID: "iteration_requirement", SourceID: "iteration", TargetID: "requirement"},
+			{RelationID: "requirement_bug", SourceID: "requirement", TargetID: "bug"},
+		},
+	}
+}
+
+func contentTemplateSamples() projectTemplateSample {
+	return projectTemplateSample{
+		records: []projectSampleRecord{
+			{key: "shot", input: CreateWorkItemInput{TypeID: "shot", Title: "示例 · 旅人点亮油灯",
+				Values: map[string]json.RawMessage{"shot_code": json.RawMessage(`"SAMPLE-010"`), "shot_frames": json.RawMessage(`120`)}}},
+			{key: "character", input: CreateWorkItemInput{TypeID: "asset", Title: "示例 · 旅人",
+				Values: map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)}}},
+			{key: "prop", input: CreateWorkItemInput{TypeID: "asset", Title: "示例 · 油灯",
+				Values: map[string]json.RawMessage{"asset_class": json.RawMessage(`"prop"`)}}},
+			{key: "animation", input: CreateWorkItemInput{TypeID: "task", OwnerID: "shot", Title: "示例 · 制作点灯动作",
+				Values: map[string]json.RawMessage{"task_step": json.RawMessage(`"animation"`)}}},
+			{key: "compositing", input: CreateWorkItemInput{TypeID: "task", OwnerID: "shot", Title: "示例 · 合成灯光与阴影",
+				Values: map[string]json.RawMessage{"task_step": json.RawMessage(`"compositing"`)}}},
+		},
+		links: []CreateLinkInput{
+			{RelationID: "cast", SourceID: "shot", TargetID: "character"},
+			{RelationID: "props", SourceID: "shot", TargetID: "prop"},
+		},
+	}
+}

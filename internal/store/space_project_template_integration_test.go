@@ -72,10 +72,10 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	}}}
 	sourceConfig, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), source.ID, projectContent(sourceConfig))
 	must(t, err)
-	bug, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "不可复制的项目数据", WorkflowID: "hotfix",
+	bug, err := createRecordForTest(repo, ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "不可复制的项目数据", WorkflowID: "hotfix",
 		AssigneeIDs: []string{editor.MemberID}, RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}, "")
 	must(t, err)
-	requirement, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "requirement", Title: "已关联的来源记录",
+	requirement, err := createRecordForTest(repo, ctx, owner, source.ID, store.CreateRecordInput{TypeID: "requirement", Title: "已关联的来源记录",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)}}, "")
 	must(t, err)
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), source.ID, store.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
@@ -162,7 +162,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	if len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Members) != 1 || workspace.Members[0].ID != cloner.MemberID {
 		t.Fatalf("clone copied source project data or members: %+v", workspace)
 	}
-	clonedRecord, err := repo.CreateRecord(ctx, cloner, clone.ID, store.CreateRecordInput{TypeID: "bug", Title: "新项目中的缺陷", WorkflowID: "hotfix"}, "")
+	clonedRecord, err := createRecordForTest(repo, ctx, cloner, clone.ID, store.CreateRecordInput{TypeID: "bug", Title: "新项目中的缺陷", WorkflowID: "hotfix"}, "")
 	must(t, err)
 	if clonedRecord.WorkflowID != "hotfix" || clonedRecord.Status != "triage" ||
 		string(clonedRecord.Values["priority"]) != `"urgent"` || len(clonedRecord.FlowTransitions) != 1 || clonedRecord.FlowTransitions[0].Form == nil ||

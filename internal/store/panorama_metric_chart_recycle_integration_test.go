@@ -38,9 +38,9 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
-	match, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "work", Title: "matched-fixture"}, "")
+	match, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "work", Title: "matched-fixture"}, "")
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "work", Title: "another work item"}, "")
+	_, err = createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "work", Title: "another work item"}, "")
 	must(t, err)
 	viewInput := store.PanoramaViewInput{
 		Name: "共享图表视图", SpaceID: space.ID, Visibility: "shared",

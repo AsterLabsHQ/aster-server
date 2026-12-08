@@ -32,7 +32,7 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	const day = "2026-12-07"
 	create := func(kind, ownerID, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, OwnerID: ownerID, Title: title,
 			Schedule: &store.Schedule{StartDate: day, DueDate: day},
 		}, "")
@@ -161,7 +161,7 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	// A member can still edit one authorized activity without running a complete calculation.
 	live, err := readWorkItemRecord(repo, ctx, editor, project.ID, task.ID)
 	must(t, err)
-	updated, err := repo.UpdateRecord(ctx, editor, project.ID, task.ID, store.UpdateRecordInput{
+	updated, err := updateRecordForTest(repo, ctx, editor, project.ID, task.ID, store.UpdateRecordInput{
 		Revision: live.Revision, Schedule: &store.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-09"},
 	})
 	must(t, err)

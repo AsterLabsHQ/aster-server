@@ -63,11 +63,11 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	anchor, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
+	anchor, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
 	issue := func(title, workflowID, review string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title, WorkflowID: workflowID,
+		item, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title, WorkflowID: workflowID,
 			Values: map[string]json.RawMessage{"review": json.RawMessage(`"` + review + `"`)}}, "")
 		must(t, err)
 		return item
@@ -170,10 +170,10 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 			Direction: "reverse", ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision}},
 	}
 	const retry = "guarded-view-create"
-	_, err = repo.CreateRecord(ctx, editor, project.ID, create, retry)
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, create, retry)
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_workflow_mismatch")
 	create.WorkflowID = ""
-	_, err = repo.CreateRecord(ctx, editor, project.ID, create, retry)
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, create, retry)
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_workflow_mismatch")
 	if after := counts(); after != before {
 		t.Fatalf("rejected workflow writes committed a record, link, event or receipt: %v -> %v", before, after)
@@ -186,7 +186,7 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 		t.Fatalf("matching workflow did not support adjustment and attach: %+v", links)
 	}
 	delete(create.Values, "rush")
-	created, err := repo.CreateRecord(ctx, editor, project.ID, create, retry)
+	created, err := createRecordForTest(repo, ctx, editor, project.ID, create, retry)
 	must(t, err)
 	if created.WorkflowID != ordinary {
 		t.Fatalf("guarded creation did not accept the eligible default workflow: %+v", created)

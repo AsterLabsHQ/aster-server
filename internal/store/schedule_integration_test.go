@@ -20,28 +20,28 @@ func exerciseScheduleAndMyWork(t *testing.T, db *sql.DB, repo *store.Store, acto
 	schedule := &store.Schedule{StartDate: "2028-02-29", DueDate: "2028-02-29", EstimateMinutes: &zero}
 	software, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "排期验证项目", TemplateID: "software"})
 	must(t, err)
-	created, err := repo.CreateRecord(ctx, actor, software.ID, store.CreateRecordInput{
+	created, err := createRecordForTest(repo, ctx, actor, software.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "研发排期", Schedule: schedule, AssigneeIDs: []string{actor.MemberID},
 	}, "schedule-create")
 	must(t, err)
 	if created.Schedule == nil || created.Schedule.EstimateMinutes == nil || *created.Schedule.EstimateMinutes != 0 {
 		t.Fatalf("explicit zero estimate was lost: %+v", created)
 	}
-	_, err = repo.CreateRecord(ctx, actor, software.ID, store.CreateRecordInput{
+	_, err = createRecordForTest(repo, ctx, actor, software.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "非法排期", Schedule: &store.Schedule{DueDate: "2027-02-29"},
 	}, "")
 	requireStatus(t, err, http.StatusBadRequest)
 
 	content, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "内容排期验证", TemplateID: "content"})
 	must(t, err)
-	contentItem, err := repo.CreateRecord(ctx, actor, content.ID, store.CreateRecordInput{
+	contentItem, err := createRecordForTest(repo, ctx, actor, content.ID, store.CreateRecordInput{
 		TypeID: "shot", Title: "制作排期", Schedule: &store.Schedule{DueDate: "2030-01-01"}, AssigneeIDs: []string{actor.MemberID},
 	}, "")
 	must(t, err)
 	reversed := &store.Schedule{StartDate: "2030-01-02", DueDate: "2030-01-01"}
-	_, err = repo.UpdateRecord(ctx, actor, software.ID, created.ID, store.UpdateRecordInput{Revision: created.Revision, Schedule: reversed})
+	_, err = updateRecordForTest(repo, ctx, actor, software.ID, created.ID, store.UpdateRecordInput{Revision: created.Revision, Schedule: reversed})
 	requireStatus(t, err, http.StatusBadRequest)
-	another, err := repo.CreateRecord(ctx, actor, software.ID, store.CreateRecordInput{TypeID: "requirement", Title: "未分配"}, "")
+	another, err := createRecordForTest(repo, ctx, actor, software.ID, store.CreateRecordInput{TypeID: "requirement", Title: "未分配"}, "")
 	must(t, err)
 
 	original, err := readWorkItemMyWork(repo, ctx, actor, store.MyWorkQuery{Limit: 1})
@@ -82,14 +82,14 @@ func exerciseScheduleAndMyWork(t *testing.T, db *sql.DB, repo *store.Store, acto
 		t.Fatalf("cursor crossed tenant boundary: %+v", isolated)
 	}
 
-	unchanged, err := repo.UpdateRecord(ctx, actor, software.ID, created.ID, store.UpdateRecordInput{
+	unchanged, err := updateRecordForTest(repo, ctx, actor, software.ID, created.ID, store.UpdateRecordInput{
 		Revision: created.Revision, Schedule: schedule,
 	})
 	must(t, err)
 	if unchanged.Revision != created.Revision {
 		t.Fatal("unchanged schedule incremented the record revision")
 	}
-	clear, err := repo.UpdateRecord(ctx, actor, software.ID, created.ID, store.UpdateRecordInput{
+	clear, err := updateRecordForTest(repo, ctx, actor, software.ID, created.ID, store.UpdateRecordInput{
 		Revision: created.Revision, Schedule: &store.Schedule{},
 	})
 	must(t, err)

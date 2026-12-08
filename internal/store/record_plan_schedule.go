@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 type RecordPlanSchedulePreview struct {
@@ -362,16 +364,27 @@ func applyRecordPlanSchedule(ctx context.Context, access recordAccess, configRev
 			result.changes = append(result.changes, change)
 			continue
 		}
-		update, err := normalizeRecordUpdate(access.actor, UpdateRecordInput{
-			Revision: row.RecordRevision, Schedule: &item.Schedule,
+		pipeline, err := recordPipelineFrom(ctx)
+		if err != nil {
+			return recordPlanScheduleWriteResult{}, err
+		}
+		accessCtx, err := workItemAccessFromRecordAccess(access)
+		if err != nil {
+			return recordPlanScheduleWriteResult{}, err
+		}
+		updatedWorkItem, err := pipeline.UpdateRecordTx(ctx, access.tx, workitemkit.UpdateRecordTxRequest{
+			Access:         accessCtx,
+			ConfigRevision: configRevision,
+			RecordID:       row.RecordID,
+			Input: workitemkit.UpdateRecordTxInput{
+				Revision: row.RecordRevision,
+				Schedule: (*workitemkit.Schedule)(&item.Schedule),
+			},
 		})
 		if err != nil {
 			return recordPlanScheduleWriteResult{}, err
 		}
-		updated, err := updateRecordInTransaction(ctx, access, configRevision, row.RecordID, update, false)
-		if err != nil {
-			return recordPlanScheduleWriteResult{}, err
-		}
+		updated := storeRecordFromWorkItem(updatedWorkItem)
 		change.After = updated.Schedule
 		change.RecordRevision = updated.Revision
 		result.changes = append(result.changes, change)

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T) {
@@ -35,18 +36,18 @@ func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	hidden, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: privateType, Title: "受限回收项"}, "")
+	hidden, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: privateType, Title: "受限回收项"}, "")
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, hidden.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, hidden.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, hidden.ID)))
-	visible, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "可见工作项"}, "")
+	visible, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "可见工作项"}, "")
 	must(t, err)
 	visibleRevision := lifecycleFixtureRevision(t, repo, editor, project.ID, visible.ID)
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	recoverRequest := batchRecycleInput(t, repo, editor, project.ID, "recover", config.Revision, hidden)
-	read := func() (store.RecordRecycleBinPage, store.RecordBatchLifecyclePreview) {
+	read := func() (workitemfixture.RecordRecycleBinPage, store.RecordBatchLifecyclePreview) {
 		t.Helper()
 		page, err := readWorkItemRecycleBin(repo, ctx, editor, project.ID, store.RecordPageQuery{})
 		must(t, err)

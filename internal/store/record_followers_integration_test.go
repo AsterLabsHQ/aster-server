@@ -36,7 +36,7 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	}
 	makeRecord := func(project store.Project, typeID, title string, assignees ...string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: typeID, Title: title, AssigneeIDs: assignees,
 		}, "")
 		must(t, err)

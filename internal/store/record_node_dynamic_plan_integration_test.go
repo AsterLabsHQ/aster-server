@@ -37,7 +37,7 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, participant.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "动态估分工序", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {ownerA.MemberID, ownerB.MemberID, ownerC.MemberID}},
 	}, "")
@@ -61,7 +61,7 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 	must(t, err)
 	createTask := func(kind, node, title string, estimate int, assignee string) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: title, OwnerID: item.ID, OwnerNodeID: node, AssigneeIDs: []string{assignee},
 			Schedule: &store.Schedule{StartDate: "2026-12-03", DueDate: "2026-12-05", EstimateMinutes: &estimate},
 		}, "")
@@ -110,7 +110,7 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		t.Fatalf("visible overage did not preserve task effort: %+v", visible.Dynamic)
 	}
 	hiddenEstimate := 810
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, hidden.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, hidden.ID, store.UpdateRecordInput{
 		Revision: hidden.Revision, Schedule: &store.Schedule{EstimateMinutes: &hiddenEstimate},
 	})
 	must(t, err)

@@ -68,7 +68,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	bind(peer, "需求")
 	record := func(project store.Project, title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -126,7 +126,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	_, err = attach(editor, anchor, peer, first, &wrongSource)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_view")
 	title := "需求甲改名"
-	anchor, err = repo.UpdateRecord(ctx, editor, source.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision, Title: &title})
+	anchor, err = updateRecordForTest(repo, ctx, editor, source.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision, Title: &title})
 	must(t, err)
 	_, err = attach(editor, anchor, peer, first, start.ViewGuard)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_view")

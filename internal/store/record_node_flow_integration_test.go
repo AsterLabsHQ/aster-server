@@ -130,7 +130,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	must(t, err)
 	input := store.CreateRecordInput{TypeID: "delivery", Title: "贯通复杂节点",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {developer.MemberID}, "qa": {qaOne.MemberID, qaTwo.MemberID}}}
-	item, err := repo.CreateRecord(ctx, actor, project.ID, input, "node-flow-item")
+	item, err := createRecordForTest(repo, ctx, actor, project.ID, input, "node-flow-item")
 	must(t, err)
 	flow, err := repo.RecordNodeFlow(ctx, viewer, project.ID, item.ID)
 	must(t, err)
@@ -143,7 +143,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	}
 	requireNodeState(t, flow, "ship", "inactive")
 	manualStatus := "released"
-	_, err = repo.UpdateRecord(ctx, actor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &manualStatus})
+	_, err = updateRecordForTest(repo, ctx, actor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &manualStatus})
 	requireDomainError(t, err, http.StatusConflict, "record_uses_node_flow")
 	otherProject, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "同租户另一个项目"})
 	must(t, err)
@@ -201,7 +201,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	v2 := publish(newDraft)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, actor, project.ID, 1, v2.Revision)
 	must(t, err)
-	newItem, err := repo.CreateRecord(ctx, actor, project.ID, input, "node-flow-v2-item")
+	newItem, err := createRecordForTest(repo, ctx, actor, project.ID, input, "node-flow-v2-item")
 	must(t, err)
 	newFlow, err := repo.RecordNodeFlow(ctx, actor, project.ID, newItem.ID)
 	must(t, err)
@@ -425,7 +425,7 @@ func exerciseBoundedNodeHistory(t *testing.T, db *sql.DB, repo *store.Store, act
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
 		Name: "长节点历史验证项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "长时运行的并行分支",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}, "qa": {actor.MemberID}},
 	}, "large-node-history-item")
@@ -494,7 +494,7 @@ func exerciseNodeTaskPredecessors(t *testing.T, repo *store.Store, actor store.P
 		t.Fatalf("template tasks lost node workflow or predecessor links: %+v", application.Items)
 	}
 	for i, item := range application.Items {
-		application.Items[i], err = repo.UpdateRecord(ctx, actor, projectID, item.ID, store.UpdateRecordInput{
+		application.Items[i], err = updateRecordForTest(repo, ctx, actor, projectID, item.ID, store.UpdateRecordInput{
 			Revision: item.Revision, RoleAssignments: map[string][]string{"lead": {actor.MemberID}},
 		})
 		must(t, err)

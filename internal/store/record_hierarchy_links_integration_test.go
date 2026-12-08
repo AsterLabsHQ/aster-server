@@ -37,7 +37,7 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -83,7 +83,7 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 	assertAbsent(secondParent)
 	add(link("issue-child", chain[0], chain[1]))
 
-	_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	_, err = createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "issue", Title: "两条初始父链",
 		InitialLinks: []store.CreateRecordInitialLink{
 			{RelationID: "issue-child", Direction: "reverse", RecordID: chain[0].ID},
@@ -114,7 +114,7 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 		}},
 	} {
 		t.Run(test.title, func(t *testing.T) {
-			_, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+			_, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 				TypeID: "issue", Title: test.title, InitialLinks: test.links,
 			}, "")
 			requireDomainError(t, err, http.StatusConflict, test.code)

@@ -49,7 +49,7 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {admin.MemberID}},
 		}, "")
 		must(t, err)

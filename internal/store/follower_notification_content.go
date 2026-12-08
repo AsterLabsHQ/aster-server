@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/authzsql"
 )
 
 // NotificationRecycleLinkVisibleTx reuses workitem recycle admission.
@@ -33,10 +34,30 @@ func followerRecycleLinkVisible(ctx context.Context, access recordAccess, record
 	if access.admin || !access.projectEditor {
 		return access.admin, nil
 	}
-	record, err := access.loadRecordRecycleTarget(ctx, recordID, true)
-	if err == nil {
-		err = access.requireRecordRecycleAction(ctx, record, recordRecoverAction, false)
+	if err := access.checkRecordVisibility(ctx, recordID, authzsql.Deleted); err != nil {
+		var denied *Error
+		if errors.As(err, &denied) && (denied.Status == 403 || denied.Status == 404) {
+			return false, nil
+		}
+		return false, err
 	}
+	record, err := scanRecord(access.tx.QueryRowContext(ctx, recordQuery+`
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND `+authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Deleted),
+		access.actor.TenantID, access.projectID, recordID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	action, err := access.loadRecordActionAccess(ctx, record.ID)
+	if err != nil {
+		return false, err
+	}
+	if action.policy.Recover == nil {
+		return false, nil
+	}
+	err = action.require(ctx, access, record, action.policy.Recover, access.writing)
 	var denied *Error
 	if errors.As(err, &denied) && (denied.Status == 403 || denied.Status == 404) {
 		return false, nil

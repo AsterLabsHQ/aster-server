@@ -104,10 +104,10 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	const workDate = "2026-12-07"
 	createRecord := func(project store.Project, title string, minutes int) store.Record {
 		t.Helper()
-		parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
+		parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}}}, "")
 		must(t, err)
-		_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "planning-task", Title: "普通任务",
+		_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "planning-task", Title: "普通任务",
 			OwnerID: parent.ID, AssigneeIDs: []string{first.MemberID, second.MemberID},
 			Schedule: &store.Schedule{StartDate: workDate, DueDate: workDate, EstimateMinutes: &minutes}}, "")
 		must(t, err)

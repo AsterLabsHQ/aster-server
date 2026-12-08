@@ -78,7 +78,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点操作通知记录",
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点操作通知记录",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {owner.MemberID}},
 		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"初始验证记录"`)},
 	}, "")
@@ -180,7 +180,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	_, err = repo.ActOnRecordNode(ctx, other, project.ID, item.ID, "review", confirm)
 	requireDomainError(t, err, http.StatusForbidden, "node_assignee_required")
 
-	origin, err := repo.CreateRecord(ctx, admin, originProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "前置任务"}, "")
+	origin, err := createRecordForTest(repo, ctx, admin, originProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "前置任务"}, "")
 	must(t, err)
 	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(admin), originProject.ID, origin.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: project.ID, TargetRecordID: item.ID,
@@ -189,7 +189,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	closeArtifact := func(projectID string, artifact store.Record) {
 		t.Helper()
 		for _, status := range []string{"reviewing", "closed"} {
-			artifact, err = repo.UpdateRecord(ctx, admin, projectID, artifact.ID,
+			artifact, err = updateRecordForTest(repo, ctx, admin, projectID, artifact.ID,
 				store.UpdateRecordInput{Revision: artifact.Revision, Status: &status})
 			must(t, err)
 		}
@@ -219,7 +219,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	closeArtifact(project.ID, artifactFor("required"))
 	current, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)
-	current, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
+	current, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: current.Revision, Values: map[string]json.RawMessage{"evidence": json.RawMessage("null")},
 	})
 	must(t, err)
@@ -236,7 +236,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	}
 	must(t, admit(owner, submissionNode, nil, false))
 	title := "节点操作通知记录改名"
-	item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID,
+	item, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID,
 		store.UpdateRecordInput{Revision: current.Revision, Title: &title, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"管理员已补充"`)}})
 	must(t, err)
 	confirm.Revision = ownerRevision()
@@ -244,7 +244,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
 	submissionActions(read(owner, blocked.ID))
 	closeArtifact(project.ID, artifactFor("required-task"))
-	upstream, err := repo.CreateRecord(ctx, admin, originProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "工作项结束前置"}, "")
+	upstream, err := createRecordForTest(repo, ctx, admin, originProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "工作项结束前置"}, "")
 	must(t, err)
 	current, err = readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)

@@ -98,7 +98,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 		if input.TypeID == "" {
 			input.TypeID = "issue"
 		}
-		return repo.CreateRecord(ctx, admin, project.ID, input, key)
+		return createRecordForTest(repo, ctx, admin, project.ID, input, key)
 	}
 	baseInput := store.CreateRecordInput{ExpectedBusinessLineDirectoryRevision: &firstDirectory.Revision}
 	first, err := create(baseInput, "implicit-business-line")

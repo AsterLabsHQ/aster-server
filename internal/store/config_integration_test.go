@@ -79,7 +79,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	if requirement == nil || requirement.Workflow.InitialStatusID != "backlog" {
 		t.Fatalf("expected requirements workflow: %+v", requirement)
 	}
-	original, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: requirement.ID, Title: "业务原记录"}, "")
+	original, err := createRecordForTest(repo, ctx, actor, source.ID, store.CreateRecordInput{TypeID: requirement.ID, Title: "业务原记录"}, "")
 	must(t, err)
 	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), source.ID)
 	must(t, err)
@@ -107,17 +107,17 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	requireStatus(t, err, http.StatusConflict)
-	after, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: requirement.ID, Title: "新流程记录"}, "")
+	after, err := createRecordForTest(repo, ctx, actor, source.ID, store.CreateRecordInput{TypeID: requirement.ID, Title: "新流程记录"}, "")
 	must(t, err)
 	if original.Status != "backlog" || after.Status != "review" {
 		t.Fatalf("workflow initial states were not isolated: %s and %s", original.Status, after.Status)
 	}
 	review, backlog := "review", "backlog"
-	oldMove, err := repo.UpdateRecord(ctx, actor, source.ID, original.ID, store.UpdateRecordInput{Revision: original.Revision, Status: &review})
+	oldMove, err := updateRecordForTest(repo, ctx, actor, source.ID, original.ID, store.UpdateRecordInput{Revision: original.Revision, Status: &review})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, actor, source.ID, oldMove.ID, store.UpdateRecordInput{Revision: oldMove.Revision, Status: &backlog})
+	_, err = updateRecordForTest(repo, ctx, actor, source.ID, oldMove.ID, store.UpdateRecordInput{Revision: oldMove.Revision, Status: &backlog})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, actor, source.ID, after.ID, store.UpdateRecordInput{Revision: after.Revision, Status: &backlog})
+	_, err = updateRecordForTest(repo, ctx, actor, source.ID, after.ID, store.UpdateRecordInput{Revision: after.Revision, Status: &backlog})
 	requireStatus(t, err, http.StatusConflict)
 
 	custom, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{ProjectID: source.ID, Name: "研发定制模板"})
@@ -181,12 +181,12 @@ func TestConfigurationOnPostgres(t *testing.T) {
 			SourceTypeID: "order", TargetTypeID: "supplier"}}
 		_, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 		must(t, err)
-		order, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "order", Title: "办公用品"}, "")
+		order, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "order", Title: "办公用品"}, "")
 		must(t, err)
 		if order.Status != "draft" {
 			t.Fatalf("purchase order used unexpected initial status %q", order.Status)
 		}
-		supplier, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+		supplier, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 			TypeID: "supplier", Title: "本地供应商", Values: map[string]json.RawMessage{"region": json.RawMessage(`"华东"`)},
 		}, "")
 		must(t, err)
@@ -194,7 +194,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, edge)
 		must(t, err)
 		received := "received"
-		updated, err := repo.UpdateRecord(ctx, actor, project.ID, order.ID, store.UpdateRecordInput{Revision: order.Revision, Status: &received})
+		updated, err := updateRecordForTest(repo, ctx, actor, project.ID, order.ID, store.UpdateRecordInput{Revision: order.Revision, Status: &received})
 		must(t, err)
 		workspace, err := readWorkItemWorkspace(repo, ctx, actor, project.ID)
 		must(t, err)

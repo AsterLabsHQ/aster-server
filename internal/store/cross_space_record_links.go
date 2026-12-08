@@ -48,14 +48,6 @@ func crossSpaceLinkUnavailable() error {
 	return missing("cross_space_link_not_found", "跨空间关联不存在或无法访问")
 }
 
-func maskCrossSpaceLinkMissing(err error) error {
-	var domain *Error
-	if errors.As(err, &domain) && domain.Status == 404 {
-		return crossSpaceLinkUnavailable()
-	}
-	return err
-}
-
 func resolveCrossSpaceLinkEndpoints(anchor, counterpart crossSpaceLinkRecord, relation CrossSpaceRelation) (source, target crossSpaceLinkRecord, direction string, err error) {
 	switch {
 	case anchor.matches(relation.Source):

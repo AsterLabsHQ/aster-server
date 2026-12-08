@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func loadTaskTemplates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) ([]TaskTemplate, error) {
@@ -262,12 +263,20 @@ func (s *Store) ApplyTaskTemplate(ctx context.Context, principal Principal, proj
 			}
 			result.Items = make([]Record, 0, len(previous.Items))
 			result.CalendarRevision = previous.CalendarRevision
+			pipeline, err := recordPipelineFrom(ctx)
+			if err != nil {
+				return err
+			}
+			accessCtx, err := workItemAccessFromRecordAccess(access)
+			if err != nil {
+				return err
+			}
 			for _, receipt := range previous.Items {
-				record, err := projectRecordReplay(ctx, tx, access, principal.TenantID, projectID, receipt, principal.IsApplication(), "")
+				record, err := pipeline.ProjectRecordReplayTx(ctx, tx, accessCtx, workItemRecordFrom(receipt), principal.IsApplication(), "")
 				if err != nil {
 					return err
 				}
-				result.Items = append(result.Items, record)
+				result.Items = append(result.Items, storeRecordFromWorkItem(record))
 			}
 			if !bytes.Equal(previousHash, digest[:]) {
 				return taskTemplateAlreadyApplied()
@@ -343,7 +352,11 @@ func (s *Store) applyTaskTemplateInTransaction(ctx context.Context, tx *sql.Tx, 
 	if err := validateTaskTemplateInput(template, input); err != nil {
 		return ApplyTaskTemplateResult{}, err
 	}
-	if err := checkTaskTemplateBusinessLineDirectory(ctx, tx, principal.TenantID, projectID, input.ExpectedBusinessLineDirectoryRevision); err != nil {
+	pipeline, err := recordPipelineFrom(ctx)
+	if err != nil {
+		return ApplyTaskTemplateResult{}, err
+	}
+	if err := pipeline.CheckTaskTemplateBusinessLineDirectoryTx(ctx, tx, principal.TenantID, projectID, input.ExpectedBusinessLineDirectoryRevision); err != nil {
 		return ApplyTaskTemplateResult{}, err
 	}
 	var calendarRevision *int64
@@ -370,7 +383,7 @@ func (s *Store) applyTaskTemplateInTransaction(ctx context.Context, tx *sql.Tx, 
 	}
 	if expected := input.ExpectedBusinessLineDirectoryRevision; expected != nil && *expected == 0 {
 		// An empty directory has no head to lock before staging the children.
-		if err := checkTaskTemplateBusinessLineDirectory(ctx, tx, principal.TenantID, projectID, expected); err != nil {
+		if err := pipeline.CheckTaskTemplateBusinessLineDirectoryTx(ctx, tx, principal.TenantID, projectID, expected); err != nil {
 			return ApplyTaskTemplateResult{}, err
 		}
 	}
@@ -427,7 +440,7 @@ func (s *Store) applyTaskTemplateInTransaction(ctx context.Context, tx *sql.Tx, 
 		return ApplyTaskTemplateResult{}, err
 	}
 	for i, item := range result.Items {
-		receipt.Items = append(receipt.Items, recordReceipt(item, items[i].Values))
+		receipt.Items = append(receipt.Items, storeRecordFromWorkItem(pipeline.RecordReceipt(workItemRecordFrom(item), items[i].Values)))
 	}
 	response, err := json.Marshal(receipt)
 	if err != nil {
@@ -495,11 +508,19 @@ func instantiateTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAcces
 	if err != nil {
 		return nil, err
 	}
+	pipeline, err := recordPipelineFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accessCtx, err := workItemAccessFromRecordAccess(access)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]Record, 0, len(template.Items))
 	ids := make(map[string]string, len(template.Items))
-	var staged []recordCreation
+	var staged []workitemkit.StagedRecordCreation
 	if slices.ContainsFunc(template.Items, func(item TaskTemplateItem) bool { return len(item.InitialLinks) != 0 }) {
-		staged = make([]recordCreation, 0, len(template.Items))
+		staged = make([]workitemkit.StagedRecordCreation, 0, len(template.Items))
 	}
 	for i, entry := range template.Items {
 		requestedSchedule := Schedule{StartDate: input.AnchorDate, EstimateMinutes: entry.EstimateMinutes}
@@ -520,24 +541,30 @@ func instantiateTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAcces
 		} else if members := inherited[entry.AssigneeRoleID]; len(members) != 0 {
 			assignees = members
 		}
-		recordInput := CreateRecordInput{
-			TypeID: entry.TypeID, Title: entry.Title, Values: values, OwnerID: parent.ID, OwnerNodeID: entry.OwnerNodeID, WorkflowID: entry.WorkflowID,
-			AssigneeIDs: assignees, RoleAssignments: assignment.RoleAssignments, Schedule: schedule,
-			taskTemplateBaseDuration: entry.DurationWorkdays, taskTemplateNewParent: newParent,
+		req := workitemkit.CreateRecordTxRequest{
+			Access:         accessCtx,
+			ConfigRevision: revision,
+			Input: workitemkit.CreateWorkItemInput{
+				TypeID: entry.TypeID, Title: entry.Title, Values: values, OwnerID: parent.ID, OwnerNodeID: entry.OwnerNodeID, WorkflowID: entry.WorkflowID,
+				AssigneeIDs: assignees, RoleAssignments: assignment.RoleAssignments, Schedule: (*workitemkit.Schedule)(schedule),
+			},
+			TaskTemplateBaseDuration: entry.DurationWorkdays,
+			TaskTemplateNewParent:    newParent,
 		}
 		var record Record
 		if staged != nil {
-			creation, err := stageRecordCreation(ctx, tx, access, principal, projectID, revision, recordInput)
+			creation, err := pipeline.StageRecordCreationTx(ctx, tx, req, false)
 			if err != nil {
 				return nil, err
 			}
 			staged = append(staged, creation)
-			record = creation.Record
+			record = storeRecordFromWorkItem(creation.Record)
 		} else {
-			record, err = createRecordInTransaction(ctx, tx, access, principal, projectID, revision, recordInput)
+			created, err := pipeline.CreateRecordTx(ctx, tx, req)
 			if err != nil {
 				return nil, err
 			}
+			record = storeRecordFromWorkItem(created)
 		}
 		if err := validateTaskTemplateInitialStatus(entry, record.Workflow.Statuses, record.Status); err != nil {
 			return nil, err
@@ -546,7 +573,7 @@ func instantiateTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAcces
 		items = append(items, record)
 	}
 	if staged != nil {
-		if err := finishLinkedTaskTemplate(ctx, access, parent.ID, newParent, template.Items, ids, staged); err != nil {
+		if err := finishLinkedTaskTemplate(ctx, access, pipeline, accessCtx, parent.ID, newParent, template.Items, ids, staged); err != nil {
 			return nil, err
 		}
 	}
@@ -567,7 +594,7 @@ func instantiateTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAcces
 	return items, nil
 }
 
-func finishLinkedTaskTemplate(ctx context.Context, access recordAccess, parentID string, newParent bool, items []TaskTemplateItem, ids map[string]string, staged []recordCreation) error {
+func finishLinkedTaskTemplate(ctx context.Context, access recordAccess, pipeline workitemkit.RecordPipeline, accessCtx workitemkit.AccessContext, parentID string, newParent bool, items []TaskTemplateItem, ids map[string]string, staged []workitemkit.StagedRecordCreation) error {
 	newRecords := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		newRecords[id] = struct{}{}
@@ -598,12 +625,12 @@ func finishLinkedTaskTemplate(ctx context.Context, access recordAccess, parentID
 	}
 	// Audience rules may depend on more than one new edge. Evaluate the finished graph.
 	for _, creation := range staged {
-		if err := access.requireRecordAudienceAfterWrite(ctx, creation.ID); err != nil {
+		if err := access.requireRecordAudienceAfterWrite(ctx, creation.Record.ID); err != nil {
 			return err
 		}
 	}
 	for _, creation := range staged {
-		if err := finishRecordCreation(ctx, access, creation, nil); err != nil {
+		if err := pipeline.FinishRecordCreationTx(ctx, access.tx, accessCtx, creation, false); err != nil {
 			return err
 		}
 	}

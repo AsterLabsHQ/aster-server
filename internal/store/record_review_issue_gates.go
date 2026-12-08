@@ -46,33 +46,6 @@ func (access recordAccess) requireNoOpenReviewIssues(ctx context.Context, source
 	return nil
 }
 
-// Archiving or recycling an issue closes it independently of its status.
-// Batch callers invoke this after writing every selected lifecycle change.
-func (access recordAccess) reconcileClosedReviewIssues(ctx context.Context, issueIDs ...string) error {
-	if len(issueIDs) == 0 {
-		return nil
-	}
-	query := reviewkit.WriterFrom(ctx).ClosedIssueSources
-	if query == nil {
-		var hasRows bool
-		if err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM record_review_issues WHERE (tenant_id,project_id)=($1,$2) AND issue_record_id=ANY($3::uuid[])
-		)`, access.actor.TenantID, access.projectID, issueIDs).Scan(&hasRows); err != nil {
-			return err
-		}
-		if hasRows {
-			return errMissingReviewWriter
-		}
-		return nil
-	}
-	sources, err := query(ctx, access.tx, access.actor.TenantID, access.projectID, issueIDs)
-	if err != nil {
-		return err
-	}
-	_, err = reconcileDeliverableAutomaticNodes(ctx, access.tx, access.actor, access.projectID, sources...)
-	return err
-}
-
 func loadCrossSpaceClosedReviewGateWithWriter(reviewWriter reviewkit.Writer) func(context.Context, *sql.Tx, string, string, string) (crossspacekit.ReviewGate, error) {
 	return func(ctx context.Context, tx *sql.Tx, tenantID, projectID, issueRecordID string) (crossspacekit.ReviewGate, error) {
 		if reviewWriter.LoadClosedReviewGate == nil {

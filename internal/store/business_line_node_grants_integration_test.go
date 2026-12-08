@@ -135,7 +135,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	must(t, err)
 	create := func(line string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: "issue", Title: "发起评审", BusinessLineID: line,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {reviewer.MemberID, owner.MemberID}},
 		}, "")
@@ -159,7 +159,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	}
 	first := create("review")
 	override := store.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "override_confirm", Reason: "值班代办一审"}
-	sealed, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	sealed, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "guarded", Title: "仅创建者流转", BusinessLineID: "review",
 	}, "")
 	must(t, err)
@@ -169,7 +169,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 		t.Fatalf("work-item transition policy did not suppress the delegated capability: %+v", hint)
 	}
 	nextTitle := "业务线管理员尝试改标题"
-	_, err = repo.UpdateRecord(ctx, lineAdmin, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Title: &nextTitle})
+	_, err = updateRecordForTest(repo, ctx, lineAdmin, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Title: &nextTitle})
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = act(viewer, first.ID, "prepare", override)
 	requireStatus(t, err, http.StatusForbidden)
@@ -247,7 +247,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	if completed != 3 || returned != 1 {
 		t.Fatalf("unexpected delegated subscription events: %d completions, %d returns", completed, returned)
 	}
-	returnItem, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	returnItem, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "guarded-return", Title: "回到受限节点", BusinessLineID: "review",
 	}, "")
 	must(t, err)

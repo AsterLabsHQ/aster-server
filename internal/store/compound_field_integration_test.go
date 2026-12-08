@@ -70,7 +70,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	}
 	create := func(title, raw string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "purchase", Title: title,
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "purchase", Title: title,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: fieldValue(raw)}, "")
 		must(t, err)
 		return item
@@ -90,7 +90,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	if read.Values["bids"] != nil || len(read.FlowTransitions) != 1 || len(read.FlowTransitions[0].Form.Fields) != 0 {
 		t.Fatalf("compound field appeared in unauthorized detail or pinned form: %+v", read)
 	}
-	_, err = repo.UpdateRecord(ctx, outsider, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = updateRecordForTest(repo, ctx, outsider, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: fieldValue(`[{"vendor":"未经授权修改"}]`)})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	for _, check := range []struct {
@@ -186,7 +186,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		t.Fatalf("adopted field lost child definitions or order: %+v", adopted.Types[0].Fields[0])
 	}
 	for _, old := range []store.Record{item, implicit} {
-		current, err := repo.UpdateRecord(ctx, admin, project.ID, old.ID, store.UpdateRecordInput{Revision: old.Revision,
+		current, err := updateRecordForTest(repo, ctx, admin, project.ID, old.ID, store.UpdateRecordInput{Revision: old.Revision,
 			Values: fieldValue(`[{"vendor":"当前报价","terms":"新版已录入"}]`)})
 		must(t, err)
 		if len(current.FlowTransitions[0].Form.Fields[0].Children) != len(initialChildren) {
@@ -197,7 +197,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		if old.ID == item.ID {
 			input.TransitionValues = fieldValue(`[{"vendor":"旧版审批补充"}]`)
 		}
-		completed, err := repo.UpdateRecord(ctx, admin, project.ID, old.ID, input)
+		completed, err := updateRecordForTest(repo, ctx, admin, project.ID, old.ID, input)
 		must(t, err)
 		var currentRows []map[string]string
 		must(t, json.Unmarshal(completed.Values["bids"], &currentRows))
@@ -206,18 +206,18 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		}
 	}
 	for _, old := range []store.Record{newChoiceImplicit, newChoiceExplicit} {
-		current, err := repo.UpdateRecord(ctx, admin, project.ID, old.ID, store.UpdateRecordInput{Revision: old.Revision,
+		current, err := updateRecordForTest(repo, ctx, admin, project.ID, old.ID, store.UpdateRecordInput{Revision: old.Revision,
 			Values: fieldValue(`[{"vendor":"新选项报价","phase":"bidding"}]`)})
 		must(t, err)
 		done := "done"
 		input := store.UpdateRecordInput{Revision: current.Revision, Status: &done}
 		if old.ID == newChoiceExplicit.ID {
 			input.TransitionValues = fieldValue(`[{"vendor":"旧版表单不能提交新版选项","phase":"bidding"}]`)
-			_, err = repo.UpdateRecord(ctx, admin, project.ID, old.ID, input)
+			_, err = updateRecordForTest(repo, ctx, admin, project.ID, old.ID, input)
 			requireDomainError(t, err, http.StatusBadRequest, "invalid_field_option")
 			input.TransitionValues = fieldValue(`[{"vendor":"旧版审批的选项补充","phase":"open"}]`)
 		}
-		completed, err := repo.UpdateRecord(ctx, admin, project.ID, old.ID, input)
+		completed, err := updateRecordForTest(repo, ctx, admin, project.ID, old.ID, input)
 		must(t, err)
 		var currentRows []map[string]string
 		must(t, json.Unmarshal(completed.Values["bids"], &currentRows))

@@ -39,7 +39,7 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 		t.Fatalf("create form did not preserve the revision, workflow choices and role permissions: %+v", createForm)
 	}
 
-	defaultItem, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "常规缺陷"}, "")
+	defaultItem, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "常规缺陷"}, "")
 	must(t, err)
 	if defaultItem.WorkflowID != "ordinary" || defaultItem.Status != "open" || string(defaultItem.Values["switch"]) != "true" ||
 		string(defaultItem.Values["effort"]) != "8" {
@@ -47,20 +47,20 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	}
 	input := store.CreateRecordInput{TypeID: "issue", Title: "紧急修复", WorkflowID: "hotfix", RoleAssignments: map[string][]string{"qa": {qa.MemberID}},
 		Values: map[string]json.RawMessage{"switch": json.RawMessage("false"), "effort": json.RawMessage("0"), "memo": json.RawMessage("null")}}
-	_, err = repo.CreateRecord(ctx, editor, project.ID, input, "")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, input, "")
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	invalid := input
 	invalid.WorkflowID = "unbound-flow"
-	_, err = repo.CreateRecord(ctx, actor, project.ID, invalid, "")
+	_, err = createRecordForTest(repo, ctx, actor, project.ID, invalid, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_workflow")
 	invalid = input
 	invalid.RoleAssignments = map[string][]string{"qa": {qa.MemberID, editor.MemberID}}
-	_, err = repo.CreateRecord(ctx, actor, project.ID, invalid, "")
+	_, err = createRecordForTest(repo, ctx, actor, project.ID, invalid, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_cardinality")
 	invalid.RoleAssignments = map[string][]string{"qa": {"fang"}}
-	_, err = repo.CreateRecord(ctx, actor, project.ID, invalid, "")
+	_, err = createRecordForTest(repo, ctx, actor, project.ID, invalid, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_member")
-	first, err := repo.CreateRecord(ctx, actor, project.ID, input, "flow-hotfix")
+	first, err := createRecordForTest(repo, ctx, actor, project.ID, input, "flow-hotfix")
 	must(t, err)
 	if first.WorkflowID != "hotfix" || first.Status != "triage" ||
 		string(first.Values["switch"]) != "false" || string(first.Values["effort"]) != "0" || first.Values["memo"] != nil ||
@@ -73,26 +73,26 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	if len(detailForm.Workflows) != 0 || detailForm.DefaultWorkflowID != "" {
 		t.Fatalf("detail form exposed creation-only metadata: %+v", detailForm)
 	}
-	withoutWorkflow, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+	withoutWorkflow, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "task", Title: "支持成员角色的基础任务", RoleAssignments: map[string][]string{"developer": {qa.MemberID, editor.MemberID}},
 	}, "")
 	must(t, err)
 	if withoutWorkflow.WorkflowID != "" || withoutWorkflow.Status != "todo" || len(withoutWorkflow.RoleAssignments["developer"]) != 2 {
 		t.Fatalf("type without bound workflow did not retain generic behavior and configured roles: %+v", withoutWorkflow)
 	}
-	revokeItem, err := repo.CreateRecord(ctx, actor, project.ID, input, "flow-revoke")
+	revokeItem, err := createRecordForTest(repo, ctx, actor, project.ID, input, "flow-revoke")
 	must(t, err)
 	approved := "approved"
-	_, err = repo.UpdateRecord(ctx, actor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &approved})
+	_, err = updateRecordForTest(repo, ctx, actor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &approved})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &approved,
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &approved,
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}}})
 	requireDomainError(t, err, http.StatusBadRequest, "role_status_update_conflict")
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, RoleAssignments: map[string][]string{}})
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, RoleAssignments: map[string][]string{}})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.UpdateRecord(ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &approved})
+	_, err = updateRecordForTest(repo, ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &approved})
 	requireDomainError(t, err, http.StatusBadRequest, "transition_required_field")
-	_, err = repo.UpdateRecord(ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &approved,
+	_, err = updateRecordForTest(repo, ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &approved,
 		TransitionValues: map[string]json.RawMessage{"effort": json.RawMessage("31")}})
 	requireDomainError(t, err, http.StatusBadRequest, "unknown_transition_field")
 
@@ -109,19 +109,19 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, actor, project.ID, 1, v2.Revision)
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision,
+	_, err = updateRecordForTest(repo, ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision,
 		Values: map[string]json.RawMessage{"proof": json.RawMessage(`"cannot use ordinary editing"`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "unknown_field")
-	numbered, err := repo.UpdateRecord(ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision,
+	numbered, err := updateRecordForTest(repo, ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision,
 		Values: map[string]json.RawMessage{"handoff": json.RawMessage("12")}})
 	must(t, err)
-	updated, err := repo.UpdateRecord(ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: numbered.Revision, Status: &approved,
+	updated, err := updateRecordForTest(repo, ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: numbered.Revision, Status: &approved,
 		TransitionValues: map[string]json.RawMessage{"proof": json.RawMessage(`"核对通过"`), "handoff": json.RawMessage(`"historical-only review evidence"`)}})
 	must(t, err)
 	if updated.Status != "approved" || string(updated.Values["proof"]) != `"核对通过"` || string(updated.Values["handoff"]) != "12" {
 		t.Fatalf("history form could not finish without corrupting active field values: %+v", updated)
 	}
-	ordinary, err := repo.UpdateRecord(ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: updated.Revision,
+	ordinary, err := updateRecordForTest(repo, ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: updated.Revision,
 		Values: map[string]json.RawMessage{"effort": json.RawMessage("10")}})
 	must(t, err)
 	if string(ordinary.Values["proof"]) != `"核对通过"` {
@@ -136,7 +136,7 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 		t.Fatalf("historical-only conflicting submission not isolated: private=%d leaked=%d", privateCount, leaked)
 	}
 
-	newItem, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "采用新版流程", WorkflowID: "hotfix"}, "")
+	newItem, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "采用新版流程", WorkflowID: "hotfix"}, "")
 	must(t, err)
 	if newItem.FlowTransitions[0].To != "accepted-v2" || newItem.FlowTransitions[0].Form.Fields[0].Kind != "number" {
 		t.Fatalf("new record did not pin to the adopted v2 graph: %+v", newItem)
@@ -149,7 +149,7 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(actor), project.ID, qa.MemberID))
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(actor), project.ID, qa.MemberID, "editor")
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, qa, project.ID, revokeItem.ID, store.UpdateRecordInput{Revision: revokeItem.Revision + 1, Status: &approved})
+	_, err = updateRecordForTest(repo, ctx, qa, project.ID, revokeItem.ID, store.UpdateRecordInput{Revision: revokeItem.Revision + 1, Status: &approved})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
 	view, err = readWorkItemWorkspace(repo, ctx, qa, project.ID)
 	must(t, err)
@@ -180,20 +180,20 @@ func exerciseTemplateFlowGuards(t *testing.T, repo *store.Store, admin, qa store
 	}
 	before, after := application.Items[0], application.Items[1]
 	started, done := "started", "done"
-	_, err = repo.UpdateRecord(ctx, qa, projectID, before.ID, store.UpdateRecordInput{Revision: before.Revision, Status: &started})
+	_, err = updateRecordForTest(repo, ctx, qa, projectID, before.ID, store.UpdateRecordInput{Revision: before.Revision, Status: &started})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
 	assign := map[string][]string{"qa": {qa.MemberID}}
-	before, err = repo.UpdateRecord(ctx, admin, projectID, before.ID, store.UpdateRecordInput{Revision: before.Revision, RoleAssignments: assign})
+	before, err = updateRecordForTest(repo, ctx, admin, projectID, before.ID, store.UpdateRecordInput{Revision: before.Revision, RoleAssignments: assign})
 	must(t, err)
-	after, err = repo.UpdateRecord(ctx, admin, projectID, after.ID, store.UpdateRecordInput{Revision: after.Revision, RoleAssignments: assign})
+	after, err = updateRecordForTest(repo, ctx, admin, projectID, after.ID, store.UpdateRecordInput{Revision: after.Revision, RoleAssignments: assign})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, qa, projectID, after.ID, store.UpdateRecordInput{Revision: after.Revision, Status: &started})
+	_, err = updateRecordForTest(repo, ctx, qa, projectID, after.ID, store.UpdateRecordInput{Revision: after.Revision, Status: &started})
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete")
-	before, err = repo.UpdateRecord(ctx, qa, projectID, before.ID, store.UpdateRecordInput{Revision: before.Revision, Status: &started})
+	before, err = updateRecordForTest(repo, ctx, qa, projectID, before.ID, store.UpdateRecordInput{Revision: before.Revision, Status: &started})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, qa, projectID, before.ID, store.UpdateRecordInput{Revision: before.Revision, Status: &done})
+	_, err = updateRecordForTest(repo, ctx, qa, projectID, before.ID, store.UpdateRecordInput{Revision: before.Revision, Status: &done})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, qa, projectID, after.ID, store.UpdateRecordInput{Revision: after.Revision, Status: &started})
+	_, err = updateRecordForTest(repo, ctx, qa, projectID, after.ID, store.UpdateRecordInput{Revision: after.Revision, Status: &started})
 	must(t, err)
 }
 

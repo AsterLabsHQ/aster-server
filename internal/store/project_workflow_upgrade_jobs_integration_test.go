@@ -27,7 +27,7 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 
 	create := func(title string, completedNodes ...string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 			TypeID: "delivery", Title: title, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已提交的验证记录"`)},
 			RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}, "qa": {actor.MemberID}},
 		}, "")
@@ -177,7 +177,7 @@ func TestProjectWorkflowUpgradeBlocksAfterConsecutiveFailuresOnPostgres(t *testi
 	template := publishDefinitionFixture(t, repo, actor, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "重试上限", SpaceID: space.ID}, template.Revision)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "旧流程工作项"}, "")
+	item, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "旧流程工作项"}, "")
 	must(t, err)
 	reviseWorkflow(&definition.Workflows[0])
 	current, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), project.ID)

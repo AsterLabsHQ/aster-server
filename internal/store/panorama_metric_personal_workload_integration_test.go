@@ -40,7 +40,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, role)
 		must(t, err)
 	}
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "交付负载", TypeID: "delivery", RoleAssignments: map[string][]string{
 			"lead": {first.MemberID, second.MemberID}, "developer": {first.MemberID}, "qa": {first.MemberID, second.MemberID},
 		},
@@ -68,7 +68,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	must(t, err)
 	createTask := func(node, kind string, schedule store.Schedule, members ...string) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: "任务 " + node, OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: members, Schedule: &schedule,
 		}, "")
 		must(t, err)
@@ -151,12 +151,12 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	}
 	drill.Cursor = page.NextCursor
 	moved := newSchedule(monday, monday, 80)
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, buildTask.ID, store.UpdateRecordInput{Revision: buildTask.Revision, Schedule: &moved})
+	updated, err := updateRecordForTest(repo, ctx, admin, project.ID, buildTask.ID, store.UpdateRecordInput{Revision: buildTask.Revision, Schedule: &moved})
 	must(t, err)
 	assertChart(first, 3, "430", "196")
 	_, err = drilldownPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, buildTask.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, buildTask.ID, store.UpdateRecordInput{
 		Revision: updated.Revision, Schedule: &store.Schedule{EstimateMinutes: minutes(80)},
 	})
 	must(t, err)

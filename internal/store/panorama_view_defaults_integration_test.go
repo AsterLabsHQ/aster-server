@@ -30,7 +30,7 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 		if evidence != "" {
 			values["evidence"] = json.RawMessage(`"` + evidence + `"`)
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, Values: values}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, Values: values}, "")
 		must(t, err)
 		return record.ID
 	}

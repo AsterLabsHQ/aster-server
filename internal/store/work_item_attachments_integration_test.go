@@ -151,7 +151,7 @@ func exerciseAttachmentClaimAtomicity(t *testing.T, db *sql.DB, repo *store.Stor
 		t.Fatalf("attachment field definitions are missing from create form: %+v", form.Fields)
 	}
 	create := func(actor store.Principal, title string, values map[string]json.RawMessage, key string) (store.Record, error) {
-		return repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: attachmentTypeID, Title: title, Values: values}, key)
+		return createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: attachmentTypeID, Title: title, Values: values}, key)
 	}
 	_, err = create(admin, "缺少必填材料", nil, "")
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
@@ -202,7 +202,7 @@ func exerciseAttachmentClaimAtomicity(t *testing.T, db *sql.DB, repo *store.Stor
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
 
 	valid := uploadAttachmentTestFile(t, repo, editor, project.ID, "合法补充附件.txt", []byte("预期回滚后可绑定"))
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, valid.ID, first.ID)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
@@ -253,7 +253,7 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	public := uploadAttachmentTestFile(t, repo, admin, project.ID, "普通附件.txt", publicBody)
 	side := uploadAttachmentTestFile(t, repo, admin, project.ID, "补充附件.txt", sideBody)
 	internal := uploadAttachmentTestFile(t, repo, admin, project.ID, "内部附件.txt", internalBody)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: attachmentTypeID, Title: "供成员编辑",
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: attachmentTypeID, Title: "供成员编辑",
 		Values: map[string]json.RawMessage{
 			requiredAttachmentField:   attachmentFieldValue(t, public.ID),
 			optionalAttachmentField:   attachmentFieldValue(t, side.ID),
@@ -269,23 +269,23 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	if projected.Values[restrictedAttachmentField] != nil {
 		t.Fatalf("nonparticipant received attachment field metadata: %+v", projected.Values)
 	}
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{restrictedAttachmentField: attachmentFieldValue(t, internal.ID)},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-	saved, err := repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	saved, err := updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID), optionalAttachmentField: attachmentFieldValue(t)},
 	})
 	must(t, err)
 	assertAttachmentIDs(t, saved, requiredAttachmentField, public.ID)
 	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, public, publicBody)
 	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, side.ID)
-	item, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: saved.Revision,
+	item, err = updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: saved.Revision,
 		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, side.ID)},
 	})
 	must(t, err)
 	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, side, sideBody)
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, side.ID)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
@@ -315,11 +315,11 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	appBody := []byte("应用只绑定自己的暂存文件")
 	appFile := uploadAttachmentTestFile(t, repo, appWrite, project.ID, "应用上传.bin", appBody)
 	assertAttachmentTestMissing(t, repo, appRead, project.ID, item.ID, appFile.ID)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, appFile.ID)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
-	item, err = repo.UpdateRecord(ctx, appWrite, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	item, err = updateRecordForTest(repo, ctx, appWrite, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, appFile.ID)},
 	})
 	must(t, err)
@@ -401,7 +401,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 			must(t, err)
 			project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: tc.name, SpaceID: space.ID}, initialRelease.Revision)
 			must(t, err)
-			item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: "仍待提交附件的固定表单",
+			item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: "仍待提交附件的固定表单",
 				RoleAssignments: map[string][]string{"reviewer": {admin.MemberID}}}, "")
 			must(t, err)
 			act := func(node string, attempt int, action string, values map[string]json.RawMessage) (store.RecordNodeFlow, error) {
@@ -418,7 +418,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				item.Revision = flow.Revision
 				flow, err = act("verify", 1, "confirm", map[string]json.RawMessage{fieldID: attachmentFieldValue(t, initial.ID)})
 				must(t, err)
-				item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: flow.Revision,
+				item, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: flow.Revision,
 					Values: map[string]json.RawMessage{fieldID: json.RawMessage(`null`)},
 				})
 				must(t, err)
@@ -427,7 +427,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 			var retainedAttachment workitemfixture.WorkItemAttachment
 			if tc.archived {
 				retainedAttachment = uploadAttachmentTestFile(t, repo, admin, project.ID, "历史表单已上传.txt", []byte("归档前的材料"))
-				prefilled, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: "归档前已填写审核附件",
+				prefilled, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: "归档前已填写审核附件",
 					Values: map[string]json.RawMessage{fieldID: attachmentFieldValue(t, retainedAttachment.ID)}}, "")
 				must(t, err)
 				prefilled, err = setWorkItemArchived(repo, ctx, admin, project.ID, prefilled.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, prefilled.ID), true)
@@ -470,11 +470,11 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				must(t, err)
 				assertAttachmentTestMissing(t, repo, admin, project.ID, prefilled.ID, retainedAttachment.ID)
 				next := done
-				_, err = repo.UpdateRecord(ctx, admin, project.ID, prefilled.ID, store.UpdateRecordInput{Revision: prefilled.Revision, Status: &next,
+				_, err = updateRecordForTest(repo, ctx, admin, project.ID, prefilled.ID, store.UpdateRecordInput{Revision: prefilled.Revision, Status: &next,
 					TransitionValues: map[string]json.RawMessage{fieldID: json.RawMessage(`null`)},
 				})
 				requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
-				completed, err := repo.UpdateRecord(ctx, admin, project.ID, prefilled.ID, store.UpdateRecordInput{Revision: prefilled.Revision, Status: &next})
+				completed, err := updateRecordForTest(repo, ctx, admin, project.ID, prefilled.ID, store.UpdateRecordInput{Revision: prefilled.Revision, Status: &next})
 				must(t, err)
 				if completed.Status != done {
 					t.Fatalf("retired pinned form did not accept the previously bound attachment: %+v", completed)
@@ -568,9 +568,9 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				}
 			} else {
 				next := done
-				_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &next})
+				_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &next})
 				requireDomainError(t, err, http.StatusBadRequest, "transition_required_field")
-				_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID,
+				_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID,
 					store.UpdateRecordInput{Revision: item.Revision, Status: &next, TransitionValues: values})
 				must(t, err)
 			}

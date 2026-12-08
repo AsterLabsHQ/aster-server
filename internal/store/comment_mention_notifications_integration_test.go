@@ -22,7 +22,7 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, recipient.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "提及测试需求"}, "")
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "提及测试需求"}, "")
 	must(t, err)
 	const body = "需仔细检查的测试评论正文"
 	input := workitemfixture.CreateRecordCommentInput{

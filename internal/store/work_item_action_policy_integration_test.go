@@ -99,18 +99,18 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	makeRecord := func(actor store.Principal, typeID, title string, assignees ...string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, AssigneeIDs: assignees}, "")
+		item, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return item
 	}
 	issue := makeRecord(creator, "issue", "保留旧版的状态流程", assignee.MemberID)
 	node := makeRecord(admin, "delivery", "保留旧版的节点流程")
 	private := makeRecord(admin, "private-entry", "保留原行权限")
-	issue, err = repo.UpdateRecord(ctx, admin, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision,
+	issue, err = updateRecordForTest(repo, ctx, admin, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision,
 		RoleAssignments: map[string][]string{"developer": {roleEditor.MemberID}, "lead": {roleEditor.MemberID}, "qa": {reviewer.MemberID}},
 	})
 	must(t, err)
-	node, err = repo.UpdateRecord(ctx, admin, project.ID, node.ID, store.UpdateRecordInput{Revision: node.Revision,
+	node, err = updateRecordForTest(repo, ctx, admin, project.ID, node.ID, store.UpdateRecordInput{Revision: node.Revision,
 		RoleAssignments: map[string][]string{"lead": {creator.MemberID}, "qa": {reviewer.MemberID}},
 	})
 	must(t, err)
@@ -126,7 +126,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	credential := installLinkTestApplication(t, repo, admin, project, "动作权限应用", "editor", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 	appReader := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead})
-	appIssue, err := repo.CreateRecord(ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "旧授权下应用可创建"}, "")
+	appIssue, err := createRecordForTest(repo, ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "旧授权下应用可创建"}, "")
 	must(t, err)
 	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "action-policy-update", store.AutomationRuleInput{
 		Name: "通过应用编辑公开字段", InstallationID: credential.Installation.ID,
@@ -199,16 +199,16 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	before := actionPolicyCounts(t, db, admin.TenantID, project.ID)
 	_, err = readWorkItemCreateRecordForm(repo, ctx, creator, project.ID, "guarded-task")
 	assertForbidden(err)
-	_, err = repo.CreateRecord(ctx, creator, project.ID, store.CreateRecordInput{TypeID: "guarded-task", Title: "成员无法创建"}, "")
+	_, err = createRecordForTest(repo, ctx, creator, project.ID, store.CreateRecordInput{TypeID: "guarded-task", Title: "成员无法创建"}, "")
 	assertForbidden(err)
 	_, err = repo.ApplyTaskTemplate(ctx, creator, project.ID, issue.ID, "partially-guarded", store.ApplyTaskTemplateInput{})
 	assertForbidden(err)
-	_, err = repo.CreateRecord(ctx, creator, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "父项创建也一起回滚",
+	_, err = createRecordForTest(repo, ctx, creator, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "父项创建也一起回滚",
 		TaskTemplate: &store.CreateRecordTaskTemplateInput{ID: "partially-guarded"}}, "action-policy-pack-rollback")
 	assertForbidden(err)
 	_, err = readWorkItemCreateRecordForm(repo, ctx, app, project.ID, "issue")
 	assertForbidden(err)
-	_, err = repo.CreateRecord(ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "应用尚未明确获得类型创建权限"}, "")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "应用尚未明确获得类型创建权限"}, "")
 	assertForbidden(err)
 	preview, err = store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "action-policy-update", automationInput)
 	must(t, err)
@@ -233,7 +233,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	for _, editor := range []store.Principal{creator, roleEditor, assignee} {
 		title := "允许更新的成员 " + editor.MemberID
-		updated, err := repo.UpdateRecord(ctx, editor, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, Title: &title})
+		updated, err := updateRecordForTest(repo, ctx, editor, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, Title: &title})
 		must(t, err)
 		if updated.Title != title || updated.Revision != issue.Revision+1 {
 			t.Fatalf("configured OR action policy did not allow member %s: %+v", editor.MemberID, updated)
@@ -242,30 +242,30 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	before = actionPolicyCounts(t, db, admin.TenantID, project.ID)
 	badTitle := "禁止的修改不应写入"
-	_, err = repo.UpdateRecord(ctx, reviewer, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, Title: &badTitle})
+	_, err = updateRecordForTest(repo, ctx, reviewer, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, Title: &badTitle})
 	assertForbidden(err)
-	_, err = repo.UpdateRecord(ctx, reviewer, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, AssigneeIDs: []string{reviewer.MemberID}})
+	_, err = updateRecordForTest(repo, ctx, reviewer, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, AssigneeIDs: []string{reviewer.MemberID}})
 	assertForbidden(err)
-	_, err = repo.UpdateRecord(ctx, creator, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, Title: &badTitle})
+	_, err = updateRecordForTest(repo, ctx, creator, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, Title: &badTitle})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.UpdateRecord(ctx, creator, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision,
+	_, err = updateRecordForTest(repo, ctx, creator, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"类型权限不应绕过字段权限"`)}})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-	_, err = repo.UpdateRecord(ctx, roleEditor, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision,
+	_, err = updateRecordForTest(repo, ctx, roleEditor, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision,
 		RoleAssignments: map[string][]string{"qa": {roleEditor.MemberID}}})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	opened, closed := "opened", "closed"
-	_, err = repo.UpdateRecord(ctx, creator, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, Status: &opened})
+	_, err = updateRecordForTest(repo, ctx, creator, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, Status: &opened})
 	assertForbidden(err)
-	_, err = repo.UpdateRecord(ctx, roleEditor, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, Status: &closed})
+	_, err = updateRecordForTest(repo, ctx, roleEditor, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, Status: &closed})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, Status: &closed})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, issue.ID, store.UpdateRecordInput{Revision: issue.Revision, Status: &closed})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
 	transition := store.UpdateRecordInput{Revision: issue.Revision, Status: &closed, TransitionValues: map[string]json.RawMessage{
 		"evidence": json.RawMessage(`"合法提交的审核证据"`),
 	}}
 	transition.Title = &badTitle
-	_, err = repo.UpdateRecord(ctx, reviewer, project.ID, issue.ID, transition)
+	_, err = updateRecordForTest(repo, ctx, reviewer, project.ID, issue.ID, transition)
 	assertForbidden(err)
 	state, err := readWorkItemRecord(repo, ctx, admin, project.ID, issue.ID)
 	must(t, err)
@@ -274,7 +274,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	assertUnchanged(before)
 	transition.Title = nil
-	issue, err = repo.UpdateRecord(ctx, reviewer, project.ID, issue.ID, transition)
+	issue, err = updateRecordForTest(repo, ctx, reviewer, project.ID, issue.ID, transition)
 	must(t, err)
 	if issue.Status != closed || string(issue.Values["evidence"]) != `"合法提交的审核证据"` {
 		t.Fatalf("transition-only update did not use its pinned role/form: %+v", issue)
@@ -296,7 +296,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		t.Fatalf("rejected node action affected the pinned flow: %+v", flow)
 	}
 	assertUnchanged(before)
-	node, err = repo.UpdateRecord(ctx, admin, project.ID, node.ID, store.UpdateRecordInput{Revision: node.Revision,
+	node, err = updateRecordForTest(repo, ctx, admin, project.ID, node.ID, store.UpdateRecordInput{Revision: node.Revision,
 		RoleAssignments: map[string][]string{"lead": {reviewer.MemberID}, "qa": {reviewer.MemberID}}})
 	must(t, err)
 	nodeInput.Revision = nodeActionFixtureRevision(t, repo, reviewer, project.ID, node.ID, "intake")
@@ -340,7 +340,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 
 	appTitle := "应用写入仍需类型授权"
 	before = actionPolicyCounts(t, db, admin.TenantID, project.ID)
-	_, err = repo.UpdateRecord(ctx, app, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Title: &appTitle})
+	_, err = updateRecordForTest(repo, ctx, app, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Title: &appTitle})
 	assertForbidden(err)
 	assertUnchanged(before)
 	makeRecord(app, "open-entry", "省略动作规则保留应用旧行为")
@@ -354,18 +354,18 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	_, err = readWorkItemCreateRecordForm(repo, ctx, app, project.ID, "issue")
 	must(t, err)
 	createdByApp := makeRecord(app, "issue", "已明确允许的应用创建")
-	appIssue, err = repo.UpdateRecord(ctx, app, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Title: &appTitle})
+	appIssue, err = updateRecordForTest(repo, ctx, app, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Title: &appTitle})
 	must(t, err)
 	if appIssue.Title != appTitle {
 		t.Fatalf("app update ignored current policy or altered a pinned revision: old=%+v new=%+v", appIssue, createdByApp)
 	}
-	_, err = repo.UpdateRecord(ctx, appReader, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Title: &appTitle})
+	_, err = updateRecordForTest(repo, ctx, appReader, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Title: &appTitle})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	_, err = repo.UpdateRecord(ctx, app, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Status: &closed})
+	_, err = updateRecordForTest(repo, ctx, app, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Status: &closed})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "项目未授予写权限"}, "")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "项目未授予写权限"}, "")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, assignee.MemberID, "viewer")
 	must(t, err)

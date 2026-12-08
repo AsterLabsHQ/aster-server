@@ -76,7 +76,7 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(projectID, title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, projectID, store.CreateRecordInput{TypeID: "bug", WorkflowID: "regular", Title: title}, "")
+		record, err := createRecordForTest(repo, ctx, owner, projectID, store.CreateRecordInput{TypeID: "bug", WorkflowID: "regular", Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -88,14 +88,14 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	closeRecord := func(projectID string, record store.Record) error {
 		t.Helper()
 		closed := "closed"
-		_, err := repo.UpdateRecord(ctx, owner, projectID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &closed})
+		_, err := updateRecordForTest(repo, ctx, owner, projectID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &closed})
 		return err
 	}
 	requireDomainError(t, closeRecord(target.ID, to), http.StatusConflict, "cross_space_flow_prerequisite_unmet")
 	must(t, closeRecord(sibling.ID, unrelated))
 
 	const evidence = `"已授权的来源更新"`
-	from, err = repo.UpdateRecord(ctx, owner, source.ID, from.ID, store.UpdateRecordInput{Revision: from.Revision,
+	from, err = updateRecordForTest(repo, ctx, owner, source.ID, from.ID, store.UpdateRecordInput{Revision: from.Revision,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(evidence)}})
 	must(t, err)
 	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)

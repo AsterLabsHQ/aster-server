@@ -56,7 +56,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(project store.Project, input store.CreateRecordInput) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -69,7 +69,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	task := create(upstream, store.CreateRecordInput{TypeID: "handoff-task", Title: "上游任务"})
 	inProgress, done := "in_progress", "done"
 	changeStatus := func(actor store.Principal, record store.Record, status *string) (store.Record, error) {
-		return repo.UpdateRecord(ctx, actor, upstream.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: status})
+		return updateRecordForTest(repo, ctx, actor, upstream.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: status})
 	}
 	task, err = changeStatus(upstreamEditor, task, &inProgress)
 	must(t, err)
@@ -155,7 +155,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	_, err = busyTarget.ExecContext(ctx, `SELECT id FROM projects WHERE (tenant_id,id)=($1,$2) FOR UPDATE`, admin.TenantID, downstream.ID)
 	must(t, err)
 	sourceContext, stopSource := context.WithTimeout(ctx, 3*time.Second)
-	_, err = repo.UpdateRecord(sourceContext, upstreamEditor, upstream.ID, task.ID,
+	_, err = updateRecordForTest(repo, sourceContext, upstreamEditor, upstream.ID, task.ID,
 		store.UpdateRecordInput{Revision: task.Revision, Status: &done})
 	stopSource()
 	must(t, err)

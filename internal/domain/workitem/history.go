@@ -585,7 +585,7 @@ func followerRecycleLinkVisible(ctx context.Context, access recordAccess, record
 	if err != nil {
 		return false, err
 	}
-	err = access.requireRecordRecycleAction(ctx, record, recordRecoverAction)
+	err = access.requireRecordRecycleAction(ctx, record, recordRecoverAction, false)
 	var denied *errs.Error
 	if errors.As(err, &denied) && (denied.Status == 403 || denied.Status == 404) {
 		return false, nil
@@ -593,7 +593,7 @@ func followerRecycleLinkVisible(ctx context.Context, access recordAccess, record
 	return err == nil, err
 }
 
-func (access recordAccess) requireRecordRecycleAction(ctx context.Context, record Record, operation string) error {
+func (access recordAccess) requireRecordRecycleAction(ctx context.Context, record Record, operation string, batch bool) error {
 	if access.admin {
 		return nil
 	}
@@ -605,10 +605,15 @@ func (access recordAccess) requireRecordRecycleAction(ctx context.Context, recor
 	if operation == recordRecoverAction {
 		rule = action.policy.Recover
 	}
-	if rule == nil {
-		err = recordActionForbidden()
-	} else {
-		err = action.require(ctx, access, record, rule, access.writing)
+	if batch {
+		err = action.require(ctx, access, record, action.policy.BatchUpdate, access.writing)
+	}
+	if err == nil {
+		if rule == nil {
+			err = recordActionForbidden()
+		} else {
+			err = action.require(ctx, access, record, rule, access.writing)
+		}
 	}
 	var denied *errs.Error
 	if operation == recordRecoverAction && errors.As(err, &denied) && denied.Code == "record_action_forbidden" {
@@ -656,6 +661,20 @@ func canManageRestrictedRecordNode(ctx context.Context, access recordAccess, rec
 func resolveBusinessLineNodeGrant(ctx context.Context, access recordAccess, record Record) (string, error) {
 	if record.BusinessLineID == "" || record.ArchivedAt != nil || (!access.admin && !access.projectEditor) || access.actor.IsApplication() {
 		return "", nil
+	}
+	if access.writing {
+		// Project writes already hold the project lock. Lock only the directory
+		// row here so a grant revocation or lineage update serializes with use.
+		var revision int64
+		err := access.tx.QueryRowContext(ctx, `SELECT directory.revision FROM space_business_line_directories directory
+			JOIN projects project ON (project.tenant_id, project.space_id) = (directory.tenant_id, directory.space_id)
+			WHERE (project.tenant_id, project.id) = ($1, $2) FOR SHARE OF directory`, access.actor.TenantID(), access.projectID).Scan(&revision)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
 	}
 	var role string
 	err := access.tx.QueryRowContext(ctx, `WITH RECURSIVE ancestors(space_id, id, parent_id, active, depth) AS (

@@ -5,26 +5,6 @@ import (
 	"database/sql"
 )
 
-func requireLocalRelatedViewWriteFilter(ctx context.Context, access recordAccess, anchorID string, configRevision int64, viewID string, recordIDs []string) error {
-	view, err := findConfiguredDetailLinkView(ctx, access, anchorID, configRevision, viewID)
-	if err != nil {
-		return err
-	}
-	if !hasRelatedViewWriteFilter(view.definition) {
-		return nil
-	}
-	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID, access.projectID, anchorID)
-	if err != nil {
-		return err
-	}
-	anchor := crossSpaceLinkReadAnchor{crossSpaceLinkRecord: record, access: access, configRevision: configRevision}
-	targets := make([]RelatedViewAttachTarget, len(recordIDs))
-	for i, id := range recordIDs {
-		targets[i] = RelatedViewAttachTarget{ProjectID: access.projectID, RecordID: id}
-	}
-	return requireRelatedViewWriteFilter(ctx, anchor, view, targets)
-}
-
 func requireCrossSpaceRelatedViewWriteFilter(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID, viewID string, targets []RelatedViewAttachTarget) error {
 	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
 	if err != nil {

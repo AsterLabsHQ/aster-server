@@ -45,7 +45,7 @@ func TestAddReviewElementRequiresCompleteAuthorityBeforeHiddenBindingOnPostgres(
 	must(t, err)
 	create := func() store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "requirement", Title: "Comparable review",
 			RoleAssignments: map[string][]string{"pm": {assignee.MemberID, tenantAdmin.MemberID}},
 		}, "")

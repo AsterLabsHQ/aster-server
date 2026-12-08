@@ -48,7 +48,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 	must(t, err)
 
 	const first, last = "2026-12-07", "2026-12-11"
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "交付工作项", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 		Values: map[string]json.RawMessage{
@@ -58,7 +58,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		},
 	}, "")
 	must(t, err)
-	plain, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "仅工作项行", TypeID: "plain"}, "")
+	plain, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: "仅工作项行", TypeID: "plain"}, "")
 	must(t, err)
 	estimate := 45
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
@@ -71,7 +71,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		}},
 	})
 	must(t, err)
-	task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "窗口内任务", TypeID: "step", OwnerID: root.ID,
 		AssigneeIDs: []string{admin.MemberID}, Schedule: &store.Schedule{StartDate: first, DueDate: last},
 	}, "")
@@ -188,7 +188,7 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		StartDate: first, EndDate: "2027-12-07",
 	})
 	must(t, err)
-	second, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	second, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "A 排期窗口续页", TypeID: "delivery", RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 	}, "")
 	must(t, err)
@@ -233,11 +233,11 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	owner, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "隐去的计划", TypeID: "private-owner"}, "")
+	owner, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: "隐去的计划", TypeID: "private-owner"}, "")
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, viewer, project.ID, owner.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "有日期的任务", TypeID: "step", Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},
 	}, "")
 	must(t, err)
@@ -263,7 +263,7 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 		return []testworld.Response{{Status: http.StatusOK, ContentType: "application/json", Body: payload}}
 	}
 	baseline := read(task.ID, "")
-	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "可见任务下的受限任务", TypeID: "private-step", OwnerID: task.ID,
 		Schedule: &store.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-10"},
 	}, "")
@@ -276,7 +276,7 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 	must(t, err)
 	must(t, testworld.Equal(baseline, read(task.ID, "")))
 
-	visibleParent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	visibleParent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "可读的中间父任务", TypeID: "parent-step",
 	}, "")
 	must(t, err)

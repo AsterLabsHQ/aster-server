@@ -40,9 +40,9 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "验证说明"}, "")
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "验证说明"}, "")
 	must(t, err)
-	assigned, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	assigned, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "角色授权说明", RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	}, "")
 	must(t, err)

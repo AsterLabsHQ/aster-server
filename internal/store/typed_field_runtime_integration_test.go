@@ -49,7 +49,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	}
 	create := func(input store.CreateRecordInput, key string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, key)
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, key)
 		must(t, err)
 		return record
 	}
@@ -126,12 +126,12 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	if replayed.ID != item.ID {
 		t.Fatal("replay revalidated a historical member reference or changed record identity")
 	}
-	_, err = repo.CreateRecord(ctx, admin, project.ID, input, "")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, input, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
 	queryIDs(reader, &store.RecordQueryFilter{FieldID: "review-team", Operator: "contains", Value: json.RawMessage(`"lin"`)}, "", item.ID)
 	newMembers, err := json.Marshal([]string{admin.MemberID, removedMember, reader.MemberID})
 	must(t, err)
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: map[string]json.RawMessage{
+	updated, err := updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: map[string]json.RawMessage{
 		"contact": json.RawMessage(`"lin"`), "review-team": newMembers,
 	}})
 	must(t, err)
@@ -140,7 +140,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	}
 	historyBefore, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, empty.ID, store.RecordPageQuery{})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, empty.ID, store.UpdateRecordInput{Revision: empty.Revision, Values: map[string]json.RawMessage{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, empty.ID, store.UpdateRecordInput{Revision: empty.Revision, Values: map[string]json.RawMessage{
 		"review-team": json.RawMessage(`["lin"]`),
 	}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
@@ -165,10 +165,10 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	transition := store.UpdateRecordInput{Revision: status.Revision, Status: &passed, TransitionValues: map[string]json.RawMessage{
 		"review-team": json.RawMessage(`["lin"]`),
 	}}
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, status.ID, transition)
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, status.ID, transition)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
 	transition.TransitionValues["review-team"] = json.RawMessage(`["zhou"]`)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, status.ID, transition)
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, status.ID, transition)
 	must(t, err)
 
 	t.Run("legacy project current member fields and option scope", func(t *testing.T) {
@@ -195,18 +195,18 @@ func exerciseLegacyTypedFieldReferences(t *testing.T, repo *store.Store, admin s
 	input := store.CreateRecordInput{TypeID: "entry", Title: "旧项目记录", Values: map[string]json.RawMessage{
 		"contact": json.RawMessage(`"zhou"`), "labels": json.RawMessage(`["tag"]`),
 	}}
-	_, err = repo.CreateRecord(ctx, admin, project.ID, input, "")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, input, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, "zhou", "editor")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 	must(t, err)
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, "zhou"))
 	update := store.UpdateRecordInput{Revision: item.Revision, Values: map[string]json.RawMessage{"labels": json.RawMessage(`["unknown"]`)}}
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, update)
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, update)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_field_option")
 	update.Values["labels"] = json.RawMessage(`[]`)
-	modified, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, update)
+	modified, err := updateRecordForTest(repo, ctx, admin, project.ID, item.ID, update)
 	must(t, err)
 	if string(modified.Values["contact"]) != `"zhou"` || string(modified.Values["labels"]) != `[]` {
 		t.Fatalf("legacy update lost historical member field or empty array: %+v", modified.Values)
@@ -240,7 +240,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 	must(t, err)
 	create := func(workflow string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: workflow, WorkflowID: workflow,
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: workflow, WorkflowID: workflow,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 		must(t, err)
 		return record
@@ -263,7 +263,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	for _, record := range []*store.Record{&node, &status, &retired} {
-		*record, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision,
+		*record, err = updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision,
 			Values: map[string]json.RawMessage{"old-staff": json.RawMessage(`"outside"`)}})
 		must(t, err)
 	}
@@ -278,7 +278,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 					return err
 				}
 				passed := "passed"
-				_, err := repo.UpdateRecord(t.Context(), admin, project.ID, record.ID,
+				_, err := updateRecordForTest(repo, t.Context(), admin, project.ID, record.ID,
 					store.UpdateRecordInput{Revision: record.Revision, Status: &passed, TransitionValues: values})
 				return err
 			}

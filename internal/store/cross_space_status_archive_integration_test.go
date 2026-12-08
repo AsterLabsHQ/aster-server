@@ -46,16 +46,16 @@ func TestCrossSpaceStatusCannotArchiveTargetOnPostgres(t *testing.T) {
 		}},
 	})
 	must(t, err)
-	from, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源项"}, "")
+	from, err := createRecordForTest(repo, ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源项"}, "")
 	must(t, err)
-	to, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "待联动归档项"}, "")
+	to, err := createRecordForTest(repo, ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "待联动归档项"}, "")
 	must(t, err)
 	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
 	})
 	must(t, err)
 	closed := "closed"
-	_, err = repo.UpdateRecord(ctx, owner, source.ID, from.ID, store.UpdateRecordInput{Revision: from.Revision, Status: &closed})
+	_, err = updateRecordForTest(repo, ctx, owner, source.ID, from.ID, store.UpdateRecordInput{Revision: from.Revision, Status: &closed})
 	must(t, err)
 	worked, err := store.CrossSpaceServiceForTest(repo).RunNextCrossSpaceSync(ctx)
 	must(t, err)

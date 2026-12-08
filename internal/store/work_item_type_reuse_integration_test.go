@@ -55,7 +55,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 		SourceProjectID: target.ID, SourceTypeID: link.TargetTypeID})
 	requireWorkItemTypeReuseError(t, err, "work_item_type_reuse_cycle")
 
-	oldRecord, err := repo.CreateRecord(ctx, actor, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "Old record"}, "")
+	oldRecord, err := createRecordForTest(repo, ctx, actor, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "Old record"}, "")
 	must(t, err)
 	def.Fields[0].Name = "Rejected local change"
 	_, err = definitionServiceForTest(repo).SaveProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID, store.SaveProjectDefinitionDraftInput{
@@ -96,7 +96,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	}
 	updatedOld, err := readWorkItemRecord(repo, ctx, actor, target.ID, oldRecord.ID)
 	must(t, err)
-	newRecord, err := repo.CreateRecord(ctx, actor, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "New record"}, "")
+	newRecord, err := createRecordForTest(repo, ctx, actor, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "New record"}, "")
 	must(t, err)
 	if updatedOld.Workflow.Statuses[0].Name != oldRecord.Workflow.Statuses[0].Name ||
 		newRecord.Workflow.Statuses[0].Name == oldRecord.Workflow.Statuses[0].Name || newRecord.WorkflowID != oldRecord.WorkflowID {
@@ -106,7 +106,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	if noChange.TargetProjectRevision != synced.TargetProjectRevision {
 		t.Fatalf("replay published an additional revision: %+v", noChange)
 	}
-	localRecord, err := repo.CreateRecord(ctx, actor, target.ID, store.CreateRecordInput{TypeID: "local-change", Title: "Local record"}, "")
+	localRecord, err := createRecordForTest(repo, ctx, actor, target.ID, store.CreateRecordInput{TypeID: "local-change", Title: "Local record"}, "")
 	must(t, err)
 	_, err = editProjectDefinition(ctx, repo, actor, target.ID, func(def *store.ProjectDefinition) {
 		for i := range def.Workflows {
@@ -116,7 +116,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 		}
 	})
 	must(t, err)
-	sourceRecord, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "Source record"}, "")
+	sourceRecord, err := createRecordForTest(repo, ctx, actor, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "Source record"}, "")
 	must(t, err)
 	sourceDraft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(actor), source.ID)
 	must(t, err)
@@ -232,7 +232,7 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 	if link.State != "active" || link.SourceRevision != template.Revision || link.TargetTypeID == "" {
 		t.Fatalf("approved template did not synchronize: %+v", link)
 	}
-	oldRecord, err := repo.CreateRecord(ctx, targetAdmin, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "Template record"}, "")
+	oldRecord, err := createRecordForTest(repo, ctx, targetAdmin, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "Template record"}, "")
 	must(t, err)
 	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(sourceAdmin), template.ID)
 	must(t, err)
@@ -326,7 +326,7 @@ func TestWorkItemTypeReuseNewWorkflowCancelsEarlierAutoUpgradeOnPostgres(t *test
 			link, err := definitionServiceForTest(repo).CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, input)
 			must(t, err)
 			link = runWorkItemTypeReuse(t, ctx, db, repo, actor, target.ID, link.ID)
-			item, err := repo.CreateRecord(ctx, actor, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "Pinned record"}, "")
+			item, err := createRecordForTest(repo, ctx, actor, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "Pinned record"}, "")
 			must(t, err)
 			publish := func(automatic bool) {
 				t.Helper()

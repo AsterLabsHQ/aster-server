@@ -65,7 +65,7 @@ func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Princ
 			"markdown": richFieldTestValue(t, md), "labels": richFieldTestValue(t, tags),
 		}}
 	}
-	boundary, err := repo.CreateRecord(ctx, admin, project.ID, makeInput(boundaryMarkdown, boundaryTags), "")
+	boundary, err := createRecordForTest(repo, ctx, admin, project.ID, makeInput(boundaryMarkdown, boundaryTags), "")
 	must(t, err)
 	assertRichFieldContent(t, boundary.Values, boundaryMarkdown, boundaryTags)
 	for _, invalid := range []struct {
@@ -83,7 +83,7 @@ func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Princ
 		{"tag control", makeInput(markdown, []string{"标\t签"}), "invalid_field_value"},
 	} {
 		t.Run(invalid.name, func(t *testing.T) {
-			_, err := repo.CreateRecord(ctx, admin, project.ID, invalid.input, "")
+			_, err := createRecordForTest(repo, ctx, admin, project.ID, invalid.input, "")
 			requireDomainError(t, err, http.StatusBadRequest, invalid.code)
 		})
 	}
@@ -91,11 +91,11 @@ func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Princ
 	labels := []string{"镜头 / 场景🎬", "Review", "review", "café"}
 	const key = "rich-fields-original"
 	input := makeInput(markdown, labels)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, input, key)
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, input, key)
 	must(t, err)
 	assertRichFieldContent(t, item.Values, markdown, labels)
 	newMarkdown, newLabels := markdown+"\n> 修改", []string{"café", "镜头 / 场景🎬"}
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: makeInput(newMarkdown, newLabels).Values})
+	updated, err := updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: makeInput(newMarkdown, newLabels).Values})
 	must(t, err)
 	refetched, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)
@@ -103,16 +103,16 @@ func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Princ
 		t.Fatalf("refetch did not see updated revision: got %d, want %d", refetched.Revision, updated.Revision)
 	}
 	assertRichFieldContent(t, refetched.Values, newMarkdown, newLabels)
-	replayed, err := repo.CreateRecord(ctx, admin, project.ID, input, key)
+	replayed, err := createRecordForTest(repo, ctx, admin, project.ID, input, key)
 	must(t, err)
 	if replayed.ID != item.ID || replayed.Revision != item.Revision {
 		t.Fatalf("idempotent replay did not recover original rich field record: %+v", replayed)
 	}
 	assertRichFieldContent(t, replayed.Values, markdown, labels)
-	_, err = repo.CreateRecord(ctx, admin, project.ID, makeInput(markdown, []string{"review", "Review", "镜头 / 场景🎬", "café"}), key)
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, makeInput(markdown, []string{"review", "Review", "镜头 / 场景🎬", "café"}), key)
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision,
 		Values: map[string]json.RawMessage{"labels": json.RawMessage(`[]`)}})
 	must(t, err)
 	config.Types[0].Fields[1].Required = true
@@ -181,11 +181,11 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	}
 	formDefaults := map[string]json.RawMessage{"markdown": createForm.Fields[0].DefaultValue, "labels": createForm.Fields[1].DefaultValue}
 	assertRichFieldContent(t, formDefaults, markdown, labels)
-	_, err = repo.CreateRecord(ctx, writer, project.ID, store.CreateRecordInput{TypeID: "entry", Title: "显式空标签",
+	_, err = createRecordForTest(repo, ctx, writer, project.ID, store.CreateRecordInput{TypeID: "entry", Title: "显式空标签",
 		Values: map[string]json.RawMessage{"labels": json.RawMessage(`[]`)},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
-	_, err = repo.CreateRecord(ctx, writer, project.ID, store.CreateRecordInput{TypeID: "entry", Title: "显式空 Markdown",
+	_, err = createRecordForTest(repo, ctx, writer, project.ID, store.CreateRecordInput{TypeID: "entry", Title: "显式空 Markdown",
 		Values: map[string]json.RawMessage{"markdown": json.RawMessage(`""`)},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
@@ -195,10 +195,10 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	input := store.CreateRecordInput{TypeID: "entry", Title: "一份文档", Values: map[string]json.RawMessage{
 		"optional-note": richFieldTestValue(t, originalNote), "optional-tags": richFieldTestValue(t, originalLabels),
 	}}
-	item, err := repo.CreateRecord(ctx, writer, project.ID, input, writerKey)
+	item, err := createRecordForTest(repo, ctx, writer, project.ID, input, writerKey)
 	must(t, err)
 	assertRichFieldContent(t, item.Values, markdown, labels)
-	empty, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "entry", Title: "第二份文档", Values: map[string]json.RawMessage{
+	empty, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "entry", Title: "第二份文档", Values: map[string]json.RawMessage{
 		"markdown": richFieldTestValue(t, "  # Other source\n"), "labels": richFieldTestValue(t, []string{"其他"}),
 		"optional-note": json.RawMessage(`""`), "optional-tags": json.RawMessage(`[]`),
 	}}, "")
@@ -265,7 +265,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 
 	const editedNote = "\t# 内部进度\r\n"
 	editedLabels := []string{"中文标签", "内部复核"}
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	updated, err := updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values:          map[string]json.RawMessage{"optional-note": richFieldTestValue(t, editedNote), "optional-tags": richFieldTestValue(t, editedLabels)},
 		RoleAssignments: map[string][]string{"lead": {reader.MemberID}},
 	})
@@ -313,13 +313,13 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	search(writer, &protectedFilter, "")
 	search(reader, &protectedFilter, "", item.ID)
 	search(writer, &store.RecordQueryFilter{FieldID: "optional-note", Operator: "is_empty"}, "")
-	replayed, err := repo.CreateRecord(ctx, writer, project.ID, input, writerKey)
+	replayed, err := createRecordForTest(repo, ctx, writer, project.ID, input, writerKey)
 	must(t, err)
 	if replayed.ID != item.ID || replayed.Values["optional-note"] != nil || replayed.Values["optional-tags"] != nil {
 		t.Fatalf("create retry changed response identity or leaked historical hidden values: %+v", replayed)
 	}
 	assertRichFieldContent(t, replayed.Values, markdown, labels)
-	_, err = repo.UpdateRecord(ctx, writer, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision,
+	_, err = updateRecordForTest(repo, ctx, writer, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision,
 		Values: map[string]json.RawMessage{"optional-note": richFieldTestValue(t, "越权修改")},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")

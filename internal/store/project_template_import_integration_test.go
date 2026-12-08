@@ -287,7 +287,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	if len(config.TaskTemplates) != 1 || config.TaskTemplates[0].CreateCondition == nil || *config.TaskTemplates[0].CreateCondition != *importedCondition {
 		t.Fatalf("project did not persist the imported condition: %+v", config.TaskTemplates)
 	}
-	created, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	created, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "导入条件选流程", TaskTemplate: &store.CreateRecordTaskTemplateInput{Skip: true},
 	}, "imported-workflow-selection")
 	must(t, err)

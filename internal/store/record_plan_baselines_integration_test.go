@@ -104,7 +104,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	}
 
 	// Disabled type rejects baseline creation.
-	disabledRec, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	disabledRec, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "disabled-item", Title: "普通需求",
 	}, "")
 	must(t, err)
@@ -112,18 +112,18 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "plan_baseline_disabled")
 
 	// Create enabled record with public task + restricted task.
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID:          "delivery",
 		Title:           "核心计划需求",
 		RoleAssignments: map[string][]string{"pm": {roleEditor.MemberID}},
 	}, "")
 	must(t, err)
-	openTask, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	openTask, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "原始任务标题",
 		Schedule: &store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-03"},
 	}, "")
 	must(t, err)
-	secretTask, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	secretTask, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "secret-task", OwnerID: root.ID, Title: "绝密任务标题",
 		Schedule: &store.Schedule{StartDate: "2026-06-02", DueDate: "2026-06-04"},
 	}, "")
@@ -150,7 +150,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 
 	// Rename openTask and verify live-projected title & live-permission partial filtering for viewer!
 	updatedTitle := "更新后任务标题"
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, openTask.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, openTask.ID, store.UpdateRecordInput{
 		Revision: openTask.Revision, Title: &updatedTitle,
 	})
 	must(t, err)
@@ -264,11 +264,11 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	}, release.Revision)
 	must(t, err)
 
-	r1, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需求一"}, "")
+	r1, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需求一"}, "")
 	must(t, err)
-	r2, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "no-baseline", Title: "需求二"}, "")
+	r2, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "no-baseline", Title: "需求二"}, "")
 	must(t, err)
-	t1, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	t1, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "sub-task", OwnerID: r1.ID, Title: "任务一",
 		Schedule: &store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
 	}, "")
@@ -348,7 +348,7 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	}
 
 	// Batch create: r3 (ok), r1 (plan_baseline_limit), r2 (plan_baseline_disabled).
-	r3, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需求三"}, "")
+	r3, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需求三"}, "")
 	must(t, err)
 	batch, err := repo.BatchCreateRecordPlanBaselines(ctx, admin, project.ID, store.BatchCreateRecordPlanBaselinesInput{
 		RecordIDs: []string{r3.ID, r1.ID, r2.ID},

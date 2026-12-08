@@ -402,14 +402,6 @@ func (access recordAccess) projectFieldForm(ctx context.Context, record Record, 
 	return &projected, nil
 }
 
-func (access recordAccess) projectRecord(ctx context.Context, record Record) (Record, error) {
-	records := []Record{record}
-	if err := access.projectRecords(ctx, records); err != nil {
-		return Record{}, err
-	}
-	return records[0], nil
-}
-
 func (access recordAccess) projectRecords(ctx context.Context, records []Record) error {
 	if err := access.projectRecordsFormulaValues(ctx, records); err != nil {
 		return err

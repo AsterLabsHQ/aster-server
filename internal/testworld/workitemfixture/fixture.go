@@ -42,6 +42,8 @@ type (
 	ProjectEventResource                   = domainworkitem.ProjectEventResource
 	ProjectEventWriter                     = domainworkitem.ProjectEventWriter
 	ProjectEventWriterFunc                 = domainworkitem.ProjectEventWriterFunc
+	ProjectEventWriterWithChanges          = workitemkit.ProjectEventWriterWithChanges
+	PlanningHooks                          = domainworkitem.PlanningHooks
 	WorkItemRevision                       = domainworkitem.WorkItemRevision
 	Link                                   = domainworkitem.Link
 	CreateLinkInput                        = domainworkitem.CreateLinkInput
@@ -111,6 +113,7 @@ type (
 	CreateRecordTaskTemplateInput          = domainworkitem.CreateRecordTaskTemplateInput
 	TaskTemplateItemAssignments            = domainworkitem.TaskTemplateItemAssignments
 	UpdateWorkItemInput                    = domainworkitem.UpdateWorkItemInput
+	UpdateRecordTxInput                    = workitemkit.UpdateRecordTxInput
 	RecordRecycleBinEntry                  = domainworkitem.RecordRecycleBinEntry
 	RecordRecycleBinPage                   = domainworkitem.RecordRecycleBinPage
 	WorkItemBatchItem                      = domainworkitem.WorkItemBatchItem
@@ -141,6 +144,10 @@ type (
 
 var (
 	WithSearchWriter                 = domainworkitem.WithSearchWriter
+	WithRecordFlowWriter             = domainworkitem.WithRecordFlowWriter
+	WithReviewWriter                 = domainworkitem.WithReviewWriter
+	WithCrossSpaceHooks              = domainworkitem.WithCrossSpaceHooks
+	WithPlanningHooks                = domainworkitem.WithPlanningHooks
 	WithProjectEvents                = domainworkitem.WithProjectEvents
 	WithLinkCollaborators            = domainworkitem.WithLinkCollaborators
 	WithRecordCommandEngine          = domainworkitem.WithRecordCommandEngine
@@ -151,6 +158,7 @@ var (
 	ClearProjectRoleDefaultMemberTx  = domainworkitem.ClearProjectRoleDefaultMemberTx
 	PersistRecordNumberSeriesTx      = domainworkitem.PersistRecordNumberSeriesTx
 	ClearInactiveMemberAssignmentsTx = domainworkitem.ClearInactiveMemberAssignmentsTx
+	ClearMemberRecordRolesTx         = domainworkitem.ClearMemberRecordRolesTx
 )
 
 // New constructs a workitem Service backed by conn with domain/search comment indexing wired.

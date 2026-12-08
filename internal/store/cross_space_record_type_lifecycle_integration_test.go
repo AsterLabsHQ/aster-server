@@ -52,7 +52,7 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, install, nil)
 	makePeer := func(project store.Project, title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -63,7 +63,7 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 		ExpectedCrossSpaceFieldBindingsRevision: &binding.Revision,
 		CrossSpaceFieldValues:                   map[string][]store.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: peer.ID}}},
 	}
-	anchor, err := repo.CreateRecord(ctx, editor, source.ID, input, "initial-cross-space-edge")
+	anchor, err := createRecordForTest(repo, ctx, editor, source.ID, input, "initial-cross-space-edge")
 	must(t, err)
 	initial, err := crossSpace.ListCrossSpaceRecordLinks(ctx, store.CrossSpaceActorForTest(editor), source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
 	must(t, err)
@@ -159,10 +159,10 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 		failed := input
 		failed.Title = "回滚的新建工作项"
-		_, err = repo.CreateRecord(ctx, actor, source.ID, failed, "cross-space-rejected")
+		_, err = createRecordForTest(repo, ctx, actor, source.ID, failed, "cross-space-rejected")
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	}
-	replayedRecord, err := repo.CreateRecord(ctx, editor, source.ID, input, "initial-cross-space-edge")
+	replayedRecord, err := createRecordForTest(repo, ctx, editor, source.ID, input, "initial-cross-space-edge")
 	must(t, err)
 	if replayedRecord.ID != anchor.ID || outboxCount() != before {
 		t.Fatal("disabled peer changed the creation replay or emitted a failed mutation event")
@@ -193,7 +193,7 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 	if resumed.ID == link.ID || resumed.TargetRecordID != alternate.ID {
 		t.Fatalf("re-enabled endpoints did not accept a new edge: %+v", resumed)
 	}
-	_, err = repo.CreateRecord(ctx, editor, source.ID, store.CreateRecordInput{
+	_, err = createRecordForTest(repo, ctx, editor, source.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "回滚的新建工作项", CrossSpaceFieldValues: input.CrossSpaceFieldValues,
 	}, "cross-space-rejected")
 	must(t, err)

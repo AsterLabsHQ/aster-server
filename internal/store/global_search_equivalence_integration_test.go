@@ -419,7 +419,7 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 
 	completed := addRec("REC_COMPLETED", admin, projHigh, store.CreateRecordInput{TypeID: "bug", Title: "共用词已完成条目"}, 24, 190)
 	closed := "closed"
-	completed, err = repo.UpdateRecord(ctx, admin, projHigh.ID, completed.ID, store.UpdateRecordInput{Revision: completed.Revision, Status: &closed})
+	completed, err = updateRecordForTest(repo, ctx, admin, projHigh.ID, completed.ID, store.UpdateRecordInput{Revision: completed.Revision, Status: &closed})
 	must(t, err)
 	searchFixtureTimes(t, db, admin, projHigh.ID, completed.ID, base.Add(24*time.Minute), base.Add(190*time.Minute))
 

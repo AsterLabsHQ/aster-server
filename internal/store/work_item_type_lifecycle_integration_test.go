@@ -40,11 +40,11 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 
 	bugInput := store.CreateRecordInput{TypeID: "bug", Title: "停用前创建的缺陷"}
-	bug, err := repo.CreateRecord(ctx, admin, project.ID, bugInput, "historical-bug")
+	bug, err := createRecordForTest(repo, ctx, admin, project.ID, bugInput, "historical-bug")
 	must(t, err)
 	createRequirement := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "requirement", Title: title, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
 		}, "")
 		must(t, err)
@@ -119,18 +119,18 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	for _, actor := range []store.Principal{admin, app} {
 		_, err := readWorkItemCreateRecordForm(repo, ctx, actor, project.ID, "bug")
 		requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
-		_, err = repo.CreateRecord(ctx, actor, project.ID, bugInput, "")
+		_, err = createRecordForTest(repo, ctx, actor, project.ID, bugInput, "")
 		requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
 	}
-	_, err = repo.CreateRecord(ctx, admin, sibling.ID, bugInput, "")
+	_, err = createRecordForTest(repo, ctx, admin, sibling.ID, bugInput, "")
 	must(t, err)
-	replayed, err := repo.CreateRecord(ctx, admin, project.ID, bugInput, "historical-bug")
+	replayed, err := createRecordForTest(repo, ctx, admin, project.ID, bugInput, "historical-bug")
 	must(t, err)
 	if replayed.ID != bug.ID {
 		t.Fatalf("creation replay lost the original record: %+v", replayed)
 	}
 	closed := "closed"
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, bug.ID, store.UpdateRecordInput{Revision: bug.Revision, Status: &closed})
+	updated, err := updateRecordForTest(repo, ctx, admin, project.ID, bug.ID, store.UpdateRecordInput{Revision: bug.Revision, Status: &closed})
 	must(t, err)
 	if updated.Status != closed {
 		t.Fatalf("existing work lost its pinned workflow: %+v", updated)
@@ -163,7 +163,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	enabled := publish(false)
 	next := adopt(enabled, config.Revision)
 	checkSchema(false, next.Revision)
-	_, err = repo.CreateRecord(ctx, app, project.ID, bugInput, "")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, bugInput, "")
 	must(t, err)
 	resumed := createRequirement("重新启用后触发自动化")
 	drainAutomation(t, ctx, repo)

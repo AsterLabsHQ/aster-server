@@ -37,7 +37,7 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 	draft.publish(draft.save(definition))
 
 	source := world.ticket("可见来源", "来源记录说明", "1", false)
-	target := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+	target := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
 		TypeID: kind.ID, Title: "可见目标", Values: map[string]json.RawMessage{
 			"state-world": json.RawMessage(`"done-world"`), selector: json.RawMessage(`"eligible"`),
 		},

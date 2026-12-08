@@ -23,11 +23,11 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 	project := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor, store.CreateProjectInput{
 		Name: "计划草稿 scope 检查", SpaceID: world.project.SpaceID,
 	}, definition)).require(t)
-	root := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, project.ID, store.CreateRecordInput{
+	root := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, store.CreateRecordInput{
 		TypeID: "ticket-draft-scopes", Title: "共享排期",
 		Values: map[string]json.RawMessage{"state-draft-scopes": json.RawMessage(`"done-draft-scopes"`)},
 	}, "")).require(t)
-	task := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, project.ID, store.CreateRecordInput{
+	task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, store.CreateRecordInput{
 		TypeID: "draft-scope-task", Title: "可读计划行", OwnerID: root.ID,
 	}, "")).require(t)
 

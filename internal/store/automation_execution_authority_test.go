@@ -107,22 +107,6 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 		t.Fatalf("command did not use its authorized action: %+v", command.Action)
 	}
 	access := newRecordAccess(tx, actor, rule.ProjectID)
-	input := recordUpdate{UpdateRecordInput: UpdateRecordInput{Revision: source.Revision, Values: values}}
-	if err := requireAutomationFieldUpdate(actionCtx, access, source, input, true); err != nil {
-		t.Fatalf("exact action should preview: %v", err)
-	}
-	wrongObject := source
-	wrongObject.ID = "019b76da-a800-7afb-8cc7-19e3a0ae7725"
-	checkDenied("another record", requireAutomationFieldUpdate(actionCtx, access, wrongObject, input, true))
-	wrongVersion := source
-	wrongVersion.Revision++
-	checkDenied("another record revision", requireAutomationFieldUpdate(actionCtx, access, wrongVersion, input, true))
-	title := "not part of this action"
-	wrongInput := input
-	wrongInput.Title = &title
-	checkDenied("extra change", requireAutomationFieldUpdate(actionCtx, access, source, wrongInput, true))
-	checkDenied("write under preview command", requireAutomationFieldUpdate(actionCtx, access, source, input, false))
-	checkDenied("project proof without command", requireAutomationFieldUpdate(ctx, access, source, input, true))
 	_, err = requireAutomationAction(actionCtx, access, source, automationSendNotification, true)
 	checkDenied("another action", err)
 

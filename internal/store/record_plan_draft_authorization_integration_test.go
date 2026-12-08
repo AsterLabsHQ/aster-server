@@ -22,11 +22,11 @@ func TestRecordPlanDraftStoreAuthorizationBoundaryOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "计划草稿授权", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "公开计划"}, "")
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "公开计划"}, "")
 	must(t, err)
-	hidden, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "hidden-draft-root", Title: "参与者计划"}, "")
+	hidden, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "hidden-draft-root", Title: "参与者计划"}, "")
 	must(t, err)
-	task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "draft-task", Title: "可见计划任务", OwnerID: root.ID}, "")
+	task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "draft-task", Title: "可见计划任务", OwnerID: root.ID}, "")
 	must(t, err)
 
 	readScope, writeScope := store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite

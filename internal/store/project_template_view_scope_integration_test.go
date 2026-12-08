@@ -21,7 +21,7 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 	source, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
 		Name: "包含来源清单的项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: "request", Title: "仅在来源项目中的事项"}, "")
+	record, err := createRecordForTest(repo, ctx, actor, source.ID, store.CreateRecordInput{TypeID: "request", Title: "仅在来源项目中的事项"}, "")
 	must(t, err)
 	records := []string{record.ID}
 	fixed, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), source.ID, store.ViewInput{

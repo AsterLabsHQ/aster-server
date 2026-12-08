@@ -52,7 +52,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "评审需求"}, "")
+	anchor, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "评审需求"}, "")
 	must(t, err)
 	issue := func(title, decision string, visible, reviewer bool) string {
 		t.Helper()
@@ -65,7 +65,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		if reviewer {
 			input.RoleAssignments = map[string][]string{"reviewer": {editor.MemberID}}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record.ID
 	}
@@ -150,7 +150,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	}
 
 	t.Run("explicit field adjustment preview and confirmation", func(t *testing.T) {
-		adjustedAnchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "明确确认字段调整"}, "")
+		adjustedAnchor, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "明确确认字段调整"}, "")
 		must(t, err)
 		guard.ExpectedAnchorRevision = readRelatedViewAnchorRevision(t, repo, editor, project.ID, adjustedAnchor.ID)
 		selection := []string{filtered, third}
@@ -213,7 +213,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		assertUnchanged(before)
 		updatedEvents(0)
 		title := "预览后改名"
-		newer, err := repo.UpdateRecord(ctx, editor, project.ID, filtered, store.UpdateRecordInput{Revision: before.Revision, Title: &title})
+		newer, err := updateRecordForTest(repo, ctx, editor, project.ID, filtered, store.UpdateRecordInput{Revision: before.Revision, Title: &title})
 		must(t, err)
 		_, err = confirmSelection(selection, preview.PreviewHash)
 		requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")

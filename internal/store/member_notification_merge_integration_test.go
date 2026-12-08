@@ -18,7 +18,7 @@ func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.
 	project := notificationMergeProject(t, repo, admin, "关注通知合并", batchWorkflowMigrationConfiguration())
 	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, follower.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "并行评论"}, "")
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "并行评论"}, "")
 	must(t, err)
 	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, item.ID, "", true))
 
@@ -134,7 +134,7 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, owner.MemberID, "editor")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点负责人"}, "")
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点负责人"}, "")
 	must(t, err)
 	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(follower), project.ID, item.ID, "", true))
 
@@ -194,7 +194,7 @@ func TestMemberNotificationMergeKeepsAutomationRuleIdentityOnPostgres(t *testing
 	project := notificationMergeProject(t, repo, admin, "按规则合并", batchWorkflowMigrationConfiguration())
 	_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, recipient.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "规则合并范围"}, "")
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "规则合并范围"}, "")
 	must(t, err)
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	save := func(id, title string, revision int64) {
@@ -211,7 +211,7 @@ func TestMemberNotificationMergeKeepsAutomationRuleIdentityOnPostgres(t *testing
 	update := func(title string) {
 		t.Helper()
 		var err error
-		item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
+		item, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
 		must(t, err)
 		drainAutomation(t, ctx, repo)
 	}

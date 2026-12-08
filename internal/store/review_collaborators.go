@@ -10,6 +10,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/reviewkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 // ReviewCollaborators binds review domain commands and reads to the existing
@@ -233,8 +234,7 @@ func bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapsh
 			return revisions[request.recordNodeRevisionKey], err
 		},
 		PrepareTrimDeliverable: func(ctx context.Context, deliverableID string) (func(context.Context) error, error) {
-			child, err := findRecordIncludingArchived(ctx, tx, tenantID, projectID, deliverableID)
-			if err != nil {
+			if _, err := findRecordIncludingArchived(ctx, tx, tenantID, projectID, deliverableID); err != nil {
 				return nil, err
 			}
 			return func(ctx context.Context) error {
@@ -242,11 +242,15 @@ func bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapsh
 					WHERE (tenant_id,project_id,deliverable_id)=($1,$2,$3)`, tenantID, projectID, deliverableID, scope.attempt); err != nil {
 					return err
 				}
-				if err := scope.checkRecordRecycleChange(ctx, child, recordDeleteAction, nil, nil); err != nil {
+				pipeline, err := recordPipelineFrom(ctx)
+				if err != nil {
 					return err
 				}
-				_, err := scope.writeRecordDeleted(ctx, child)
-				return err
+				accessCtx, err := workItemAccessFromRecordAccess(scope.recordAccess)
+				if err != nil {
+					return err
+				}
+				return pipeline.DeleteTrimmedDeliverableTx(ctx, tx, accessCtx, deliverableID)
 			}, nil
 		},
 		PrepareAddReviewElement: func(ctx context.Context, elementKey string) (reviewkit.PreparedReviewElementAdd, error) {
@@ -325,34 +329,41 @@ func bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapsh
 			return json.Marshal(projected)
 		},
 		PrepareIssueRecord: func(ctx context.Context, input reviewkit.CreateIssueRecordInput) (reviewkit.PreparedReviewIssueRecord, error) {
-			issue := CreateRecordInput{
-				TypeID: input.TypeID, Title: input.Title, Values: input.Values, AssigneeIDs: input.AssigneeIDs,
-				InitialLinks: []CreateRecordInitialLink{{RelationID: input.RelationID, Direction: input.Direction, RecordID: scope.source.ID}},
-			}
-			creation, err := prepareRecordCreation(ctx, tx, scope.recordAccess, actor, projectID, projectRevision, issue, true)
+			pipeline, err := recordPipelineFrom(ctx)
 			if err != nil {
 				return reviewkit.PreparedReviewIssueRecord{}, err
 			}
-			if creation.isTask {
+			accessCtx, err := workItemAccessFromRecordAccess(scope.recordAccess)
+			if err != nil {
+				return reviewkit.PreparedReviewIssueRecord{}, err
+			}
+			req := workitemkit.CreateRecordTxRequest{
+				Access:         accessCtx,
+				ConfigRevision: projectRevision,
+				Input: workitemkit.CreateWorkItemInput{
+					TypeID: input.TypeID, Title: input.Title, Values: input.Values, AssigneeIDs: input.AssigneeIDs,
+					InitialLinks: []CreateRecordInitialLink{{RelationID: input.RelationID, Direction: input.Direction, RecordID: scope.source.ID}},
+				},
+			}
+			creation, err := pipeline.PrepareRecordCreationTx(ctx, tx, req, true)
+			if err != nil {
+				return reviewkit.PreparedReviewIssueRecord{}, err
+			}
+			if creation.IsTask {
 				return reviewkit.PreparedReviewIssueRecord{}, conflict("review_issue_type_unavailable", "评审问题类型已不可用于独立工作项")
 			}
-			var staged recordCreation
-			var links []Link
+			var staged workitemkit.StagedRecordCreation
 			return reviewkit.PreparedReviewIssueRecord{
 				StageRecordAndLinks: func(ctx context.Context) (string, error) {
 					var err error
-					staged, err = stagePreparedRecordCreation(ctx, tx, scope.recordAccess, actor, projectID, projectRevision, issue, creation)
+					staged, err = pipeline.StagePreparedRecordCreationTx(ctx, tx, req, creation, true)
 					if err != nil {
 						return "", err
 					}
-					links, err = stageInitialRecordLinks(ctx, scope.recordAccess, projectRevision, staged, issue.InitialLinks)
-					if err != nil {
-						return "", err
-					}
-					return staged.ID, nil
+					return staged.Record.ID, nil
 				},
 				FinishAndEmitEvent: func(ctx context.Context) error {
-					if err := finishRecordWithInitialLinks(ctx, scope.recordAccess, staged, links); err != nil {
+					if err := pipeline.FinishRecordCreationTx(ctx, tx, accessCtx, staged, true); err != nil {
 						return err
 					}
 					recordWriter, err := recordCommandWriterFrom(ctx)
@@ -365,11 +376,11 @@ func bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapsh
 						return err
 					}
 					if err := appendEvent(ctx, tx, actor, projectID, recordReviewIssueRaisedEvent, recordResource(source), recordReviewIssueEventData{
-						WorkflowID: source.WorkflowID, NodeID: scope.node.ID, IssueRecordID: staged.ID,
+						WorkflowID: source.WorkflowID, NodeID: scope.node.ID, IssueRecordID: staged.Record.ID,
 					}); err != nil {
 						return err
 					}
-					_, err = reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, staged.ID)
+					_, err = reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, staged.Record.ID)
 					return err
 				},
 			}, nil

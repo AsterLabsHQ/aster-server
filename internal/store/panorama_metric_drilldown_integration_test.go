@@ -61,7 +61,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 		if effort != "" {
 			values["effort"] = json.RawMessage(effort)
 		}
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title, Values: values}, "")
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title, Values: values}, "")
 		must(t, err)
 		return store.PanoramaViewRecordRef{ProjectID: project.ID, RecordID: item.ID}
 	}
@@ -75,7 +75,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	issue(first, "H excluded by fixed list", "pending", "200", true)
 	privateRef := func(title string, assignees ...string) store.PanoramaViewRecordRef {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, first.ID, store.CreateRecordInput{TypeID: "private", Title: title, AssigneeIDs: assignees}, "")
+		item, err := createRecordForTest(repo, ctx, owner, first.ID, store.CreateRecordInput{TypeID: "private", Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return store.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: item.ID}
 	}

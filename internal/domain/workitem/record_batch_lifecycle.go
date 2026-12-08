@@ -1,4 +1,4 @@
-package store
+package workitem
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/platform/errs"
 )
 
 const recordBatchLifecycleOperation = "batch_record_lifecycle"
@@ -28,14 +30,14 @@ func normalizeRecordBatchLifecycle(input RecordBatchLifecycleInput) (RecordBatch
 	return input, nil
 }
 
-func recordBatchLifecycleHash(actor Principal, projectID string, input RecordBatchLifecycleInput, order []string, confirmedPreview string) ([sha256.Size]byte, error) {
+func recordBatchLifecycleHash(actor Actor, projectID string, input RecordBatchLifecycleInput, order []string, confirmedPreview string) ([sha256.Size]byte, error) {
 	encoded, err := json.Marshal(struct {
 		TenantID, ProjectID, MemberID, Action string
 		ConfigRevision                        int64
 		Items                                 []WorkItemBatchItem
 		ExecutionOrder                        []string
 		ConfirmedPreview                      string
-	}{actor.TenantID, projectID, actor.MemberID, input.Action, input.ExpectedConfigRevision, input.Items, order, confirmedPreview})
+	}{actor.TenantID(), projectID, actor.MemberID(), input.Action, input.ExpectedConfigRevision, input.Items, order, confirmedPreview})
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
@@ -46,7 +48,8 @@ func invalidRecordBatchLifecyclePreview() error {
 	return conflict("invalid_record_batch_lifecycle_preview", "批量操作的工作项、修订号或执行顺序已变化，请重新预检")
 }
 
-func (s *Store) previewRecordBatchLifecycleCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchLifecycleInput) (RecordBatchLifecyclePreview, error) {
+// PreviewRecordBatchLifecycle dry-runs a batch archive, restore, delete, or recover.
+func (s *Service) PreviewRecordBatchLifecycle(ctx context.Context, actor Actor, projectID string, input RecordBatchLifecycleInput) (RecordBatchLifecyclePreview, error) {
 	if actor.IsApplication() {
 		return RecordBatchLifecyclePreview{}, applicationOperationForbidden()
 	}
@@ -54,36 +57,39 @@ func (s *Store) previewRecordBatchLifecycleCommand(ctx context.Context, actor Pr
 	if err != nil {
 		return RecordBatchLifecyclePreview{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return RecordBatchLifecyclePreview{}, err
-	}
-	defer tx.Rollback()
-	var access recordAccess
-	var revision int64
-	if isRecordRecycleAction(input.Action) {
-		access, revision, err = loadRecordRecycleAccess(ctx, tx, actor, projectID, false)
-	} else {
-		revision, _, err = authorizeRecordForm(ctx, tx, actor, projectID, true)
-		if err == nil && revision == input.ExpectedConfigRevision {
-			access, err = loadRecordAccess(ctx, tx, actor, projectID)
+	var preview RecordBatchLifecyclePreview
+	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		var access recordAccess
+		var revision int64
+		if isRecordRecycleAction(input.Action) {
+			access, revision, err = loadRecordRecycleAccess(ctx, tx, actor, projectID, false)
+		} else {
+			revision, _, err = authorizeRecordForm(ctx, tx, actor, projectID, true)
+			if err == nil && revision == input.ExpectedConfigRevision {
+				access, err = loadRecordAccess(ctx, tx, actor, projectID)
+			}
 		}
-	}
+		if err != nil {
+			return err
+		}
+		if revision != input.ExpectedConfigRevision {
+			return staleRecordBatchConfig()
+		}
+		plan, err := s.planRecordBatchLifecycle(ctx, access, input)
+		if err != nil {
+			return err
+		}
+		preview = plan.preview
+		return nil
+	})
 	if err != nil {
 		return RecordBatchLifecyclePreview{}, err
 	}
-	if revision != input.ExpectedConfigRevision {
-		return RecordBatchLifecyclePreview{}, staleRecordBatchConfig()
-	}
-	plan, err := access.planRecordBatchLifecycle(ctx, input)
-	if err != nil {
-		return RecordBatchLifecyclePreview{}, err
-	}
-	return plan.preview, tx.Commit()
+	return preview, nil
 }
 
-func (s *Store) applyRecordBatchLifecycleCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchLifecycleInput) (RecordBatchLifecycleResult, error) {
-	ctx = s.withNotificationWriter(ctx)
+// ApplyRecordBatchLifecycle applies a previewed batch lifecycle change.
+func (s *Service) ApplyRecordBatchLifecycle(ctx context.Context, actor Actor, projectID string, input RecordBatchLifecycleInput) (RecordBatchLifecycleResult, error) {
 	if actor.IsApplication() {
 		return RecordBatchLifecycleResult{}, applicationOperationForbidden()
 	}
@@ -114,7 +120,7 @@ func (s *Store) applyRecordBatchLifecycleCommand(ctx context.Context, actor Prin
 		if revision != input.ExpectedConfigRevision {
 			return staleRecordBatchConfig()
 		}
-		plan, err := access.planRecordBatchLifecycle(ctx, input)
+		plan, err := s.planRecordBatchLifecycle(ctx, access, input)
 		if err != nil {
 			return err
 		}
@@ -124,7 +130,7 @@ func (s *Store) applyRecordBatchLifecycleCommand(ctx context.Context, actor Prin
 		if plan.preview.PreviewHash != input.PreviewHash {
 			return invalidRecordBatchLifecyclePreview()
 		}
-		if err := access.applyRecordBatchLifecycleChanges(ctx, input.Action, plan); err != nil {
+		if err := s.applyRecordBatchLifecycleChanges(ctx, access, input.Action, plan); err != nil {
 			return err
 		}
 		ids := make([]string, 0, len(input.Items))
@@ -155,7 +161,7 @@ func (s *Store) applyRecordBatchLifecycleCommand(ctx context.Context, actor Prin
 	return result, nil
 }
 
-func (s *Store) writeRecordBatchLifecycle(ctx context.Context, actor Principal, projectID, action string,
+func (s *Service) writeRecordBatchLifecycle(ctx context.Context, actor Actor, projectID, action string,
 	write func(recordAccess, int64) error,
 ) error {
 	if isRecordRecycleAction(action) {
@@ -170,17 +176,17 @@ func (s *Store) writeRecordBatchLifecycle(ctx context.Context, actor Principal, 
 	})
 }
 
-func (access recordAccess) applyRecordBatchLifecycleChanges(ctx context.Context, action string, plan recordBatchLifecyclePlan) error {
+func (s *Service) applyRecordBatchLifecycleChanges(ctx context.Context, access recordAccess, action string, plan recordBatchLifecyclePlan) error {
 	for _, id := range plan.preview.ExecutionOrder {
 		record := plan.changes[id]
 		var err error
 		switch action {
 		case recordDeleteAction:
-			_, err = access.writeRecordDeleted(ctx, record)
+			_, err = s.writeRecordDeleted(ctx, access, record)
 		case recordRecoverAction:
-			_, err = access.writeRecordRecovered(ctx, record)
+			_, err = s.writeRecordRecovered(ctx, access, record)
 		default:
-			_, err = access.writeLifecycleChange(ctx, record, action == "archive")
+			_, err = s.writeLifecycleChange(ctx, access, record, action == "archive")
 		}
 		if err != nil {
 			return err
@@ -188,10 +194,13 @@ func (access recordAccess) applyRecordBatchLifecycleChanges(ctx context.Context,
 	}
 	switch action {
 	case "restore":
-		_, err := reconcileDeliverableAutomaticNodes(ctx, access.tx, access.actor, access.projectID, plan.preview.ExecutionOrder...)
+		if s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes == nil {
+			return nil
+		}
+		_, err := s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, access.tx, access.actor, access.projectID, plan.preview.ExecutionOrder...)
 		return err
 	case "archive", recordDeleteAction:
-		return access.reconcileClosedReviewIssues(ctx, plan.preview.ExecutionOrder...)
+		return s.reconcileClosedReviewIssues(ctx, access, plan.preview.ExecutionOrder...)
 	default:
 		return nil
 	}
@@ -204,7 +213,7 @@ type recordBatchLifecyclePlan struct {
 }
 
 func (plan *recordBatchLifecyclePlan) blockItem(index int, err error) error {
-	var domain *Error
+	var domain *errs.Error
 	if !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
 		return err
 	}
@@ -216,7 +225,7 @@ func (plan *recordBatchLifecyclePlan) blockItem(index int, err error) error {
 	return nil
 }
 
-func (access recordAccess) planRecordBatchLifecycle(ctx context.Context, input RecordBatchLifecycleInput) (recordBatchLifecyclePlan, error) {
+func (s *Service) planRecordBatchLifecycle(ctx context.Context, access recordAccess, input RecordBatchLifecycleInput) (recordBatchLifecyclePlan, error) {
 	plan := recordBatchLifecyclePlan{
 		preview: RecordBatchLifecyclePreview{Action: input.Action, ConfigRevision: input.ExpectedConfigRevision,
 			Items: make([]RecordBatchLifecyclePreviewItem, len(input.Items))},
@@ -253,10 +262,10 @@ func (access recordAccess) planRecordBatchLifecycle(ctx context.Context, input R
 	var err error
 	if recycle {
 		err = planRecordBatchOrder(&plan, input.Action == recordDeleteAction, true, func(record Record, earlier []string) error {
-			return access.checkRecordRecycleChange(ctx, record, input.Action, earlier, plan.changes)
+			return s.checkRecordRecycleChange(ctx, access, record, input.Action, earlier, plan.changes)
 		})
 	} else {
-		err = access.planRecordLifecycleOrder(ctx, &plan, archived)
+		err = s.planRecordLifecycleOrder(ctx, access, &plan, archived)
 	}
 	if err != nil {
 		return recordBatchLifecyclePlan{}, err
@@ -315,4 +324,95 @@ func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, scope
 type recordBatchLifecycleReceipt struct {
 	RecordBatchLifecycleResult
 	ChangedIDs []string `json:"changedIds,omitempty"`
+}
+
+type recordLifecycleEdge struct {
+	before, after string
+}
+
+func (s *Service) planRecordLifecycleOrder(ctx context.Context, access recordAccess, plan *recordBatchLifecyclePlan, archived bool) error {
+	return planRecordBatchOrder(plan, archived, false, func(record Record, earlier []string) error {
+		return s.checkLifecycleChange(ctx, access, record, archived, earlier)
+	})
+}
+
+func planRecordBatchOrder(plan *recordBatchLifecyclePlan, removing, recycle bool,
+	check func(Record, []string) error,
+) error {
+	if len(plan.changes) == 0 {
+		return nil
+	}
+	blockedBy, dependents := recordBatchLifecycleDependencies(plan.changes, removing, recycle)
+	processed := make(map[string]bool, len(plan.changes))
+	// The items are sorted by ID. Pick the lowest ready ID at each step, and
+	// expose only earlier successful changes to each ordinary lifecycle guard.
+	for len(processed) < len(plan.changes) {
+		next := -1
+		for index, item := range plan.preview.Items {
+			if _, changing := plan.changes[item.ID]; changing && !processed[item.ID] && blockedBy[item.ID] == 0 {
+				next = index
+				break
+			}
+		}
+		if next < 0 {
+			message := "所选工作项的归档或恢复顺序受循环依赖阻塞"
+			if recycle {
+				message = "所选工作项的删除或恢复顺序受循环依赖阻塞"
+			}
+			issue := conflict("record_batch_lifecycle_dependency_cycle", message)
+			for index, item := range plan.preview.Items {
+				if _, changing := plan.changes[item.ID]; changing && !processed[item.ID] {
+					if err := plan.blockItem(index, issue); err != nil {
+						return err
+					}
+				}
+			}
+			break
+		}
+		item := &plan.preview.Items[next]
+		if err := check(plan.changes[item.ID], plan.preview.ExecutionOrder); err != nil {
+			if err := plan.blockItem(next, err); err != nil {
+				return err
+			}
+		} else {
+			item.WillChange = true
+			plan.preview.ExecutionOrder = append(plan.preview.ExecutionOrder, item.ID)
+		}
+		processed[item.ID] = true
+		for _, dependent := range dependents[item.ID] {
+			blockedBy[dependent]--
+		}
+	}
+	return nil
+}
+
+func recordBatchLifecycleDependencies(changes map[string]Record, removing, recycle bool) (map[string]int, map[string][]string) {
+	blockedBy := make(map[string]int, len(changes))
+	dependents := make(map[string][]string, len(changes))
+	seen := make(map[recordLifecycleEdge]bool)
+	add := func(before, after string) {
+		if removing {
+			before, after = after, before
+		}
+		edge := recordLifecycleEdge{before: before, after: after}
+		if !seen[edge] {
+			seen[edge] = true
+			blockedBy[after]++
+			dependents[before] = append(dependents[before], after)
+		}
+	}
+	for _, record := range changes {
+		if owner, exists := changes[record.OwnerID]; exists {
+			add(owner.ID, record.ID)
+		}
+		if !recycle && !removing && statusCategory(record.Workflow, record.Status) == "todo" {
+			continue
+		}
+		for _, predecessorID := range record.PredecessorIDs {
+			if predecessor, exists := changes[predecessorID]; exists && (recycle || statusCategory(predecessor.Workflow, predecessor.Status) != "done") {
+				add(predecessor.ID, record.ID)
+			}
+		}
+	}
+	return blockedBy, dependents
 }

@@ -22,7 +22,7 @@ func TestWorkflowUpgradePreviewUsesCandidateDefinitionOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, actor, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "交付物升级", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "现有交付",
+	item, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "现有交付",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}}}, "")
 	must(t, err)
 

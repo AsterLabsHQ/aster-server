@@ -82,7 +82,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(actor store.Principal, input store.CreateRecordInput, key string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, actor, project.ID, input, key)
+		item, err := createRecordForTest(repo, ctx, actor, project.ID, input, key)
 		must(t, err)
 		return item
 	}
@@ -91,12 +91,12 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	second := create(admin, store.CreateRecordInput{TypeID: "request", Title: "公开需求", AssigneeIDs: []string{lin.MemberID},
 		RoleAssignments: map[string][]string{"owner": {zhou.MemberID, chen.MemberID}}}, "")
 	input := store.CreateRecordInput{TypeID: "task", Title: "授权交付", AssigneeIDs: []string{chen.MemberID}}
-	_, err = repo.CreateRecord(ctx, zhou, project.ID, input, "related-create")
+	_, err = createRecordForTest(repo, ctx, zhou, project.ID, input, "related-create")
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
 	input.InitialLinks = []store.CreateRecordInitialLink{{RelationID: "request_tasks", Direction: "reverse", RecordID: first.ID}}
-	_, err = repo.CreateRecord(ctx, lin, project.ID, input, "related-create")
+	_, err = createRecordForTest(repo, ctx, lin, project.ID, input, "related-create")
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
-	_, err = repo.CreateRecord(ctx, chen, project.ID, input, "related-create")
+	_, err = createRecordForTest(repo, ctx, chen, project.ID, input, "related-create")
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	task := create(zhou, input, "related-create")
 	replay := create(zhou, input, "related-create")
@@ -162,7 +162,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	assertRead(chen, caseRecord.ID, true)
 	currentSecond, err := readWorkItemRecord(repo, ctx, admin, project.ID, second.ID)
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, second.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, second.ID, store.UpdateRecordInput{
 		Revision: currentSecond.Revision, RoleAssignments: map[string][]string{"owner": {zhou.MemberID}},
 	})
 	must(t, err)

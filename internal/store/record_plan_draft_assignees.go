@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"slices"
 )
@@ -96,6 +97,22 @@ func (draft recordPlanDraftAccess) validateDraftAssignees(ctx context.Context, r
 		return err
 	}
 	return validateRecordNodeAssigneeMembers(ctx, draft.access, node.record, node.node, members)
+}
+
+func validateAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID string, memberIDs []string) error {
+	for _, memberID := range memberIDs {
+		var found bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_members pm
+			JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
+			WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND pm.member_id = $3 AND m.disabled_at IS NULL)`,
+			tenantID, projectID, memberID).Scan(&found); err != nil {
+			return err
+		}
+		if !found {
+			return invalid("invalid_assignee", "执行人员必须是当前项目的成员")
+		}
+	}
+	return nil
 }
 
 func (draft recordPlanDraftAccess) applyDraftNodeAssignees(ctx context.Context, row RecordPlanRow, members []string) error {

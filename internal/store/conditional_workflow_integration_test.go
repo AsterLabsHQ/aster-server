@@ -58,16 +58,16 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	before := counts()
 	ordinary, hotfix := "ordinary", "hotfix"
 	input := store.CreateRecordInput{TypeID: "issue", Title: "按默认分类走紧急流程", ExpectedWorkflowID: &ordinary}
-	_, err = repo.CreateRecord(ctx, editor, project.ID, input, "conditional-create")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, input, "conditional-create")
 	requireDomainError(t, err, http.StatusConflict, "stale_workflow_selection")
 	input.WorkflowID = "hotfix"
-	_, err = repo.CreateRecord(ctx, editor, project.ID, input, "conditional-create")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, input, "conditional-create")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_expected_workflow")
 	if after := counts(); after != before {
 		t.Fatalf("invalid workflow preconditions wrote records, audits or events: %v -> %v", before, after)
 	}
 	input.WorkflowID, input.ExpectedWorkflowID = "", &hotfix
-	first, err := repo.CreateRecord(ctx, editor, project.ID, input, "conditional-create")
+	first, err := createRecordForTest(repo, ctx, editor, project.ID, input, "conditional-create")
 	must(t, err)
 	if first.WorkflowID != "hotfix" || first.Status != "triage" {
 		t.Fatalf("automatic selection did not pin the matching workflow: %+v", first)
@@ -77,18 +77,18 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	if len(filteredDetail.WorkflowSelectionRules) != 0 {
 		t.Fatalf("detail form included creation rules: %+v", filteredDetail)
 	}
-	manual, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "手选常规", WorkflowID: "ordinary"}, "")
+	manual, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "手选常规", WorkflowID: "ordinary"}, "")
 	must(t, err)
 	if manual.WorkflowID != "ordinary" {
 		t.Fatalf("explicit choice did not override matching rule: %+v", manual)
 	}
 	override := map[string]json.RawMessage{"switch": json.RawMessage(`false`)}
-	overridden, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "命中首条规则", Values: override}, "")
+	overridden, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "命中首条规则", Values: override}, "")
 	must(t, err)
 	if overridden.WorkflowID != "ordinary" || overridden.Status != "open" {
 		t.Fatalf("first matching compound rule did not win: %+v", overridden)
 	}
-	edited, err := repo.UpdateRecord(ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Values: override})
+	edited, err := updateRecordForTest(repo, ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Values: override})
 	must(t, err)
 	if edited.WorkflowID != first.WorkflowID || edited.Status != first.Status {
 		t.Fatalf("editing a selector rerouted an existing record: %+v", edited)
@@ -120,13 +120,13 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, form.ConfigRevision, v2.Revision)
 	must(t, err)
-	replay, err := repo.CreateRecord(ctx, editor, project.ID, input, "conditional-create")
+	replay, err := createRecordForTest(repo, ctx, editor, project.ID, input, "conditional-create")
 	must(t, err)
 	if replay.ID != first.ID || replay.WorkflowID != first.WorkflowID || replay.Revision != first.Revision {
 		t.Fatalf("workflow definition changes altered an idempotent creation receipt: %+v", replay)
 	}
 	input.Title, input.ExpectedWorkflowID = "采用新版默认工作流", &ordinary
-	next, err := repo.CreateRecord(ctx, editor, project.ID, input, "next-conditional-create")
+	next, err := createRecordForTest(repo, ctx, editor, project.ID, input, "next-conditional-create")
 	must(t, err)
 	if next.WorkflowID != "ordinary" {
 		t.Fatalf("new work item did not use the current fallback: %+v", next)
@@ -155,7 +155,7 @@ func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "工序条件项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	parent, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "等待工序"}, "")
+	parent, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "等待工序"}, "")
 	must(t, err)
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)

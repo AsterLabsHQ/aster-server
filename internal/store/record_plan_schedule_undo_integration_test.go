@@ -28,7 +28,7 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 
 	create := func(typeID, ownerID, title string, schedule *store.Schedule) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: typeID, OwnerID: ownerID, Title: title, Schedule: schedule,
 		}, "")
 		must(t, err)
@@ -111,7 +111,7 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	}
 
 	title := "撤回之前修改前置标题"
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, boundary.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, boundary.ID, store.UpdateRecordInput{
 		Revision: boundary.Revision, Title: &title,
 	})
 	must(t, err)
@@ -169,7 +169,7 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	touched := apply()
 	touchedRow := findRow(readPlan(), "record:"+partial.ID)
 	title = "排期后的编辑"
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, partial.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, partial.ID, store.UpdateRecordInput{
 		Revision: touchedRow.RecordRevision, Title: &title,
 	})
 	must(t, err)
@@ -184,7 +184,7 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 	input.Durations = []store.RecordPlanScheduleDuration{{RowID: "record:" + partial.ID, Workdays: 2}}
 	anchored := apply()
 	boundaryRow := findRow(readPlan(), "record:"+boundary.ID)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, boundary.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, boundary.ID, store.UpdateRecordInput{
 		Revision: boundaryRow.RecordRevision, Schedule: &store.Schedule{StartDate: "2026-12-03", DueDate: "2026-12-03"},
 	})
 	must(t, err)

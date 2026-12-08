@@ -90,7 +90,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 
 	create := func(title, eligible, sealed string, ids ...string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: "issue", Title: title, AssigneeIDs: ids,
 			Values: map[string]json.RawMessage{"eligible": json.RawMessage(eligible), "sealed": json.RawMessage(sealed)},
 		}, "")
@@ -100,7 +100,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	closeRecord := func(item store.Record) {
 		t.Helper()
 		for _, status := range []string{"reviewing", "closed"} {
-			updated, err := repo.UpdateRecord(ctx, owner, project.ID, item.ID,
+			updated, err := updateRecordForTest(repo, ctx, owner, project.ID, item.ID,
 				store.UpdateRecordInput{Revision: item.Revision, Status: &status})
 			must(t, err)
 			item = updated
@@ -199,7 +199,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 		firstPage.SkippedCount != 25 || len(inbox(original).Items) != 1 {
 		t.Fatalf("raw page advanced past its configured boundary: %+v", firstPage)
 	}
-	_, err = repo.UpdateRecord(ctx, owner, project.ID, late.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, owner, project.ID, late.ID, store.UpdateRecordInput{
 		Revision: late.Revision, AssigneeIDs: []string{replacement.MemberID},
 	})
 	must(t, err)

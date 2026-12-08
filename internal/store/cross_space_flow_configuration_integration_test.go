@@ -158,15 +158,15 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = crossSpace.ListCrossSpaceFlows(ctx, store.CrossSpaceActorForTest(sender), sourceProject.ID, relation.ID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	from, err := repo.CreateRecord(ctx, sender, sourceProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源缺陷"}, "")
+	from, err := createRecordForTest(repo, ctx, sender, sourceProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源缺陷"}, "")
 	must(t, err)
-	to, err := repo.CreateRecord(ctx, receiver, targetProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "目标缺陷"}, "")
+	to, err := createRecordForTest(repo, ctx, receiver, targetProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "目标缺陷"}, "")
 	must(t, err)
 	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(sender), sourceProject.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: targetProject.ID, TargetRecordID: to.ID,
 	})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, sender, sourceProject.ID, from.ID, store.UpdateRecordInput{Revision: from.Revision,
+	_, err = updateRecordForTest(repo, ctx, sender, sourceProject.ID, from.ID, store.UpdateRecordInput{Revision: from.Revision,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"field only"`)}})
 	must(t, err)
 	var fieldJobs, flowJobs int

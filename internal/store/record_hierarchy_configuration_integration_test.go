@@ -53,7 +53,7 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	}
 	create := func(title string) string {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
+		record, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record.ID
 	}

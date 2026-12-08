@@ -3,9 +3,20 @@ package store
 import (
 	"context"
 	"maps"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 const maxGeneratedPlanDeliverables = 200
+
+type recordCreation struct {
+	Record
+	isTask            bool
+	configRevision    int64
+	flow              *recordFlowSnapshot
+	taskDeliverables  *ProjectPlanDeliverables
+	deliverableBudget *int
+}
 
 type planDeliverableBinding struct {
 	nodeID string
@@ -98,12 +109,24 @@ func createRecordPlanDeliverable(ctx context.Context, access recordAccess, sourc
 	if err != nil {
 		return Record{}, err
 	}
-	tx, actor, projectID := access.tx, access.actor, access.projectID
-	created, initialLinks, err := stageRecordWithInitialLinks(ctx, tx, access, actor, projectID, source.configRevision, input)
+	pipeline, err := recordPipelineFrom(ctx)
 	if err != nil {
 		return Record{}, err
 	}
-	if created.isTask {
+	accessCtx, err := workItemAccessFromRecordAccess(access)
+	if err != nil {
+		return Record{}, err
+	}
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	staged, err := pipeline.StageRecordCreationTx(ctx, tx, workitemkit.CreateRecordTxRequest{
+		Access:         accessCtx,
+		ConfigRevision: source.configRevision,
+		Input:          workItemCreateInputFrom(input),
+	}, true)
+	if err != nil {
+		return Record{}, err
+	}
+	if staged.IsTask {
 		return Record{}, invalidGeneratedTaskDeliverable()
 	}
 	workflowID := ""
@@ -113,7 +136,7 @@ func createRecordPlanDeliverable(ctx context.Context, access recordAccess, sourc
 	var conclusionWorkflowID string
 	var conclusionFlowConfigRevision int64
 	if binding.ConclusionNodeID != "" {
-		conclusionWorkflowID, conclusionFlowConfigRevision = created.WorkflowID, created.configRevision
+		conclusionWorkflowID, conclusionFlowConfigRevision = staged.Record.WorkflowID, staged.ConfigRevision
 	}
 	// A newly created child has no migration receipt, so its workflow epoch is zero.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO record_plan_generated_deliverables
@@ -121,15 +144,15 @@ func createRecordPlanDeliverable(ctx context.Context, access recordAccess, sourc
 		 source_config_revision,deliverable_id,requires_completion,conclusion_node_id,conclusion_workflow_id,
 		 conclusion_flow_config_revision,conclusion_workflow_epoch,element_key,trimmable,require_conclusion)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,0,$14,$15,$16)`, actor.TenantID, projectID, source.ID, binding.nodeID, workflowID, epoch,
-		binding.ID, source.configRevision, created.ID, binding.RequireCompletion, binding.ConclusionNodeID,
+		binding.ID, source.configRevision, staged.Record.ID, binding.RequireCompletion, binding.ConclusionNodeID,
 		conclusionWorkflowID, conclusionFlowConfigRevision, binding.ElementKey, binding.Trimmable, binding.RequireConclusion); err != nil {
 		return Record{}, err
 	}
-	created.deliverableBudget = remaining
-	if err := finishRecordWithInitialLinks(ctx, access, created, initialLinks); err != nil {
+	staged.DeliverableBudget = remaining
+	if err := pipeline.FinishRecordCreationTx(ctx, tx, accessCtx, staged, true); err != nil {
 		return Record{}, err
 	}
-	return created.Record, nil
+	return storeRecordFromWorkItem(staged.Record), nil
 }
 
 func validateAutomationPlanDeliverables(ctx context.Context, access recordAccess, source recordCreation, remaining *int) error {
@@ -137,28 +160,56 @@ func validateAutomationPlanDeliverables(ctx context.Context, access recordAccess
 }
 
 func validatePlanDeliverableGeneration(ctx context.Context, access recordAccess, source recordCreation, remaining *int, automation bool) error {
-	for _, binding := range source.planDeliverableBindings() {
+	bindings := source.planDeliverableBindings()
+	if len(bindings) == 0 {
+		return nil
+	}
+	pipeline, err := recordPipelineFrom(ctx)
+	if err != nil {
+		return err
+	}
+	accessCtx, err := workItemAccessFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
+	for _, binding := range bindings {
 		input, err := binding.recordInput(remaining)
 		if err != nil {
 			return err
 		}
-		created, err := prepareRecordCreation(ctx, access.tx, access, access.actor, access.projectID, source.configRevision, input, false)
+		prepared, err := pipeline.PrepareRecordCreationTx(ctx, access.tx, workitemkit.CreateRecordTxRequest{
+			Access:         accessCtx,
+			ConfigRevision: source.configRevision,
+			Input:          workItemCreateInputFrom(input),
+		}, false)
 		if err != nil {
 			return err
 		}
-		if created.isTask {
+		if prepared.IsTask {
 			return invalidGeneratedTaskDeliverable()
 		}
+		createdRecord := storeRecordFromWorkItem(prepared.Record)
 		if automation {
-			if err := access.checkAutomationRecordAudience(ctx, created.Record); err != nil {
+			if err := access.checkAutomationRecordAudience(ctx, createdRecord); err != nil {
 				return err
 			}
 		}
 		if binding.nodeID == "" && binding.RequireCompletion && statusCategory(source.Workflow, source.Status) == "done" &&
-			statusCategory(created.Workflow, created.Status) != "done" {
+			statusCategory(createdRecord.Workflow, createdRecord.Status) != "done" {
 			return planDeliverableIncomplete()
 		}
-		if err := validatePlanDeliverableGeneration(ctx, access, created, remaining, automation); err != nil {
+		var childFlow *recordFlowSnapshot
+		if prepared.NodeFlow != nil {
+			childFlow = &recordFlowSnapshot{NodeFlow: prepared.NodeFlow}
+		}
+		childSource := recordCreation{
+			Record:           createdRecord,
+			isTask:           prepared.IsTask,
+			configRevision:   prepared.ConfigRevision,
+			flow:             childFlow,
+			taskDeliverables: prepared.TaskDeliverables,
+		}
+		if err := validatePlanDeliverableGeneration(ctx, access, childSource, remaining, automation); err != nil {
 			return err
 		}
 	}

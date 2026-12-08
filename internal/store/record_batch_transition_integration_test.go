@@ -73,7 +73,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	}
 	createBug := func(title, assignee, qa, developer string) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		row, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: "bug", Title: title, WorkflowID: workflow, AssigneeIDs: []string{assignee},
 			RoleAssignments: map[string][]string{"qa": {qa}, "developer": {developer}},
 		}, "")
@@ -111,7 +111,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	batchDenied := createBug("没有批量权限", editor.MemberID, editor.MemberID, other.MemberID)
 	transitionDenied := createBug("没有流转操作权限", other.MemberID, editor.MemberID, editor.MemberID)
 	roleDenied := createBug("没有固定边角色", editor.MemberID, other.MemberID, editor.MemberID)
-	node, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	node, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "流程节点负责状态", RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	}, "")
 	must(t, err)
@@ -198,7 +198,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 			t.Fatalf("ordinary transition preview unexpectedly reports archive: %+v", row)
 		}
 	}
-	fresh, err = repo.UpdateRecord(ctx, owner, project.ID, fresh.ID, store.UpdateRecordInput{
+	fresh, err = updateRecordForTest(repo, ctx, owner, project.ID, fresh.ID, store.UpdateRecordInput{
 		Revision: fresh.Revision, Values: map[string]json.RawMessage{privateField: json.RawMessage(`"hidden after preview"`)},
 	})
 	must(t, err)
@@ -230,9 +230,9 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	assertHTTPError(editorServer, "apply", oldIntent, key, http.StatusConflict, "stale_config_revision")
 	originalTitle := fresh.Title
 	updatedTitle := "预览后修改过标题"
-	fresh, err = repo.UpdateRecord(ctx, owner, project.ID, fresh.ID, store.UpdateRecordInput{Revision: fresh.Revision, Title: &updatedTitle})
+	fresh, err = updateRecordForTest(repo, ctx, owner, project.ID, fresh.ID, store.UpdateRecordInput{Revision: fresh.Revision, Title: &updatedTitle})
 	must(t, err)
-	fresh, err = repo.UpdateRecord(ctx, owner, project.ID, fresh.ID, store.UpdateRecordInput{
+	fresh, err = updateRecordForTest(repo, ctx, owner, project.ID, fresh.ID, store.UpdateRecordInput{
 		Revision: fresh.Revision, Title: &originalTitle,
 	})
 	must(t, err)

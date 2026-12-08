@@ -39,7 +39,7 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	must(t, err)
 	createRecord := func(project store.Project, kind, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -233,9 +233,9 @@ func TestProjectDefinitionDraftPreviewReportsBlockersOnPostgres(t *testing.T) {
 	must(t, err)
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(owner), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	origin, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付"}, "")
+	origin, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付"}, "")
 	must(t, err)
-	peer, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "外部缺陷"}, "")
+	peer, err := createRecordForTest(repo, ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "外部缺陷"}, "")
 	must(t, err)
 	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), project.ID, origin.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: peer.ID,

@@ -36,10 +36,10 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "制作交付",
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "制作交付",
 		RoleAssignments: map[string][]string{"lead": {author.MemberID}, "developer": {peer.MemberID}, "qa": {peer.MemberID}}}, "")
 	must(t, err)
-	child, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "regular-task", Title: "资料核对", OwnerID: item.ID}, "")
+	child, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "regular-task", Title: "资料核对", OwnerID: item.ID}, "")
 	must(t, err)
 	input := planningfixture.CreateWorkTimeEntryInput{NodeID: "intake", WorkDate: "2026-12-03", Minutes: 75, Description: "  核对交付材料  "}
 	_, err = store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, peer, project.ID, item.ID, input, "unassigned")
@@ -126,7 +126,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	_, err = store.PlanningForTest(repo).ListWorkTimeEntries(ctx, author, project.ID, item.ID, query)
 	requireStatus(t, err, http.StatusBadRequest)
 
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"lead": {peer.MemberID}, "developer": {author.MemberID}, "qa": {peer.MemberID}}})
 	must(t, err)
 	prior, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "retry-first")

@@ -25,7 +25,7 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "周期自动化验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "预览样本",
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "预览样本",
 		Values: map[string]json.RawMessage{"eligible": json.RawMessage("true")}}, "")
 	must(t, err)
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))

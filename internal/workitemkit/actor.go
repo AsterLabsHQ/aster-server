@@ -11,6 +11,24 @@ type Actor struct {
 	authz.Subject
 	Bearer    authz.InstallationBearer
 	RequestID string
+	// SystemTenantID carries the tenant ID for internal system actors (such as
+	// cross-space sync jobs) that have no member or application subject.
+	SystemTenantID string
+}
+
+// TenantID returns the subject tenant ID, falling back to SystemTenantID for
+// internal system actors.
+func (actor Actor) TenantID() string {
+	if id := actor.Subject.TenantID(); id != "" {
+		return id
+	}
+	return actor.SystemTenantID
+}
+
+// IsSystem reports whether the actor represents an internal tenant-scoped
+// system command without a member or application subject.
+func (actor Actor) IsSystem() bool {
+	return actor.Subject == (authz.Subject{}) && actor.SystemTenantID != ""
 }
 
 // IsApplication reports whether the actor represents an application

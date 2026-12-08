@@ -70,7 +70,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	min := func(value int) *int { return &value }
 	newParent := func(title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "delivery", Title: title, RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {first.MemberID}},
 		}, "")
 		must(t, err)
@@ -85,7 +85,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	}
 	createTask := func(parent store.Record, nodeID, title, memberID string, value store.Schedule) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "timeline-task", Title: title, OwnerID: parent.ID, OwnerNodeID: nodeID, AssigneeIDs: []string{memberID}, Schedule: &value,
 		}, "")
 		must(t, err)
@@ -105,7 +105,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	setPlan(gapped, store.RecordPlanNodeSchedule{NodeID: "intake", Schedule: store.Schedule{StartDate: monday, DueDate: friday, EstimateMinutes: min(60)}})
 	createTask(gapped, "intake", "周一的工作", first.MemberID, store.Schedule{StartDate: monday, DueDate: monday, EstimateMinutes: min(30)})
 	createTask(gapped, "intake", "周五的工作", first.MemberID, store.Schedule{StartDate: friday, DueDate: friday, EstimateMinutes: min(30)})
-	status, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	status, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "timeline-work", Title: "状态流整体排期", RoleAssignments: map[string][]string{"lead": {first.MemberID}},
 		Values: map[string]json.RawMessage{"dates": json.RawMessage(`{"startDate":"2026-12-07","endDate":"2026-12-09"}`), "minutes": json.RawMessage(`75`)},
 	}, "")
@@ -193,7 +193,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	wrongScope.Cursor, wrongScope.IncludeUnscheduled = page.NextCursor, true
 	_, err = queryPanoramaWorkloadTimeline(repo, ctx, viewer, view.ID, wrongScope)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, ordinary.ID, store.UpdateRecordInput{Revision: ordinary.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, ordinary.ID, store.UpdateRecordInput{Revision: ordinary.Revision,
 		Schedule: &store.Schedule{StartDate: wednesday, DueDate: thursday, EstimateMinutes: min(44)},
 	})
 	must(t, err)
@@ -229,7 +229,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	}
 	nested := func(owner store.Record, nodeID string) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "timeline-nested", Title: "拥有自己节点的任务", OwnerID: owner.ID, OwnerNodeID: nodeID,
 			RoleAssignments: map[string][]string{"lead": {first.MemberID}}, AssigneeIDs: []string{first.MemberID},
 			Schedule: &store.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: min(800)},

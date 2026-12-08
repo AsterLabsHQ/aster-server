@@ -69,7 +69,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	must(t, err)
 	create := func(typeID, ownerID string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: typeID, OwnerID: ownerID}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: typeID, OwnerID: ownerID}, "")
 		must(t, err)
 		return item
 	}
@@ -78,11 +78,11 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	childOfPrivate := create("privacy-task", initiallyPrivate.ID)
 	childOfPublic := create("privacy-task", initiallyPublic.ID)
 	changed := create("delivery", "")
-	secretOnly, err := repo.UpdateRecord(ctx, admin, project.ID, changed.ID, store.UpdateRecordInput{Revision: changed.Revision,
+	secretOnly, err := updateRecordForTest(repo, ctx, admin, project.ID, changed.ID, store.UpdateRecordInput{Revision: changed.Revision,
 		Values: map[string]json.RawMessage{"secret-note": json.RawMessage(`"first restricted edit"`)}})
 	must(t, err)
 	title := "同时修改标题、公开字段和受限字段"
-	mixed, err := repo.UpdateRecord(ctx, admin, project.ID, changed.ID, store.UpdateRecordInput{Revision: secretOnly.Revision, Title: &title,
+	mixed, err := updateRecordForTest(repo, ctx, admin, project.ID, changed.ID, store.UpdateRecordInput{Revision: secretOnly.Revision, Title: &title,
 		Values: map[string]json.RawMessage{"public-note": json.RawMessage(`"public edit"`), "secret-note": json.RawMessage(`"second restricted edit"`)}})
 	must(t, err)
 
@@ -289,7 +289,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	t.Run("public updates straddling a hidden edit have the same body", func(t *testing.T) {
 		updateNote := func(revision int64, field, value string) store.Record {
 			t.Helper()
-			result, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: revision,
+			result, err := updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: revision,
 				Values: map[string]json.RawMessage{field: json.RawMessage(value)}})
 			must(t, err)
 			return result

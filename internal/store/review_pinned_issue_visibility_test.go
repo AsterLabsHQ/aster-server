@@ -35,7 +35,7 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 
 	create := func() store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: "requirement", Title: "Review item", RoleAssignments: map[string][]string{"pm": {owner.MemberID}},
 		}, "")
 		must(t, err)

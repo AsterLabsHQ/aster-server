@@ -65,7 +65,7 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	})
 	create := func(project store.Project, typeID, title string, cells map[string]json.RawMessage) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, Values: cells}, "")
+		row, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, Values: cells}, "")
 		must(t, err)
 		return row
 	}

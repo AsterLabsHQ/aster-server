@@ -148,7 +148,7 @@ func newNotificationLockFixture(t *testing.T, db *sql.DB, repo *store.Store, not
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(f.admin), f.projectID, member, "viewer")
 		must(t, err)
 	}
-	item, err := repo.CreateRecord(ctx, f.admin, f.projectID, store.CreateRecordInput{TypeID: "issue", Title: "并发通知锁范围"}, "")
+	item, err := createRecordForTest(repo, ctx, f.admin, f.projectID, store.CreateRecordInput{TypeID: "issue", Title: "并发通知锁范围"}, "")
 	must(t, err)
 	f.recordID = item.ID
 	// Seed real audit/outbox events before invoking the follower writer on

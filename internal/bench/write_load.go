@@ -437,6 +437,14 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 		}
 	}
 
+	txManager := platformdb.NewTxManager(db)
+	workItems := api.NewWorkItemService(txManager, repo)
+	adminSubject, err := m.Admin.AuthorizationSubject()
+	if err != nil {
+		return WriteScenarioResult{}, fmt.Errorf("admin subject: %w", err)
+	}
+	adminWorkItemActor := domainworkitem.Actor{Subject: adminSubject, RequestID: m.Admin.RequestID}
+
 	// Pre-seed per-project writable pools with a few freshly created requirement-node-flow records
 	// so writers can immediately update, transition nodes, and comment from t=0 without empty pools.
 	pools := make(map[string]*projectWritePool, len(projectIDs))
@@ -445,7 +453,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 		pools[pid] = pool
 		// Seed 3 active node-flow records per project before snapshot so baseline counters are clean.
 		for j := 0; j < 3; j++ {
-			rec, err := repo.CreateRecord(ctx, m.Admin, pid, store.CreateRecordInput{
+			rec, err := workItems.CreateRecord(ctx, adminWorkItemActor, pid, domainworkitem.CreateWorkItemInput{
 				TypeID:     "requirement",
 				WorkflowID: "requirement-node-flow",
 				Title:      fmt.Sprintf("Write Bench Seed %s-%d", pid, j),
@@ -492,8 +500,6 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	var workerWG sync.WaitGroup
 
 	// 2 automation worker goroutines
-	txManager := platformdb.NewTxManager(db)
-	workItems := api.NewWorkItemService(txManager, repo)
 	for w := 0; w < 2; w++ {
 		workerWG.Add(1)
 		go func() {
@@ -598,6 +604,8 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 				actor = m.RestrictedMember
 				mentionTarget = m.Admin.MemberID
 			}
+			actorSubject, _ := actor.AuthorizationSubject()
+			workItemActor := domainworkitem.Actor{Subject: actorSubject, RequestID: actor.RequestID}
 			seq := 0
 			for time.Now().Before(loadDeadline) && ctx.Err() == nil {
 				seq++
@@ -606,7 +614,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 				case roll < 25:
 					// Create work item (admin creates node-flow requirements with role assignments;
 					// regular editor creates status-flow requirements without admin-only role overrides).
-					createInput := store.CreateRecordInput{
+					createInput := domainworkitem.CreateWorkItemInput{
 						TypeID: "requirement",
 						Title:  fmt.Sprintf("Load W%d-%d", workerID, seq),
 						Values: map[string]json.RawMessage{
@@ -625,7 +633,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 						}
 					}
 					t0 := time.Now()
-					rec, err := repo.CreateRecord(ctx, actor, pid, createInput, "")
+					rec, err := workItems.CreateRecord(ctx, workItemActor, pid, createInput, "")
 					d := time.Since(t0)
 					if err != nil {
 						buckets["create_record"].recordError(err)
@@ -644,7 +652,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					}
 					scoreRaw := json.RawMessage(fmt.Sprintf("%d", 100+rng.IntN(900)))
 					t0 := time.Now()
-					updated, err := repo.UpdateRecord(ctx, actor, pid, rec.id, store.UpdateRecordInput{
+					updated, err := workItems.UpdateRecord(ctx, workItemActor, pid, rec.id, domainworkitem.RecordValuesUpdateInput{
 						Revision: rec.revision,
 						Values: map[string]json.RawMessage{
 							"requirement_score": scoreRaw,

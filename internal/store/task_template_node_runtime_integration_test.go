@@ -91,7 +91,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title, workflow string, selection *store.CreateRecordTaskTemplateInput, key string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title, WorkflowID: workflow,
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title, WorkflowID: workflow,
 			TaskTemplate: selection, RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {owner.MemberID}}}, key)
 		must(t, err)
 		return record
@@ -117,7 +117,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 		t.Helper()
 		record, err := readWorkItemRecord(repo, ctx, owner, project.ID, recordID)
 		must(t, err)
-		return repo.UpdateRecord(ctx, owner, project.ID, recordID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		return updateRecordForTest(repo, ctx, owner, project.ID, recordID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 	}
 	complete := func(recordID string) {
 		t.Helper()
@@ -170,7 +170,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if replayed.ID != parent.ID || !slices.Equal(replayed.TaskTemplateApplication.TaskIDs, parent.TaskTemplateApplication.TaskIDs) {
 		t.Fatalf("parent replay created different work: %+v", replayed)
 	}
-	parentForEditor, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{
+	parentForEditor, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "编辑者创建预置节点任务"}, "")
 	must(t, err)
 	if parentForEditor.TaskTemplateApplication == nil || len(parentForEditor.TaskTemplateApplication.TaskIDs) != 3 {
@@ -211,7 +211,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if other.TaskTemplateApplication == nil || other.TaskTemplateApplication.TemplateID != "generic" {
 		t.Fatalf("wrong workflow's default was not skipped: %+v", other)
 	}
-	visibleFallback, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "有可读的通用默认工序", WorkflowID: "hidden-flow"}, "")
+	visibleFallback, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "有可读的通用默认工序", WorkflowID: "hidden-flow"}, "")
 	must(t, err)
 	if visibleFallback.TaskTemplateApplication == nil || visibleFallback.TaskTemplateApplication.TemplateID != "generic" {
 		t.Fatalf("unreadable scoped fallback blocked the readable generic fallback: %+v", visibleFallback)
@@ -224,7 +224,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "task_template_parent_workflow_mismatch")
 
 	existing := create("已启动的交付事项", "", &store.CreateRecordTaskTemplateInput{Skip: true}, "")
-	fresh, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{
+	fresh, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "编辑者创建带模板的交付事项",
 	}, "")
 	must(t, err)
@@ -324,23 +324,23 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "admin")
 	must(t, err)
-	createdRestricted, err := repo.CreateRecord(ctx, editor, project.ID, createRestricted, key)
+	createdRestricted, err := createRecordForTest(repo, ctx, editor, project.ID, createRestricted, key)
 	must(t, err)
 	if createdRestricted.TaskTemplateApplication == nil || len(createdRestricted.TaskTemplateApplication.TaskIDs) != 1 {
 		t.Fatalf("original create receipt did not return the authorized preset: %+v", createdRestricted)
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	stillAuthorized, err := repo.CreateRecord(ctx, editor, project.ID, createRestricted, key)
+	stillAuthorized, err := createRecordForTest(repo, ctx, editor, project.ID, createRestricted, key)
 	must(t, err)
 	if stillAuthorized.ID != createdRestricted.ID || !reflect.DeepEqual(stillAuthorized.TaskTemplateApplication, createdRestricted.TaskTemplateApplication) {
 		t.Fatalf("create-only actor lost authorized retry metadata: %+v", stillAuthorized)
 	}
-	_, err = repo.UpdateRecord(ctx, owner, project.ID, createdRestricted.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, owner, project.ID, createdRestricted.ID, store.UpdateRecordInput{
 		Revision: createdRestricted.Revision, RoleAssignments: map[string][]string{"lead": {owner.MemberID}},
 	})
 	must(t, err)
-	redacted, err := repo.CreateRecord(ctx, editor, project.ID, createRestricted, key)
+	redacted, err := createRecordForTest(repo, ctx, editor, project.ID, createRestricted, key)
 	must(t, err)
 	if redacted.ID != createdRestricted.ID || redacted.TaskTemplateApplication != nil {
 		t.Fatalf("create replay leaked former restricted application metadata: %+v", redacted)

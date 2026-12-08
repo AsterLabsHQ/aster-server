@@ -1,15 +1,21 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 
 	"ones.local/backend/internal/automationkit"
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/reviewkit"
+	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/testworld/automationfixture"
 	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/notificationfixture"
 	"ones.local/backend/internal/testworld/reviewfixture"
 	"ones.local/backend/internal/testworld/searchfixture"
 	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func NewTestAutomationStore(db *sql.DB, opts ...StoreOption) *Store {
@@ -26,10 +32,23 @@ func AutomationServiceForTest(repo *Store) *automationfixture.Service {
 	if repo.reviewWriter.MoveReviewIssueGates == nil {
 		repo.reviewWriter = reviewfixture.DomainWriter()
 	}
-	if repo.workItemWriter.AttachmentClaims == nil {
-		repo.workItemWriter = workitemfixture.DomainWriter()
+	crossSpaceHooks := CrossSpaceServiceForTest(repo).Hooks()
+	workItems := WorkItemServiceForTest(repo)
+	workItemWriter := workItems.Writer()
+	collaborators := AutomationCollaborators(crossSpaceHooks, repo.reviewWriter, repo.searchWriter, repo.recordFlowWriter, workItemWriter)
+	withWriters := func(ctx context.Context) context.Context {
+		return workitemkit.WithWriter(definitionkit.WithProjectRecordFlowWriter(reviewkit.WithWriter(searchkit.WithWriter(crossspacekit.WithHooks(ctx, crossSpaceHooks), repo.searchWriter), repo.reviewWriter), repo.recordFlowWriter), workItemWriter)
 	}
-	return automationfixture.New(repo.db, AutomationCollaborators(CrossSpaceServiceForTest(repo).Hooks(), repo.reviewWriter, repo.searchWriter, repo.recordFlowWriter, repo.workItemWriter), repo.notificationWriter)
+	collaborators.Worker.TransitionWorkItem = func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
+		return workItems.TransitionAutomationWorkItemTx(withWriters(ctx), tx, input)
+	}
+	collaborators.Worker.UpdateWorkItemFields = func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
+		return workItems.UpdateAutomationWorkItemFieldsTx(withWriters(ctx), tx, input)
+	}
+	collaborators.Worker.CreateWorkItem = func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
+		return workItems.CreateAutomationWorkItemTx(withWriters(ctx), tx, input)
+	}
+	return automationfixture.New(repo.db, collaborators, repo.notificationWriter)
 }
 
 // AutomationActorForTest carries the fixture's authenticated actor into the automation service.

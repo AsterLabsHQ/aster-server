@@ -1,10 +1,7 @@
 package store
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
-	"fmt"
 )
 
 type projectSampleRecord struct {
@@ -47,44 +44,6 @@ func projectTemplateSampleTypeIssues(templateID string, types []Type) []Configur
 		}
 	}
 	return issues
-}
-
-func seedProjectTemplateSamples(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, revision int64, templateID string) error {
-	factory := builtinProjectSamples[templateID]
-	if factory == nil {
-		return invalid("sample_data_unavailable", "此模板没有示例数据")
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
-	if err != nil {
-		return err
-	}
-	sample := factory()
-	recordIDs := make(map[string]string, len(sample.records))
-	seeds := make([]string, 0, len(sample.records))
-	for _, record := range sample.records {
-		input := record.input
-		if input.OwnerID != "" {
-			var exists bool
-			input.OwnerID, exists = recordIDs[input.OwnerID]
-			if !exists {
-				return fmt.Errorf("sample record %q has an unresolved parent", record.key)
-			}
-		}
-		created, err := createRecordInTransaction(ctx, tx, access, actor, projectID, revision, input)
-		if err != nil {
-			return err
-		}
-		recordIDs[record.key] = created.ID
-		seeds = append(seeds, created.ID)
-	}
-	for _, link := range sample.links {
-		link.SourceID, link.TargetID = recordIDs[link.SourceID], recordIDs[link.TargetID]
-		if err := createLinkInTransaction(ctx, access, link); err != nil {
-			return err
-		}
-	}
-	_, err = reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, seeds...)
-	return err
 }
 
 func softwareTemplateSamples() projectTemplateSample {

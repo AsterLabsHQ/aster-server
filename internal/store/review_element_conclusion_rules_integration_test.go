@@ -53,7 +53,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 
 	create := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {owner.MemberID}},
 		}, "")
 		must(t, err)
@@ -72,7 +72,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 		record, err := readWorkItemRecord(repo, ctx, admin, project.ID, id)
 		must(t, err)
 		if !slices.Contains(record.RoleAssignments["owner"], admin.MemberID) {
-			_, err = repo.UpdateRecord(ctx, admin, project.ID, id, store.UpdateRecordInput{
+			_, err = updateRecordForTest(repo, ctx, admin, project.ID, id, store.UpdateRecordInput{
 				Revision: record.Revision, RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
 			})
 			must(t, err)

@@ -145,7 +145,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "延期流程", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "带排期的流程", RoleAssignments: map[string][]string{
 			"lead": {admin.MemberID}, "qa": {admin.MemberID},
 		},
@@ -219,7 +219,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 		{"wrong JSON type", `20260101`},
 	} {
 		t.Run(legacy.name, func(t *testing.T) {
-			item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 				TypeID: "delivery", Title: legacy.name, RoleAssignments: map[string][]string{
 					"lead": {admin.MemberID}, "qa": {admin.MemberID},
 				},

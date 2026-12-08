@@ -65,7 +65,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	}
 	create := func(title string, assignees ...string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "gate", Title: title, AssigneeIDs: assignees,
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "gate", Title: title, AssigneeIDs: assignees,
 			Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"评审备注保密"`)},
 		}, "")
 		must(t, err)

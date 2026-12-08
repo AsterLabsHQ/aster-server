@@ -80,9 +80,9 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		Mappings: []store.CrossSpaceSyncFieldMapping{{SourceFieldID: "extended", TargetFieldID: "extended"}},
 	})
 	must(t, err)
-	from, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "delivery", Title: "来源"}, "")
+	from, err := createRecordForTest(repo, ctx, owner, source.ID, store.CreateRecordInput{TypeID: "delivery", Title: "来源"}, "")
 	must(t, err)
-	to, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "目标"}, "")
+	to, err := createRecordForTest(repo, ctx, owner, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "目标"}, "")
 	must(t, err)
 	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
@@ -107,7 +107,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		}
 	}
 	assertRosters(nil)
-	_, err = repo.UpdateRecord(ctx, owner, source.ID, from.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, owner, source.ID, from.ID, store.UpdateRecordInput{
 		Revision: from.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	must(t, err)
@@ -206,9 +206,9 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	from, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源项"}, "")
+	from, err := createRecordForTest(repo, ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源项"}, "")
 	must(t, err)
-	to, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "接收项",
+	to, err := createRecordForTest(repo, ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "接收项",
 		Values: map[string]json.RawMessage{"receive-note": json.RawMessage(`"seed"`), "evidence": json.RawMessage(`"unrelated"`)}}, "")
 	must(t, err)
 	connect := func() store.CrossSpaceRecordLink {
@@ -243,7 +243,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 		t.Helper()
 		current, err := readWorkItemRecord(repo, ctx, owner, projectID, record.ID)
 		must(t, err)
-		*record, err = repo.UpdateRecord(ctx, owner, projectID, record.ID, store.UpdateRecordInput{Revision: current.Revision, Values: fields})
+		*record, err = updateRecordForTest(repo, ctx, owner, projectID, record.ID, store.UpdateRecordInput{Revision: current.Revision, Values: fields})
 		must(t, err)
 	}
 	latest := func() store.CrossSpaceSyncRun {

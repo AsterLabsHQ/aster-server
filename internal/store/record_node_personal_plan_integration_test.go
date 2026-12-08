@@ -45,7 +45,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "多人计划", TypeID: "delivery",
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: "多人计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {first.MemberID}}}, "")
 	must(t, err)
 	planning := store.PlanningForTest(repo)
@@ -93,7 +93,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		!requireNodeState(t, otherFlow, "intake", "active").CanReadPersonalPlan {
 		t.Fatal("node-flow planning capability did not match the current read boundary")
 	}
-	hidden, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	hidden, err := updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"hidden correction"`)},
 	})
 	must(t, err)
@@ -179,7 +179,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	secondBeforeRoleChange := read(second)
 	currentRecord, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: currentRecord.Revision,
+	updated, err := updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: currentRecord.Revision,
 		RoleAssignments: map[string][]string{"lead": {second.MemberID}, "developer": {first.MemberID}},
 	})
 	must(t, err)
@@ -189,7 +189,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	}
 	_, err = write(second, secondBeforeRoleChange, nil)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision,
 		RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {first.MemberID}},
 	})
 	must(t, err)
@@ -251,7 +251,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	}
 	_, err = write(first, retained, scheduleA)
 	requireDomainError(t, err, http.StatusForbidden, "node_personal_plan_edit_forbidden")
-	newItem, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "新版排期", TypeID: "delivery"}, "")
+	newItem, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: "新版排期", TypeID: "delivery"}, "")
 	must(t, err)
 	newPlan, err := planning.GetRecordNodePersonalPlan(ctx, admin, project.ID, newItem.ID, "intake")
 	must(t, err)

@@ -61,16 +61,16 @@ func exerciseProjectMembership(t *testing.T, db *sql.DB, repo *store.Store, admi
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(editor), project.ID, "chen", "viewer")
 	requireStatus(t, err, http.StatusForbidden)
 
-	item, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "后台权限修订", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
 	requireStatus(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID), http.StatusConflict)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "只读不能新增"}, "")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "只读不能新增"}, "")
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: item.Revision, AssigneeIDs: []string{},
 	})
 	must(t, err)

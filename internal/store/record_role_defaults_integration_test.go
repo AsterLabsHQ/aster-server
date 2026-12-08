@@ -90,7 +90,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	if otherForm.RoleDefaultsRevision == nil || *otherForm.RoleDefaultsRevision != zero || len(otherForm.RoleDefaultBindings) != 0 {
 		t.Fatalf("a second project inherited mapped people from the same template: %+v", otherForm)
 	}
-	_, err = repo.CreateRecord(ctx, editor, other.ID, store.CreateRecordInput{TypeID: issue.ID, Title: "人员未配置"}, "")
+	_, err = createRecordForTest(repo, ctx, editor, other.ID, store.CreateRecordInput{TypeID: issue.ID, Title: "人员未配置"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_role")
 
 	counts := func() [3]int {
@@ -106,24 +106,24 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	before := counts()
 	input := store.CreateRecordInput{TypeID: issue.ID, Title: "按条件分配人员", ExpectedRoleDefaultsRevision: &zero,
 		TaskTemplate: &store.CreateRecordTaskTemplateInput{ID: "quality-pack"}}
-	_, err = repo.CreateRecord(ctx, editor, project.ID, input, "role-defaults-create")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, input, "role-defaults-create")
 	requireDomainError(t, err, http.StatusConflict, "stale_role_defaults_revision")
 	input.ExpectedRoleDefaultsRevision = &initial
 	input.Values = map[string]json.RawMessage{"memo": json.RawMessage(`"尝试创建时使用自动分配的角色写字段"`)}
-	_, err = repo.CreateRecord(ctx, editor, project.ID, input, "role-defaults-create")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, input, "role-defaults-create")
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	input.Values = nil
 	input.RoleAssignments = map[string][]string{"qa": {editor.MemberID}}
-	_, err = repo.CreateRecord(ctx, editor, project.ID, input, "role-defaults-create")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, input, "role-defaults-create")
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	input.RoleAssignments = map[string][]string{"qa": {}}
-	_, err = repo.CreateRecord(ctx, owner, project.ID, input, "")
+	_, err = createRecordForTest(repo, ctx, owner, project.ID, input, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_role")
 	if after := counts(); after != before {
 		t.Fatalf("rejected create wrote records, audits or events: %v -> %v", before, after)
 	}
 	input.RoleAssignments = nil
-	first, err := repo.CreateRecord(ctx, editor, project.ID, input, "role-defaults-create")
+	first, err := createRecordForTest(repo, ctx, editor, project.ID, input, "role-defaults-create")
 	must(t, err)
 	if first.WorkflowID != "hotfix" || !slices.Equal(first.RoleAssignments["qa"], []string{editor.MemberID}) ||
 		len(first.RoleAssignments["developer"]) != 0 || first.TaskTemplateApplication == nil || len(first.TaskTemplateApplication.TaskIDs) != 1 {
@@ -139,7 +139,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	if detail.RoleDefaultsRevision != nil || len(detail.RoleDefaultRules)+len(detail.RoleDefaultBindings) != 0 {
 		t.Fatalf("detail form received create-only default configuration: %+v", detail)
 	}
-	changed, err := repo.UpdateRecord(ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision,
+	changed, err := updateRecordForTest(repo, ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision,
 		Values: map[string]json.RawMessage{"switch": json.RawMessage(`false`), "memo": json.RawMessage(`"持有角色后修改"`)},
 	})
 	must(t, err)
@@ -149,17 +149,17 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 
 	latest := updateBindings(initial, "zhou")
 	input.ExpectedRoleDefaultsRevision = &latest
-	replay, err := repo.CreateRecord(ctx, editor, project.ID, input, "role-defaults-create")
+	replay, err := createRecordForTest(repo, ctx, editor, project.ID, input, "role-defaults-create")
 	must(t, err)
 	if replay.ID != first.ID || !slices.Equal(replay.RoleAssignments["qa"], []string{editor.MemberID}) {
 		t.Fatalf("mapping edit changed a committed idempotent record: %+v", replay)
 	}
-	ordinary, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: issue.ID, Title: "手动选择常规流程", WorkflowID: "ordinary"}, "")
+	ordinary, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: issue.ID, Title: "手动选择常规流程", WorkflowID: "ordinary"}, "")
 	must(t, err)
 	if !slices.Equal(ordinary.RoleAssignments["qa"], []string{owner.MemberID}) || len(ordinary.RoleAssignments["developer"]) != 2 {
 		t.Fatalf("manual workflow did not use the appropriate rule fallback and multiple-person assignment: %+v", ordinary)
 	}
-	manuallyAssigned, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	manuallyAssigned, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: issue.ID, Title: "明确覆盖角色默认人员", WorkflowID: "ordinary", RoleAssignments: map[string][]string{"qa": {editor.MemberID}, "developer": {}},
 	}, "")
 	must(t, err)
@@ -199,17 +199,17 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 		t.Fatalf("application received project roster mapping metadata: %+v", appForm)
 	}
 	appInput := store.CreateRecordInput{TypeID: issue.ID, Title: "应用创建的缺陷", RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}
-	_, err = repo.CreateRecord(ctx, app, project.ID, appInput, "")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, appInput, "")
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	appInput.RoleAssignments = nil
-	appCreated, err := repo.CreateRecord(ctx, app, project.ID, appInput, "")
+	appCreated, err := createRecordForTest(repo, ctx, app, project.ID, appInput, "")
 	must(t, err)
 	if !slices.Equal(appCreated.RoleAssignments["qa"], []string{"zhou"}) {
 		t.Fatalf("the configured role assignment was not applied to the application's record: %+v", appCreated)
 	}
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(owner), project.ID, "zhou"))
-	_, err = repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: issue.ID, Title: "预览成员已退出", ExpectedRoleDefaultsRevision: &latest}, "")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: issue.ID, Title: "预览成员已退出", ExpectedRoleDefaultsRevision: &latest}, "")
 	requireDomainError(t, err, http.StatusConflict, "stale_role_defaults_revision")
-	_, err = repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: issue.ID, Title: "命中已解绑的规则"}, "")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: issue.ID, Title: "命中已解绑的规则"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_role")
 }

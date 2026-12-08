@@ -36,7 +36,7 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 
 	create := func(project store.Project, typeID, ownerID, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, OwnerID: ownerID, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, OwnerID: ownerID, Title: title}, "")
 		must(t, err)
 		return item
 	}

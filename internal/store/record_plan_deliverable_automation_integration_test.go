@@ -36,7 +36,7 @@ func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T)
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动化母项"},
 	})
 	must(t, err)
-	source, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "trigger", Title: "开始自动化"}, "")
+	source, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "trigger", Title: "开始自动化"}, "")
 	must(t, err)
 	history, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, source.ID, store.RecordPageQuery{})
 	must(t, err)

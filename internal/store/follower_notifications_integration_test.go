@@ -30,7 +30,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, admin.MemberID, "admin")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "改名前"}, "")
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "改名前"}, "")
 	must(t, err)
 	for _, member := range []store.Principal{owner, admin, viewer} {
 		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(member), project.ID, item.ID, "", true))
@@ -52,19 +52,19 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 		return page.Items[index]
 	}
 	title := "账号工单私有标题"
-	item, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
+	item, err = updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
 	must(t, err)
 	if page := inbox(viewer); len(page.Items) != 0 {
 		t.Fatalf("plain update sent a follower notice: %+v", page)
 	}
 	status := "reviewing"
-	item, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &status})
+	item, err = updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &status})
 	must(t, err)
 	stateNotice := findNotice(inbox(viewer), "work_item.status_changed")
 	if stateNotice.Content.Link == nil || stateNotice.Content.Link.WorkItemID != item.ID || stateNotice.Actionable {
 		t.Fatalf("status notice lost normal target or exposed unexpected action: %+v", stateNotice)
 	}
-	item, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID,
+	item, err = updateRecordForTest(repo, ctx, owner, project.ID, item.ID,
 		store.UpdateRecordInput{Revision: item.Revision, AssigneeIDs: []string{owner.MemberID}})
 	must(t, err)
 	findNotice(inbox(viewer), "work_item.assignees_changed")
@@ -185,14 +185,14 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member, role)
 		must(t, err)
 	}
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点关注事项",
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点关注事项",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {reviewer.MemberID}},
 	}, "")
 	must(t, err)
 	for _, member := range []store.Principal{viewer, reviewer, admin} {
 		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(member), project.ID, item.ID, "", true))
 	}
-	item, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	item, err = updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {reviewer.MemberID}, "observer": {admin.MemberID}},
 	})
 	must(t, err)
@@ -235,7 +235,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 	if notices := counts(reviewer, "work_item.node_returned"); len(notices) != 0 {
 		t.Fatalf("node operator received their own notice: %+v", notices)
 	}
-	_, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: flow.Revision,
+	_, err = updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: flow.Revision,
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {reviewer.MemberID}, "observer": {admin.MemberID}},
 	})
 	must(t, err)
@@ -263,7 +263,7 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "仅参与者可见",
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "仅参与者可见",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {removed.MemberID, follower.MemberID}},
 	}, "")
 	must(t, err)
@@ -281,7 +281,7 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 	for _, member := range []store.Principal{removed, follower} {
 		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(member), project.ID, item.ID, "", true))
 	}
-	_, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: flow.Revision,
+	_, err = updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: flow.Revision,
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {follower.MemberID}},
 	})
 	must(t, err)

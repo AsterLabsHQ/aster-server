@@ -82,7 +82,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	filter := &store.RecordQueryFilter{FieldID: stateField, Operator: "eq", Value: json.RawMessage(`"done-panorama"`)}
 	seedRecord := func(projectID, rank, state string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, projectID, store.CreateRecordInput{
+		record, err := createAPITestRecord(t, newWorkItemTestService(db, repo), ctx, owner, projectID, store.CreateRecordInput{
 			TypeID: typeID, Title: "容量发布 " + rank, Values: map[string]json.RawMessage{
 				stateField: json.RawMessage(`"` + state + `"`), rankField: json.RawMessage(rank),
 			},

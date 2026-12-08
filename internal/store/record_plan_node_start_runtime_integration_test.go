@@ -31,7 +31,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			in.RoleAssignments = map[string][]string{"lead": {actor.MemberID}, "qa": {actor.MemberID}}
 		}
-		result, err := repo.CreateRecord(ctx, actor, project.ID, in, "")
+		result, err := createRecordForTest(repo, ctx, actor, project.ID, in, "")
 		must(t, err)
 		return result
 	}
@@ -51,7 +51,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 	}
 	move := func(record store.Record, status string) store.Record {
 		t.Helper()
-		result, err := repo.UpdateRecord(ctx, actor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		result, err := updateRecordForTest(repo, ctx, actor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return result
 	}

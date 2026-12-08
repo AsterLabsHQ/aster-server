@@ -27,7 +27,7 @@ func TestMemberNotificationFiltersAndProjectMarkRead(t *testing.T) {
 		must(t, err)
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, recipient.MemberID, "viewer")
 		must(t, err)
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: "delivery", Title: name,
 		}, "")
 		must(t, err)

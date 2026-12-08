@@ -60,10 +60,10 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 		}
 
 		itemInput := store.CreateRecordInput{TypeID: "requirement", Title: "工作项标识验收"}
-		item, err := repo.CreateRecord(ctx, actor, project.ID, itemInput, "system-identity-item")
+		item, err := createRecordForTest(repo, ctx, actor, project.ID, itemInput, "system-identity-item")
 		must(t, err)
 		assertUUIDv7(t, item.ID)
-		replayedItem, err := repo.CreateRecord(ctx, actor, project.ID, itemInput, "system-identity-item")
+		replayedItem, err := createRecordForTest(repo, ctx, actor, project.ID, itemInput, "system-identity-item")
 		must(t, err)
 		if replayedItem.ID != item.ID {
 			t.Fatalf("work item replay changed the ID to %q", replayedItem.ID)

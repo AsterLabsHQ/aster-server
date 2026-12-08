@@ -1,4 +1,4 @@
-package store
+package workitem
 
 import (
 	"context"
@@ -8,28 +8,12 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authzsql"
-	"ones.local/backend/internal/viewskit"
 )
 
-type RecordPageQuery = viewskit.RecordPageQuery
+var errMissingReviewWriter = errors.New("review writer is required")
 
-type ArchivedRecordPage struct {
-	Items      []Record `json:"items"`
-	NextCursor string   `json:"nextCursor,omitempty"`
-}
-
-func recordPageLimit(limit int) (int, error) {
-	if limit == 0 {
-		return 50, nil
-	}
-	if limit < 1 || limit > 100 {
-		return 0, invalid("invalid_limit", "每页工作项数量须为 1 至 100")
-	}
-	return limit, nil
-}
-
-func (s *Store) setRecordArchivedCommand(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision, archived bool) (Record, error) {
-	ctx = s.withNotificationWriter(ctx)
+// SetRecordArchived archives or restores one work item.
+func (s *Service) SetRecordArchived(ctx context.Context, actor Actor, projectID, recordID string, revision WorkItemRevision, archived bool) (Record, error) {
 	if actor.IsApplication() {
 		return Record{}, applicationOperationForbidden()
 	}
@@ -64,24 +48,24 @@ func (s *Store) setRecordArchivedCommand(ctx context.Context, actor Principal, p
 		if err := access.requireRecordLifecycleTopology(ctx, record, action); err != nil {
 			return err
 		}
-		if err := access.checkLifecycleChange(ctx, record, archived, nil); err != nil {
+		if err := s.checkLifecycleChange(ctx, access, record, archived, nil); err != nil {
 			return err
 		}
-		result, err = access.writeLifecycleChange(ctx, record, archived)
+		result, err = s.writeLifecycleChange(ctx, access, record, archived)
 		if err != nil {
 			return err
 		}
 		if archived {
-			if err := access.reconcileClosedReviewIssues(ctx, recordID); err != nil {
+			if err := s.reconcileClosedReviewIssues(ctx, access, recordID); err != nil {
 				return err
 			}
-		} else {
-			changed, err := reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID)
+		} else if s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes != nil {
+			changed, err := s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID)
 			if err != nil {
 				return err
 			}
 			if len(changed) != 0 {
-				result, err = findRecord(ctx, tx, actor.TenantID, projectID, recordID)
+				result, err = findFullRecord(ctx, tx, actor.TenantID(), projectID, recordID)
 				if err != nil {
 					return err
 				}
@@ -100,7 +84,7 @@ func (access recordAccess) loadLifecycleRecord(ctx context.Context, recordID str
 	if err := access.requireVisible(ctx, recordID); err != nil {
 		return Record{}, err
 	}
-	return findRecordIncludingArchived(ctx, access.tx, access.actor.TenantID, access.projectID, recordID)
+	return findFullRecordIncludingArchived(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
 }
 
 func (access recordAccess) requireLifecycleAction(ctx context.Context, record Record, archived, batch bool) error {
@@ -121,30 +105,31 @@ func (access recordAccess) requireLifecycleAction(ctx context.Context, record Re
 }
 
 // earlier contains only rows whose selected change passed every guard in the plan.
-func (access recordAccess) checkLifecycleChange(ctx context.Context, record Record, archived bool, earlier []string) error {
-	tx, tenantID, projectID := access.tx, access.actor.TenantID, access.projectID
+func (s *Service) checkLifecycleChange(ctx context.Context, access recordAccess, record Record, archived bool, earlier []string) error {
+	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
 	if archived {
 		return checkRecordArchiveWithEarlier(ctx, tx, tenantID, projectID, record, earlier)
 	}
 	if err := checkRecordRestore(ctx, tx, tenantID, projectID, record, earlier, nil); err != nil {
 		return err
 	}
-	return access.checkRecordActivationCompatibility(ctx, record)
+	return s.checkRecordActivationCompatibility(ctx, access, record)
 }
 
-func (access recordAccess) checkRecordActivationCompatibility(ctx context.Context, record Record) error {
-	_, dueDate, _ := record.Schedule.columns()
-	if err := validateRecordMilestoneTaskDue(ctx, access, record, dueDate); err != nil {
-		return err
+func (s *Service) checkRecordActivationCompatibility(ctx context.Context, access recordAccess, record Record) error {
+	_, dueDate, _ := scheduleColumns(record.Schedule)
+	if s.planningHooks.PlanDeliverableAndSchedule.ValidateRecordMilestoneTaskDue != nil {
+		if err := s.planningHooks.PlanDeliverableAndSchedule.ValidateRecordMilestoneTaskDue(ctx, access.tx, access.actor, access.projectID, access.admin, access.writing, record, dueDate); err != nil {
+			return err
+		}
 	}
 	if record.HasNodeFlow || len(record.FlowTransitions) > 0 {
-		scope := configScope{tx: access.tx, tenant: access.actor.TenantID, project: access.projectID}
-		return scope.checkPinnedAttachmentForms(ctx, record.TypeID, "", record.ID)
+		return checkPinnedAttachmentForms(ctx, access.tx, access.actor.TenantID(), access.projectID, record.TypeID, "", record.ID)
 	}
 	return nil
 }
 
-func (access recordAccess) writeLifecycleChange(ctx context.Context, record Record, archived bool) (Record, error) {
+func (s *Service) writeLifecycleChange(ctx context.Context, access recordAccess, record Record, archived bool) (Record, error) {
 	result := record
 	var eventType, dateField string
 	var eventDate time.Time
@@ -156,18 +141,15 @@ func (access recordAccess) writeLifecycleChange(ctx context.Context, record Reco
 		eventType, dateField = "work_item.restored", "previousArchivedAt"
 		eventDate, result.ArchivedAt = *record.ArchivedAt, nil
 	}
-	lifecycleWriter, err := recordLifecycleWriterFrom(ctx)
-	if err != nil {
-		return Record{}, err
-	}
-	result.Revision, err = lifecycleWriter.SetRecordArchivedAtTx(ctx, access.tx, access.actor.TenantID, access.projectID, record.ID, result.ArchivedAt, record.Revision)
+	var err error
+	result.Revision, err = recordLifecycleWriter{}.SetRecordArchivedAtTx(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID, result.ArchivedAt, record.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
 	if err != nil {
 		return Record{}, err
 	}
-	if err := appendEvent(ctx, access.tx, access.actor, access.projectID, eventType, recordResource(result), map[string]time.Time{dateField: eventDate}); err != nil {
+	if err := s.appendProjectEvent(ctx, access.tx, access.actor, access.projectID, eventType, recordResource(result), map[string]time.Time{dateField: eventDate}); err != nil {
 		return Record{}, err
 	}
 	return result, nil
@@ -250,7 +232,7 @@ func checkRecordRestore(ctx context.Context, tx *sql.Tx, tenantID, projectID str
 		predecessor := recovered[id]
 		if !slices.Contains(earlier, id) {
 			var err error
-			predecessor, err = findRecordIncludingArchived(ctx, tx, tenantID, projectID, id)
+			predecessor, err = findFullRecordIncludingArchived(ctx, tx, tenantID, projectID, id)
 			if err != nil {
 				return err
 			}
@@ -269,4 +251,34 @@ func (access recordAccess) projectLifecycleResult(ctx context.Context, record Re
 	}
 	result.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.NotDeleted)
 	return result, err
+}
+
+// Archiving or recycling an issue closes it independently of its status.
+// Batch callers invoke this after writing every selected lifecycle change.
+func (s *Service) reconcileClosedReviewIssues(ctx context.Context, access recordAccess, issueIDs ...string) error {
+	if len(issueIDs) == 0 {
+		return nil
+	}
+	query := s.reviewWriterFor(ctx).ClosedIssueSources
+	if query == nil {
+		var hasRows bool
+		if err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM record_review_issues WHERE (tenant_id,project_id)=($1,$2) AND issue_record_id=ANY($3::uuid[])
+		)`, access.actor.TenantID(), access.projectID, issueIDs).Scan(&hasRows); err != nil {
+			return err
+		}
+		if hasRows {
+			return errMissingReviewWriter
+		}
+		return nil
+	}
+	sources, err := query(ctx, access.tx, access.actor.TenantID(), access.projectID, issueIDs)
+	if err != nil {
+		return err
+	}
+	if len(sources) == 0 || s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes == nil {
+		return nil
+	}
+	_, err = s.planningHooks.PlanDeliverableAndSchedule.ReconcileDeliverableAutomaticNodes(ctx, access.tx, access.actor, access.projectID, sources...)
+	return err
 }

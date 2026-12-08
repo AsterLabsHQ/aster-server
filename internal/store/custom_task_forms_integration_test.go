@@ -51,16 +51,16 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		t.Fatalf("create form did not expose its selected field condition and role requirements: %+v", form)
 	}
 	direct := store.CreateRecordInput{TypeID: "qa-task", Title: "显式创建的审验任务", RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}}}
-	_, err = repo.CreateRecord(ctx, admin, project.ID, direct, "")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, direct, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_field")
 	direct.Values = map[string]json.RawMessage{"evidence-needed": json.RawMessage("false")}
-	withoutEvidence, err := repo.CreateRecord(ctx, admin, project.ID, direct, "")
+	withoutEvidence, err := createRecordForTest(repo, ctx, admin, project.ID, direct, "")
 	must(t, err)
 	if withoutEvidence.Values["finding"] != nil || string(withoutEvidence.Values["evidence-needed"]) != "false" {
 		t.Fatalf("an explicitly false condition unexpectedly required or supplied evidence: %+v", withoutEvidence.Values)
 	}
 
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "交付件"}, "")
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "交付件"}, "")
 	must(t, err)
 	buildAssignees := []string{builder.MemberID}
 	reviewAssignees := []string{reviewer.MemberID}
@@ -162,7 +162,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	if len(replayed.Items) != 2 || replayed.Items[1].ID != qa.ID || replayed.Items[1].Status != "review-queue" {
 		t.Fatalf("adoption changed an existing task's pinned workflow or pack replay: %+v", replayed.Items)
 	}
-	newParent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "后续交付件"}, "")
+	newParent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "后续交付件"}, "")
 	must(t, err)
 	application.ExpectedConfigRevision = &adopted.Revision
 	emptyAssignees := []string{}

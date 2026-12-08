@@ -30,7 +30,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "主计划", TypeID: "delivery",
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: "主计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 	must(t, err)
 	zero, duration := 0, 3
@@ -43,7 +43,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	must(t, err)
 	createTask := func(title string, schedule *store.Schedule) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "step", OwnerID: root.ID, Title: title, Schedule: schedule}, "")
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "step", OwnerID: root.ID, Title: title, Schedule: schedule}, "")
 		must(t, err)
 		return task
 	}

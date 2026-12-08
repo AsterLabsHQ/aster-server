@@ -506,6 +506,38 @@ func recordNodeOwnerUnassigned(node ProjectWorkflowNode) error {
 	return conflict("node_assignee_unassigned", "请先为会签节点分配至少一名有效负责人")
 }
 
+func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, record Record) error {
+	if access.admin {
+		return nil
+	}
+	value, err := json.Marshal(record.Values)
+	if err != nil {
+		return err
+	}
+	roles, err := json.Marshal(record.RoleAssignments)
+	if err != nil {
+		return err
+	}
+	memberID := access.memberID()
+	assigned := memberID != "" && slices.Contains(record.AssigneeIDs, memberID)
+	for _, role := range record.RoleAssignments {
+		assigned = assigned || (memberID != "" && slices.Contains(role, memberID))
+	}
+	var allowed bool
+	err = access.tx.QueryRowContext(ctx, `SELECT
+		(kind.visibility = 'project' OR candidate.participant)
+		AND project_record_audience_path_allows_with_candidate(r.tenant_id, r.project_id, r.id,
+			r.created_by_member_id, $6::jsonb, kind.visibility_rules, $4, ARRAY[r.id], candidate.participant, $7::text[], $8::jsonb)
+		FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
+		CROSS JOIN LATERAL (SELECT NULLIF($4, '') IS NOT NULL AND (COALESCE(r.created_by_member_id = $4, false) OR $5) AS participant) candidate
+		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`,
+		access.actor.TenantID, access.projectID, record.ID, memberID, assigned, string(value), sliceOrEmpty(record.AssigneeIDs), string(roles)).Scan(&allowed)
+	if err == nil && !allowed {
+		return recordAudienceForbidden()
+	}
+	return err
+}
+
 // checkRecordNodeConfirmation decides whether a vote completes the node, including the overall
 // conclusion of a review node. Overrides skip the vote count but still choose a conclusion.
 func checkRecordNodeConfirmation(attempt RecordNodeAttempt, node ProjectWorkflowNode, memberID string, eligible map[string]bool,

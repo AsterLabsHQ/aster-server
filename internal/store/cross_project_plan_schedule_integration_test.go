@@ -30,7 +30,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	source, target, third := createProject("上游排期"), createProject("下游排期"), createProject("第三计划")
 	create := func(project store.Project, recordType, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: recordType, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: recordType, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -113,7 +113,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	assertSchedule(plannedBack, target.ID, build, "2026-12-10")
 	assertSchedule(plannedBack, target.ID, ship, "2026-12-11")
 	title := "上游更新"
-	upstream, err = repo.UpdateRecord(ctx, admin, source.ID, upstream.ID, store.UpdateRecordInput{
+	upstream, err = updateRecordForTest(repo, ctx, admin, source.ID, upstream.ID, store.UpdateRecordInput{
 		Revision: upstream.Revision, Title: &title,
 	})
 	must(t, err)
@@ -208,11 +208,11 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	}
 
 	parent := create(third, "date-task", "本地依赖的共同上级")
-	branch, err := repo.CreateRecord(ctx, admin, third.ID, store.CreateRecordInput{
+	branch, err := createRecordForTest(repo, ctx, admin, third.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "含流程节点的计划", OwnerID: parent.ID,
 	}, "")
 	must(t, err)
-	sibling, err := repo.CreateRecord(ctx, admin, third.ID, store.CreateRecordInput{
+	sibling, err := createRecordForTest(repo, ctx, admin, third.ID, store.CreateRecordInput{
 		TypeID: "date-task", Title: "关联的兄弟计划", OwnerID: parent.ID,
 	}, "")
 	must(t, err)
@@ -244,7 +244,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	// Both the sibling root and its child are reachable via cross-root native edges.
 	// Discovery must add the covering sibling root without depending on record ID order.
-	siblingChild, err := repo.CreateRecord(ctx, admin, third.ID, store.CreateRecordInput{
+	siblingChild, err := createRecordForTest(repo, ctx, admin, third.ID, store.CreateRecordInput{
 		TypeID: "date-task", Title: "兄弟计划里的任务", OwnerID: sibling.ID,
 	}, "")
 	must(t, err)

@@ -67,7 +67,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	before := counts()
 	create := store.CreateRecordInput{TypeID: "delivery", Title: "常规交付"}
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, create, "default-pack")
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, create, "default-pack")
 	must(t, err)
 	children := requireCreatedTaskPack(t, parent, "regular", 1)
 	child, err := readWorkItemRecord(repo, ctx, admin, project.ID, children[0])
@@ -79,7 +79,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 		t.Fatalf("default creation did not write exactly one parent, one child and their receipts: before=%v after=%v", before, after)
 	}
 	before = counts()
-	replayed, err := repo.CreateRecord(ctx, admin, project.ID, create, "default-pack")
+	replayed, err := createRecordForTest(repo, ctx, admin, project.ID, create, "default-pack")
 	must(t, err)
 	if replayed.ID != parent.ID || !slices.Equal(requireCreatedTaskPack(t, replayed, "regular", 1), children) || counts() != before {
 		t.Fatalf("replaying default creation wrote or returned a different batch: %+v", replayed)
@@ -91,15 +91,15 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 
 	create.TaskTemplate = &store.CreateRecordTaskTemplateInput{Skip: true}
-	_, err = repo.CreateRecord(ctx, admin, project.ID, create, "default-pack")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, create, "default-pack")
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
-	skipped, err := repo.CreateRecord(ctx, admin, project.ID, create, "skip-pack")
+	skipped, err := createRecordForTest(repo, ctx, admin, project.ID, create, "skip-pack")
 	must(t, err)
 	if after := counts(); skipped.TaskTemplateApplication != nil || after[0] != before[0]+1 || after[1] != before[1] || after[2] != before[2] {
 		t.Fatalf("explicit skip unexpectedly instantiated children: response=%+v before=%v after=%v", skipped, before, after)
 	}
 	create.TaskTemplate = &store.CreateRecordTaskTemplateInput{Skip: true, ID: "regular"}
-	_, err = repo.CreateRecord(ctx, admin, project.ID, create, "")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, create, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_task_template")
 
 	const fileText = "需要复核的现场凭证"
@@ -111,7 +111,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	create.ExpectedConfigRevision = &config.Revision
 	create.TaskTemplate = &store.CreateRecordTaskTemplateInput{ID: "with-evidence"}
 	before = counts()
-	_, err = repo.CreateRecord(ctx, admin, project.ID, create, "override-pack")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, create, "override-pack")
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
 	if after := counts(); after != before {
 		t.Fatalf("missing runtime attachment wrote parent, children, dependencies, receipts or events: before=%v after=%v", before, after)
@@ -121,7 +121,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_reject_auto_pack_outbox
 		CHECK (event_type <> 'task_template.applied') NOT VALID`)
 	must(t, err)
-	_, applyErr := repo.CreateRecord(ctx, admin, project.ID, create, "override-pack")
+	_, applyErr := createRecordForTest(repo, ctx, admin, project.ID, create, "override-pack")
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_reject_auto_pack_outbox`)
 	must(t, err)
 	var rejected *pgconn.PgError
@@ -134,7 +134,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	if after := counts(); !staged || after != before {
 		t.Fatalf("late failure did not restore staged attachment and transaction state: staged=%v before=%v after=%v", staged, before, after)
 	}
-	override, err := repo.CreateRecord(ctx, admin, project.ID, create, "override-pack")
+	override, err := createRecordForTest(repo, ctx, admin, project.ID, create, "override-pack")
 	must(t, err)
 	overrideChildren := requireCreatedTaskPack(t, override, "with-evidence", 2)
 	built, err := readWorkItemRecord(repo, ctx, admin, project.ID, overrideChildren[0])
@@ -155,7 +155,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 		t.Fatalf("override did not commit one batch with exactly its records and events: before=%v after=%v", before, after)
 	}
 	before = counts()
-	replayed, err = repo.CreateRecord(ctx, admin, project.ID, create, "override-pack")
+	replayed, err = createRecordForTest(repo, ctx, admin, project.ID, create, "override-pack")
 	must(t, err)
 	if replayed.ID != override.ID || !slices.Equal(requireCreatedTaskPack(t, replayed, "with-evidence", 2), overrideChildren) || counts() != before {
 		t.Fatalf("retry did not return the original attachment-bearing children: %+v", replayed)
@@ -202,7 +202,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	if !clonedPacks["regular"].DefaultOnCreate || len(evidenceItems) != 2 || !slices.Equal(evidenceItems[1].InputFieldIDs, []string{"evidence"}) {
 		t.Fatalf("project template copy lost default or runtime-input metadata: %+v", clonedConfig.TaskTemplates)
 	}
-	cloneParent, err := repo.CreateRecord(ctx, admin, clone.ID, store.CreateRecordInput{TypeID: "delivery", Title: "克隆后的交付"}, "")
+	cloneParent, err := createRecordForTest(repo, ctx, admin, clone.ID, store.CreateRecordInput{TypeID: "delivery", Title: "克隆后的交付"}, "")
 	must(t, err)
 	requireCreatedTaskPack(t, cloneParent, "regular", 1)
 	for i := range clonedConfig.TaskTemplates {
@@ -217,7 +217,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	must(t, err)
 	cloneValue, err := json.Marshal([]string{cloneFile.ID})
 	must(t, err)
-	cloneWithInputs, err := repo.CreateRecord(ctx, admin, clone.ID, store.CreateRecordInput{TypeID: "delivery", Title: "默认模板携带凭证",
+	cloneWithInputs, err := createRecordForTest(repo, ctx, admin, clone.ID, store.CreateRecordInput{TypeID: "delivery", Title: "默认模板携带凭证",
 		TaskTemplate: &store.CreateRecordTaskTemplateInput{ItemValues: map[string]map[string]json.RawMessage{"review": {"evidence": cloneValue}}},
 	}, "clone-default-inputs")
 	must(t, err)
@@ -232,12 +232,12 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	credential := installLinkTestApplication(t, repo, admin, project, "交付应用", "editor", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 	appInput := store.CreateRecordInput{TypeID: "delivery", Title: "应用创建交付"}
-	appParent, err := repo.CreateRecord(ctx, app, project.ID, appInput, "app-default-pack")
+	appParent, err := createRecordForTest(repo, ctx, app, project.ID, appInput, "app-default-pack")
 	must(t, err)
 	requireCreatedTaskPack(t, appParent, "regular", 1)
 	before = counts()
 	appInput.TaskTemplate = &store.CreateRecordTaskTemplateInput{ID: "regular", AssigneeIDs: []string{admin.MemberID}}
-	_, err = repo.CreateRecord(ctx, app, project.ID, appInput, "app-never-assign")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, appInput, "app-never-assign")
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	if after := counts(); after != before {
 		t.Fatalf("denied application assignment wrote business state or events: before=%v after=%v", before, after)
@@ -292,13 +292,13 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 		t.Fatalf("authorized app did not receive the public task pack: %+v", catalog)
 	}
 	create := store.CreateRecordInput{TypeID: "parent", Title: "应用创建的父项"}
-	parent, err := repo.CreateRecord(ctx, app, project.ID, create, "child-visibility")
+	parent, err := createRecordForTest(repo, ctx, app, project.ID, create, "child-visibility")
 	must(t, err)
 	childIDs := requireCreatedTaskPack(t, parent, "child-pack", 1)
 	child, err := readWorkItemRecord(repo, ctx, app, project.ID, childIDs[0])
 	must(t, err)
 	title := "生成后修改的子任务"
-	child, err = repo.UpdateRecord(ctx, admin, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Title: &title})
+	child, err = updateRecordForTest(repo, ctx, admin, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Title: &title})
 	must(t, err)
 	replay, err := repo.ApplyTaskTemplate(ctx, app, project.ID, parent.ID, "child-pack", store.ApplyTaskTemplateInput{})
 	must(t, err)
@@ -311,7 +311,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	requireDomainError(t, err, http.StatusConflict, "task_template_already_applied")
 	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, child.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, child.ID), true)
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, app, project.ID, create, "child-visibility")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, create, "child-visibility")
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = repo.ApplyTaskTemplate(ctx, app, project.ID, parent.ID, "child-pack", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
@@ -338,15 +338,15 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	if len(catalog.Items) != 1 || !catalog.Items[0].DefaultOnCreate {
 		t.Fatalf("adopting child's permission removed the administrator default: %+v", catalog)
 	}
-	_, err = repo.CreateRecord(ctx, app, project.ID, create, "child-visibility")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, create, "child-visibility")
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.CreateRecord(ctx, app, project.ID, create, "blocked-implicit-pack")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, create, "blocked-implicit-pack")
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
 	create.TaskTemplate = &store.CreateRecordTaskTemplateInput{ID: "child-pack"}
-	_, err = repo.CreateRecord(ctx, app, project.ID, create, "blocked-explicit-pack")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, create, "blocked-explicit-pack")
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
 	create.TaskTemplate = &store.CreateRecordTaskTemplateInput{Skip: true}
-	skipped, err := repo.CreateRecord(ctx, app, project.ID, create, "blocked-explicit-pack")
+	skipped, err := createRecordForTest(repo, ctx, app, project.ID, create, "blocked-explicit-pack")
 	must(t, err)
 	if skipped.TaskTemplateApplication != nil {
 		t.Fatalf("explicit skip generated a restricted child: %+v", skipped)

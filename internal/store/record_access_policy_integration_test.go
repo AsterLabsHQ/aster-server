@@ -24,7 +24,7 @@ func exerciseRecordAccessPolicyAdoption(t *testing.T, repo *store.Store, admin s
 			return project
 		}
 		retained, unused := createProject("已有节点实例"), createProject("无节点实例")
-		_, err = repo.CreateRecord(ctx, admin, retained.ID, store.CreateRecordInput{TypeID: "delivery", Title: "固定原始分支"}, "")
+		_, err = createRecordForTest(repo, ctx, admin, retained.ID, store.CreateRecordInput{TypeID: "delivery", Title: "固定原始分支"}, "")
 		must(t, err)
 
 		draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
@@ -70,7 +70,7 @@ func exerciseRecordAccessPolicyAdoption(t *testing.T, repo *store.Store, admin s
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 		const historicalEvidence = `"retained protected evidence"`
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "bug", Title: "保留历史值", Values: map[string]json.RawMessage{"evidence": json.RawMessage(historicalEvidence)},
 		}, "")
 		must(t, err)
@@ -110,7 +110,7 @@ func exerciseRecordAccessPolicyAdoption(t *testing.T, repo *store.Store, admin s
 				t.Fatal("retired restricted history was visible outside the last bound role")
 			}
 		}
-		_, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{
+		_, err = updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{
 			Revision: record.Revision, RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 		})
 		must(t, err)

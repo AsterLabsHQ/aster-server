@@ -82,9 +82,9 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		Rules: []store.CrossSpaceNodeSyncRule{{Name: "校验反向不回声", Source: node("intake"), Target: node("intake"), Mode: store.CrossSpaceNodeSyncAssignees}},
 	})
 	must(t, err)
-	from, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "delivery", Title: "来源"}, "")
+	from, err := createRecordForTest(repo, ctx, owner, source.ID, store.CreateRecordInput{TypeID: "delivery", Title: "来源"}, "")
 	must(t, err)
-	to, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "接收",
+	to, err := createRecordForTest(repo, ctx, owner, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "接收",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}}}, "")
 	must(t, err)
 	edge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
@@ -106,7 +106,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	}
 	setSourceRole := func(memberID string) {
 		t.Helper()
-		_, err := repo.UpdateRecord(ctx, owner, source.ID, from.ID, store.UpdateRecordInput{
+		_, err := updateRecordForTest(repo, ctx, owner, source.ID, from.ID, store.UpdateRecordInput{
 			Revision: record(source.ID, from.ID).Revision, RoleAssignments: map[string][]string{"developer": {memberID}},
 		})
 		must(t, err)
@@ -247,7 +247,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 
 	t.Run("a role edit that preserves the source roster does not synchronize", func(t *testing.T) {
 		setOwners(target.ID, to.ID, "build", bob)
-		_, err := repo.UpdateRecord(ctx, owner, source.ID, from.ID, store.UpdateRecordInput{
+		_, err := updateRecordForTest(repo, ctx, owner, source.ID, from.ID, store.UpdateRecordInput{
 			Revision: record(source.ID, from.ID).Revision, RoleAssignments: map[string][]string{
 				"developer": {alice}, "qa": {alice},
 			},
@@ -263,7 +263,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 
 	t.Run("a later equivalent role edit does not supersede a queued source roster", func(t *testing.T) {
 		setSourceRole(bob)
-		_, err := repo.UpdateRecord(ctx, owner, source.ID, from.ID, store.UpdateRecordInput{
+		_, err := updateRecordForTest(repo, ctx, owner, source.ID, from.ID, store.UpdateRecordInput{
 			Revision: record(source.ID, from.ID).Revision, RoleAssignments: map[string][]string{
 				"developer": {bob}, "qa": {bob},
 			},
@@ -398,7 +398,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	})
 
 	t.Run("one source event reaches two linked work items", func(t *testing.T) {
-		other, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "第二接收项"}, "")
+		other, err := createRecordForTest(repo, ctx, owner, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "第二接收项"}, "")
 		must(t, err)
 		otherEdge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: other.ID,

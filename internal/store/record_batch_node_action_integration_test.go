@@ -74,7 +74,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	}
 	create := func(title, developer string, qa []string) store.RecordNodeFlow {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {developer}, "qa": qa}}, "")
 		must(t, err)
 		return confirm(owner, load(record.ID), "intake", map[string]json.RawMessage{"extended": json.RawMessage("true")})
@@ -211,7 +211,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 		current, err := readWorkItemRecord(repo, ctx, owner, project.ID, newer.RecordID)
 		must(t, err)
 		current.RoleAssignments["developer"] = []string{memberID}
-		_, err = repo.UpdateRecord(ctx, owner, project.ID, current.ID, store.UpdateRecordInput{
+		_, err = updateRecordForTest(repo, ctx, owner, project.ID, current.ID, store.UpdateRecordInput{
 			Revision: current.Revision, RoleAssignments: current.RoleAssignments,
 		})
 		must(t, err)
@@ -307,7 +307,7 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: "delivery", Title: title, RoleAssignments: map[string][]string{"lead": {owner.MemberID}},
 		}, "")
 		must(t, err)
@@ -397,7 +397,7 @@ func TestRecordBatchNodeActionPersistsReconciledStatesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {owner.MemberID}, "qa": {owner.MemberID}},
 		}, "")
 		must(t, err)

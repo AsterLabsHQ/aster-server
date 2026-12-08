@@ -105,3 +105,39 @@ func ClearInactiveMemberAssignmentsTx(ctx context.Context, tx *sql.Tx, events wo
 	}
 	return nil
 }
+
+// ClearMemberRecordRolesTx removes a project member's record role assignments,
+// invalidates active node votes, increments affected record revisions, and
+// appends role-change and confirmation-revoked events inside the caller's tx.
+func ClearMemberRecordRolesTx(ctx context.Context, tx *sql.Tx, events workitemkit.ProjectEventWriter, actor Actor, projectID, memberID string) error {
+	if events == nil {
+		return errors.New("workitem project event writer is required")
+	}
+	changes, err := recordAssignmentWriter{}.RemoveMemberRecordRolesTx(ctx, tx, actor.TenantID(), projectID, memberID)
+	if err != nil {
+		return err
+	}
+	for _, item := range changes {
+		record := Record{ID: item.RecordID}
+		attempts, err := invalidateRecordNodeMemberVotes(ctx, tx, actor.TenantID(), projectID, record.ID, memberID)
+		if err != nil {
+			return err
+		}
+		record.Revision, err = recordCommandWriter{}.IncrementRecordRevisionTx(ctx, tx, actor.TenantID(), projectID, record.ID)
+		if err != nil {
+			return err
+		}
+		resource := ProjectEventResource{Type: "work_item", ID: record.ID, Revision: record.Revision}
+		if err := events.AppendProjectEvent(ctx, tx, actor, projectID, eventkit.RecordRolesChangedEvent, resource,
+			map[string][]string{"roleIds": item.RoleIDs}); err != nil {
+			return err
+		}
+		if len(attempts) > 0 {
+			if err := events.AppendProjectEvent(ctx, tx, actor, projectID, "work_item.node_confirmations_revoked", resource,
+				map[string][]recordNodeAttemptRef{"attempts": attempts}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

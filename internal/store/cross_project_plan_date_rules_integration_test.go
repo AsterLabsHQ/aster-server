@@ -24,7 +24,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 			Name: title, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return project, item
 	}
@@ -148,7 +148,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 
 	// Independent date rules must allow a target task to start while its source is still pending.
 	inProgress := "in_progress"
-	middle, err = repo.UpdateRecord(ctx, admin, second.ID, middle.ID, store.UpdateRecordInput{Revision: withFinish.Revision, Status: &inProgress})
+	middle, err = updateRecordForTest(repo, ctx, admin, second.ID, middle.ID, store.UpdateRecordInput{Revision: withFinish.Revision, Status: &inProgress})
 	must(t, err)
 	if middle.Status != inProgress || read(a).Status != "todo" {
 		t.Fatal("date rule unexpectedly created a workflow gate")

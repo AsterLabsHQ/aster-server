@@ -57,7 +57,7 @@ func TestRaiseReviewIssueVersusNodeCompletionConcurrencyOnPostgres(t *testing.T)
 	must(t, err)
 
 	for round := 0; round < 6; round++ {
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "manual", Title: "Concurrent review target", RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
 		}, "")
 		must(t, err)

@@ -69,7 +69,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		if len(reviewers) != 0 {
 			input.RoleAssignments = map[string][]string{"qa": reviewers}
 		}
-		item, err := repo.CreateRecord(ctx, admin, projectID, input, "")
+		item, err := createRecordForTest(repo, ctx, admin, projectID, input, "")
 		must(t, err)
 		return item
 	}

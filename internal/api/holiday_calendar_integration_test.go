@@ -409,13 +409,13 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 		t.Fatal(err)
 	}
 
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	root, err := createAPITestRecord(t, newWorkItemTestService(db, repo), ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "国庆交付需求",
 	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	task, err := createAPITestRecord(t, newWorkItemTestService(db, repo), ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "work-task", OwnerID: root.ID, Title: "跨国庆任务",
 	}, "")
 	if err != nil {

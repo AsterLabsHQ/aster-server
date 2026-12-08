@@ -69,7 +69,7 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 			must(t, err)
 			values[field] = value
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, Values: values}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, Values: values}, "")
 		must(t, err)
 		return record
 	}

@@ -94,7 +94,7 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 		Types: []store.ProjectWorkItemType{{ID: "probe", Key: "probe", Name: "Probe"}},
 	})
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, actor, other.ID, store.CreateRecordInput{TypeID: "probe", Title: "Second source"}, "")
+	_, err = createRecordForTest(repo, ctx, actor, other.ID, store.CreateRecordInput{TypeID: "probe", Title: "Second source"}, "")
 	must(t, err)
 
 	for _, scenario := range []struct {

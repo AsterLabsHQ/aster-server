@@ -47,7 +47,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title string, selection *store.CreateRecordTaskTemplateInput) store.Record {
 		t.Helper()
-		parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
+		parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
 			TaskTemplate: selection, RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 		must(t, err)
 		return parent
@@ -122,14 +122,14 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	updateRules(overridden, nil)
 	assertRules(read(manual.ID), []string{result.Items[0].ID, result.Items[1].ID}, 1)
 
-	replayParent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "受限引用重试",
+	replayParent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "受限引用重试",
 		TaskTemplate:    &store.CreateRecordTaskTemplateInput{Skip: true},
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}}}, "")
 	must(t, err)
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
 	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, replayParent.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, replayParent.ID, store.UpdateRecordInput{Revision: read(replayParent.ID).RecordRevision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, replayParent.ID, store.UpdateRecordInput{Revision: read(replayParent.ID).RecordRevision,
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}})
 	must(t, err)
 	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, replayParent.ID, templates[0].ID, store.ApplyTaskTemplateInput{})

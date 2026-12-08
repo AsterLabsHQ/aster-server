@@ -102,7 +102,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 
 	create := func(title string) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
+		row, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
 			AssigneeIDs: []string{itemAssignee.MemberID},
 			RoleAssignments: map[string][]string{
 				"lead": {owner.MemberID}, "qa": {nodeReviewer.MemberID, nextLead.MemberID},
@@ -196,7 +196,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 
 	act(owner, record.ID, "intake", "confirm", "")
 	currentCompletion := statusAutomationEventID(t, db, owner, project, read(record.ID), completed)
-	_, err = repo.UpdateRecord(ctx, owner, project.ID, record.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, owner, project.ID, record.ID, store.UpdateRecordInput{
 		Revision: read(record.ID).Revision, RoleAssignments: map[string][]string{"lead": {nextLead.MemberID}},
 	})
 	must(t, err)

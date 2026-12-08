@@ -56,7 +56,7 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -192,7 +192,7 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
+	anchor, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
 	issue := func(title, category, decision string, visible, writable bool) store.Record {
 		t.Helper()
@@ -205,7 +205,7 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 		if writable {
 			input.RoleAssignments = map[string][]string{"reviewer": {editor.MemberID}}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}

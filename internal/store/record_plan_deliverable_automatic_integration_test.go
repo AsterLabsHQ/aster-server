@@ -103,7 +103,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		t.Helper()
 		value, err := json.Marshal(evidence)
 		must(t, err)
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "review", Title: title,
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "review", Title: title,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: map[string]json.RawMessage{"needs-evidence": value}}, "")
 		must(t, err)
 		return record
@@ -146,7 +146,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 	}
 	transition := func(t *testing.T, record store.Record, status string) store.Record {
 		t.Helper()
-		updated, err := repo.UpdateRecord(ctx, editor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		updated, err := updateRecordForTest(repo, ctx, editor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return updated
 	}
@@ -231,7 +231,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 			must(t, err)
 		})
 		accepted := "accepted"
-		_, err = repo.UpdateRecord(ctx, editor, project.ID, last.ID, store.UpdateRecordInput{Revision: last.Revision, Status: &accepted})
+		_, err = updateRecordForTest(repo, ctx, editor, project.ID, last.ID, store.UpdateRecordInput{Revision: last.Revision, Status: &accepted})
 		if err == nil || !strings.Contains(err.Error(), "deliberate deliverable completion event failure") {
 			t.Fatalf("expected automatic completion event to fail, got %v", err)
 		}
@@ -298,7 +298,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 	})
 
 	t.Run("initially complete generated evidence can finish the source", func(t *testing.T) {
-		source, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "instant-review", Title: "即时交付"}, "instant-review-create")
+		source, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "instant-review", Title: "即时交付"}, "instant-review-create")
 		must(t, err)
 		if actual := assertAutomaticNode(t, source, "completed", 1).Status; actual != "accepted" || artifact(t, source, instantProof).Status != "accepted" {
 			t.Fatalf("initially complete item did not finish the source: %s", actual)
@@ -316,7 +316,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 
 	t.Run("live and simulated flows rescan parallel candidates after a completion", func(t *testing.T) {
 		assignments := map[string][]string{"lead": {admin.MemberID}}
-		source, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		source, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "parallel-task", Title: "并行交付验收", RoleAssignments: assignments,
 		}, "")
 		must(t, err)
@@ -419,9 +419,9 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 			name = "remote prerequisite arrives first"
 		}
 		t.Run(name, func(t *testing.T) {
-			origin, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: "regular", Title: "外部依赖"}, "")
+			origin, err := createRecordForTest(repo, ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: "regular", Title: "外部依赖"}, "")
 			must(t, err)
-			receiver, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: flowID, Title: "本地验收"}, "")
+			receiver, err := createRecordForTest(repo, ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: flowID, Title: "本地验收"}, "")
 			must(t, err)
 			_, err = repo.ActOnRecordNode(ctx, editor, target.ID, receiver.ID, nodeID, store.RecordNodeActionInput{
 				Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm",
@@ -442,7 +442,7 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 			closeRecord := func(projectID string, record store.Record) {
 				t.Helper()
 				status := "closed"
-				_, err := repo.UpdateRecord(ctx, owner, projectID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+				_, err := updateRecordForTest(repo, ctx, owner, projectID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 				must(t, err)
 			}
 			assertState := func(state string) {

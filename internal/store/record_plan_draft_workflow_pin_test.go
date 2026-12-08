@@ -23,7 +23,7 @@ func TestRecordPlanDraftRevisionFencesWorkflowPinOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "复用节点标识"}, "")
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "复用节点标识"}, "")
 	must(t, err)
 
 	rowID := "node:" + root.ID + ":intake"
@@ -132,12 +132,12 @@ func TestRecordPlanDraftRevisionFencesMilestoneEndpointOnPostgres(t *testing.T) 
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "里程碑所在计划",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 	}, "")
 	must(t, err)
-	task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "plan-task", Title: "可编辑任务", OwnerID: root.ID,
 	}, "")
 	must(t, err)

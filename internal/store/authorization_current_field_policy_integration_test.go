@@ -67,7 +67,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	}
 	createRecord := func(title string, roles map[string][]string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "bug", Title: title, Values: maps.Clone(stored), RoleAssignments: roles,
 		}, "")
 		must(t, err)
@@ -133,7 +133,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	// The role field has no write selector. Only the record-specific read
 	// decision can block the editor's exact patch.
 	change := map[string]json.RawMessage{roleField: json.RawMessage(`"edited review"`)}
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, otherRole.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, otherRole.ID, store.UpdateRecordInput{
 		Revision: otherRole.Revision, Values: change,
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
@@ -142,7 +142,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 	if unchanged.Revision != otherRole.Revision || !reflect.DeepEqual(unchanged.Values, stored) {
 		t.Fatalf("read-denied patch changed the stored record: %+v", unchanged)
 	}
-	updated, err := repo.UpdateRecord(ctx, editor, project.ID, withRole.ID, store.UpdateRecordInput{
+	updated, err := updateRecordForTest(repo, ctx, editor, project.ID, withRole.ID, store.UpdateRecordInput{
 		Revision: withRole.Revision, Values: change,
 	})
 	must(t, err)

@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const recordNodeAssigneesChangedEvent = eventkit.RecordNodeAssigneesChangedEvent
@@ -373,10 +374,24 @@ func (s *Store) setRecordNodeAssigneesCommand(ctx context.Context, actor Princip
 			if err := access.requireRecordNodeRevision(ctx, record, request, input.Revision); err != nil {
 				return err
 			}
-			update := recordUpdate{UpdateRecordInput: UpdateRecordInput{
-				Revision: record.Revision, RoleAssignments: map[string][]string{input.RoleID: members},
-			}, roleAssignmentPatchID: input.RoleID}
-			updated, err := updateRecordInTransaction(ctx, access, configRevision, record.ID, update, false)
+			pipeline, err := recordPipelineFrom(ctx)
+			if err != nil {
+				return err
+			}
+			accessCtx, err := workItemAccessFromRecordAccess(access)
+			if err != nil {
+				return err
+			}
+			updated, err := pipeline.UpdateRecordTx(ctx, tx, workitemkit.UpdateRecordTxRequest{
+				Access:         accessCtx,
+				ConfigRevision: configRevision,
+				RecordID:       record.ID,
+				Input: workitemkit.UpdateRecordTxInput{
+					Revision:              record.Revision,
+					RoleAssignments:       map[string][]string{input.RoleID: members},
+					RoleAssignmentPatchID: input.RoleID,
+				},
+			})
 			if err != nil {
 				return err
 			}

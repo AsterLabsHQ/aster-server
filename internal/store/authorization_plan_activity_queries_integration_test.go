@@ -28,7 +28,7 @@ func TestRecordPlanActivityRevisionsBatchLocalTaskPredecessorsOnPostgres(t *test
 
 	create := func(typeID, ownerID, title string) string {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, OwnerID: ownerID, Title: title}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, OwnerID: ownerID, Title: title}, "")
 		must(t, err)
 		return record.ID
 	}

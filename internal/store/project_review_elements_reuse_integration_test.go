@@ -211,7 +211,7 @@ func TestReviewElementTypeReuseRetainsGeneratedRecordsOnPostgres(t *testing.T) {
 	}
 	create := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, actor, target.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, actor, target.ID, store.CreateRecordInput{
 			TypeID: link.TargetTypeID, Title: title,
 			RoleAssignments: map[string][]string{pmID: {actor.MemberID}},
 		}, "")
@@ -386,7 +386,7 @@ func TestReviewElementTypeReuseRetainsElementReferencedByLocalWorkflowOnPostgres
 		}
 	})
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, actor, target.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, actor, target.ID, store.CreateRecordInput{
 		TypeID: "local-check", Title: "Local work item", RoleAssignments: map[string][]string{pmID: {actor.MemberID}},
 	}, "")
 	must(t, err)

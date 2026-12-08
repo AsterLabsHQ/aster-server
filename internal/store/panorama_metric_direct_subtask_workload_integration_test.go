@@ -65,7 +65,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 			must(t, err)
 			input.Values = map[string]json.RawMessage{"extended": value}
 		}
-		row, err := repo.CreateRecord(ctx, admin, prj.ID, input, "")
+		row, err := createRecordForTest(repo, ctx, admin, prj.ID, input, "")
 		must(t, err)
 		return row
 	}
@@ -77,7 +77,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	const monday, tuesday, friday = "2026-12-07", "2026-12-08", "2026-12-11"
 	newTask := func(prj store.Project, owner store.Record, kind, node, title, start, end string, minutes int, members ...string) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, admin, prj.ID, store.CreateRecordInput{TypeID: kind, Title: title, OwnerID: owner.ID,
+		row, err := createRecordForTest(repo, ctx, admin, prj.ID, store.CreateRecordInput{TypeID: kind, Title: title, OwnerID: owner.ID,
 			OwnerNodeID: node, AssigneeIDs: members, Schedule: &store.Schedule{StartDate: start, DueDate: end, EstimateMinutes: &minutes}}, "")
 		must(t, err)
 		return row
@@ -203,7 +203,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	newTask(project, parent, "editor-task", "", "编辑者授权的任务", tuesday, tuesday, 20, second.MemberID)
 	createWithRule := func(actor store.Principal, kind string, minutes int, roles map[string][]string) {
 		t.Helper()
-		_, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+		_, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: "限定规则的任务", OwnerID: parent.ID, AssigneeIDs: []string{second.MemberID}, RoleAssignments: roles,
 			Schedule: &store.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: &minutes},
 		}, "")

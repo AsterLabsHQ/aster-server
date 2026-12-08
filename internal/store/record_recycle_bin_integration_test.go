@@ -37,14 +37,14 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		Values:   map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)},
 		Schedule: &store.Schedule{StartDate: "2026-12-01", EstimateMinutes: &assetMinutes},
 	}
-	asset, err := repo.CreateRecord(ctx, admin, project.ID, assetInput, "")
+	asset, err := createRecordForTest(repo, ctx, admin, project.ID, assetInput, "")
 	must(t, err)
 	assetInput.Title = "准备删除的已归档素材"
-	archived, err := repo.CreateRecord(ctx, admin, project.ID, assetInput, "")
+	archived, err := createRecordForTest(repo, ctx, admin, project.ID, assetInput, "")
 	must(t, err)
 	archived, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
-	shot, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "引用待删素材的镜头"}, "")
+	shot, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "引用待删素材的镜头"}, "")
 	must(t, err)
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "cast", SourceID: shot.ID, TargetID: asset.ID})
 	must(t, err)
@@ -95,7 +95,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		t.Fatalf("ordinary link exposed a deleted endpoint: %+v", links.Items)
 	}
 
-	assertEntry := func(t *testing.T, projectID string, entry store.RecordRecycleBinEntry, record store.Record, revision int64) {
+	assertEntry := func(t *testing.T, projectID string, entry workitemfixture.RecordRecycleBinEntry, record store.Record, revision int64) {
 		t.Helper()
 		var storedRevision int64
 		must(t, db.QueryRowContext(t.Context(), `SELECT revision FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
@@ -228,7 +228,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		input := assetInput
 		input.Title = "仅回收站中还有指派的工作项"
 		input.AssigneeIDs = []string{editor.MemberID, otherAdmin.MemberID}
-		item, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
 		tombstone := recycleFixtureRevision(t, repo, admin, project.ID, item.ID)
@@ -265,7 +265,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "回收站依赖", TemplateID: "software"})
 	must(t, err)
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "拥有子任务的需求"}, "")
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "拥有子任务的需求"}, "")
 	must(t, err)
 	pack, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
 	must(t, err)
@@ -317,7 +317,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 			project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 				Name: name, SpaceID: space.ID}, release.Revision)
 			must(t, err)
-			record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 				Title: name, TypeID: "delivery", RoleAssignments: map[string][]string{
 					"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID},
 				},
@@ -362,9 +362,9 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		ctx := t.Context()
 		sourceProject := createLinkTestProject(t, repo, admin, "跨空间回收来源")
 		targetProject := createLinkTestProject(t, repo, admin, "跨空间回收目标")
-		source, err := repo.CreateRecord(ctx, admin, sourceProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "跨空间上游", WorkflowID: "regular"}, "")
+		source, err := createRecordForTest(repo, ctx, admin, sourceProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "跨空间上游", WorkflowID: "regular"}, "")
 		must(t, err)
-		target, err := repo.CreateRecord(ctx, admin, targetProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "跨空间下游", WorkflowID: "regular"}, "")
+		target, err := createRecordForTest(repo, ctx, admin, targetProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "跨空间下游", WorkflowID: "regular"}, "")
 		must(t, err)
 		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), sourceProject.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: "下游关系", ReverseName: "上游关系",

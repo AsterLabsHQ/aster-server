@@ -35,7 +35,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	for _, sealed := range []string{"false", "true"} {
-		_, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: "事项",
+		_, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: "事项",
 			Values: map[string]json.RawMessage{"sealed": json.RawMessage(sealed)}}, "")
 		must(t, err)
 	}

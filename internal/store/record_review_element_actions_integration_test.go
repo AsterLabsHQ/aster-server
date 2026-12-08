@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/reviewfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
@@ -49,7 +50,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
 
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "申请评审", Values: map[string]json.RawMessage{"highload": json.RawMessage("false")},
 		RoleAssignments: map[string][]string{"pm": {owner.MemberID}, "trimmer": {trimmer.MemberID}},
 	}, "")
@@ -93,7 +94,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 		t.Helper()
 		page, err := readWorkItemRecycleBin(repo, ctx, admin, project.ID, store.RecordPageQuery{})
 		must(t, err)
-		index := slices.IndexFunc(page.Items, func(item store.RecordRecycleBinEntry) bool { return item.ID == id })
+		index := slices.IndexFunc(page.Items, func(item workitemfixture.RecordRecycleBinEntry) bool { return item.ID == id })
 		if index < 0 {
 			t.Fatalf("element %s was not in the recycle bin: %+v", id, page)
 		}
@@ -118,7 +119,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	decidedID := readBinding("decided", "attached")
 	decided, err := readWorkItemRecord(repo, ctx, admin, project.ID, decidedID)
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, decidedID, store.UpdateRecordInput{Revision: decided.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, decidedID, store.UpdateRecordInput{Revision: decided.Revision,
 		RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
 	must(t, err)
 	decision, err := repo.RecordNodeFlow(ctx, admin, project.ID, decidedID)
@@ -211,7 +212,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 		definition.Types[1].Visibility = "participants"
 	})
 	must(t, err)
-	privateSource, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	privateSource, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "仅参与人可看要素",
 		RoleAssignments: map[string][]string{"pm": {owner.MemberID}, "trimmer": {trimmer.MemberID}},
 	}, "")
@@ -241,7 +242,7 @@ func TestRecordReviewElementTrimUnblocksAutomaticNodeOnPostgres(t *testing.T) {
 	node.PlanDeliverables = &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{{ID: "proof-slot", ElementKey: "proof"}}}
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "自动评审"}, "")
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "自动评审"}, "")
 	must(t, err)
 	var childID string
 	must(t, db.QueryRowContext(ctx, `SELECT deliverable_id FROM record_plan_generated_deliverables

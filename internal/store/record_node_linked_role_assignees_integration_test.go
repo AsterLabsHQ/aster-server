@@ -47,7 +47,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "按节点指定角色",
 		RoleAssignments: map[string][]string{"lead": {lead.MemberID}, "qa": {viewer.MemberID}},
 	}, "")
@@ -210,7 +210,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		t.Fatalf("clearing one role altered another role on the old pin: %+v", latest.RoleAssignments)
 	}
 
-	inactive, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
+	inactive, err := updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: cleared.Revision, RoleAppearanceOverrides: map[string]bool{"developer": false},
 	})
 	must(t, err)
@@ -219,7 +219,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	}
 	_, err = set(admin, "intake", "developer", unrelatedNodeFixtureRevision, admin.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_linked_node_role")
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: inactive.Revision, RoleAppearanceOverrides: map[string]bool{"developer": true},
 	})
 	must(t, err)
@@ -238,7 +238,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	_, err = set(admin, "intake", "lead", unrelatedNodeFixtureRevision, admin.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "node_assignees_edit_forbidden")
 
-	private, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	private, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "内部节点联动",
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"private"`)},
 	}, "")

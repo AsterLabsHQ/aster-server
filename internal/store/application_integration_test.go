@@ -166,7 +166,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	otherHuman, err = setWorkItemArchived(repo, ctx, otherOwner, otherProject.ID, otherHuman.ID, lifecycleFixtureRevision(t, repo, otherOwner, otherProject.ID, otherHuman.ID), false)
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, secondActor, otherProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "令牌不能新增"}, "app-replay")
+	_, err = createRecordForTest(repo, ctx, secondActor, otherProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "令牌不能新增"}, "app-replay")
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	_, err = openPlatformTestService(repo).CreateApplication(ctx, openPlatformSubject(firstActor), firstActor.RequestID, sharedInput)
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
@@ -186,12 +186,12 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	creation := store.CreateRecordInput{TypeID: "delivery", Title: "应用创建的工作项", WorkflowID: "delivery-flow",
 		Values: map[string]json.RawMessage{"extended": json.RawMessage("false")}}
 	const replayKey = "app-test-human-record"
-	created, err := repo.CreateRecord(ctx, firstActor, project.ID, creation, replayKey)
+	created, err := createRecordForTest(repo, ctx, firstActor, project.ID, creation, replayKey)
 	must(t, err)
 	if created.ID == human.ID || !created.HasNodeFlow || created.Status != "draft" || len(created.RoleAssignments) != 0 {
 		t.Fatalf("app creation inherited a member replay, member assignment or changed flow initialization: %+v", created)
 	}
-	replayed, err := repo.CreateRecord(ctx, firstActor, project.ID, creation, replayKey)
+	replayed, err := createRecordForTest(repo, ctx, firstActor, project.ID, creation, replayKey)
 	must(t, err)
 	createdJSON, err := json.Marshal(created)
 	must(t, err)
@@ -205,7 +205,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, private.Installation.ID, project.ID, "editor")
 	must(t, err)
 	privateActor := resolve(issue(private, nil))
-	privateCreated, err := repo.CreateRecord(ctx, privateActor, project.ID, creation, replayKey)
+	privateCreated, err := createRecordForTest(repo, ctx, privateActor, project.ID, creation, replayKey)
 	must(t, err)
 	if privateCreated.ID == created.ID || privateCreated.ID == human.ID {
 		t.Fatal("idempotency result crossed an actor boundary inside a granted project")
@@ -214,25 +214,25 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 		{AssigneeIDs: []string{owner.MemberID}}, {RoleAssignments: map[string][]string{"lead": {owner.MemberID}}},
 	} {
 		input.TypeID, input.Title = "delivery", "禁止应用代替成员写入的字段"
-		_, err = repo.CreateRecord(ctx, firstActor, project.ID, input, "")
+		_, err = createRecordForTest(repo, ctx, firstActor, project.ID, input, "")
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	}
 	title := "应用更新后的标题"
-	updated, err := repo.UpdateRecord(ctx, firstActor, project.ID, created.ID, store.UpdateRecordInput{
+	updated, err := updateRecordForTest(repo, ctx, firstActor, project.ID, created.ID, store.UpdateRecordInput{
 		Revision: created.Revision, Title: &title, Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	must(t, err)
 	if updated.Title != title || string(updated.Values["extended"]) != "true" || updated.Revision != created.Revision+1 || updated.Status != created.Status {
 		t.Fatalf("ordinary application patch changed state or missed requested fields: %+v", updated)
 	}
-	task, err := repo.CreateRecord(ctx, firstActor, project.ID, store.CreateRecordInput{
+	task, err := createRecordForTest(repo, ctx, firstActor, project.ID, store.CreateRecordInput{
 		TypeID: "app-task", Title: "应用排期的子任务", OwnerID: human.ID, Schedule: &store.Schedule{StartDate: "2026-11-25"},
 	}, "")
 	must(t, err)
 	if task.OwnerID != human.ID || task.Schedule == nil || task.Schedule.StartDate != "2026-11-25" {
 		t.Fatalf("application task lost its owner or schedule: %+v", task)
 	}
-	task, err = repo.UpdateRecord(ctx, firstActor, project.ID, task.ID, store.UpdateRecordInput{
+	task, err = updateRecordForTest(repo, ctx, firstActor, project.ID, task.ID, store.UpdateRecordInput{
 		Revision: task.Revision, Schedule: &store.Schedule{StartDate: "2026-11-26"},
 	})
 	must(t, err)
@@ -245,7 +245,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 		{TransitionValues: map[string]json.RawMessage{"extended": json.RawMessage("true")}},
 	} {
 		input.Revision = human.Revision
-		_, err = repo.UpdateRecord(ctx, firstActor, project.ID, human.ID, input)
+		_, err = updateRecordForTest(repo, ctx, firstActor, project.ID, human.ID, input)
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	}
 	_, err = repo.RecordNodeFlow(ctx, firstActor, project.ID, human.ID)
@@ -275,7 +275,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, firstActor, project.ID, human.ID)
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, firstActor, project.ID, creation, replayKey)
+	_, err = createRecordForTest(repo, ctx, firstActor, project.ID, creation, replayKey)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, project.ID))
 	_, err = readWorkItemRecord(repo, ctx, firstActor, project.ID, human.ID)
@@ -314,7 +314,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	rotatedToken := issue(rotated, nil)
 	rotatedActor := resolve(rotatedToken)
-	stillReplay, err := repo.CreateRecord(ctx, rotatedActor, project.ID, creation, replayKey)
+	stillReplay, err := createRecordForTest(repo, ctx, rotatedActor, project.ID, creation, replayKey)
 	must(t, err)
 	if stillReplay.ID != created.ID {
 		t.Fatal("credential rotation changed the idempotency namespace of the installation")
@@ -338,7 +338,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, reinstalled.Installation.ID, project.ID, "editor")
 	must(t, err)
-	newIdentityCreated, err := repo.CreateRecord(ctx, reinstalledActor, project.ID, creation, replayKey)
+	newIdentityCreated, err := createRecordForTest(repo, ctx, reinstalledActor, project.ID, creation, replayKey)
 	must(t, err)
 	if newIdentityCreated.ID == created.ID || newIdentityCreated.ID == privateCreated.ID {
 		t.Fatal("a new installation reused the revoked actor's idempotency result")
@@ -414,7 +414,7 @@ func createApplicationNodeProject(t *testing.T, repo *store.Store, owner store.P
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "人类成员创建的工作项", RoleAssignments: map[string][]string{"lead": {owner.MemberID}},
 	}, "app-test-human-record")
 	must(t, err)

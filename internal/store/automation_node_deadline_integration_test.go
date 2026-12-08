@@ -86,7 +86,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 
 	newRecord := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			Title: title, TypeID: "delivery",
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
@@ -168,7 +168,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Helper()
 		current, err := readWorkItemRecord(repo, ctx, admin, project.ID, recordID)
 		must(t, err)
-		_, err = repo.UpdateRecord(ctx, admin, project.ID, recordID, store.UpdateRecordInput{
+		_, err = updateRecordForTest(repo, ctx, admin, project.ID, recordID, store.UpdateRecordInput{
 			Revision: current.Revision, Values: map[string]json.RawMessage{"sealed": json.RawMessage(value)},
 		})
 		must(t, err)

@@ -45,7 +45,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	if len(config.TaskTemplates) != 1 {
 		t.Fatalf("publishing with omitted task templates removed the existing template: %+v", config)
 	}
-	parent, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "调整账单页面"}, "")
+	parent, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "调整账单页面"}, "")
 	must(t, err)
 	input := store.ApplyTaskTemplateInput{AnchorDate: "2026-12-10", AssigneeIDs: []string{actor.MemberID}}
 	input.ExpectedConfigRevision = &preview.ConfigRevision
@@ -146,13 +146,13 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	requireStatus(t, err, http.StatusConflict)
 	started, done := "in_progress", "done"
 	updateSecond := store.UpdateRecordInput{Revision: second.Revision, Status: &started}
-	_, err = repo.UpdateRecord(ctx, actor, project.ID, second.ID, updateSecond)
+	_, err = updateRecordForTest(repo, ctx, actor, project.ID, second.ID, updateSecond)
 	requireStatus(t, err, http.StatusConflict)
-	first, err = repo.UpdateRecord(ctx, actor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &started})
+	first, err = updateRecordForTest(repo, ctx, actor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &started})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, actor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &done})
+	_, err = updateRecordForTest(repo, ctx, actor, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision, Status: &done})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, actor, project.ID, second.ID, updateSecond)
+	_, err = updateRecordForTest(repo, ctx, actor, project.ID, second.ID, updateSecond)
 	must(t, err)
 	projectTemplate, err := definitionServiceForTest(repo).CreateTemplate(ctx, definitionActorForTest(actor), store.CreateTemplateInput{ProjectID: project.ID, Name: "交付项目模板"})
 	must(t, err)
@@ -197,7 +197,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	contentConfig.TaskTemplates[0].Items[0].Values["task_step"] = json.RawMessage(`"not_a_step"`)
 	_, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(actor), content.ID, projectContent(contentConfig))
 	requireStatus(t, err, http.StatusBadRequest)
-	shot, err := repo.CreateRecord(ctx, actor, content.ID, store.CreateRecordInput{TypeID: "shot", Title: "SH010"}, "")
+	shot, err := createRecordForTest(repo, ctx, actor, content.ID, store.CreateRecordInput{TypeID: "shot", Title: "SH010"}, "")
 	must(t, err)
 	production, err := repo.ApplyTaskTemplate(ctx, actor, content.ID, shot.ID, "shot_production", store.ApplyTaskTemplateInput{})
 	must(t, err)

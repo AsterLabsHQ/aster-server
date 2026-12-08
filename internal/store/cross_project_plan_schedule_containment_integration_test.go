@@ -37,7 +37,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	left, right := project("执行"), project("发布")
 	create := func(projectID string, input store.CreateRecordInput) store.Record {
 		t.Helper()
-		result, err := repo.CreateRecord(ctx, admin, projectID, input, "")
+		result, err := createRecordForTest(repo, ctx, admin, projectID, input, "")
 		must(t, err)
 		return result
 	}

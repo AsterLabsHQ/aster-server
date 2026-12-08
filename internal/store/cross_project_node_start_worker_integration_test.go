@@ -27,14 +27,14 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 		return result
 	}
 	source, target := createProject("上游工序"), createProject("下游节点")
-	root, err := repo.CreateRecord(ctx, actor, target.ID, store.CreateRecordInput{
+	root, err := createRecordForTest(repo, ctx, actor, target.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "重试启动", RoleAssignments: map[string][]string{"lead": {actor.MemberID}},
 	}, "")
 	must(t, err)
-	task, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: "step", Title: "执行工序"}, "")
+	task, err := createRecordForTest(repo, ctx, actor, source.ID, store.CreateRecordInput{TypeID: "step", Title: "执行工序"}, "")
 	must(t, err)
 	underway, complete := "in_progress", "done"
-	task, err = repo.UpdateRecord(ctx, actor, source.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &underway})
+	task, err = updateRecordForTest(repo, ctx, actor, source.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &underway})
 	must(t, err)
 	_, err = repo.UpdateCrossProjectPlanDependency(ctx, actor, target.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: "node:" + root.ID + ":build", Revision: planActivityRevisionFixture(t, repo, actor, target.ID, root.ID, "node:"+root.ID+":build"), Kind: "finish_to_start",
@@ -59,7 +59,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	receivingProject, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
 		Name: "依赖启动联动接收项目", SpaceID: receivingSpace.ID}, receivingRelease.Revision)
 	must(t, err)
-	receivingRecord, err := repo.CreateRecord(ctx, actor, receivingProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "等待实施节点到达"}, "")
+	receivingRecord, err := createRecordForTest(repo, ctx, actor, receivingProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "等待实施节点到达"}, "")
 	must(t, err)
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(actor), space.ID, store.CreateCrossSpaceRelationInput{
 		Name: "实施启动联动", ReverseName: "实施来源",
@@ -96,7 +96,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	}
 	assertReceiver("active")
 
-	_, err = repo.UpdateRecord(ctx, actor, source.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &complete})
+	_, err = updateRecordForTest(repo, ctx, actor, source.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &complete})
 	must(t, err)
 	var jobID int64
 	var originalReady time.Time

@@ -6,12 +6,15 @@ import (
 	"errors"
 
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/workitemkit"
 )
 
-func crossSpaceLinkReadCollaborators() crossspacekit.LinkReadCollaborators {
+func crossSpaceLinkReadCollaborators(workItemWriter workitemkit.Writer) crossspacekit.LinkReadCollaborators {
 	return crossspacekit.LinkReadCollaborators{
-		LoadAnchor:  loadCrossSpaceLinkReadAnchor,
-		ResolveView: resolveCrossSpaceLinkReadView,
+		LoadAnchor: loadCrossSpaceLinkReadAnchor,
+		ResolveView: func(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, readAnchor crossspacekit.LinkReadAnchor, viewID, sourceID string) (crossspacekit.LinkView, error) {
+			return resolveCrossSpaceLinkReadView(workitemkit.WithWriter(ctx, workItemWriter), tx, actor, readAnchor, viewID, sourceID, workItemWriter)
+		},
 		AuthorizeCandidateForm: func(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, projectID string) error {
 			principal := crossSpacePrincipal(actor)
 			if automationExecutionForActor(ctx, principal) != nil {
@@ -59,7 +62,7 @@ func storedCrossSpaceLinkReadAnchor(tx *sql.Tx, actor crossspacekit.Actor, ancho
 	}
 }
 
-func resolveCrossSpaceLinkReadView(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, readAnchor crossspacekit.LinkReadAnchor, viewID, sourceID string) (crossspacekit.LinkView, error) {
+func resolveCrossSpaceLinkReadView(ctx context.Context, tx *sql.Tx, actor crossspacekit.Actor, readAnchor crossspacekit.LinkReadAnchor, viewID, sourceID string, workItemWriter workitemkit.Writer) (crossspacekit.LinkView, error) {
 	anchor := storedCrossSpaceLinkReadAnchor(tx, actor, readAnchor)
 	view, err := resolveCrossSpaceRelatedView(ctx, anchor, viewID, sourceID)
 	if err != nil {
@@ -90,7 +93,7 @@ func resolveCrossSpaceLinkReadView(ctx context.Context, tx *sql.Tx, actor crosss
 			result := crossspacekit.ViewCandidateFilter{Scope: saved.cursorScope(scope)}
 			if input.Adjustable || saved.active() {
 				result.Apply = func(ctx context.Context, window crossspacekit.CrossSpaceCandidatePage, limit int) (crossspacekit.CrossSpaceCandidatePage, error) {
-					return filterBoundedCrossSpaceViewCandidates(ctx, anchor, view, input, window, limit, result.Scope, saved)
+					return filterBoundedCrossSpaceViewCandidates(workitemkit.WithWriter(ctx, workItemWriter), anchor, view, input, window, limit, result.Scope, saved)
 				}
 			}
 			return result, nil
@@ -118,4 +121,24 @@ func readCrossSpaceCreatableType(ctx context.Context, tx *sql.Tx, actor crossspa
 		return crossspacekit.FieldBindingType{}, false, err
 	}
 	return crossspacekit.FieldBindingType{ID: kind.ID, WorkflowIDs: kind.WorkflowIDs, Fields: kind.CrossSpaceFields}, true, nil
+}
+
+func requireCrossSpaceViewCreationAccess(ctx context.Context, anchor crossSpaceLinkReadAnchor) error {
+	tx, actor := anchor.access.tx, anchor.access.actor
+	if _, _, err := authorizeRecordForm(ctx, tx, actor, anchor.ProjectID, true); err != nil {
+		return err
+	}
+	access, err := loadRecordAccess(ctx, tx, actor, anchor.ProjectID)
+	if err != nil {
+		return err
+	}
+	policy, err := access.loadRecordActionAccess(ctx, anchor.ID)
+	if err != nil || policy.policy.Update == nil {
+		return err
+	}
+	record, err := findRecord(ctx, tx, actor.TenantID, anchor.ProjectID, anchor.ID)
+	if err != nil {
+		return err
+	}
+	return policy.require(ctx, access, record, policy.policy.Update, false)
 }

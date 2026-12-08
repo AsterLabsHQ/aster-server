@@ -11,6 +11,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
@@ -67,7 +68,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "quote", Title: "测试内部报价",
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "quote", Title: "测试内部报价",
 		AssigneeIDs: []string{lead.MemberID}, RoleAssignments: map[string][]string{"lead": {lead.MemberID}},
 		Values: map[string]json.RawMessage{"amount": json.RawMessage(`-9007199254740993.11`), "rate": json.RawMessage(`0.5`), "secret": json.RawMessage(`123`)}}, "")
 	must(t, err)
@@ -175,12 +176,12 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("assigned view is missing computed result: %+v", assigned)
 	}
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{"subtotal": json.RawMessage(`null`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "formula_field_read_only")
 	currentConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	batch, err := previewWorkItemBatchUpdate(repo, ctx, admin, project.ID, store.RecordBatchUpdateInput{
+	batch, err := previewWorkItemBatchUpdate(repo, ctx, admin, project.ID, workitemfixture.RecordBatchUpdateInput{
 		ExpectedConfigRevision: currentConfig.Revision, Items: []store.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID)}},
 		Values: map[string]json.RawMessage{"subtotal": json.RawMessage(`"10"`)},
 	})
@@ -188,7 +189,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	if batch.CanApply || len(batch.Items) != 1 || batch.Items[0].Code != "formula_field_read_only" {
 		t.Fatalf("formula accepted as a batch write: %+v", batch)
 	}
-	updated, err := repo.UpdateRecord(ctx, lead, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	updated, err := updateRecordForTest(repo, ctx, lead, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{"amount": json.RawMessage(`1.25`)}})
 	must(t, err)
 	checkValues(updated.Values, map[string]string{"subtotal": `"0.625"`, "chain": `"10.625"`})
@@ -261,7 +262,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	must(t, err)
 	input := store.CreateRecordInput{TypeID: "entry", Title: "历史报价", Values: map[string]json.RawMessage{"source": json.RawMessage(`9`)}}
 	const key = "formula-receipt"
-	parent, err := repo.CreateRecord(ctx, actor, project.ID, input, key)
+	parent, err := createRecordForTest(repo, ctx, actor, project.ID, input, key)
 	must(t, err)
 	tasks, err := repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, "bundle", store.ApplyTaskTemplateInput{})
 	must(t, err)
@@ -278,7 +279,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	if createReceiptHasFormula || taskReceiptHasFormula {
 		t.Fatalf("recorded formula outputs in durable receipts: create=%v task=%v", createReceiptHasFormula, taskReceiptHasFormula)
 	}
-	repeated, err := repo.CreateRecord(ctx, actor, project.ID, input, key)
+	repeated, err := createRecordForTest(repo, ctx, actor, project.ID, input, key)
 	must(t, err)
 	if repeated.ID != parent.ID || repeated.Revision != parent.Revision || repeated.Title != parent.Title || !reflect.DeepEqual(parent.Values, repeated.Values) {
 		t.Fatalf("authorized replay lost its computed result: %v", repeated.Values)
@@ -294,7 +295,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 		Revision: group.Revision, Name: group.Name, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)
-	repeated, err = repo.CreateRecord(ctx, actor, project.ID, input, key)
+	repeated, err = createRecordForTest(repo, ctx, actor, project.ID, input, key)
 	must(t, err)
 	repeatedTasks, err := repo.ApplyTaskTemplate(ctx, actor, project.ID, parent.ID, "bundle", store.ApplyTaskTemplateInput{})
 	must(t, err)

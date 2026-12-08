@@ -33,7 +33,7 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(typeID, ownerID, name string) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, OwnerID: ownerID, Title: name}, "")
+		row, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, OwnerID: ownerID, Title: name}, "")
 		must(t, err)
 		return row
 	}
@@ -115,7 +115,7 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 		t.Fatalf("expected one metadata-only audit and two private outbox events, found %d and %d", auditCount, outboxCount)
 	}
 	started := "in_progress"
-	progress, err := repo.UpdateRecord(ctx, editor, project.ID, second.ID, store.UpdateRecordInput{Revision: taskEdit.Revision, Status: &started})
+	progress, err := updateRecordForTest(repo, ctx, editor, project.ID, second.ID, store.UpdateRecordInput{Revision: taskEdit.Revision, Status: &started})
 	must(t, err)
 	_, err = set(editor, "record:"+second.ID, progress.Revision, buildID, fs)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_predecessor_incomplete")

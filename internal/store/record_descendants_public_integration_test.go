@@ -23,7 +23,7 @@ func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -133,7 +133,7 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 		if amount != "" {
 			input.Values = map[string]json.RawMessage{"amount": json.RawMessage(amount)}
 		}
-		item, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return item
 	}

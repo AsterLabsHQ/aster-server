@@ -138,7 +138,7 @@ func (call authzWorldCall[T]) require(t *testing.T) T {
 
 func (world authzWorkItemWorld) ticket(title, note, rank string, hidden bool) store.Record {
 	world.http.t.Helper()
-	return authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+	return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
 		TypeID: "ticket-world", Title: title,
 		Values: map[string]json.RawMessage{
 			"state-world":   json.RawMessage(`"done-world"`),
@@ -354,7 +354,7 @@ func TestAuthorizationPlanDraftHTTPReadOnlyNoninterferenceOnPostgres(t *testing.
 	readerQuery := world.get(world.readOnly, path)
 	before := captureAuthzWorld(t, "read-only draft before hidden change", readerQuery, http.StatusOK, 1)
 
-	task := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+	task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
 		TypeID: "private-plan-task", Title: "不可读的隐藏计划行", OwnerID: root.ID,
 	}, "")).require(t)
 	ownerDraft := configurationHTTPDecode[store.RecordPlanDraft](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)

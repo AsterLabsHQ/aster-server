@@ -25,21 +25,6 @@ func principalFromConfigActor(actor configmodel.Actor) (Principal, error) {
 	return principal, nil
 }
 
-// DefinitionTemplateSampleSeeder returns the work-item sample seeder bound to
-// repo's notification and record-flow writers for project creation.
-func DefinitionTemplateSampleSeeder(repo *Store) configmodel.TemplateSampleSeeder {
-	return func(ctx context.Context, tx *sql.Tx, actor configmodel.Actor, projectID string, revision int64, templateID string) error {
-		if repo != nil {
-			ctx = repo.withNotificationWriter(ctx)
-		}
-		principal, err := principalFromConfigActor(actor)
-		if err != nil {
-			return err
-		}
-		return seedProjectTemplateSamples(ctx, tx, principal, projectID, revision, templateID)
-	}
-}
-
 type definitionWorkflowUpgradeExecutor struct {
 	repo *Store
 }

@@ -80,7 +80,7 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 
 	newRecord := func(project store.Project, title, line string, values map[string]json.RawMessage) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, BusinessLineID: line, Values: values}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, BusinessLineID: line, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -135,10 +135,10 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 		CrossSpaceFieldValues: map[string][]store.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
 		Values:                map[string]json.RawMessage{"evidence": json.RawMessage(`"waiting"`)},
 	}
-	_, err = repo.CreateRecord(ctx, editor, source.ID, input, "")
+	_, err = createRecordForTest(repo, ctx, editor, source.ID, input, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	input.Values = nil
-	_, err = repo.CreateRecord(ctx, editor, source.ID, input, "")
+	_, err = createRecordForTest(repo, ctx, editor, source.ID, input, "")
 	must(t, err)
 	original, err := link(editor, source, anchor, target, ios)
 	must(t, err)

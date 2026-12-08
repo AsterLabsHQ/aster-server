@@ -107,7 +107,7 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	const monday, tuesday, friday = "2026-12-07", "2026-12-08", "2026-12-11"
 	createStatus := func(kind, name, workflow, amount string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: name, WorkflowID: workflow,
 			Values:          map[string]json.RawMessage{windowID: json.RawMessage(`{"startDate":"2026-12-07","endDate":"2026-12-11"}`), estimateID: json.RawMessage(amount)},
 			RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {second.MemberID}},
@@ -119,11 +119,11 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	createStatus(privateType.ID, "权限遮蔽", statusFlow.ID, "500")
 	createStatus(statusType.ID, "节点流程排期", mixedFlow.ID, "900")
 	invalid := createStatus(statusType.ID, "只保留有效日期", statusFlow.ID, "0.25")
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "包含两类任务"}, "")
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "包含两类任务"}, "")
 	must(t, err)
 	createTask := func(kind, node string, estimate int, members ...string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: "有排期的任务", OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: members,
 			Schedule: &store.Schedule{StartDate: monday, DueDate: tuesday, EstimateMinutes: &estimate},
 		}, "")

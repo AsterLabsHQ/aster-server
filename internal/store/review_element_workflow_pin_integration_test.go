@@ -27,7 +27,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	must(t, err)
 	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "接口发布",
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "接口发布",
 		RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 	must(t, err)
 	generated := func() store.RecordPlanGeneratedDeliverable {
@@ -60,7 +60,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	child, err := readWorkItemRecord(repo, ctx, admin, project.ID, generated().RecordID)
 	must(t, err)
 	assertPin(child.ID, projectConfig.Revision)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision,
 		RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
 	must(t, err)
 	act := func(id, nodeID string, input store.RecordNodeActionInput) error {

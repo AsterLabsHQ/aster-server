@@ -53,7 +53,7 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 			column := &viewInput.Columns[0]
 			column.Mappings = append(column.Mappings, store.PanoramaViewColumnMapping{ProjectID: project.ID, TypeID: kind.ID, FieldID: rank})
 			if (p == 0 && k == 0) || (p == projectCount-1 && k == typesPerProject-1) {
-				item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: kind.ID, Title: "度量参数验收",
+				item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: kind.ID, Title: "度量参数验收",
 					Values: map[string]json.RawMessage{rank: json.RawMessage(strconv.Itoa(31 + 8*p))}}, "")
 				must(t, err)
 				matching = append(matching, item.ID)

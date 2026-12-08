@@ -96,7 +96,7 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title string, highload bool) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: title,
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: title,
 			Values:          map[string]json.RawMessage{"highload": json.RawMessage(map[bool]string{true: "true", false: "false"}[highload])},
 			RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 		must(t, err)
@@ -152,7 +152,7 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	requireDomainError(t, completeReview(ordinary), http.StatusConflict, "plan_deliverable_incomplete")
 
 	// Each element owner records Go / Not go on the element; the review node reads them from the plan.
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, api.ID, store.UpdateRecordInput{Revision: api.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, api.ID, store.UpdateRecordInput{Revision: api.Revision,
 		RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
 	must(t, err)
 	elementFlow, err := repo.RecordNodeFlow(ctx, admin, project.ID, api.ID)

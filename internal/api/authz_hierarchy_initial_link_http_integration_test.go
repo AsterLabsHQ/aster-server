@@ -34,7 +34,7 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 	recordsPath, linksPath := projectPath+"/records", projectPath+"/links"
 	makeRoot := func(title string) store.Record {
 		t.Helper()
-		return authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, world.project.ID,
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID,
 			store.CreateRecordInput{TypeID: rootType, Title: title}, "")).require(t)
 	}
 	parent, other := makeRoot("可见父项"), makeRoot("另一可见父项")

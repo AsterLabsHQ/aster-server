@@ -87,7 +87,7 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 				values[key] = json.RawMessage(raw)
 			}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, Values: values}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -143,10 +143,10 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 		Values:                map[string]json.RawMessage{"platform": json.RawMessage(`["ios","android"]`)},
 		CrossSpaceFieldValues: map[string][]store.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
 	}
-	_, err = repo.CreateRecord(ctx, editor, source.ID, create, "")
+	_, err = createRecordForTest(repo, ctx, editor, source.ID, create, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	create.CrossSpaceFieldValues["delivery"][0].RecordID = mixed.ID
-	_, err = repo.CreateRecord(ctx, editor, source.ID, create, "")
+	_, err = createRecordForTest(repo, ctx, editor, source.ID, create, "")
 	must(t, err)
 
 	draft, err := definitionFixtureDraft(ctx, repo, admin, source.SpaceID)

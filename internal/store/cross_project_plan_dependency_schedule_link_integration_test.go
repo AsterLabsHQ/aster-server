@@ -17,7 +17,7 @@ func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 		t.Helper()
 		project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: name, TemplateID: "software"})
 		must(t, err)
-		task, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "task", Title: name}, "")
+		task, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "task", Title: name}, "")
 		must(t, err)
 		return project.ID, task
 	}
@@ -41,7 +41,7 @@ func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 		}
 	}
 	changeStatus := func(projectID string, task store.Record, status string) (store.Record, error) {
-		return repo.UpdateRecord(ctx, actor, projectID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &status})
+		return updateRecordForTest(repo, ctx, actor, projectID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &status})
 	}
 
 	added, err := patch(input)

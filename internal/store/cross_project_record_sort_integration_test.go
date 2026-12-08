@@ -64,7 +64,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	), kind("task-local", "task", "effort-b"), kind("text-local", "other", "text-effort"))
 	create := func(project store.Project, id, title string, values map[string]json.RawMessage) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: id, Title: title, Values: values}, "")
+		row, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: id, Title: title, Values: values}, "")
 		must(t, err)
 		return row
 	}
@@ -156,7 +156,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	if got := ids(query(member, desc).Items); !slices.Equal(got, []string{measurement.ID, slightlyLess.ID, negative.ID, incompatible.ID, empty.ID, protected.ID}) {
 		t.Fatalf("descending continuation lost rows or moved nulls: %v", got)
 	}
-	_, err = repo.UpdateRecord(ctx, admin, second.ID, tied.ID, store.UpdateRecordInput{Revision: tied.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, second.ID, tied.ID, store.UpdateRecordInput{Revision: tied.Revision,
 		Values: map[string]json.RawMessage{"effort-b": json.RawMessage(`12`)},
 	})
 	must(t, err)

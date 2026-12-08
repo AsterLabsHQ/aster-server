@@ -10,8 +10,6 @@ import (
 	"ones.local/backend/internal/workitemkit"
 )
 
-const idempotencyConflictMessage = "该幂等键已用于不同的请求"
-
 type idempotencyReceiptScope struct {
 	tenantID, projectID, operation, key string
 	memberID, installationID, recordID  string

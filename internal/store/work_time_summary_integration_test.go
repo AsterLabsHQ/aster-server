@@ -56,13 +56,13 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, who.MemberID, "viewer")
 		must(t, err)
 	}
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "实现阶段",
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "实现阶段",
 		RoleAssignments: map[string][]string{"lead": {author.MemberID, peer.MemberID}, "developer": {author.MemberID}, "qa": {peer.MemberID}},
 	}, "")
 	must(t, err)
 	makeRecord := func(kind, parent string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: kind, OwnerID: parent}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: kind, OwnerID: parent}, "")
 		must(t, err)
 		return record
 	}
@@ -190,7 +190,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 
 	restrictedWindow := window
 	restrictedWindow.NodeID = "intake"
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"lead": {peer.MemberID}, "developer": {author.MemberID}, "qa": {peer.MemberID}},
 	})
 	must(t, err)

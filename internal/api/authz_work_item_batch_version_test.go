@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -28,7 +29,7 @@ func TestWorkItemBatchRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	}
 	config := authzWorldResult(world.definitions.Config(world.ctx, world.adminActor, world.project.ID)).require(t)
 	initial := get(world.reader)
-	request := store.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision,
+	request := domainworkitem.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision,
 		Items:  []store.WorkItemBatchItem{{ID: workItem.ID, Revision: initial.Revision}},
 		Values: map[string]json.RawMessage{"rank-world": json.RawMessage("2")},
 	}

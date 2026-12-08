@@ -68,7 +68,7 @@ func TestNotificationChannelRendersOnlyLiveProjectPublicValues(t *testing.T) {
 	must(t, err)
 	actor, err := json.Marshal(admin.MemberID)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "待交付",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 		Values: map[string]json.RawMessage{"public-summary": json.RawMessage(`"项目可见"`),

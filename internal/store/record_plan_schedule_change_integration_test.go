@@ -42,7 +42,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, owner, title string, schedule *store.Schedule) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, OwnerID: owner, Title: title, Schedule: schedule,
 		}, "")
 		must(t, err)

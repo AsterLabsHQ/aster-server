@@ -29,7 +29,7 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 			input.Values = map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)}
 			input.Schedule = &store.Schedule{StartDate: "2026-11-30", EstimateMinutes: &minutes}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -101,7 +101,7 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 		_, err = workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(actor), project.ID, deletedSource.ID, workitemfixture.RecordLinkQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		changedTitle := "删除后不能修改名称"
-		_, err = repo.UpdateRecord(ctx, actor, project.ID, deletedTarget.ID, store.UpdateRecordInput{
+		_, err = updateRecordForTest(repo, ctx, actor, project.ID, deletedTarget.ID, store.UpdateRecordInput{
 			Revision: deletedTarget.Revision + 1, Title: &changedTitle,
 		})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")

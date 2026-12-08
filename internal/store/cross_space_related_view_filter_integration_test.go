@@ -88,7 +88,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	firstRelease := publishDefinitionFixture(t, repo, admin, peerSpace.ID, peerDefinition("north", 1))
 	// A relation connects two projects, so every linked delivery lives in the one peer project.
 	north := createProject("北区", peerSpace.ID, firstRelease.Revision)
-	anchor, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
+	anchor, err := createRecordForTest(repo, ctx, admin, source.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
 	asked, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), sourceSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "来源", Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.ID, TypeID: "request"},
@@ -118,7 +118,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		if secret != "" {
 			values["secret-"+suffix] = valueOf(secret)
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title, Values: values}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title, Values: values}, "")
 		must(t, err)
 		_, err = db.ExecContext(ctx, `UPDATE records SET created_at=$1::timestamptz WHERE (tenant_id,project_id,id)=($2,$3,$4)`,
 			"2025-01-"+added+"T00:00:00Z", admin.TenantID, project.ID, record.ID)

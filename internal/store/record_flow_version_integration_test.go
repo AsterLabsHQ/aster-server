@@ -18,7 +18,7 @@ func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 
 	create := func(kind, workflow, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, WorkflowID: workflow}, "")
+		item, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, WorkflowID: workflow}, "")
 		must(t, err)
 		return item
 	}

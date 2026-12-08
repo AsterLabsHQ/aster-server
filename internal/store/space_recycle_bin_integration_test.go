@@ -52,7 +52,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	parked, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), child.ID, child.LifecycleRevision)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "保留的工作项"}, "")
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "保留的工作项"}, "")
 	must(t, err)
 
 	_, err = db.ExecContext(ctx, `CREATE FUNCTION fail_space_recycle_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
