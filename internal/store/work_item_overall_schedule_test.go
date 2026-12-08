@@ -88,16 +88,6 @@ func TestWorkItemOverallScheduleComponentImportAndSchemaPermissions(t *testing.T
 			t.Fatalf("import dropped overall schedule dependency %+v", ref)
 		}
 	}
-
-	config.Types[0].FieldBindings[1].ReadGroupIDs = []string{"schedule-readers"}
-	release := config
-	materialized := materializeProjectDefinition(release)
-	hidden := projectRecordSchema(1, materialized.Types, nil, &release, false, nil)
-	if hidden.Types[0].OverallSchedule != nil {
-		t.Fatal("schema exposed an overall schedule pointing to a hidden field")
-	}
-	readable := projectRecordSchema(1, materialized.Types, nil, &release, false, []string{"schedule-readers"})
-	assertOverallSchedule(t, readable.Types[0].OverallSchedule, "window", "minutes", []string{"reviewer", "owner"})
 }
 
 func workItemOverallScheduleFixture() ProjectDefinition {

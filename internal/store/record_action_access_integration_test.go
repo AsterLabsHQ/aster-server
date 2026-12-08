@@ -61,7 +61,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	must(t, err)
 	visible, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "visible", Title: "公开工作项"}, "")
 	must(t, err)
-	_, err = repo.Record(ctx, outsider, project.ID, item.ID)
+	_, err = readWorkItemRecord(repo, ctx, outsider, project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = repo.UpdateRecord(ctx, outsider, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &create.Title})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
@@ -78,7 +78,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	requireDomainError(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(outsider), project.ID, link), http.StatusNotFound, "record_not_found")
 	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(lead), project.ID, link))
 
-	projected, err := repo.Record(ctx, lead, project.ID, item.ID)
+	projected, err := readWorkItemRecord(repo, ctx, lead, project.ID, item.ID)
 	must(t, err)
 	if _, present := projected.Values["evidence"]; present {
 		t.Fatal("record read exposed a protected field")
@@ -99,7 +99,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	delete(firstNodeAction.Values, "evidence")
 	flow, err = repo.ActOnRecordNode(ctx, lead, project.ID, item.ID, "intake", firstNodeAction)
 	must(t, err)
-	assertField, err := repo.Record(ctx, qa, project.ID, item.ID)
+	assertField, err := readWorkItemRecord(repo, ctx, qa, project.ID, item.ID)
 	must(t, err)
 	if flow.Revision != item.Revision+1 || string(assertField.Values["evidence"]) != `"protected-evidence"` {
 		t.Fatal("rejected writes mutated the protected value or consumed the node attempt")
@@ -130,7 +130,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	defaultInput := store.CreateRecordInput{TypeID: "delivery", Title: "使用系统默认值"}
 	withDefault, err := repo.CreateRecord(ctx, lead, project.ID, defaultInput, "")
 	must(t, err)
-	withDefaultAdmin, err := repo.Record(ctx, owner, project.ID, withDefault.ID)
+	withDefaultAdmin, err := readWorkItemRecord(repo, ctx, owner, project.ID, withDefault.ID)
 	must(t, err)
 	if withDefault.Values["evidence"] != nil || string(withDefaultAdmin.Values["evidence"]) != `"project-configured-default"` {
 		t.Fatal("server configured default was not retained under the creation field projection")
@@ -143,7 +143,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	if unassigned.ID != assigned.ID || unassigned.Values["evidence"] != nil {
 		t.Fatal("removing one's participation did not return a field-projected mutation response")
 	}
-	_, err = repo.Record(ctx, outsider, project.ID, assigned.ID)
+	_, err = readWorkItemRecord(repo, ctx, outsider, project.ID, assigned.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
 	t.Run("applications cannot access participants-only records", func(t *testing.T) {
@@ -158,7 +158,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		must(t, err)
 		app, err := resolveOpenPlatformTestPrincipal(ctx, repo, token.AccessToken)
 		must(t, err)
-		_, err = repo.Record(ctx, app, project.ID, item.ID)
+		_, err = readWorkItemRecord(repo, ctx, app, project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		_, err = repo.UpdateRecord(ctx, app, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision, Title: &title})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")

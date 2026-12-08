@@ -43,7 +43,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 
-	form, err := repo.CreateRecordForm(ctx, admin, project.ID, "qa-task")
+	form, err := readWorkItemCreateRecordForm(repo, ctx, admin, project.ID, "qa-task")
 	must(t, err)
 	if form.ID != "qa-create" || form.Context != "create" || form.ConfigRevision != config.Revision ||
 		!form.CanAssignRoles || !slices.Equal(form.RequiredRoleIDs, []string{"reviewer"}) || len(form.Fields) != 2 ||
@@ -124,15 +124,15 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		t.Fatalf("generated build task did not open its pinned first node: %+v", flow)
 	}
 
-	reviewDetail, err := repo.RecordDetailForm(ctx, reviewer, project.ID, qa.ID)
+	reviewDetail, err := readWorkItemRecordDetailForm(repo, ctx, reviewer, project.ID, qa.ID)
 	must(t, err)
-	ordinaryDetail, err := repo.RecordDetailForm(ctx, builder, project.ID, qa.ID)
+	ordinaryDetail, err := readWorkItemRecordDetailForm(repo, ctx, builder, project.ID, qa.ID)
 	must(t, err)
 	if reviewDetail.ID != "qa-detail-reviewer" || !reviewDetail.RecordRevision.Valid() || len(reviewDetail.Fields) != 2 || reviewDetail.Fields[1].ID != "finding" ||
 		ordinaryDetail.ID != "qa-detail" || len(ordinaryDetail.Fields) != 1 || ordinaryDetail.Fields[0].ID != "evidence-needed" {
 		t.Fatalf("detail form did not apply the actual instance role or fallback: reviewer=%+v fallback=%+v", reviewDetail, ordinaryDetail)
 	}
-	visibleToBuilder, err := repo.Record(ctx, builder, project.ID, qa.ID)
+	visibleToBuilder, err := readWorkItemRecord(repo, ctx, builder, project.ID, qa.ID)
 	must(t, err)
 	if visibleToBuilder.Values["finding"] != nil {
 		t.Fatal("ordinary project editor received a restricted review field value")
@@ -151,7 +151,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	v2 := publish(newDraft)
 	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, v2.Revision)
 	must(t, err)
-	updatedDetail, err := repo.RecordDetailForm(ctx, reviewer, project.ID, qa.ID)
+	updatedDetail, err := readWorkItemRecordDetailForm(repo, ctx, reviewer, project.ID, qa.ID)
 	must(t, err)
 	if updatedDetail.ConfigRevision != adopted.Revision || !updatedDetail.RecordRevision.Valid() ||
 		len(updatedDetail.Fields) != 2 || updatedDetail.Fields[0].ID != "finding" {

@@ -138,11 +138,11 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	if actionPolicyCounts(t, db, owner.TenantID, project.ID) != before {
 		t.Fatal("permission preview mutated project records, audit or outbox")
 	}
-	_, err = repo.CreateRecordForm(ctx, member("lin"), project.ID, "bug")
+	_, err = readWorkItemCreateRecordForm(repo, ctx, member("lin"), project.ID, "bug")
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	_, err = repo.Record(ctx, member("chen"), project.ID, item.ID)
+	_, err = readWorkItemRecord(repo, ctx, member("chen"), project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	view, err := repo.Record(ctx, member("lin"), project.ID, item.ID)
+	view, err := readWorkItemRecord(repo, ctx, member("lin"), project.ID, item.ID)
 	must(t, err)
 	if _, exists := view.Values["evidence"]; exists {
 		t.Fatal("working record projection showed a field denied by preview")

@@ -124,7 +124,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "研发复用项目", SpaceID: source.SpaceID, TemplateID: custom.ID})
 	must(t, err)
-	workspace, err := repo.Workspace(ctx, actor, clone.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, actor, clone.ID)
 	must(t, err)
 	if len(workspace.Records) != 0 || len(workspace.Members) != 1 {
 		t.Fatalf("template unexpectedly copied business records or membership: %+v", workspace)
@@ -196,7 +196,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		received := "received"
 		updated, err := repo.UpdateRecord(ctx, actor, project.ID, order.ID, store.UpdateRecordInput{Revision: order.Revision, Status: &received})
 		must(t, err)
-		workspace, err := repo.Workspace(ctx, actor, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, actor, project.ID)
 		must(t, err)
 		if updated.Status != received || len(workspace.Links) != 1 || workspace.Links[0] != edge || len(workspace.Types) != 2 {
 			t.Fatalf("configured status or relationship was not projected: record=%+v links=%+v", updated, workspace.Links)
@@ -205,7 +205,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		must(t, err)
 		copiedProject, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "采购交付二期", SpaceID: project.SpaceID, TemplateID: template.ID})
 		must(t, err)
-		copied, err := repo.Workspace(ctx, actor, copiedProject.ID)
+		copied, err := readWorkItemWorkspace(repo, ctx, actor, copiedProject.ID)
 		must(t, err)
 		if len(copied.Types) != 2 || len(copied.Relations) != 1 || len(copied.Records) != 0 || len(copied.Links) != 0 {
 			t.Fatalf("template copied unexpected content: %+v", copied)

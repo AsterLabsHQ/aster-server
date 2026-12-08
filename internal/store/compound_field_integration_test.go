@@ -85,7 +85,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	empty := create("报价未填", `[]`)
 
-	read, err := repo.Record(ctx, outsider, project.ID, item.ID)
+	read, err := readWorkItemRecord(repo, ctx, outsider, project.ID, item.ID)
 	must(t, err)
 	if read.Values["bids"] != nil || len(read.FlowTransitions) != 1 || len(read.FlowTransitions[0].Form.Fields) != 0 {
 		t.Fatalf("compound field appeared in unauthorized detail or pinned form: %+v", read)
@@ -225,7 +225,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 			t.Fatalf("old flow failed or overwrote a new option on a shared child field: %+v", completed)
 		}
 	}
-	review, err := repo.RecordHistory(ctx, admin, project.ID, newChoiceExplicit.ID, store.RecordPageQuery{})
+	review, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, newChoiceExplicit.ID, store.RecordPageQuery{})
 	must(t, err)
 	if !slices.ContainsFunc(review.Items, func(entry store.RecordHistoryEntry) bool {
 		return slices.ContainsFunc(entry.Changes, func(change store.RecordHistoryChange) bool {
@@ -235,7 +235,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		t.Fatal("the accepted old choice was not retained as a historical submission")
 	}
 	for _, actor := range []store.Principal{admin, outsider} {
-		history, err := repo.RecordHistory(ctx, actor, project.ID, item.ID, store.RecordPageQuery{})
+		history, err := readWorkItemRecordHistory(repo, ctx, actor, project.ID, item.ID, store.RecordPageQuery{})
 		must(t, err)
 		raw, err := json.Marshal(history)
 		must(t, err)

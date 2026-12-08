@@ -28,9 +28,9 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(actor), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	view, err := repo.Workspace(ctx, qa, project.ID)
+	view, err := readWorkItemWorkspace(repo, ctx, qa, project.ID)
 	must(t, err)
-	createForm, err := repo.CreateRecordForm(ctx, editor, project.ID, "issue")
+	createForm, err := readWorkItemCreateRecordForm(repo, ctx, editor, project.ID, "issue")
 	must(t, err)
 	if createForm.ConfigRevision != 1 ||
 		createForm.DefaultWorkflowID != "ordinary" || len(createForm.Workflows) != 2 ||
@@ -68,7 +68,7 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 		len(first.RoleDefinitions) != 2 || !slices.Equal(first.RoleAssignments["qa"], []string{qa.MemberID}) {
 		t.Fatalf("adopted creation lost selected workflow, roles or explicit default overrides: %+v", first)
 	}
-	detailForm, err := repo.RecordDetailForm(ctx, actor, project.ID, first.ID)
+	detailForm, err := readWorkItemRecordDetailForm(repo, ctx, actor, project.ID, first.ID)
 	must(t, err)
 	if len(detailForm.Workflows) != 0 || detailForm.DefaultWorkflowID != "" {
 		t.Fatalf("detail form exposed creation-only metadata: %+v", detailForm)
@@ -151,7 +151,7 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, qa, project.ID, revokeItem.ID, store.UpdateRecordInput{Revision: revokeItem.Revision + 1, Status: &approved})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
-	view, err = repo.Workspace(ctx, qa, project.ID)
+	view, err = readWorkItemWorkspace(repo, ctx, qa, project.ID)
 	must(t, err)
 	for _, record := range view.Records {
 		if record.ID == revokeItem.ID && (record.Revision != revokeItem.Revision+1 || len(record.RoleAssignments) != 0) {

@@ -110,7 +110,7 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	authzWorldResult(world.identity.UpdateTenantPermissionGroup(world.ctx, identityTestSubject(t, world.admin), world.admin.RequestID, group.ID,
 		domainidentity.UpdateTenantPermissionGroupInput{Name: group.Name, Revision: group.Revision, Active: true,
 			MemberIDs: []string{world.admin.MemberID, world.editor.MemberID}})).require(t)
-	current := authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, target.ID)).require(t)
+	current := authzWorldResult(world.workItems.Record(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, target.ID)).require(t)
 	archived := authzWorldResult(world.repo.SetRecordArchived(world.ctx, world.admin, world.project.ID, target.ID, current.WorkItemRevision, true)).require(t)
 	authzImportProblem(t, remove(world.reader, restricted), http.StatusConflict, "record_link_archived")
 	authzImportProblem(t, remove(appWriter, restricted), http.StatusNotFound, "record_not_found")

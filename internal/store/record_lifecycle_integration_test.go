@@ -69,7 +69,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	if again.Revision != archivedAsset.Revision || !again.ArchivedAt.Equal(*archivedAsset.ArchivedAt) {
 		t.Fatalf("unchanged archive state was revised: %+v", again)
 	}
-	workspace, err := repo.Workspace(ctx, viewer, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, viewer, project.ID)
 	must(t, err)
 	if workspace.Role != "viewer" || len(workspace.Links) != 0 || slices.ContainsFunc(workspace.Records, func(record store.Record) bool { return record.ID == asset.ID }) {
 		t.Fatalf("active workspace leaked an archived work item or its connection: %+v", workspace)
@@ -85,26 +85,26 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	requireLifecycleError(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(actor), project.ID, editor.MemberID), http.StatusConflict, "member_has_assignments")
 	archivedTask, err := repo.SetRecordArchived(ctx, actor, project.ID, task.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, task.ID), true)
 	must(t, err)
-	myWork, err := repo.MyWork(ctx, editor, store.MyWorkQuery{})
+	myWork, err := readWorkItemMyWork(repo, ctx, editor, store.MyWorkQuery{})
 	must(t, err)
 	if slices.ContainsFunc(myWork.Items, func(item store.MyWorkItem) bool { return item.Record.ID == asset.ID || item.Record.ID == task.ID }) {
 		t.Fatal("archived assignments appeared in my work")
 	}
-	page, err := repo.ArchivedRecords(ctx, viewer, project.ID, store.RecordPageQuery{Limit: 1})
+	page, err := readWorkItemArchivedRecords(repo, ctx, viewer, project.ID, store.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != task.ID || page.NextCursor == "" {
 		t.Fatalf("wrong archive first page: %+v", page)
 	}
-	page, err = repo.ArchivedRecords(ctx, viewer, project.ID, store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
+	page, err = readWorkItemArchivedRecords(repo, ctx, viewer, project.ID, store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].ID != asset.ID || page.NextCursor != "" {
 		t.Fatalf("wrong archive second page: %+v", page)
 	}
-	_, err = repo.ArchivedRecords(ctx, actor, project.ID, store.RecordPageQuery{Cursor: "garbage"})
+	_, err = readWorkItemArchivedRecords(repo, ctx, actor, project.ID, store.RecordPageQuery{Cursor: "garbage"})
 	requireLifecycleError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.ArchivedRecords(ctx, actor, project.ID, store.RecordPageQuery{Limit: 101})
+	_, err = readWorkItemArchivedRecords(repo, ctx, actor, project.ID, store.RecordPageQuery{Limit: 101})
 	requireLifecycleError(t, err, http.StatusBadRequest, "invalid_limit")
-	_, err = repo.ArchivedRecords(ctx, store.Principal{TenantID: "another-tenant", MemberID: actor.MemberID}, project.ID, store.RecordPageQuery{})
+	_, err = readWorkItemArchivedRecords(repo, ctx, store.Principal{TenantID: "another-tenant", MemberID: actor.MemberID}, project.ID, store.RecordPageQuery{})
 	requireLifecycleError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_failed_archived_assignment_cleanup
 		CHECK (event_type <> 'work_item.assignees_changed') NOT VALID`)
@@ -115,14 +115,14 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	if removeErr == nil {
 		t.Fatal("forced assignment event failure did not abort member removal")
 	}
-	unchanged, err := repo.ArchivedRecords(ctx, editor, project.ID, store.RecordPageQuery{})
+	unchanged, err := readWorkItemArchivedRecords(repo, ctx, editor, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(unchanged.Items) != 2 || unchanged.Items[0].Revision != archivedTask.Revision || unchanged.Items[1].Revision != archivedAsset.Revision ||
 		!slices.Equal(unchanged.Items[0].AssigneeIDs, archivedTask.AssigneeIDs) || !slices.Equal(unchanged.Items[1].AssigneeIDs, archivedAsset.AssigneeIDs) {
 		t.Fatalf("failed membership removal changed archived records: %+v", unchanged)
 	}
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(actor), project.ID, editor.MemberID))
-	_, err = repo.ArchivedRecords(ctx, editor, project.ID, store.RecordPageQuery{})
+	_, err = readWorkItemArchivedRecords(repo, ctx, editor, project.ID, store.RecordPageQuery{})
 	requireLifecycleError(t, err, http.StatusNotFound, "project_not_found")
 	var assignmentEvents int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events
@@ -153,7 +153,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		restored.Schedule == nil || restored.Schedule.StartDate != startDate || string(restored.Values["asset_class"]) != `"character"` {
 		t.Fatalf("restore did not return the preserved data: %+v", restored)
 	}
-	workspace, err = repo.Workspace(ctx, actor, project.ID)
+	workspace, err = readWorkItemWorkspace(repo, ctx, actor, project.ID)
 	must(t, err)
 	if workspace.Role != "admin" || !slices.Equal(workspace.Links, []store.Link{link}) {
 		t.Fatalf("restore did not expose the original link: %+v", workspace.Links)

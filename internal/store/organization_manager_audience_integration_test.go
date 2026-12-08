@@ -134,7 +134,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	must(t, err)
 	assertRead := func(actor store.Principal, row store.Record, want bool) store.Record {
 		t.Helper()
-		item, err := repo.Record(ctx, actor, project.ID, row.ID)
+		item, err := readWorkItemRecord(repo, ctx, actor, project.ID, row.ID)
 		if want {
 			must(t, err)
 		} else {
@@ -256,7 +256,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	_, err = identityServiceForTest(repo).SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, replacement.MemberID, true)
 	must(t, err)
 	assertRead(head, reviewed, true)
-	_, err = repo.Record(ctx, replacement, project.ID, assigned.ID)
+	_, err = readWorkItemRecord(repo, ctx, replacement, project.ID, assigned.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, replacement.MemberID, "viewer")
 	must(t, err)
@@ -268,7 +268,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	if slices.ContainsFunc(page.Items, func(item store.RecordQueryItem) bool { return item.ID == assigned.ID || item.ID == reviewed.ID }) {
 		t.Fatal("query retained the transferred employee's work items at the old manager")
 	}
-	_, err = repo.RecordHistory(ctx, lead, project.ID, assigned.ID, store.RecordPageQuery{})
+	_, err = readWorkItemRecordHistory(repo, ctx, lead, project.ID, assigned.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	result, err := exportRecords(repo, ctx, lead, project.ID, recordExportInput{RecordIDs: []string{assigned.ID}, OmitUnavailable: true})
 	must(t, err)

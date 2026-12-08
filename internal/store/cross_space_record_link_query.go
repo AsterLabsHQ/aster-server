@@ -111,23 +111,3 @@ func parameterizedCrossSpaceLinkReadFrom(member string, params crossSpaceLinkRea
 		AND %[7]s`, params.tenant, params.project, params.anchor, params.workflow,
 		params.relation, params.direction, authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref(member), authzsql.Ref("project.admin"), authzsql.NotDeleted), peerTable, linkTable)
 }
-
-func crossSpaceLinkOptionsForAccess(ctx context.Context, tx *sql.Tx, actor Principal, anchor crossSpaceLinkRecord, requireEditor bool) ([]CrossSpaceRelation, error) {
-	projects, identity, member := crossSpaceAccessibleProjects(actor)
-	return queryRows(ctx, tx, scanCrossSpaceRelation, `WITH `+projects+` SELECT `+crossSpaceRelationColumns+`
-		FROM cross_space_relations relation
-		WHERE tenant_id = $1 AND state = 'active'
-		AND ((source_space_id,source_project_id,source_type_id) = ($3,$8,$4) OR (target_space_id,target_project_id,target_type_id) = ($3,$8,$4))
-		AND (cardinality(CASE WHEN source_space_id = $3 THEN source_workflow_ids ELSE target_workflow_ids END) = 0
-			OR $5 = ANY(CASE WHEN source_space_id = $3 THEN source_workflow_ids ELSE target_workflow_ids END))
-		AND EXISTS (SELECT 1 FROM accessible_projects project
-			JOIN entity_types kind ON (kind.tenant_id,kind.project_id) = (relation.tenant_id, project.id)
-			WHERE project.space_id = CASE WHEN relation.source_space_id = $3 THEN relation.target_space_id ELSE relation.source_space_id END
-			AND project.id = CASE WHEN relation.source_space_id = $3 THEN relation.target_project_id ELSE relation.source_project_id END
-			AND (NOT $7::boolean OR project.editor)
-			AND kind.id = CASE WHEN relation.source_space_id = $3 THEN relation.target_type_id ELSE relation.source_type_id END
-			AND ($6 = false OR kind.visibility = 'project')
-			AND (project.admin OR cardinality(kind.read_group_ids) = 0 OR `+
-		authzsql.ActivePermissionGroup(authzsql.Ref("kind.tenant_id"), authzsql.Ref("kind.project_id"), authzsql.Ref(member), authzsql.GroupIDsColumn(authzsql.Table("kind")))+`))
-		ORDER BY id COLLATE "C"`, actor.TenantID, identity, anchor.SpaceID, anchor.TypeID, anchor.flowKey, actor.IsApplication(), requireEditor, anchor.ProjectID)
-}

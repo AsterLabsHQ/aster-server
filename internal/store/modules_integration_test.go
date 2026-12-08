@@ -26,7 +26,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	must(t, err)
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "模块权限", TemplateID: "software"})
 	must(t, err)
-	_, err = repo.Workspace(ctx, grouped, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, grouped, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	for _, actor := range []store.Principal{grouped, ungrouped} {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "viewer")
@@ -48,7 +48,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	must(t, err)
 	checkWorkspace := func(actor store.Principal, want int) {
 		t.Helper()
-		workspace, err := repo.Workspace(ctx, actor, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, actor, project.ID)
 		must(t, err)
 		if len(workspace.Modules) != want || workspace.Modules[0].ID != "public-entry" {
 			t.Fatalf("unexpected module projection for %s: %+v", actor.MemberID, workspace.Modules)
@@ -56,7 +56,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 		if want == 2 && !reflect.DeepEqual(workspace.Modules[1], config.Modules[1]) {
 			t.Fatalf("group-visible module did not retain its navigation settings: %+v", workspace.Modules)
 		}
-		_, err = repo.Record(ctx, actor, project.ID, item.ID)
+		_, err = readWorkItemRecord(repo, ctx, actor, project.ID, item.ID)
 		must(t, err)
 	}
 	checkWorkspace(admin, 2)
@@ -95,7 +95,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 func exerciseModuleTemplateCompatibility(t *testing.T, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	demo, err := repo.Workspace(ctx, actor, store.DemoProjectID)
+	demo, err := readWorkItemWorkspace(repo, ctx, actor, store.DemoProjectID)
 	must(t, err)
 	if len(demo.Modules) != 3 || demo.Modules[0].ID != "shots" || demo.Modules[1].ID != "assets" || demo.Modules[2].ID != "tasks" {
 		t.Fatalf("existing module identities or order changed: %+v", demo.Modules)
@@ -104,7 +104,7 @@ func exerciseModuleTemplateCompatibility(t *testing.T, repo *store.Store, actor 
 	must(t, err)
 	blankConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), blank.ID)
 	must(t, err)
-	blankWorkspace, err := repo.Workspace(ctx, actor, blank.ID)
+	blankWorkspace, err := readWorkItemWorkspace(repo, ctx, actor, blank.ID)
 	must(t, err)
 	if blankConfig.Modules == nil || len(blankConfig.Modules) != 0 || blankWorkspace.Modules == nil || len(blankWorkspace.Modules) != 0 {
 		t.Fatalf("blank project should expose empty module arrays: %+v / %+v", blankConfig.Modules, blankWorkspace.Modules)
@@ -210,7 +210,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	config, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 	must(t, err)
-	workspace, err := repo.Workspace(ctx, store.Principal{TenantID: actor.TenantID, MemberID: "zhou"}, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, store.Principal{TenantID: actor.TenantID, MemberID: "zhou"}, project.ID)
 	must(t, err)
 	if !reflect.DeepEqual(workspace.Modules, config.Modules) || len(workspace.Modules) != 3 ||
 		workspace.Modules[0].Name != "团队分工" || !workspace.Modules[0].Hidden || workspace.Modules[1].ID != "priority-board" {
@@ -242,7 +242,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	must(t, err)
 	clone, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "导航副本", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
-	cloned, err := repo.Workspace(ctx, actor, clone.ID)
+	cloned, err := readWorkItemWorkspace(repo, ctx, actor, clone.ID)
 	must(t, err)
 	views, err := newTestViewsReader(t, db, repo).Views(ctx, actor, clone.ID)
 	must(t, err)

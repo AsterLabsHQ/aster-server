@@ -12,6 +12,7 @@ import (
 	"ones.local/backend/internal/api/openplatform"
 	"ones.local/backend/internal/authz"
 	domain "ones.local/backend/internal/domain/openplatform"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
 )
@@ -21,6 +22,7 @@ const oauthTestAccessToken = "ones_app_fake_for_http_tests"
 type applicationHTTPTestStore struct {
 	Store
 	openplatform.Service
+	workItemTestService
 	actor   store.Principal
 	project string
 	record  string
@@ -58,14 +60,24 @@ func (s *applicationHTTPTestStore) ApplicationIdentity(_ context.Context, bearer
 	}, nil
 }
 
-func (s *applicationHTTPTestStore) Record(_ context.Context, actor store.Principal, projectID, recordID string) (store.Record, error) {
-	s.actor, s.project, s.record = actor, projectID, recordID
-	return store.Record{ID: recordID}, nil
+func workItemTestPrincipal(actor domainworkitem.Actor) store.Principal {
+	return store.Principal{
+		TenantID:       actor.TenantID(),
+		MemberID:       actor.MemberID(),
+		AppID:          actor.ApplicationID(),
+		InstallationID: actor.InstallationID(),
+		RequestID:      actor.RequestID,
+	}
 }
 
-func (s *applicationHTTPTestStore) ProjectRecordSchema(_ context.Context, actor store.Principal, projectID string) (store.ProjectRecordSchema, error) {
-	s.actor, s.project = actor, projectID
-	return store.ProjectRecordSchema{ConfigRevision: 7, Types: []store.RecordSchemaType{}, Relations: []store.Relation{}}, nil
+func (s *applicationHTTPTestStore) Record(_ context.Context, actor domainworkitem.Actor, projectID, recordID string) (domainworkitem.Record, error) {
+	s.actor, s.project, s.record = workItemTestPrincipal(actor), projectID, recordID
+	return domainworkitem.Record{ID: recordID}, nil
+}
+
+func (s *applicationHTTPTestStore) ProjectRecordSchema(_ context.Context, actor domainworkitem.Actor, projectID string) (domainworkitem.ProjectRecordSchema, error) {
+	s.actor, s.project = workItemTestPrincipal(actor), projectID
+	return domainworkitem.ProjectRecordSchema{ConfigRevision: 7, Types: []domainworkitem.RecordSchemaType{}, Relations: []store.Relation{}}, nil
 }
 
 func TestApplicationTokenExchange(t *testing.T) {

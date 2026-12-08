@@ -156,12 +156,12 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	if got := auditVoters(); !slices.Equal(got, []string{second.MemberID, first.MemberID}) {
 		t.Fatalf("native audit lost actual authors: %v", got)
 	}
-	row, err := repo.Record(ctx, admin, project.ID, record.ID)
+	row, err := readWorkItemRecord(repo, ctx, admin, project.ID, record.ID)
 	must(t, err)
 	if string(row.Values["extended"]) != "false" || string(row.Values["evidence"]) != `"validated protected evidence"` {
 		t.Fatalf("winning form did not apply its controlled branch and protected value: %+v", row.Values)
 	}
-	peerRow, err := repo.Record(ctx, second, project.ID, record.ID)
+	peerRow, err := readWorkItemRecord(repo, ctx, second, project.ID, record.ID)
 	must(t, err)
 	if peerRow.Values["evidence"] != nil || string(peerRow.Values["extended"]) != "false" {
 		t.Fatalf("the other reviewer did not retain the projected branch only: %+v", peerRow.Values)

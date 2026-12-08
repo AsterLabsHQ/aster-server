@@ -142,7 +142,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	}
 	for _, item := range []*store.Record{&parent, &predecessor, &successor} {
 		item.Revision++
-		_, err = repo.Record(ctx, admin, project.ID, item.ID)
+		_, err = readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
 	assertState(true, parent, predecessor, successor)
@@ -164,7 +164,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	if counts() != beforeReplay || !reflect.DeepEqual(recovered, replay) {
 		t.Fatalf("immutable recovery replay changed stored state or receipt: %+v", replay)
 	}
-	archived, err := repo.ArchivedRecords(ctx, admin, project.ID, store.RecordPageQuery{})
+	archived, err := readWorkItemArchivedRecords(repo, ctx, admin, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(archived.Items) != 1 || archived.Items[0].ID != successor.ID || archived.Items[0].ArchivedAt == nil ||
 		!archived.Items[0].ArchivedAt.Equal(*successor.ArchivedAt) {
@@ -174,7 +174,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 		item.Revision++
 		live := archived.Items[0]
 		if item.ArchivedAt == nil {
-			live, err = repo.Record(ctx, admin, project.ID, item.ID)
+			live, err = readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 			must(t, err)
 		}
 		if live.Status != item.Status || live.OwnerID != item.OwnerID || !slices.Equal(live.PredecessorIDs, item.PredecessorIDs) {
@@ -349,7 +349,7 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	setGroup(&readGroup, false)
 	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, recovery)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.Record(ctx, admin, project.ID, grouped.ID)
+	_, err = readWorkItemRecord(repo, ctx, admin, project.ID, grouped.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	setGroup(&readGroup, true)
 	back, err := repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, recovery)

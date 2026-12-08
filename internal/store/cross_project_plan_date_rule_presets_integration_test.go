@@ -61,7 +61,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 		input.PreviewHash = preview.PreviewHash
 		project, err := createProjectInOwnSpace(repo, ctx, admin, input)
 		must(t, err)
-		workspace, err := repo.Workspace(ctx, admin, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, admin, project.ID)
 		must(t, err)
 		if len(workspace.Records) != 0 {
 			t.Fatalf("publishing a scheduling preset unexpectedly created business records: %+v", workspace.Records)
@@ -216,9 +216,9 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.Record(ctx, editor, main.ID, nested.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, main.ID, nested.ID)
 	must(t, err)
-	_, err = repo.Record(ctx, editor, main.ID, secret.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, main.ID, secret.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.ApplyRecordPlanCrossProjectDateRulePresets(ctx, editor, main.ID, nested.ID, store.ApplyRecordPlanCrossProjectDateRulePresetsInput{
 		Revision: planRootRevisionFixture(t, repo, editor, main.ID, nested.ID), Plans: []store.CrossProjectPlanReference{seed, aRef, bRef},

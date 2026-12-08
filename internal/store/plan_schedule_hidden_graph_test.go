@@ -96,7 +96,7 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	}
 
 	hidden := create("private-plan-task", root.ID, "Hidden activity")
-	_, err = repo.Record(ctx, editor, project.ID, hidden.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, hidden.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	visibleAfter := getPlan(editor)
 	if !reflect.DeepEqual(visibleBefore, visibleAfter) {
@@ -159,7 +159,7 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	must(t, err)
 
 	// A member can still edit one authorized activity without running a complete calculation.
-	live, err := repo.Record(ctx, editor, project.ID, task.ID)
+	live, err := readWorkItemRecord(repo, ctx, editor, project.ID, task.ID)
 	must(t, err)
 	updated, err := repo.UpdateRecord(ctx, editor, project.ID, task.ID, store.UpdateRecordInput{
 		Revision: live.Revision, Schedule: &store.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-09"},

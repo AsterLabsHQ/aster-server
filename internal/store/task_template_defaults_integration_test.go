@@ -70,7 +70,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	parent, err := repo.CreateRecord(ctx, admin, project.ID, create, "default-pack")
 	must(t, err)
 	children := requireCreatedTaskPack(t, parent, "regular", 1)
-	child, err := repo.Record(ctx, admin, project.ID, children[0])
+	child, err := readWorkItemRecord(repo, ctx, admin, project.ID, children[0])
 	must(t, err)
 	if child.Title != "实施交付项" || child.OwnerID != parent.ID || child.TaskTemplateApplication != nil {
 		t.Fatalf("default pack lost its parent association or recursed: %+v", child)
@@ -84,7 +84,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	if replayed.ID != parent.ID || !slices.Equal(requireCreatedTaskPack(t, replayed, "regular", 1), children) || counts() != before {
 		t.Fatalf("replaying default creation wrote or returned a different batch: %+v", replayed)
 	}
-	loadedParent, err := repo.Record(ctx, admin, project.ID, parent.ID)
+	loadedParent, err := readWorkItemRecord(repo, ctx, admin, project.ID, parent.ID)
 	must(t, err)
 	if loadedParent.TaskTemplateApplication != nil {
 		t.Fatalf("normal record read returned a create-only template receipt: %+v", loadedParent.TaskTemplateApplication)
@@ -137,9 +137,9 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 	override, err := repo.CreateRecord(ctx, admin, project.ID, create, "override-pack")
 	must(t, err)
 	overrideChildren := requireCreatedTaskPack(t, override, "with-evidence", 2)
-	built, err := repo.Record(ctx, admin, project.ID, overrideChildren[0])
+	built, err := readWorkItemRecord(repo, ctx, admin, project.ID, overrideChildren[0])
 	must(t, err)
-	review, err := repo.Record(ctx, admin, project.ID, overrideChildren[1])
+	review, err := readWorkItemRecord(repo, ctx, admin, project.ID, overrideChildren[1])
 	must(t, err)
 	if built.TypeID != "build" || review.TypeID != "review" || built.OwnerID != override.ID || review.OwnerID != override.ID ||
 		!slices.Equal(review.PredecessorIDs, []string{built.ID}) || !bytes.Equal(review.Values["evidence"], fileValue) {
@@ -295,7 +295,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	parent, err := repo.CreateRecord(ctx, app, project.ID, create, "child-visibility")
 	must(t, err)
 	childIDs := requireCreatedTaskPack(t, parent, "child-pack", 1)
-	child, err := repo.Record(ctx, app, project.ID, childIDs[0])
+	child, err := readWorkItemRecord(repo, ctx, app, project.ID, childIDs[0])
 	must(t, err)
 	title := "生成后修改的子任务"
 	child, err = repo.UpdateRecord(ctx, admin, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Title: &title})
@@ -353,7 +353,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	}
 	_, err = repo.ApplyTaskTemplate(ctx, app, project.ID, skipped.ID, "child-pack", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
-	workspace, err := repo.Workspace(ctx, admin, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, admin, project.ID)
 	must(t, err)
 	if len(workspace.Records) != 3 {
 		t.Fatalf("visibility failures wrote additional parents or child tasks: %+v", workspace.Records)

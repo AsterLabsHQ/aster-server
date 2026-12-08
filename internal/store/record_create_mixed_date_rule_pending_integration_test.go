@@ -45,7 +45,7 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 	downstream := createPeer(downstreamProject, "接收交付", "2026-12-03")
 	readRecord := func(project store.Project, id string) store.Record {
 		t.Helper()
-		record, err := repo.Record(ctx, creator, project.ID, id)
+		record, err := readWorkItemRecord(repo, ctx, creator, project.ID, id)
 		must(t, err)
 		return record
 	}

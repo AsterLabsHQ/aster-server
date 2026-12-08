@@ -84,7 +84,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 	}
 	transition := func(t *testing.T, id, status string) {
 		t.Helper()
-		item, err := repo.Record(ctx, admin, project.ID, id)
+		item, err := readWorkItemRecord(repo, ctx, admin, project.ID, id)
 		must(t, err)
 		_, err = repo.UpdateRecord(ctx, admin, project.ID, id, store.UpdateRecordInput{Revision: item.Revision, Status: &status})
 		must(t, err)

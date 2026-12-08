@@ -85,7 +85,7 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	form, err := repo.CreateRecordForm(ctx, editor, project.ID, "task")
+	form, err := readWorkItemCreateRecordForm(repo, ctx, editor, project.ID, "task")
 	must(t, err)
 	if form.CanAssignRoles || !maps.Equal(form.RoleDefaultBusinessLineModes, map[string]string{dev: "union"}) ||
 		form.BusinessLine == nil || form.BusinessLine.DefaultBusinessLineID != "" || len(form.BusinessLine.Options) != 0 ||
@@ -112,7 +112,7 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	first, err := create(editor, command, "nested-role-defaults")
 	must(t, err)
 	assertRoles(first, "zhou", editor.MemberID, "zhou")
-	stored, err := repo.Record(ctx, admin, project.ID, first.ID)
+	stored, err := readWorkItemRecord(repo, ctx, admin, project.ID, first.ID)
 	must(t, err)
 	assertRoles(stored, "zhou", editor.MemberID, "zhou")
 

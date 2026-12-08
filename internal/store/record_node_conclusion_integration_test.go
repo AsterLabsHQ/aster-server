@@ -219,7 +219,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		actor store.Principal
 		want  int
 	}{{admin, 4}, {zhou, 2}, {chen, 1}} {
-		history, err := repo.RecordHistory(ctx, reader.actor, project.ID, item.ID, store.RecordPageQuery{Limit: 100})
+		history, err := readWorkItemRecordHistory(repo, ctx, reader.actor, project.ID, item.ID, store.RecordPageQuery{Limit: 100})
 		must(t, err)
 		visible := 0
 		var formPreserved bool
@@ -241,7 +241,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		}
 	}
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, zhou.MemberID))
-	if _, err := repo.RecordHistory(ctx, zhou, project.ID, item.ID, store.RecordPageQuery{}); err == nil {
+	if _, err := readWorkItemRecordHistory(repo, ctx, zhou, project.ID, item.ID, store.RecordPageQuery{}); err == nil {
 		t.Fatal("former project member retained private opinion history access")
 	}
 }
@@ -355,7 +355,7 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 		actor   store.Principal
 		changes int
 	}{{owner, 1}, {delegate, 1}, {lin, 0}} {
-		page, err := repo.RecordHistory(ctx, reader.actor, project.ID, overridden.RecordID, store.RecordPageQuery{})
+		page, err := readWorkItemRecordHistory(repo, ctx, reader.actor, project.ID, overridden.RecordID, store.RecordPageQuery{})
 		must(t, err)
 		index := slices.IndexFunc(page.Items, func(entry store.RecordHistoryEntry) bool {
 			return entry.Type == "work_item.node_confirmation_overridden"

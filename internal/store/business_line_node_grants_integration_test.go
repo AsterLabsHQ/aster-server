@@ -222,7 +222,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	}
 
 	for _, reader := range []store.Principal{owner, superAdmin, viewer} {
-		history, err := repo.RecordHistory(ctx, reader, project.ID, first.ID, store.RecordPageQuery{})
+		history, err := readWorkItemRecordHistory(repo, ctx, reader, project.ID, first.ID, store.RecordPageQuery{})
 		must(t, err)
 		payload, err := json.Marshal(history)
 		must(t, err)

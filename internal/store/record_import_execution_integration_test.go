@@ -132,7 +132,7 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 		WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND row_number = 3`,
 		admin.TenantID, project.ID, session.ID).Scan(&importedID))
 
-	imported, err := repo.Record(ctx, admin, project.ID, importedID)
+	imported, err := readWorkItemRecord(repo, ctx, admin, project.ID, importedID)
 	must(t, err)
 
 	// Verify record attributes, defaults, initial status, assignees, schedule match manual CreateRecord.
@@ -290,12 +290,12 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	if status6 != "failed" || status7 != "skipped" || errCode7 != "parent_row_failed" {
 		t.Fatalf("unexpected row 6/7 outcomes: row6=%s row7=%s/%s", status6, status7, errCode7)
 	}
-	rec3, err := repo.Record(ctx, admin, project.ID, id3)
+	rec3, err := readWorkItemRecord(repo, ctx, admin, project.ID, id3)
 	must(t, err)
 	if rec3.Parent == nil || rec3.Parent.ID != id4 {
 		t.Fatalf("expected row #3 parent=%s, got %+v", id4, rec3.Parent)
 	}
-	rec5, err := repo.Record(ctx, admin, project.ID, id5)
+	rec5, err := readWorkItemRecord(repo, ctx, admin, project.ID, id5)
 	must(t, err)
 	if rec5.Parent == nil || rec5.Parent.ID != id3 {
 		t.Fatalf("expected row #5 parent=%s, got %+v", id3, rec5.Parent)

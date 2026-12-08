@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	workitemapi "ones.local/backend/internal/api/workitem"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -166,10 +168,13 @@ func TestOverallScheduleDefinitionTransport(t *testing.T) {
 	assertTransportOverallSchedule(t, data.save.Configuration.Types[0].OverallSchedule)
 }
 
-type overallScheduleSchemaHTTPStore struct{ testStore }
+type overallScheduleSchemaHTTPStore struct {
+	testStore
+	workitemapi.Service
+}
 
-func (s *overallScheduleSchemaHTTPStore) ProjectRecordSchema(context.Context, store.Principal, string) (store.ProjectRecordSchema, error) {
-	return store.ProjectRecordSchema{ConfigRevision: 2, Types: []store.RecordSchemaType{
+func (s *overallScheduleSchemaHTTPStore) ProjectRecordSchema(context.Context, domainworkitem.Actor, string) (domainworkitem.ProjectRecordSchema, error) {
+	return domainworkitem.ProjectRecordSchema{ConfigRevision: 2, Types: []domainworkitem.RecordSchemaType{
 		{ID: "visible", OverallSchedule: &store.WorkItemOverallSchedule{
 			DateRangeFieldID: "release-dates", EstimateFieldID: "effort", RoleIDs: []string{"lead", "developer"},
 		}},

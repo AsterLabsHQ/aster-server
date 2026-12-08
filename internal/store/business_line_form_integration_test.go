@@ -80,14 +80,14 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 		Name: "启用业务线表单", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: published.Revision,
 	})
 	must(t, err)
-	form, err := repo.CreateRecordForm(ctx, admin, project.ID, "issue")
+	form, err := readWorkItemCreateRecordForm(repo, ctx, admin, project.ID, "issue")
 	must(t, err)
 	if form.BusinessLine == nil || form.BusinessLine.RequiredWhen == nil || form.BusinessLine.RequiredWhen.FieldID != "switch" ||
 		form.BusinessLine.DefaultBusinessLineID != "on-call" || form.BusinessLine.DirectoryRevision != firstDirectory.Revision ||
 		len(form.BusinessLine.Options) != 2 || string(form.ConditionValues["switch"]) != "true" {
 		t.Fatalf("published creation form did not return coherent line options and effective field conditions: %+v", form)
 	}
-	hidden, err := repo.CreateRecordForm(ctx, admin, project.ID, "task")
+	hidden, err := readWorkItemCreateRecordForm(repo, ctx, admin, project.ID, "task")
 	must(t, err)
 	if hidden.BusinessLine == nil || hidden.BusinessLine.CreateMode != "hidden" || hidden.BusinessLine.DefaultBusinessLineID != "" ||
 		hidden.BusinessLine.EffectiveDefaultRoutingKey != "incident" || len(hidden.BusinessLine.Options) != 0 {
@@ -135,7 +135,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	if nested.TaskTemplateApplication == nil || len(nested.TaskTemplateApplication.TaskIDs) != 1 {
 		t.Fatalf("valid nested template did not create child: %+v", nested)
 	}
-	nestedChild, err := repo.Record(ctx, admin, project.ID, nested.TaskTemplateApplication.TaskIDs[0])
+	nestedChild, err := readWorkItemRecord(repo, ctx, admin, project.ID, nested.TaskTemplateApplication.TaskIDs[0])
 	must(t, err)
 	if nestedChild.BusinessLineID != "on-call" {
 		t.Fatalf("nested task ignored its configured default: %+v", nestedChild)
@@ -167,7 +167,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	if runIndex < 0 || runs.Items[runIndex].Status != "succeeded" {
 		t.Fatalf("automation did not use the configured hidden default: %+v", runs.Items)
 	}
-	spawned, err := repo.Record(ctx, admin, project.ID, runs.Items[runIndex].ResultRecordID)
+	spawned, err := readWorkItemRecord(repo, ctx, admin, project.ID, runs.Items[runIndex].ResultRecordID)
 	must(t, err)
 	if spawned.BusinessLineID != "on-call" {
 		t.Fatalf("automation-created work item lost its configured default: %+v", spawned)
@@ -196,7 +196,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	if after := countProjectRecords(); after != recordCount {
 		t.Fatalf("rejected commands left record or task rows behind: %d -> %d", recordCount, after)
 	}
-	form, err = repo.CreateRecordForm(ctx, admin, project.ID, "issue")
+	form, err = readWorkItemCreateRecordForm(repo, ctx, admin, project.ID, "issue")
 	must(t, err)
 	if form.BusinessLine == nil || form.BusinessLine.DefaultIssue != "business_line_default_ambiguous" ||
 		form.BusinessLine.DefaultBusinessLineID != "" {

@@ -76,7 +76,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	}
 	checkSchema := func(disabled bool, revision int64) {
 		t.Helper()
-		schema, err := repo.ProjectRecordSchema(ctx, app, project.ID)
+		schema, err := readWorkItemProjectRecordSchema(repo, ctx, app, project.ID)
 		must(t, err)
 		kind := schemaTestType(t, schema, "bug")
 		if schema.ConfigRevision != revision || kind.Disabled != disabled || len(kind.Workflows) != 2 || len(schema.Relations) != 1 {
@@ -117,7 +117,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("application subscription did not receive the configuration revision: %+v", after)
 	}
 	for _, actor := range []store.Principal{admin, app} {
-		_, err := repo.CreateRecordForm(ctx, actor, project.ID, "bug")
+		_, err := readWorkItemCreateRecordForm(repo, ctx, actor, project.ID, "bug")
 		requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
 		_, err = repo.CreateRecord(ctx, actor, project.ID, bugInput, "")
 		requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
@@ -135,14 +135,14 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	if updated.Status != closed {
 		t.Fatalf("existing work lost its pinned workflow: %+v", updated)
 	}
-	workspace, err := repo.Workspace(ctx, admin, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, admin, project.ID)
 	must(t, err)
 	if !slices.Contains(workspace.Links, link) {
 		t.Fatalf("existing relationship disappeared: %+v", workspace.Links)
 	}
 
 	source := createRequirement("停用后触发自动化")
-	history, err := repo.RecordHistory(ctx, admin, project.ID, source.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, source.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
 		t.Fatalf("missing automation source event: %+v", history)

@@ -261,7 +261,7 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	if contains.AdjustmentSearchAvailable || len(contains.Items) != 1 || contains.Items[0].ID != matching.ID {
 		t.Fatalf("text containment falsely advertised adjustments or changed normal matching: %+v", contains)
 	}
-	unchanged, err := repo.Record(ctx, editor, project.ID, fixable.ID)
+	unchanged, err := readWorkItemRecord(repo, ctx, editor, project.ID, fixable.ID)
 	must(t, err)
 	if unchanged.Revision != fixable.Revision || string(unchanged.Values["review"]) != `"exclude"` {
 		t.Fatalf("candidate search wrote prospectively adjusted field values: %+v", unchanged)

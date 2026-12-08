@@ -1,8 +1,6 @@
 package store
 
 import (
-	"encoding/json"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -46,61 +44,4 @@ func validateRelatedViewNameTemplate(parts []ProjectRelatedViewNamePart) error {
 
 func supportsRelatedViewNameField(kind string) bool {
 	return supportsRelatedViewAnchorKind(kind) || kind == "select" || kind == "multi_select"
-}
-
-func resolveRelatedViewName(view ProjectDetailRelatedView, title string, fieldValue func(string) string) string {
-	if len(view.NameTemplate) == 0 {
-		return view.Name
-	}
-	var name strings.Builder
-	for _, part := range view.NameTemplate {
-		if part.Text != "" {
-			name.WriteString(part.Text)
-			continue
-		}
-		value := title
-		if !part.RecordTitle {
-			value = fieldValue(part.FieldID)
-		}
-		if !validRelatedViewNameText(value) || strings.TrimSpace(value) == "" {
-			return view.Name
-		}
-		name.WriteString(value)
-	}
-	if !validRelatedViewNameText(name.String()) {
-		return view.Name
-	}
-	return name.String()
-}
-
-func relatedViewNameFieldValue(field Field, raw json.RawMessage) string {
-	if !supportsRelatedViewNameField(field.Kind) || len(raw) == 0 || recordValueCleared(raw) {
-		return ""
-	}
-	if _, err := validateFieldValue(field, raw); err != nil {
-		return ""
-	}
-	switch field.Kind {
-	case "text", "date", "url":
-		var value string
-		_ = json.Unmarshal(raw, &value)
-		return value
-	case "select", "multi_select":
-		ids := choiceFieldOptions(field, raw)
-		labels := make([]string, 0, len(ids))
-		for _, id := range ids {
-			index := slices.IndexFunc(field.Options, func(option Option) bool { return option.ID == id })
-			if index < 0 || strings.TrimSpace(field.Options[index].Label) == "" {
-				return ""
-			}
-			labels = append(labels, field.Options[index].Label)
-		}
-		return strings.Join(labels, ", ")
-	case "percentage":
-		return strings.TrimSpace(string(raw)) + "%"
-	case "number", "boolean":
-		return strings.TrimSpace(string(raw))
-	default:
-		return ""
-	}
 }

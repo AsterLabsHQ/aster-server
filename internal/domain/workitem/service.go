@@ -88,6 +88,35 @@ type (
 	RecordValuesUpdateInput                = workitemkit.RecordValuesUpdateInput
 	DetailTreeQueryInput                   = workitemkit.DetailTreeQueryInput
 	LinkCollaborators                      = workitemkit.LinkCollaborators
+	Schedule                               = workitemkit.Schedule
+	RecordHierarchyParent                  = workitemkit.RecordHierarchyParent
+	CreatedTaskTemplateApplication         = workitemkit.CreatedTaskTemplateApplication
+	Record                                 = workitemkit.Record
+	WorkItemSnapshot                       = workitemkit.WorkItemSnapshot
+	Workspace                              = workitemkit.Workspace
+	MyWorkQuery                            = workitemkit.MyWorkQuery
+	MyWorkItem                             = workitemkit.MyWorkItem
+	MyWorkPage                             = workitemkit.MyWorkPage
+	ProjectRecordSchema                    = workitemkit.ProjectRecordSchema
+	RecordSchemaType                       = workitemkit.RecordSchemaType
+	RecordSchemaWorkflow                   = workitemkit.RecordSchemaWorkflow
+	RecordForm                             = workitemkit.RecordForm
+	RecordBusinessLineCreateForm           = workitemkit.RecordBusinessLineCreateForm
+	RecordFormField                        = workitemkit.RecordFormField
+	RecordFormCrossSpaceField              = workitemkit.RecordFormCrossSpaceField
+	RecordRoleAppearanceOption             = workitemkit.RecordRoleAppearanceOption
+	RecordDetailLayout                     = workitemkit.RecordDetailLayout
+	RecordDetailTab                        = workitemkit.RecordDetailTab
+	RecordDetailRelatedView                = workitemkit.RecordDetailRelatedView
+	RecordDetailRelatedViewSource          = workitemkit.RecordDetailRelatedViewSource
+	RecordDetailRelatedViewColumn          = workitemkit.RecordDetailRelatedViewColumn
+	RecordRollups                          = workitemkit.RecordRollups
+	RecordRollupItem                       = workitemkit.RecordRollupItem
+	ArchivedRecordPage                     = workitemkit.ArchivedRecordPage
+	RecordHistoryChange                    = workitemkit.RecordHistoryChange
+	RecordHistoryActor                     = workitemkit.RecordHistoryActor
+	RecordHistoryEntry                     = workitemkit.RecordHistoryEntry
+	RecordHistoryPage                      = workitemkit.RecordHistoryPage
 )
 
 var (

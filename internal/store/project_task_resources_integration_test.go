@@ -104,7 +104,7 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 	if preview.Definition == nil || len(preview.Definition.TaskResources) != 0 || preview.Configuration.TaskTemplates[0].Items[0].ResourceID != "" {
 		t.Fatalf("member preview exposes task library references: %+v", preview)
 	}
-	_, err = repo.Workspace(ctx, editor, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, editor, project.ID)
 	must(t, err)
 	catalog, err := repo.TaskTemplateCatalog(ctx, editor, project.ID)
 	must(t, err)

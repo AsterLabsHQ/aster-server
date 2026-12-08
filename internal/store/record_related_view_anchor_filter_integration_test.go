@@ -142,7 +142,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	assertIDs(rows(read(reviewer, anchor.ID, store.RecordPageQuery{})), local.old.ID, remote.old.ID, local.shared.ID, remote.shared.ID)
 	assertIDs(rows(read(editor, anchor.ID, store.RecordPageQuery{})), local.shared.ID, remote.shared.ID)
 	assertIDs(rows(read(reviewer, unset.ID, store.RecordPageQuery{})), local.shared.ID, remote.shared.ID)
-	form, err := repo.RecordDetailForm(ctx, editor, left.ID, anchor.ID)
+	form, err := readWorkItemRecordDetailForm(repo, ctx, editor, left.ID, anchor.ID)
 	must(t, err)
 	data, err := json.Marshal(form)
 	must(t, err)

@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/notification"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	querypanorama "ones.local/backend/internal/query/panorama"
@@ -152,10 +155,16 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	}
 
 	// 4. Record detail, history, comments, and plan with criticalPath=true
-	if _, err := repo.Record(ctx, m.Admin, m.LargestProjectID, m.DetailRecordID); err != nil {
+	workItems := api.NewWorkItemService(txMgr, repo)
+	adminWorkItemSubject, err := m.Admin.AuthorizationSubject()
+	if err != nil {
+		return fmt.Errorf("verify admin workitem identity: %w", err)
+	}
+	adminWorkItemActor := domainworkitem.Actor{Subject: adminWorkItemSubject, RequestID: m.Admin.RequestID}
+	if _, err := workItems.Record(ctx, adminWorkItemActor, m.LargestProjectID, m.DetailRecordID); err != nil {
 		return fmt.Errorf("verify detail record: %w", err)
 	}
-	hist, err := repo.RecordHistory(ctx, m.Admin, m.LargestProjectID, m.DetailRecordID, store.RecordPageQuery{Limit: 20})
+	hist, err := workItems.RecordHistory(ctx, adminWorkItemActor, m.LargestProjectID, m.DetailRecordID, domainworkitem.RecordPageQuery{Limit: 20})
 	if err != nil {
 		return fmt.Errorf("verify detail record history: %w", err)
 	}
@@ -230,7 +239,8 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	}
 
 	// 7. MyWork, MemberNotifications, CountUnreadMemberNotifications
-	myWork, err := repo.MyWork(ctx, m.RestrictedMember, store.MyWorkQuery{Limit: 20})
+	restrictedWorkItemActor := domainworkitem.Actor{Subject: restrictedSubject, RequestID: m.RestrictedMember.RequestID}
+	myWork, err := workItems.MyWork(ctx, restrictedWorkItemActor, domainworkitem.MyWorkQuery{Limit: 20})
 	if err != nil {
 		return fmt.Errorf("verify my work: %w", err)
 	}
@@ -254,7 +264,12 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	}
 
 	// Verify app is properly rejected from member-only endpoints
-	if _, err := repo.MyWork(ctx, m.App, store.MyWorkQuery{Limit: 10}); err == nil {
+	appWorkItemBearer, err := authz.NewInstallationBearer(appSubject, sha256.Sum256([]byte(BenchAppAccessToken)))
+	if err != nil {
+		return fmt.Errorf("verify app workitem bearer: %w", err)
+	}
+	appWorkItemActor := domainworkitem.Actor{Subject: appSubject, Bearer: appWorkItemBearer, RequestID: m.App.RequestID}
+	if _, err := workItems.MyWork(ctx, appWorkItemActor, domainworkitem.MyWorkQuery{Limit: 10}); err == nil {
 		return errors.New("expected app principal to be rejected from MyWork")
 	}
 	applicationSubject, err := m.App.AuthorizationSubject()

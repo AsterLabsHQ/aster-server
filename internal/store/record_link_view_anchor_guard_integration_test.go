@@ -11,7 +11,7 @@ import (
 
 func readRelatedViewAnchorRevision(t *testing.T, repo *store.Store, actor store.Principal, projectID, id string) store.WorkItemRevision {
 	t.Helper()
-	record, err := repo.Record(t.Context(), actor, projectID, id)
+	record, err := readWorkItemRecord(repo, t.Context(), actor, projectID, id)
 	must(t, err)
 	if !record.WorkItemRevision.Valid() {
 		t.Fatal("work item did not return a scoped revision")

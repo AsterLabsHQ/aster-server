@@ -9,6 +9,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -27,7 +28,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 			RoleAssignments: map[string][]string{"reviewer": {world.admin.MemberID}},
 		}, "")).require(t)
 	}
-	completeVisibleElement := func(t *testing.T, sourceID string) store.Record {
+	completeVisibleElement := func(t *testing.T, sourceID string) workitemfixture.Record {
 		t.Helper()
 		var visibleID string
 		if err := world.db.QueryRowContext(world.ctx, `SELECT deliverable_id FROM record_plan_generated_deliverables
@@ -35,7 +36,8 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 				=($1,$2,$3,'review','visible-slot')`, world.admin.TenantID, world.project.ID, sourceID).Scan(&visibleID); err != nil {
 			t.Fatal(err)
 		}
-		visible := authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, visibleID)).require(t)
+		adminActor := workItemActorForAPITest(t, world.admin)
+		visible := authzWorldResult(world.workItems.Record(world.ctx, adminActor, world.project.ID, visibleID)).require(t)
 		authzWorldResult(world.repo.UpdateRecord(world.ctx, world.admin, world.project.ID, visibleID, store.UpdateRecordInput{
 			Revision: visible.Revision, RoleAssignments: map[string][]string{"decider": {world.admin.MemberID}},
 		})).require(t)
@@ -50,7 +52,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		if !authzWorldResult(world.repo.RunNextRecordNodeIntent(world.ctx)).require(t) {
 			t.Fatal("review element confirmation intent was not due")
 		}
-		return authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, visibleID)).require(t)
+		return authzWorldResult(world.workItems.Record(world.ctx, adminActor, world.project.ID, visibleID)).require(t)
 	}
 
 	t.Run("zero rollup remains stable when a hidden element is linked", func(t *testing.T) {
@@ -163,7 +165,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		root := createReview(t, "有已归档要素的评审", json.RawMessage("true"))
 		path := projectPath + "/records/" + root.ID + "/plan"
 		visible := completeVisibleElement(t, root.ID)
-		current := authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, visible.ID)).require(t)
+		current := authzWorldResult(world.workItems.Record(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, visible.ID)).require(t)
 		archived := authzWorldResult(world.repo.SetRecordArchived(world.ctx, world.admin, world.project.ID,
 			visible.ID, current.WorkItemRevision, true)).require(t)
 		if archived.ArchivedAt == nil {

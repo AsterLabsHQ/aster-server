@@ -1,8 +1,6 @@
 package store
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -74,16 +72,9 @@ func TestProjectRelatedViewSourcesValidateFieldMappings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			projected := projectDetailRelatedViews([]ProjectDetailRelatedView{view}, "", nil)[0]
-			raw, err := json.Marshal(projected)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(projected.Sources) != 2 || projected.Sources[0].Name != "本地交付物" ||
-				bytes.Contains(raw, []byte(`"filter"`)) || bytes.Contains(raw, []byte(`"workflowIds"`)) ||
-				len(projected.Columns) != 1 || view.Columns[1].Name != "评级" || view.Sources[0].Filter == nil ||
+			if view.Sources[0].Name != "本地交付物" || view.Columns[1].Name != "评级" || view.Sources[0].Filter == nil ||
 				!slices.Equal(view.Sources[0].WorkflowIDs, []string{"acceptance", "review"}) {
-				t.Fatalf("expected a trimmed and independently projected layout, got %+v", projected)
+				t.Fatalf("expected trimmed view definition, got %+v", view)
 			}
 		})
 	}
@@ -151,15 +142,6 @@ func TestProjectRelatedViewTypeSourcePublication(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
-			}
-			source := projectDetailRelatedViews([]ProjectDetailRelatedView{view}, "", nil)[0].Sources[0]
-			raw, err := json.Marshal(source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !source.ReadOnly || bytes.Contains(raw, []byte(`"typeId"`)) ||
-				bytes.Contains(raw, []byte(`"filter"`)) || bytes.Contains(raw, []byte(`"workflowIds"`)) {
-				t.Fatalf("detail form should advertise a read-only source and omit its definition: %s", raw)
 			}
 		})
 	}

@@ -55,7 +55,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = updateStatus(finishDependent, "closed")
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete_for_finish")
-	unchanged, err := repo.Record(ctx, actor, project.ID, finishDependent.ID)
+	unchanged, err := readWorkItemRecord(repo, ctx, actor, project.ID, finishDependent.ID)
 	must(t, err)
 	if unchanged.Revision != finishDependent.Revision || unchanged.Status != "reviewing" {
 		t.Fatalf("blocked completion changed the record: %+v", unchanged)
@@ -93,7 +93,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete_for_finish")
 	blocked, err := repo.RecordNodeFlow(ctx, actor, project.ID, nodeDependent.ID)
 	must(t, err)
-	nodeRecord, err := repo.Record(ctx, actor, project.ID, nodeDependent.ID)
+	nodeRecord, err := readWorkItemRecord(repo, ctx, actor, project.ID, nodeDependent.ID)
 	must(t, err)
 	if !reflect.DeepEqual(blocked, started) || len(nodeRecord.Values["evidence"]) != 0 || eventCounts() != beforeEvents {
 		t.Fatalf("blocked confirmation left node changes, form values or events: before=%+v after=%+v", started, blocked)

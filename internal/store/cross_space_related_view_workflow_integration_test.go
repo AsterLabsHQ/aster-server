@@ -164,7 +164,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	if count != 3 {
 		t.Fatalf("rejected batch or preview persisted an edge: %d", count)
 	}
-	stored, err := repo.Record(ctx, admin, right.ID, adjustable.ID)
+	stored, err := readWorkItemRecord(repo, ctx, admin, right.ID, adjustable.ID)
 	must(t, err)
 	if stored.Revision != adjustable.Revision || string(stored.Values["priority"]) != `"normal"` {
 		t.Fatalf("rejected preview or confirmation wrote the approved target: %+v", stored)

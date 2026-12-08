@@ -130,7 +130,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	}
 	_, err = store.PlanningForTest(repo).GetRecordNodePersonalPlan(ctx, editor, project.ID, root.ID, "ship")
 	requireDomainError(t, err, http.StatusNotFound, "node_personal_plan_not_found")
-	_, err = repo.Record(ctx, editor, project.ID, hidden.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, hidden.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	conflict := func(err error) {
 		t.Helper()
@@ -163,7 +163,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 		Revision: visible.Revision, Schedule: &store.Schedule{DueDate: "2026-12-14"},
 	})
 	conflict(err)
-	current, err := repo.Record(ctx, admin, project.ID, visible.ID)
+	current, err := readWorkItemRecord(repo, ctx, admin, project.ID, visible.ID)
 	must(t, err)
 	if current.Revision != visible.Revision || !reflect.DeepEqual(current.Schedule, visible.Schedule) {
 		t.Fatalf("rejected child date was persisted: %+v", current)

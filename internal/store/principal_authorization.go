@@ -71,11 +71,6 @@ func recordAuthorizationContext(tx *sql.Tx, actor Principal, projectID, permissi
 	return scope, err
 }
 
-func authorizeRecordRead(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) (recordAccess, error) {
-	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
-	return access, err
-}
-
 func authorizeRecordResourceRead(ctx context.Context, tx *sql.Tx, actor Principal, projectID, permissionID string) (recordAccess, int64, error) {
 	scope, err := recordAuthorizationContext(tx, actor, projectID, permissionID)
 	if err != nil {

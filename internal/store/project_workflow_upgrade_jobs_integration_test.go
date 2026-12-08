@@ -94,7 +94,7 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, actor.TenantID, project.ID, published.Revision).Scan(&attempts))
 	failed, err := definitionServiceForTest(repo).ProjectWorkflowUpgrade(ctx, definitionActorForTest(actor), project.ID, published.Revision, "", 10)
 	must(t, err)
-	old, err := repo.Record(ctx, actor, project.ID, intake.ID)
+	old, err := readWorkItemRecord(repo, ctx, actor, project.ID, intake.ID)
 	must(t, err)
 	if failed.State != "pending" || len(failed.Items) != 0 || attempts != 1 || old.Revision != intake.Revision {
 		t.Fatalf("failed batch left partial writes or lost its retry: %+v, attempts=%d, revision=%d", failed, attempts, old.Revision)
@@ -137,13 +137,13 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 		case completed.ID:
 			wantResult = "completed"
 		}
-		after, err := repo.Record(ctx, actor, project.ID, item.ID)
+		after, err := readWorkItemRecord(repo, ctx, actor, project.ID, item.ID)
 		must(t, err)
 		if results[item.ID] != wantResult || after.HasNewWorkflowVersion != (wantResult != "upgraded") ||
 			string(after.Values["evidence"]) != string(item.Values["evidence"]) {
 			t.Fatalf("unexpected result for %q: %v, %+v", item.Title, results[item.ID], after)
 		}
-		history, err := repo.RecordHistory(ctx, actor, project.ID, item.ID, store.RecordPageQuery{Limit: 30})
+		history, err := readWorkItemRecordHistory(repo, ctx, actor, project.ID, item.ID, store.RecordPageQuery{Limit: 30})
 		must(t, err)
 		migrated := slices.ContainsFunc(history.Items, func(entry store.RecordHistoryEntry) bool {
 			return entry.Type == "work_item.workflow_migrated" && entry.Actor.ID == actor.MemberID
@@ -232,7 +232,7 @@ func TestProjectWorkflowUpgradeBlocksAfterConsecutiveFailuresOnPostgres(t *testi
 	if release.WorkflowUpgradeState != "blocked" {
 		t.Fatalf("definition release did not expose blocked upgrade: %+v", release)
 	}
-	after, err := repo.Record(ctx, actor, project.ID, item.ID)
+	after, err := readWorkItemRecord(repo, ctx, actor, project.ID, item.ID)
 	must(t, err)
 	if after.Revision != item.Revision || !after.HasNewWorkflowVersion {
 		t.Fatalf("failed batches changed the work item: %+v", after)

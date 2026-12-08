@@ -86,7 +86,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	if deleted.Revision != 2 || deleted.DeletedAt == nil || deleted.DeletedByMemberID != spaceAdmin.MemberID {
 		t.Fatalf("incorrect space tombstone: %+v", deleted)
 	}
-	_, err = repo.Workspace(ctx, owner, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, owner, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = definitionServiceForTest(repo).ProjectLifecycle(ctx, definitionActorForTest(owner), child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
@@ -120,7 +120,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	if restored.Revision != 3 || restored.DeletedAt != nil || restored.DeletedByMemberID != "" {
 		t.Fatalf("incorrect restored space: %+v", restored)
 	}
-	workspace, err := repo.Workspace(ctx, owner, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, owner, project.ID)
 	must(t, err)
 	if workspace.Project.LifecycleRevision != project.LifecycleRevision || len(workspace.Records) != 1 || workspace.Records[0].ID != item.ID {
 		t.Fatalf("restoration changed child project metadata or data: %+v", workspace)

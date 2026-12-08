@@ -17,7 +17,7 @@ func lifecycleFixtureRevision(t *testing.T, repo *store.Store, principal store.P
 		return unmatchedWorkItemRevision
 	}
 	ctx := t.Context()
-	current, err := repo.Record(ctx, principal, projectID, recordID)
+	current, err := readWorkItemRecord(repo, ctx, principal, projectID, recordID)
 	if err == nil {
 		if !current.WorkItemRevision.Valid() {
 			t.Fatalf("active work item has no valid revision: %s", recordID)
@@ -27,7 +27,7 @@ func lifecycleFixtureRevision(t *testing.T, repo *store.Store, principal store.P
 	requireLifecycleFixtureDomainError(t, err)
 	cursor := ""
 	for {
-		page, err := repo.ArchivedRecords(ctx, principal, projectID, store.RecordPageQuery{Cursor: cursor})
+		page, err := readWorkItemArchivedRecords(repo, ctx, principal, projectID, store.RecordPageQuery{Cursor: cursor})
 		if err != nil {
 			requireLifecycleFixtureDomainError(t, err)
 			return unmatchedWorkItemRevision

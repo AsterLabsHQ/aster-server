@@ -166,7 +166,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	protected := newRecord("暂时受工作项行权限保护")
 	setSealed := func(recordID, value string) {
 		t.Helper()
-		current, err := repo.Record(ctx, admin, project.ID, recordID)
+		current, err := readWorkItemRecord(repo, ctx, admin, project.ID, recordID)
 		must(t, err)
 		_, err = repo.UpdateRecord(ctx, admin, project.ID, recordID, store.UpdateRecordInput{
 			Revision: current.Revision, Values: map[string]json.RawMessage{"sealed": json.RawMessage(value)},

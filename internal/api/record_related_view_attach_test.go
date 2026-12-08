@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
@@ -16,7 +15,6 @@ import (
 
 type recordRelatedViewAttachTestStore struct {
 	applicationHTTPTestStore
-	workitemapi.Service
 	crossSpaceTestService
 	workItemActor domainworkitem.Actor
 	local         domainworkitem.RecordLinkViewAttachGuard

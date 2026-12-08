@@ -146,7 +146,7 @@ func TestProjectHierarchyTreesRequireAllRuntimeDependenciesVisibleOnPostgres(t *
 	must(t, err)
 	read := func(actor store.Principal) *store.ProjectDefinition {
 		t.Helper()
-		workspace, err := repo.Workspace(ctx, actor, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, actor, project.ID)
 		must(t, err)
 		if workspace.Definition == nil {
 			t.Fatal("workspace omitted its definition")

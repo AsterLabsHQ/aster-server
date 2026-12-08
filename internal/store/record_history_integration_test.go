@@ -35,7 +35,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 		},
 	}, "history-create")
 	must(t, err)
-	created, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	created, err := readWorkItemRecordHistory(repo, ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(created.Items) != 1 || created.Items[0].Type != "work_item.created" ||
 		created.Items[0].Actor.ID != admin.MemberID || created.Items[0].Actor.Name == "" || created.Items[0].OccurredAt.IsZero() ||
@@ -65,11 +65,11 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	})
 	must(t, err)
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID))
-	_, err = repo.RecordHistory(ctx, editor, project.ID, item.ID, store.RecordPageQuery{})
+	_, err = readWorkItemRecordHistory(repo, ctx, editor, project.ID, item.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.RecordHistory(ctx, store.Principal{TenantID: "other-tenant", MemberID: viewer.MemberID}, project.ID, item.ID, store.RecordPageQuery{})
+	_, err = readWorkItemRecordHistory(repo, ctx, store.Principal{TenantID: "other-tenant", MemberID: viewer.MemberID}, project.ID, item.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.RecordHistory(ctx, viewer, project.ID, "missing-work-item", store.RecordPageQuery{})
+	_, err = readWorkItemRecordHistory(repo, ctx, viewer, project.ID, "missing-work-item", store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
 	link := store.Link{SourceID: item.ID, TargetID: target.ID, RelationID: "requirement_bug"}
@@ -79,7 +79,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 	must(t, err)
-	archivePage, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1})
+	archivePage, err := readWorkItemRecordHistory(repo, ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(archivePage.Items) != 1 || archivePage.Items[0].Type != "work_item.archived" ||
 		!strings.Contains(string(archivePage.Items[0].Data), `"archivedAt"`) || archivePage.NextCursor == "" {
@@ -105,7 +105,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 		jsonb_build_object('sourceId',$4::text,'targetId',$5::text,'relationId','requirement_bug'),'2025-03-01 00:00:00+00')`,
 		admin.TenantID, project.ID, admin.MemberID, item.ID, target.ID)
 	must(t, err)
-	all, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	all, err := readWorkItemRecordHistory(repo, ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(all.Items) != 11 || all.NextCursor != "" || all.Items[len(all.Items)-2].ID != "history-legacy-updated" ||
 		all.Items[len(all.Items)-1].ID != "history-legacy-link" || len(all.Items[len(all.Items)-2].Changes) != 0 {
@@ -138,7 +138,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 			}
 		}
 	}
-	targetHistory, err := repo.RecordHistory(ctx, viewer, project.ID, target.ID, store.RecordPageQuery{})
+	targetHistory, err := readWorkItemRecordHistory(repo, ctx, viewer, project.ID, target.ID, store.RecordPageQuery{})
 	must(t, err)
 	if linkedID == "" || unlinkedID == "" || len(targetHistory.Items) != 4 ||
 		targetHistory.Items[0].ID != unlinkedID || targetHistory.Items[1].ID != linkedID || targetHistory.Items[3].ID != "history-legacy-link" {
@@ -151,7 +151,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	}
 	query := store.RecordPageQuery{Limit: 1}
 	for range len(all.Items) {
-		page, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, query)
+		page, err := readWorkItemRecordHistory(repo, ctx, viewer, project.ID, item.ID, query)
 		must(t, err)
 		if len(page.Items) != 1 {
 			t.Fatalf("missing history page: %+v", page)
@@ -162,9 +162,9 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	if !slices.Equal(allIDs, pagedIDs) || query.Cursor != "" {
 		t.Fatalf("history cursor lost or repeated IDs: all=%v paged=%v", allIDs, pagedIDs)
 	}
-	_, err = repo.RecordHistory(ctx, viewer, project.ID, target.ID, store.RecordPageQuery{Cursor: archivePage.NextCursor})
+	_, err = readWorkItemRecordHistory(repo, ctx, viewer, project.ID, target.ID, store.RecordPageQuery{Cursor: archivePage.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 101})
+	_, err = readWorkItemRecordHistory(repo, ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 101})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_limit")
 
 	var privateCount, leaked, metadataDrift, linkRows int
@@ -192,7 +192,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	var savedRevision int64
 	must(t, db.QueryRowContext(ctx, `SELECT title, revision FROM records WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,
 		admin.TenantID, project.ID, item.ID).Scan(&savedTitle, &savedRevision))
-	retained, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	retained, err := readWorkItemRecordHistory(repo, ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
 	must(t, err)
 	if savedTitle != changedTitle || savedRevision != restored.Revision || len(retained.Items) != len(all.Items) {
 		t.Fatalf("rejected outbox event left record or private audit changes: %q rev=%d audit=%d", savedTitle, savedRevision, len(retained.Items))
@@ -235,7 +235,7 @@ func TestRecordHistoryDoesNotExposeFollowerIdentityOnPostgres(t *testing.T) {
 	// whose actor would otherwise identify the hidden follower.
 	var cursor string
 	for index, eventType := range []string{"work_item.updated", "work_item.created"} {
-		page, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1, Cursor: cursor})
+		page, err := readWorkItemRecordHistory(repo, ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1, Cursor: cursor})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].Type != eventType ||
 			page.Items[0].Actor.ID != admin.MemberID || (page.NextCursor != "") != (index == 0) {

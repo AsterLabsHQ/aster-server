@@ -100,7 +100,7 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	}
 	_, err = workItemServiceForTest(repo).LocalRelatedViewCreateOptions(ctx, workItemActorForTest(viewer), project.ID, anchor.ID, viewID, sourceID)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	detail, err := repo.RecordDetailForm(ctx, viewer, project.ID, anchor.ID)
+	detail, err := readWorkItemRecordDetailForm(repo, ctx, viewer, project.ID, anchor.ID)
 	must(t, err)
 	if detail.DetailLayout == nil || len(detail.DetailLayout.Tabs[0].RelatedViews) != 2 {
 		t.Fatalf("viewer lost the permitted detail views: %+v", detail.DetailLayout)

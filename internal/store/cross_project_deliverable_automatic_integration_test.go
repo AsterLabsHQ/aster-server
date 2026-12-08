@@ -65,7 +65,7 @@ func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T)
 	if proofID == "" {
 		t.Fatal("automatic node has no generated proof")
 	}
-	proof, err := repo.Record(ctx, admin, downstream.ID, proofID)
+	proof, err := readWorkItemRecord(repo, ctx, admin, downstream.ID, proofID)
 	must(t, err)
 	advance(downstream.ID, advance(downstream.ID, proof, "in_progress"), "done")
 	read := func() store.RecordNodeFlow {

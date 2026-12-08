@@ -25,7 +25,7 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 		}
 	}
 	t.Run("fresh demo identities and business code", func(t *testing.T) {
-		demo, err := repo.Workspace(ctx, actor, store.DemoProjectID)
+		demo, err := readWorkItemWorkspace(repo, ctx, actor, store.DemoProjectID)
 		must(t, err)
 		assertUUIDv7(t, demo.Project.ID)
 		var shotCode string
@@ -53,7 +53,7 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 		if replayedProject.ID != project.ID {
 			t.Fatalf("project replay changed the ID to %q", replayedProject.ID)
 		}
-		workspace, err := repo.Workspace(ctx, actor, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, actor, project.ID)
 		must(t, err)
 		if workspace.Project.ID != project.ID {
 			t.Fatalf("workspace returned a different project identity: %q", workspace.Project.ID)
@@ -68,7 +68,7 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 		if replayedItem.ID != item.ID {
 			t.Fatalf("work item replay changed the ID to %q", replayedItem.ID)
 		}
-		stored, err := repo.Record(ctx, actor, project.ID, item.ID)
+		stored, err := readWorkItemRecord(repo, ctx, actor, project.ID, item.ID)
 		must(t, err)
 		if stored.ID != item.ID || stored.Title != itemInput.Title {
 			t.Fatalf("work item could not be read by its assigned ID: %+v", stored)
@@ -81,7 +81,7 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 		}
 		for _, task := range applied.Items {
 			assertUUIDv7(t, task.ID)
-			stored, err = repo.Record(ctx, actor, project.ID, task.ID)
+			stored, err = readWorkItemRecord(repo, ctx, actor, project.ID, task.ID)
 			must(t, err)
 			if stored.ID != task.ID || stored.OwnerID != item.ID {
 				t.Fatalf("generated subtask lost its persisted identity or owner: %+v", stored)
@@ -96,7 +96,7 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 		})
 		must(t, err)
 		assertUUIDv7(t, project.ID)
-		workspace, err := repo.Workspace(ctx, actor, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, actor, project.ID)
 		must(t, err)
 		records := make(map[string]struct{}, len(workspace.Records))
 		for _, item := range workspace.Records {
@@ -140,7 +140,7 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 			if !errors.As(err, &pgErr) || pgErr.Code != fixture.code || pgErr.ConstraintName != fixture.constraint {
 				t.Fatalf("expected native work item ID %q to be rejected with %s %s, got %v", fixture.id, fixture.code, fixture.constraint, err)
 			}
-			_, err = repo.Record(ctx, actor, store.DemoProjectID, fixture.id)
+			_, err = readWorkItemRecord(repo, ctx, actor, store.DemoProjectID, fixture.id)
 			requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		}
 	})

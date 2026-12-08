@@ -169,7 +169,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	if unchanged != detachedAgain || get(owner, task.ID) != detachedAgain {
 		t.Fatalf("no-op detach advanced the binding stamp: %+v", unchanged)
 	}
-	same, err := repo.Record(ctx, owner, project.ID, task.ID)
+	same, err := readWorkItemRecord(repo, ctx, owner, project.ID, task.ID)
 	must(t, err)
 	raw, err := json.Marshal(same)
 	must(t, err)
@@ -202,7 +202,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	}
 	appBound, err := move(application, ordinary.ID, "intake", appUnbound.BindingRevision)
 	must(t, err)
-	currentTask, err := repo.Record(ctx, owner, project.ID, ordinary.ID)
+	currentTask, err := readWorkItemRecord(repo, ctx, owner, project.ID, ordinary.ID)
 	must(t, err)
 	if appBound.NodeID != "intake" || appBound.BindingRevision == appUnbound.BindingRevision || currentTask.Revision != ordinary.Revision+1 {
 		t.Fatalf("authorized application did not attach an ordinary task: %+v", appBound)
@@ -218,7 +218,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	for _, workflowID := range []string{alternate.ID, config.Workflows[0].ID} {
-		currentParent, err := repo.Record(ctx, admin, project.ID, parent.ID)
+		currentParent, err := readWorkItemRecord(repo, ctx, admin, project.ID, parent.ID)
 		must(t, err)
 		migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: parent.ID, ExpectedRevision: currentParent.WorkItemRevision, TargetWorkflowID: workflowID}},

@@ -137,24 +137,24 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 			t.Fatalf("project catalog leaked projects: %+v", projects)
 		}
 	}
-	_, err = repo.Record(ctx, secondActor, otherProject.ID, otherHuman.ID)
+	_, err = readWorkItemRecord(repo, ctx, secondActor, otherProject.ID, otherHuman.ID)
 	must(t, err)
-	_, err = repo.Record(ctx, secondActor, project.ID, human.ID)
+	_, err = readWorkItemRecord(repo, ctx, secondActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.Record(ctx, firstActor, deniedProject.ID, human.ID)
+	_, err = readWorkItemRecord(repo, ctx, firstActor, deniedProject.ID, human.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.Record(ctx, narrowActor, project.ID, human.ID)
+	_, err = readWorkItemRecord(repo, ctx, narrowActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	createForm, err := repo.CreateRecordForm(ctx, firstActor, project.ID, "delivery")
+	createForm, err := readWorkItemCreateRecordForm(repo, ctx, firstActor, project.ID, "delivery")
 	must(t, err)
 	if createForm.Context != "create" || createForm.CanAssignRoles || len(createForm.Fields) == 0 {
 		t.Fatalf("application did not get the permitted creation form: %+v", createForm)
 	}
-	_, err = repo.CreateRecordForm(ctx, secondActor, otherProject.ID, "delivery")
+	_, err = readWorkItemCreateRecordForm(repo, ctx, secondActor, otherProject.ID, "delivery")
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	_, err = repo.RecordDetailForm(ctx, narrowActor, project.ID, human.ID)
+	_, err = readWorkItemRecordDetailForm(repo, ctx, narrowActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	detailForm, err := repo.RecordDetailForm(ctx, secondActor, otherProject.ID, otherHuman.ID)
+	detailForm, err := readWorkItemRecordDetailForm(repo, ctx, secondActor, otherProject.ID, otherHuman.ID)
 	must(t, err)
 	if detailForm.Context != "detail" || detailForm.CanAssignRoles || len(detailForm.Fields) == 0 ||
 		slices.ContainsFunc(detailForm.Fields, func(field store.RecordFormField) bool { return !field.ReadOnly }) {
@@ -162,7 +162,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	}
 	otherHuman, err = repo.SetRecordArchived(ctx, otherOwner, otherProject.ID, otherHuman.ID, lifecycleFixtureRevision(t, repo, otherOwner, otherProject.ID, otherHuman.ID), true)
 	must(t, err)
-	_, err = repo.RecordDetailForm(ctx, secondActor, otherProject.ID, otherHuman.ID)
+	_, err = readWorkItemRecordDetailForm(repo, ctx, secondActor, otherProject.ID, otherHuman.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	otherHuman, err = repo.SetRecordArchived(ctx, otherOwner, otherProject.ID, otherHuman.ID, lifecycleFixtureRevision(t, repo, otherOwner, otherProject.ID, otherHuman.ID), false)
 	must(t, err)
@@ -254,9 +254,9 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 		Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.RecordHistory(ctx, firstActor, project.ID, human.ID, store.RecordPageQuery{})
+	_, err = readWorkItemRecordHistory(repo, ctx, firstActor, project.ID, human.ID, store.RecordPageQuery{})
 	requireStatus(t, err, http.StatusForbidden)
-	unchanged, err := repo.Record(ctx, owner, project.ID, human.ID)
+	unchanged, err := readWorkItemRecord(repo, ctx, owner, project.ID, human.ID)
 	must(t, err)
 	if unchanged.Revision != human.Revision || unchanged.Status != human.Status || !reflect.DeepEqual(unchanged.RoleAssignments, human.RoleAssignments) {
 		t.Fatalf("rejected app writes modified a human workflow: %+v", unchanged)
@@ -273,16 +273,16 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, project.ID, "viewer")
 	must(t, err)
-	_, err = repo.Record(ctx, firstActor, project.ID, human.ID)
+	_, err = readWorkItemRecord(repo, ctx, firstActor, project.ID, human.ID)
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, firstActor, project.ID, creation, replayKey)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, project.ID))
-	_, err = repo.Record(ctx, firstActor, project.ID, human.ID)
+	_, err = readWorkItemRecord(repo, ctx, firstActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.Record(ctx, privateActor, project.ID, human.ID)
+	_, err = readWorkItemRecord(repo, ctx, privateActor, project.ID, human.ID)
 	must(t, err)
-	_, err = repo.Record(ctx, secondActor, otherProject.ID, otherHuman.ID)
+	_, err = readWorkItemRecord(repo, ctx, secondActor, otherProject.ID, otherHuman.ID)
 	must(t, err)
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID, project.ID, "editor")
 	must(t, err)
@@ -296,7 +296,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	if rotationErr == nil {
 		t.Fatal("expected credential rotation to reject a failed management audit write")
 	}
-	_, err = repo.Record(ctx, firstActor, project.ID, human.ID)
+	_, err = readWorkItemRecord(repo, ctx, firstActor, project.ID, human.ID)
 	must(t, err)
 	issue(first, nil)
 
@@ -310,7 +310,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_client")
 	_, err = resolveOpenPlatformTestPrincipal(ctx, repo, firstToken.AccessToken)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
-	_, err = repo.Record(ctx, firstActor, project.ID, human.ID)
+	_, err = readWorkItemRecord(repo, ctx, firstActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	rotatedToken := issue(rotated, nil)
 	rotatedActor := resolve(rotatedToken)
@@ -322,11 +322,11 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	must(t, openPlatformTestService(repo).UninstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, first.Installation.ID))
 	_, err = resolveOpenPlatformTestPrincipal(ctx, repo, rotatedToken.AccessToken)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
-	_, err = repo.Record(ctx, rotatedActor, project.ID, human.ID)
+	_, err = readWorkItemRecord(repo, ctx, rotatedActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	_, err = openPlatformTestService(repo).IssueApplicationToken(ctx, rotated.ClientID, rotated.ClientSecret, nil)
 	requireDomainError(t, err, http.StatusUnauthorized, "invalid_client")
-	_, err = repo.Record(ctx, secondActor, otherProject.ID, otherHuman.ID)
+	_, err = readWorkItemRecord(repo, ctx, secondActor, otherProject.ID, otherHuman.ID)
 	must(t, err)
 	reinstalled, err := openPlatformTestService(repo).InstallApplication(ctx, openPlatformSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: sharedApp.ID, Scopes: full})
 	must(t, err)
@@ -334,7 +334,7 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 		t.Fatal("reinstallation reused the revoked installation identity")
 	}
 	reinstalledActor := resolve(issue(reinstalled, nil))
-	_, err = repo.Record(ctx, reinstalledActor, project.ID, human.ID)
+	_, err = readWorkItemRecord(repo, ctx, reinstalledActor, project.ID, human.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(owner), owner.RequestID, reinstalled.Installation.ID, project.ID, "editor")
 	must(t, err)
@@ -359,7 +359,7 @@ func assertApplicationAudit(t *testing.T, db *sql.DB, repo *store.Store, owner, 
 	if events != 3 || correctActors != events {
 		t.Fatalf("expected exactly the create, node activation and update events under the installation identity, got %d/%d", correctActors, events)
 	}
-	history, err := repo.RecordHistory(ctx, owner, projectID, recordID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, owner, projectID, recordID, store.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != events {
 		t.Fatalf("human history cannot see all application writes: %+v", history.Items)

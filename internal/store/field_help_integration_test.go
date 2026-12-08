@@ -49,22 +49,22 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 
 	assertForms := func(expected string) {
 		t.Helper()
-		create, err := repo.CreateRecordForm(ctx, editor, project.ID, "bug")
+		create, err := readWorkItemCreateRecordForm(repo, ctx, editor, project.ID, "bug")
 		must(t, err)
-		detail, err := repo.RecordDetailForm(ctx, editor, project.ID, item.ID)
+		detail, err := readWorkItemRecordDetailForm(repo, ctx, editor, project.ID, item.ID)
 		must(t, err)
 		for _, form := range []store.RecordForm{create, detail} {
 			if len(form.Fields) != 1 || form.Fields[0].ID != "priority" || form.Fields[0].HelpText != expected {
 				t.Fatalf("form returned the wrong field metadata: %+v", form.Fields)
 			}
 		}
-		visible, err := repo.RecordDetailForm(ctx, editor, project.ID, assigned.ID)
+		visible, err := readWorkItemRecordDetailForm(repo, ctx, editor, project.ID, assigned.ID)
 		must(t, err)
 		if len(visible.Fields) != 2 || visible.Fields[1].HelpText != restrictedHelp ||
 			len(visible.Fields[1].Children) != 1 || visible.Fields[1].Children[0].HelpText != restrictedChildHelp {
 			t.Fatalf("authorized role did not get the restricted field guidance: %+v", visible.Fields)
 		}
-		schema, err := repo.ProjectRecordSchema(ctx, editor, project.ID)
+		schema, err := readWorkItemProjectRecordSchema(repo, ctx, editor, project.ID)
 		must(t, err)
 		bug := schemaTestType(t, schema, "bug")
 		if len(bug.Fields) != 1 || bug.Fields[0].HelpText != expected {
@@ -77,7 +77,7 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 		if persisted != expected {
 			t.Fatalf("published runtime field stored %q, want %q", persisted, expected)
 		}
-		workspace, err := repo.Workspace(ctx, editor, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, editor, project.ID)
 		must(t, err)
 		encoded, err := json.Marshal(workspace)
 		must(t, err)
@@ -122,7 +122,7 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 	draft, err := definitionServiceForTest(repo).TemplateDraft(ctx, definitionActorForTest(admin), template.ID)
 	must(t, err)
 	publishTemplate(draft.DraftRevision, currentHelp)
-	form, err := repo.CreateRecordForm(ctx, admin, templated.ID, "bug")
+	form, err := readWorkItemCreateRecordForm(repo, ctx, admin, templated.ID, "bug")
 	must(t, err)
 	if len(form.Fields) != 2 || form.Fields[0].HelpText != initialHelp || form.Fields[1].HelpText != restrictedHelp {
 		t.Fatalf("template version pin lost the original guidance: %+v", form.Fields)

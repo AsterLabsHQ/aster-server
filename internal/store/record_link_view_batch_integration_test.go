@@ -156,7 +156,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		selection := []string{filtered, third}
 		read := func(id string) store.Record {
 			t.Helper()
-			record, err := repo.Record(ctx, editor, project.ID, id)
+			record, err := readWorkItemRecord(repo, ctx, editor, project.ID, id)
 			must(t, err)
 			return record
 		}

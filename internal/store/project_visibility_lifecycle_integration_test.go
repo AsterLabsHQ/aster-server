@@ -95,7 +95,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	if len(bin.Items) != 1 || bin.Items[0].ID != project.ID || bin.Items[0].Revision != deleted.Revision {
 		t.Fatalf("project not visible in the authorized recycle bin: %+v", bin)
 	}
-	_, err = repo.Workspace(ctx, owner, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, owner, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	for _, actor := range []store.Principal{owner, app} {
 		assertListed(actor, false)

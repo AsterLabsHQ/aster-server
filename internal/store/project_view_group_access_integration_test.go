@@ -97,7 +97,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	assertModule := func(actor store.Principal, want bool) {
 		t.Helper()
-		workspace, err := repo.Workspace(ctx, actor, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, actor, project.ID)
 		must(t, err)
 		if have := slices.ContainsFunc(workspace.Modules, func(m store.Module) bool { return m.DefaultViewID == view.ID || m.ID == "team-review" }); have != want {
 			t.Fatalf("view module visibility for %s: got %t, want %t", actor.MemberID, have, want)

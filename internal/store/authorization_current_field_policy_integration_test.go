@@ -120,7 +120,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 				for _, fieldID := range keys {
 					expected[fieldID] = stored[fieldID]
 				}
-				detail, err := repo.Record(ctx, test.actor, project.ID, item.ID)
+				detail, err := readWorkItemRecord(repo, ctx, test.actor, project.ID, item.ID)
 				must(t, err)
 				if !reflect.DeepEqual(item.Values, expected) || !reflect.DeepEqual(detail.Values, expected) {
 					t.Fatalf("record %s SQL fields %+v, Go fields %+v, expected %+v",
@@ -137,7 +137,7 @@ func TestCurrentRecordFieldPolicySQLGoParityOnPostgres(t *testing.T) {
 		Revision: otherRole.Revision, Values: change,
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-	unchanged, err := repo.Record(ctx, admin, project.ID, otherRole.ID)
+	unchanged, err := readWorkItemRecord(repo, ctx, admin, project.ID, otherRole.ID)
 	must(t, err)
 	if unchanged.Revision != otherRole.Revision || !reflect.DeepEqual(unchanged.Values, stored) {
 		t.Fatalf("read-denied patch changed the stored record: %+v", unchanged)

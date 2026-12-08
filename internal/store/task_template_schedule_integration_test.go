@@ -54,7 +54,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 		t.Fatalf("creation did not apply task template: %+v", next)
 	}
 	newTaskID := next.TaskTemplateApplication.TaskIDs[0]
-	newTask, err := repo.Record(ctx, admin, project.ID, newTaskID)
+	newTask, err := readWorkItemRecord(repo, ctx, admin, project.ID, newTaskID)
 	must(t, err)
 	if newTask.Schedule != nil || newTask.Revision != 1 {
 		t.Fatalf("default application added a schedule or a revision: %+v", newTask)
@@ -66,7 +66,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	}
 
 	title := "新版配置发布后修改的标题"
-	currentTask, err := repo.Record(ctx, admin, project.ID, oldTask.ID)
+	currentTask, err := readWorkItemRecord(repo, ctx, admin, project.ID, oldTask.ID)
 	must(t, err)
 	updated, err := repo.UpdateWorkItem(ctx, admin, project.ID, oldTask.ID, store.UpdateWorkItemInput{
 		Revision: currentTask.WorkItemRevision, UpdateRecordInput: store.UpdateRecordInput{Title: &title},
@@ -90,7 +90,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	}
 	assertAll()
 
-	after, err := repo.Record(ctx, admin, project.ID, oldTask.ID)
+	after, err := readWorkItemRecord(repo, ctx, admin, project.ID, oldTask.ID)
 	must(t, err)
 	if after.Parent != nil || after.ChildCount == nil || *after.ChildCount != 0 {
 		t.Fatalf("task ownership must not create a work item hierarchy: %+v", after)
@@ -202,7 +202,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	}}
 	_, err = repo.CreateRecord(ctx, admin, project.ID, create, "workday-calendar-idempotency")
 	requireDomainError(t, err, http.StatusConflict, "stale_work_calendar_revision")
-	workspace, err := repo.Workspace(ctx, admin, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, admin, project.ID)
 	must(t, err)
 	if len(workspace.Records) != 5 {
 		t.Fatalf("stale calendar left partial records: %d", len(workspace.Records))
@@ -213,7 +213,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	if created.TaskTemplateApplication == nil || len(created.TaskTemplateApplication.TaskIDs) != len(backward.Items) {
 		t.Fatalf("creation did not apply the configured template: %+v", created)
 	}
-	worked, err := repo.Record(ctx, admin, project.ID, created.TaskTemplateApplication.TaskIDs[3])
+	worked, err := readWorkItemRecord(repo, ctx, admin, project.ID, created.TaskTemplateApplication.TaskIDs[3])
 	must(t, err)
 	if worked.Schedule == nil || worked.Schedule.StartDate != "2026-11-26" || worked.Schedule.DueDate != "2026-11-28" {
 		t.Fatalf("creation did not use the latest calendar: %+v", worked.Schedule)

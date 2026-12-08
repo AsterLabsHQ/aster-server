@@ -75,7 +75,7 @@ func TestProjectNodeReviewIssueTypeReuseOnPostgres(t *testing.T) {
 		!slices.ContainsFunc(local.Relations, func(relation store.Relation) bool { return relation.ID == issues.RelationID }) {
 		t.Fatalf("synchronization dropped type or relation used by old issues: %+v", local)
 	}
-	read, err := repo.Record(ctx, admin, target.ID, issue.Issue.RecordID)
+	read, err := readWorkItemRecord(repo, ctx, admin, target.ID, issue.Issue.RecordID)
 	must(t, err)
 	if read.TypeID != issues.TypeID || read.Title != issue.Issue.Title {
 		t.Fatalf("synchronization changed a historical issue: %+v", read)

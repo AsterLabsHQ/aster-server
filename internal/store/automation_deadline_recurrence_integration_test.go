@@ -132,7 +132,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	get := func() store.Record {
 		t.Helper()
-		record, err := repo.Record(ctx, admin, project.ID, active.ID)
+		record, err := readWorkItemRecord(repo, ctx, admin, project.ID, active.ID)
 		must(t, err)
 		return record
 	}

@@ -131,7 +131,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	var afterEvents int
 	must(t, db.QueryRowContext(ctx, eventCountSQL, admin.TenantID, project.ID).Scan(&afterEvents))
-	actual, err := repo.Record(ctx, admin, project.ID, source.ID)
+	actual, err := readWorkItemRecord(repo, ctx, admin, project.ID, source.ID)
 	must(t, err)
 	if afterEvents != beforeEvents || actual.Revision != updated.Revision {
 		t.Fatalf("notification mutated its source or emitted a project event: events %d→%d, item %d→%d", beforeEvents, afterEvents, updated.Revision, actual.Revision)
@@ -233,7 +233,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	assertEmpty(zhou)
 	_, err = notifications.MarkMemberNotificationRead(ctx, openPlatformSubject(zhou), notificationID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
-	_, err = repo.Record(ctx, admin, project.ID, source.ID)
+	_, err = readWorkItemRecord(repo, ctx, admin, project.ID, source.ID)
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, source.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, source.ID), true)
 	must(t, err)

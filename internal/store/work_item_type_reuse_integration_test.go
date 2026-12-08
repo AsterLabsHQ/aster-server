@@ -94,7 +94,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 		synced.TargetProjectRevision != link.TargetProjectRevision+2 {
 		t.Fatalf("expected stable identity at new version: before=%+v after=%+v", link, synced)
 	}
-	updatedOld, err := repo.Record(ctx, actor, target.ID, oldRecord.ID)
+	updatedOld, err := readWorkItemRecord(repo, ctx, actor, target.ID, oldRecord.ID)
 	must(t, err)
 	newRecord, err := repo.CreateRecord(ctx, actor, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "New record"}, "")
 	must(t, err)
@@ -144,11 +144,11 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 		t.Fatalf("automatic source release did not synchronize: %+v", automaticSync)
 	}
 	drainWorkItemTypeReuseUpgradeJobs(t, ctx, repo)
-	upgradedSource, err := repo.Record(ctx, actor, source.ID, sourceRecord.ID)
+	upgradedSource, err := readWorkItemRecord(repo, ctx, actor, source.ID, sourceRecord.ID)
 	must(t, err)
-	upgradedTarget, err := repo.Record(ctx, actor, target.ID, newRecord.ID)
+	upgradedTarget, err := readWorkItemRecord(repo, ctx, actor, target.ID, newRecord.ID)
 	must(t, err)
-	unrelated, err := repo.Record(ctx, actor, target.ID, localRecord.ID)
+	unrelated, err := readWorkItemRecord(repo, ctx, actor, target.ID, localRecord.ID)
 	must(t, err)
 	if upgradedSource.Workflow.Statuses[0].Name == sourceRecord.Workflow.Statuses[0].Name ||
 		upgradedTarget.Workflow.Statuses[0].Name != upgradedSource.Workflow.Statuses[0].Name ||
@@ -265,7 +265,7 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 		t.Fatalf("template update did not keep its local identity: %+v", synced)
 	}
 	drainWorkItemTypeReuseUpgradeJobs(t, ctx, repo)
-	upgraded, err := repo.Record(ctx, targetAdmin, target.ID, oldRecord.ID)
+	upgraded, err := readWorkItemRecord(repo, ctx, targetAdmin, target.ID, oldRecord.ID)
 	must(t, err)
 	if upgraded.Workflow.Statuses[0].Name == oldRecord.Workflow.Statuses[0].Name {
 		t.Fatalf("template opt-in did not upgrade the reused target record: %+v", upgraded.Workflow)
@@ -362,7 +362,7 @@ func TestWorkItemTypeReuseNewWorkflowCancelsEarlierAutoUpgradeOnPostgres(t *test
 				t.Fatalf("newest source flow was not synchronized: %+v", synced)
 			}
 			drainWorkItemTypeReuseUpgradeJobs(t, ctx, repo)
-			after, err := repo.Record(ctx, actor, target.ID, item.ID)
+			after, err := readWorkItemRecord(repo, ctx, actor, target.ID, item.ID)
 			must(t, err)
 			if after.Revision != item.Revision || !after.HasNewWorkflowVersion {
 				t.Fatalf("earlier opt-in upgraded a different newer flow: %+v", after)

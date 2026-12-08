@@ -65,7 +65,7 @@ func exerciseTaskCreateFormAdoption(t *testing.T, ctx context.Context, repo *sto
 	must(t, err)
 	config, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
-	form, err := repo.CreateRecordForm(ctx, admin, project.ID, "requirement")
+	form, err := readWorkItemCreateRecordForm(repo, ctx, admin, project.ID, "requirement")
 	must(t, err)
 	if form.ID != "task_create" || len(form.Fields) != 1 || form.Fields[0].RequiredWhen == nil ||
 		string(form.ConditionValues["priority"]) != `"urgent"` {
@@ -73,7 +73,7 @@ func exerciseTaskCreateFormAdoption(t *testing.T, ctx context.Context, repo *sto
 	}
 	cloned, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(admin), store.CreateProjectInput{TemplateID: legacyTemplate.ID, SpaceID: space.ID, Name: "从旧版模板创建"})
 	must(t, err)
-	clonedForm, err := repo.CreateRecordForm(ctx, admin, cloned.ID, "requirement")
+	clonedForm, err := readWorkItemCreateRecordForm(repo, ctx, admin, cloned.ID, "requirement")
 	must(t, err)
 	if clonedForm.ID != "task_create" || len(clonedForm.Fields) != 2 || clonedForm.Fields[1].RequiredWhen != nil {
 		t.Fatalf("old template picked up a later creation form rule: %+v", clonedForm)

@@ -81,7 +81,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	}
 	readTask := func(project store.Project, task store.Record) store.Record {
 		t.Helper()
-		item, err := repo.Record(ctx, editor, project.ID, task.ID)
+		item, err := readWorkItemRecord(repo, ctx, editor, project.ID, task.ID)
 		must(t, err)
 		return item
 	}

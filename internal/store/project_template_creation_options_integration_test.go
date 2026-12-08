@@ -64,7 +64,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 			!reflect.DeepEqual(config.Types, sourceConfig.Types) || !reflect.DeepEqual(config.Relations, sourceConfig.Relations) {
 			t.Fatalf("template parts changed adopted schema or provenance: %+v / %+v", project, config)
 		}
-		workspace, err := repo.Workspace(ctx, owner, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, owner, project.ID)
 		must(t, err)
 		if len(workspace.Records) != 0 || len(workspace.Links) != 0 ||
 			len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID {
@@ -170,7 +170,7 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *store.Store, owne
 	}
 	for _, templateID := range []string{"", "blank", "software", "content"} {
 		project := create(store.CreateProjectInput{Name: "不自动写入样本 " + templateID, TemplateID: templateID})
-		workspace, err := repo.Workspace(ctx, owner, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, owner, project.ID)
 		must(t, err)
 		if len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID {
 			t.Fatalf("omitting sample data populated project for %q: %+v", templateID, workspace)
@@ -215,7 +215,7 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *store.Store, owne
 			input.IncludeSampleData = false
 			_, err := createProjectInOwnSpace(repo, ctx, owner, input)
 			requireSpaceError(t, err, http.StatusConflict, "idempotency_conflict")
-			workspace, err := repo.Workspace(ctx, owner, project.ID)
+			workspace, err := readWorkItemWorkspace(repo, ctx, owner, project.ID)
 			must(t, err)
 			if len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID || len(workspace.Records) < 5 || len(workspace.Links) < 2 {
 				t.Fatalf("sample project did not create a useful isolated dataset: %+v", workspace)
@@ -303,7 +303,7 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *store.Store, owne
 	if replay := create(input); replay != recovered {
 		t.Fatalf("recovered sample project did not replay: %+v / %+v", recovered, replay)
 	}
-	workspace, err := repo.Workspace(ctx, owner, recovered.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, owner, recovered.ID)
 	must(t, err)
 	if len(workspace.Records) == 0 || len(workspace.Links) == 0 {
 		t.Fatalf("retry after sample rollback did not reseed: %+v", workspace)

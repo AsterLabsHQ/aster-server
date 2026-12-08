@@ -89,7 +89,7 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 				related.ID:    {nil, 0},
 			}
 			for id, expected := range want {
-				item, err := repo.Record(ctx, member.actor, project.ID, id)
+				item, err := readWorkItemRecord(repo, ctx, member.actor, project.ID, id)
 				must(t, err)
 				assertSummary(id, item.Parent, item.ChildCount, expected.parent, expected.count)
 			}
@@ -106,7 +106,7 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 				assertSummary(item.ID, item.Parent, item.ChildCount, expected.parent, expected.count)
 			}
 			if !member.actor.IsApplication() {
-				workspace, err := repo.Workspace(ctx, member.actor, project.ID)
+				workspace, err := readWorkItemWorkspace(repo, ctx, member.actor, project.ID)
 				must(t, err)
 				for _, item := range workspace.Records {
 					if expected, exists := want[item.ID]; exists {
@@ -144,7 +144,7 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 	}
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, root.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, root.ID), true)
 	must(t, err)
-	item, err := repo.Record(ctx, admin, project.ID, child.ID)
+	item, err := readWorkItemRecord(repo, ctx, admin, project.ID, child.ID)
 	must(t, err)
 	assertSummary(item.ID, item.Parent, item.ChildCount, nil, 0)
 }

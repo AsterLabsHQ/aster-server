@@ -62,7 +62,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 		_, err := store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, id, rule)
 		must(t, err)
 	}
-	history, err := repo.RecordHistory(ctx, admin, project.ID, old.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, old.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
 		t.Fatalf("unexpected initial record history: %+v", history)
@@ -75,7 +75,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 			t.Fatalf("invalid preview for %s: %+v", ruleID, preview)
 		}
 	}
-	workspace, err := repo.Workspace(ctx, admin, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, admin, project.ID)
 	must(t, err)
 	if len(workspace.Records) != 1 || workspace.Records[0].Revision != old.Revision || workspace.Records[0].Values["evidence"] != nil {
 		t.Fatalf("preview changed live state: %+v", workspace.Records)
@@ -100,7 +100,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	matching := makeBug("匹配自动化", `"urgent"`)
 	normal := makeBug("跳过自动化", `"normal"`)
 	drainAutomation(t, ctx, repo)
-	actual, err := repo.Record(ctx, admin, project.ID, matching.ID)
+	actual, err := readWorkItemRecord(repo, ctx, admin, project.ID, matching.ID)
 	must(t, err)
 	if string(actual.Values["evidence"]) != `"verified"` || actual.Revision != matching.Revision+1 {
 		t.Fatalf("set_fields applied incorrectly: %+v", actual)
@@ -121,7 +121,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	if len(spawnPage.Items) != 2 || spawnPage.Items[1].Status != "succeeded" || spawnPage.Items[1].ResultRecordID == "" {
 		t.Fatalf("create action did not generate a single target: %+v", spawnPage)
 	}
-	spawned, err := repo.Record(ctx, admin, project.ID, spawnPage.Items[1].ResultRecordID)
+	spawned, err := readWorkItemRecord(repo, ctx, admin, project.ID, spawnPage.Items[1].ResultRecordID)
 	must(t, err)
 	if spawned.TypeID != "requirement" || spawned.Title != "自动生成的需求" {
 		t.Fatalf("incorrect generated work item: %+v", spawned)
@@ -129,7 +129,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	_, err = store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, "spawn", automationkit.RecordPageQuery{Cursor: run.ID})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	assertCount(`SELECT count(*) FROM automation_runs WHERE tenant_id=$1 AND project_id=$2 AND rule_id='clear'`, 0)
-	history, err = repo.RecordHistory(ctx, admin, project.ID, matching.ID, store.RecordPageQuery{})
+	history, err = readWorkItemRecordHistory(repo, ctx, admin, project.ID, matching.ID, store.RecordPageQuery{})
 	must(t, err)
 	if !slices.ContainsFunc(history.Items, func(entry store.RecordHistoryEntry) bool {
 		return entry.Type == "work_item.updated" && entry.Actor.Kind == "application" && entry.Actor.AutomationRunID == run.ID && entry.Actor.InstallationID == installationID
@@ -151,7 +151,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	if len(failed.Items) != 1 || failed.Items[0].Status != "failed" || failed.Items[0].ReasonCode != "detail_form_required_field" || failed.Items[0].ResultRecordID != "" {
 		t.Fatalf("domain failure did not yield a terminal receipt: %+v", failed)
 	}
-	still, err := repo.Record(ctx, admin, project.ID, matching.ID)
+	still, err := readWorkItemRecord(repo, ctx, admin, project.ID, matching.ID)
 	must(t, err)
 	if still.Revision != actual.Revision || string(still.Values["evidence"]) != `"manual"` {
 		t.Fatalf("failed command changed record state: %+v", still)
@@ -161,7 +161,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	recovered, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, queued.ID, recycleFixtureRevision(t, repo, admin, project.ID, queued.ID))
 	must(t, err)
 	drainAutomation(t, ctx, repo)
-	still, err = repo.Record(ctx, admin, project.ID, queued.ID)
+	still, err = readWorkItemRecord(repo, ctx, admin, project.ID, queued.ID)
 	must(t, err)
 	if still.WorkItemRevision != recovered.Revision || still.Values["evidence"] != nil {
 		t.Fatalf("an event from before recovery modified the work item: %+v", still)
@@ -179,7 +179,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	must(t, err)
 	revoked := makeBug("旧授权代次", `"urgent"`)
 	drainAutomation(t, ctx, repo)
-	still, err = repo.Record(ctx, admin, project.ID, revoked.ID)
+	still, err = readWorkItemRecord(repo, ctx, admin, project.ID, revoked.ID)
 	must(t, err)
 	if still.Revision != revoked.Revision || still.Values["evidence"] != nil {
 		t.Fatalf("a new grant revived an old automation authorization: %+v", still)

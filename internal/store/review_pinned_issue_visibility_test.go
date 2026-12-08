@@ -51,7 +51,7 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 		AssigneeIDs: []string{viewer.MemberID},
 	})
 	must(t, err)
-	if readable, err := repo.Record(ctx, viewer, project.ID, issue.Issue.RecordID); err != nil || readable.ID != issue.Issue.RecordID {
+	if readable, err := readWorkItemRecord(repo, ctx, viewer, project.ID, issue.Issue.RecordID); err != nil || readable.ID != issue.Issue.RecordID {
 		t.Fatalf("fixture must grant the viewer access to the issue work item, separately from its review pin: %+v, %v", readable, err)
 	}
 

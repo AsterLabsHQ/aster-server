@@ -140,7 +140,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	}
 	rolledBack, err := repo.RecordNodeFlow(ctx, owner, project.ID, nodeRecord.ID)
 	must(t, err)
-	rolledBackStatus, err := repo.Record(ctx, owner, project.ID, statusRecord.ID)
+	rolledBackStatus, err := readWorkItemRecord(repo, ctx, owner, project.ID, statusRecord.ID)
 	must(t, err)
 	if !reflect.DeepEqual(rolledBack, oldFlow) || rolledBackStatus.Revision != edited.Revision || rolledBackStatus.Status != reviewing {
 		t.Fatalf("failure left a partial batch: node=%+v status=%+v", rolledBack, rolledBackStatus)

@@ -214,13 +214,13 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	}
 
 	// Archive preserves baselines; delete removes baselines.
-	openNow, err := repo.Record(ctx, admin, project.ID, openTask.ID)
+	openNow, err := readWorkItemRecord(repo, ctx, admin, project.ID, openTask.ID)
 	must(t, err)
 	archivedOpen, err := repo.SetRecordArchived(ctx, admin, project.ID, openNow.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, openNow.ID), true)
 	must(t, err)
 	archivedSecret, err := repo.SetRecordArchived(ctx, admin, project.ID, secretTask.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, secretTask.ID), true)
 	must(t, err)
-	rootNow, err := repo.Record(ctx, admin, project.ID, root.ID)
+	rootNow, err := readWorkItemRecord(repo, ctx, admin, project.ID, root.ID)
 	must(t, err)
 	archivedRoot, err := repo.SetRecordArchived(ctx, admin, project.ID, rootNow.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, rootNow.ID), true)
 	must(t, err)
@@ -336,7 +336,7 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	})
 	requireDomainError(t, err, http.StatusConflict, "plan_baseline_limit")
 	// Verify task schedule was NOT updated (whole transaction rolled back)!
-	t1After, err := repo.Record(ctx, admin, project.ID, t1.ID)
+	t1After, err := readWorkItemRecord(repo, ctx, admin, project.ID, t1.ID)
 	must(t, err)
 	if t1After.Schedule.StartDate != "2026-06-08" {
 		t.Fatalf("draft publish did not roll back when createBaseline failed: %+v", t1After.Schedule)

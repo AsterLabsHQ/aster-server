@@ -90,7 +90,7 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, role)
 		must(t, err)
 	}
-	schema, err := repo.ProjectRecordSchema(ctx, analyst, project.ID)
+	schema, err := readWorkItemProjectRecordSchema(repo, ctx, analyst, project.ID)
 	must(t, err)
 	for _, kind := range schema.Types {
 		switch kind.ID {

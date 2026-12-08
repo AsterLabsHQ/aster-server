@@ -297,7 +297,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	}
 	anchor := page.Items[0].Record
 	newTitle := "Updated title after the first drilldown page"
-	ownedAnchor, err := repo.Record(ctx, owner, first.ID, anchor.ID)
+	ownedAnchor, err := readWorkItemRecord(repo, ctx, owner, first.ID, anchor.ID)
 	must(t, err)
 	_, err = repo.UpdateWorkItem(ctx, owner, first.ID, anchor.ID, store.UpdateWorkItemInput{
 		Revision: ownedAnchor.WorkItemRevision, UpdateRecordInput: store.UpdateRecordInput{Title: &newTitle},

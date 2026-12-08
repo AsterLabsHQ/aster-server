@@ -128,7 +128,7 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 	if localDraft.Configuration.Types[0].Name != "项目自己定义的名称" || len(localDraft.Configuration.Fields) != 1 {
 		t.Fatalf("draft lost local values or the protected field: %+v", localDraft)
 	}
-	record, err := repo.Record(ctx, admin, local.ID, existing.ID)
+	record, err := readWorkItemRecord(repo, ctx, admin, local.ID, existing.ID)
 	must(t, err)
 	if record.Revision != existing.Revision || string(record.Values["note"]) != `"历史记录"` {
 		t.Fatalf("upgrade modified the work item: %+v", record)

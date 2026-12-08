@@ -108,7 +108,7 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 	}
 	detailGuard := func() store.CrossSpaceFieldLinkGuard {
 		t.Helper()
-		form, err := repo.RecordDetailForm(ctx, editor, source.ID, anchor.ID)
+		form, err := readWorkItemRecordDetailForm(repo, ctx, editor, source.ID, anchor.ID)
 		must(t, err)
 		if len(form.CrossSpaceFields) != 1 || form.CrossSpaceFields[0].ReadOnly ||
 			form.CrossSpaceFields[0].RelationID != relation.ID || form.CrossSpaceFieldBindingsRevision == nil {

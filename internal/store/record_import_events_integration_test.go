@@ -534,7 +534,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	}
 
 	// Clear assignee's active assignments, then remove assignee from project -> revokes visibility of their import notification.
-	ws, err := repo.Workspace(ctx, admin, project.ID)
+	ws, err := readWorkItemWorkspace(repo, ctx, admin, project.ID)
 	must(t, err)
 	for _, rec := range ws.Records {
 		if len(rec.AssigneeIDs) > 0 {

@@ -24,7 +24,7 @@ func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 	}
 	assertDetail := func(id string, want bool) store.Record {
 		t.Helper()
-		item, err := repo.Record(ctx, actor, project.ID, id)
+		item, err := readWorkItemRecord(repo, ctx, actor, project.ID, id)
 		must(t, err)
 		if item.HasNewWorkflowVersion != want {
 			t.Fatalf("work item %s hasNewWorkflowVersion = %t, want %t", id, item.HasNewWorkflowVersion, want)

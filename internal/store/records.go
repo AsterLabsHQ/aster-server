@@ -240,40 +240,6 @@ func recordReceipt(projected Record, attributes map[string]json.RawMessage) Reco
 	return projected
 }
 
-func (s *Store) Record(ctx context.Context, principal Principal, projectID, recordID string) (Record, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return Record{}, err
-	}
-	defer tx.Rollback()
-	access, err := authorizeRecordRead(ctx, tx, principal, projectID)
-	if err != nil {
-		return Record{}, err
-	}
-	if err := access.requireVisible(ctx, recordID); err != nil {
-		return Record{}, err
-	}
-	record, err := findRecord(ctx, tx, principal.TenantID, projectID, recordID)
-	if err != nil {
-		return Record{}, err
-	}
-	record, err = access.projectRecord(ctx, record)
-	if err != nil {
-		return Record{}, err
-	}
-	hierarchy, err := loadRecordHierarchySummaries(ctx, tx, principal, []recordHierarchyScope{access.hierarchyScope(record.ID)})
-	if err != nil {
-		return Record{}, err
-	}
-	summary := hierarchy[0]
-	record.Parent, record.ChildCount = summary.parent, &summary.childCount
-	record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.Active)
-	if err != nil {
-		return Record{}, err
-	}
-	return record, tx.Commit()
-}
-
 func projectRecordReplay(ctx context.Context, tx *sql.Tx, access recordAccess, tenantID, projectID string, receipt Record, useActiveRecord bool, selectorFieldID string) (Record, error) {
 	if err := access.requireRecordVisibility(ctx, receipt.ID, useActiveRecord); err != nil {
 		return Record{}, err

@@ -143,7 +143,7 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 
 	get := func(actor store.Principal, recordID string) store.RecordRollups {
 		t.Helper()
-		result, err := repo.RecordRollups(ctx, actor, project.ID, recordID)
+		result, err := readWorkItemRecordRollups(repo, ctx, actor, project.ID, recordID)
 		must(t, err)
 		if result.RecordID != recordID {
 			t.Fatalf("rollup response lost source: %+v", result)
@@ -161,11 +161,11 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	adminResult := get(admin, root.ID)
 	assertRollupNumber(t, adminResult, "visible-count", "4")
 	assertRollupNumber(t, adminResult, "visible-amount", "9007199254741100.3")
-	_, err = repo.RecordRollups(ctx, member, project.ID, hidden.ID)
+	_, err = readWorkItemRecordRollups(repo, ctx, member, project.ID, hidden.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.RecordRollups(ctx, admin, project.ID, archived.ID)
+	_, err = readWorkItemRecordRollups(repo, ctx, admin, project.ID, archived.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.Workspace(ctx, member, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, member, project.ID)
 	must(t, err)
 
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
@@ -186,10 +186,10 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 			t.Fatalf("application learned an unreadable numeric value from %s: %s (%q)", id, item.Value, item.ExactValue)
 		}
 	}
-	_, err = repo.RecordRollups(ctx, readOnlyApp, project.ID, hidden.ID)
+	_, err = readWorkItemRecordRollups(repo, ctx, readOnlyApp, project.ID, hidden.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	writeOnlyApp := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
-	_, err = repo.RecordRollups(ctx, writeOnlyApp, project.ID, root.ID)
+	_, err = readWorkItemRecordRollups(repo, ctx, writeOnlyApp, project.ID, root.ID)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 
 	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
@@ -231,7 +231,7 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	INSERT INTO tasks (tenant_id, project_id, id, owner_id) SELECT tenant_id, project_id, id, $4 FROM added`,
 		admin.TenantID, project.ID, task.ID, wide.ID)
 	must(t, err)
-	_, err = repo.RecordRollups(ctx, member, project.ID, wide.ID)
+	_, err = readWorkItemRecordRollups(repo, ctx, member, project.ID, wide.ID)
 	requireDomainError(t, err, http.StatusConflict, "rollup_traversal_limit")
 }
 

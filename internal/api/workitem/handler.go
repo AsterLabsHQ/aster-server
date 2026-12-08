@@ -43,6 +43,15 @@ type Service interface {
 	BatchCreateRecordLinksFromView(context.Context, domain.Actor, string, string, domain.RecordLinkViewAttachGuard, []string) ([]domain.Link, error)
 	ReadRecordRelatedView(context.Context, domain.Actor, string, string, string, domain.RecordPageQuery) (domain.RecordRelatedViewPage, error)
 	QueryRecordRelatedView(context.Context, domain.Actor, string, string, string, domain.RecordRelatedViewQuery) (domain.RecordRelatedViewPage, error)
+	MyWork(context.Context, domain.Actor, domain.MyWorkQuery) (domain.MyWorkPage, error)
+	Workspace(context.Context, domain.Actor, string) (domain.Workspace, error)
+	Record(context.Context, domain.Actor, string, string) (domain.Record, error)
+	ProjectRecordSchema(context.Context, domain.Actor, string) (domain.ProjectRecordSchema, error)
+	CreateRecordForm(context.Context, domain.Actor, string, string) (domain.RecordForm, error)
+	RecordDetailForm(context.Context, domain.Actor, string, string) (domain.RecordForm, error)
+	RecordRollups(context.Context, domain.Actor, string, string) (domain.RecordRollups, error)
+	ArchivedRecords(context.Context, domain.Actor, string, domain.RecordPageQuery) (domain.ArchivedRecordPage, error)
+	RecordHistory(context.Context, domain.Actor, string, string, domain.RecordPageQuery) (domain.RecordHistoryPage, error)
 }
 
 // CrossSpaceAttachService dispatches the cross-space branch of detail related-view

@@ -69,7 +69,7 @@ func exerciseConfigurableProjects(t *testing.T, db *sql.DB, repo *store.Store, a
 	must(t, err)
 	projectB, err := definitionServiceForTest(repo).CreateProject(ctx, definitionActorForTest(actor), store.CreateProjectInput{Name: "研发项目 B", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
-	workspace, err := repo.Workspace(ctx, actor, projectB.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, actor, projectB.ID)
 	must(t, err)
 	if len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Types) != 3 || len(workspace.Relations) != 1 {
 		t.Fatalf("wrong copied project configuration: %+v", workspace)

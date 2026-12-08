@@ -134,7 +134,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		Action:  store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)}},
 	})
 	must(t, err)
-	history, err := repo.RecordHistory(ctx, admin, project.ID, appIssue.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, appIssue.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
 		t.Fatalf("unexpected source record events: %+v", history)
@@ -181,7 +181,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	if config.Types[issueType].ActionPolicy == nil || !config.Types[issueType].ActionPolicy.Update.Creator {
 		t.Fatalf("publishing project content changed the definition's action policy: %+v", config.Types)
 	}
-	initialIssue, err := repo.Record(ctx, admin, project.ID, issue.ID)
+	initialIssue, err := readWorkItemRecord(repo, ctx, admin, project.ID, issue.ID)
 	must(t, err)
 	if initialIssue.WorkflowID != "issue-flow" {
 		t.Fatalf("policy adoption repinned the existing record: %+v", initialIssue)
@@ -197,7 +197,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
 	}
 	before := actionPolicyCounts(t, db, admin.TenantID, project.ID)
-	_, err = repo.CreateRecordForm(ctx, creator, project.ID, "guarded-task")
+	_, err = readWorkItemCreateRecordForm(repo, ctx, creator, project.ID, "guarded-task")
 	assertForbidden(err)
 	_, err = repo.CreateRecord(ctx, creator, project.ID, store.CreateRecordInput{TypeID: "guarded-task", Title: "成员无法创建"}, "")
 	assertForbidden(err)
@@ -206,7 +206,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	_, err = repo.CreateRecord(ctx, creator, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "父项创建也一起回滚",
 		TaskTemplate: &store.CreateRecordTaskTemplateInput{ID: "partially-guarded"}}, "action-policy-pack-rollback")
 	assertForbidden(err)
-	_, err = repo.CreateRecordForm(ctx, app, project.ID, "issue")
+	_, err = readWorkItemCreateRecordForm(repo, ctx, app, project.ID, "issue")
 	assertForbidden(err)
 	_, err = repo.CreateRecord(ctx, app, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "应用尚未明确获得类型创建权限"}, "")
 	assertForbidden(err)
@@ -216,17 +216,17 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		t.Fatalf("automation preview bypassed an adopted action policy: %+v", preview)
 	}
 	assertUnchanged(before)
-	_, err = repo.CreateRecordForm(ctx, creator, project.ID, "issue")
+	_, err = readWorkItemCreateRecordForm(repo, ctx, creator, project.ID, "issue")
 	must(t, err)
-	_, err = repo.CreateRecordForm(ctx, admin, project.ID, "guarded-task")
+	_, err = readWorkItemCreateRecordForm(repo, ctx, admin, project.ID, "guarded-task")
 	must(t, err)
 
-	form, err := repo.RecordDetailForm(ctx, reviewer, project.ID, issue.ID)
+	form, err := readWorkItemRecordDetailForm(repo, ctx, reviewer, project.ID, issue.ID)
 	must(t, err)
 	if len(form.Fields) != 2 || slices.ContainsFunc(form.Fields, func(field store.RecordFormField) bool { return !field.ReadOnly }) {
 		t.Fatalf("update-restricted actor did not receive a readable, read-only detail form: %+v", form)
 	}
-	form, err = repo.RecordDetailForm(ctx, creator, project.ID, issue.ID)
+	form, err = readWorkItemRecordDetailForm(repo, ctx, creator, project.ID, issue.ID)
 	must(t, err)
 	if len(form.Fields) != 1 || form.Fields[0].ReadOnly || form.Fields[0].ID != "extended" {
 		t.Fatalf("creator edit permission bypassed field privacy or removed the writable field: %+v", form)
@@ -267,7 +267,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	transition.Title = &badTitle
 	_, err = repo.UpdateRecord(ctx, reviewer, project.ID, issue.ID, transition)
 	assertForbidden(err)
-	state, err := repo.Record(ctx, admin, project.ID, issue.ID)
+	state, err := readWorkItemRecord(repo, ctx, admin, project.ID, issue.ID)
 	must(t, err)
 	if state.Revision != issue.Revision || state.Title != issue.Title || state.Status != opened || state.Values["evidence"] != nil {
 		t.Fatalf("failed mixed patch partially changed the item: %+v", state)
@@ -351,7 +351,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	appEnabled := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, appEnabled.Revision)
 	must(t, err)
-	_, err = repo.CreateRecordForm(ctx, app, project.ID, "issue")
+	_, err = readWorkItemCreateRecordForm(repo, ctx, app, project.ID, "issue")
 	must(t, err)
 	createdByApp := makeRecord(app, "issue", "已明确允许的应用创建")
 	appIssue, err = repo.UpdateRecord(ctx, app, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Title: &appTitle})
@@ -369,6 +369,6 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, assignee.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.CreateRecordForm(ctx, assignee, project.ID, "issue")
+	_, err = readWorkItemCreateRecordForm(repo, ctx, assignee, project.ID, "issue")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 }

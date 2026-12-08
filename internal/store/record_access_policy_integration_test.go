@@ -98,12 +98,12 @@ func exerciseRecordAccessPolicyAdoption(t *testing.T, repo *store.Store, admin s
 		_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, third.Revision)
 		must(t, err)
 
-		visible, err := repo.Record(ctx, editor, project.ID, record.ID)
+		visible, err := readWorkItemRecord(repo, ctx, editor, project.ID, record.ID)
 		must(t, err)
 		if _, exists := visible.Values["evidence"]; exists {
 			t.Fatal("retiring the field removed its latest role restriction")
 		}
-		history, err := repo.RecordHistory(ctx, editor, project.ID, record.ID, store.RecordPageQuery{})
+		history, err := readWorkItemRecordHistory(repo, ctx, editor, project.ID, record.ID, store.RecordPageQuery{})
 		must(t, err)
 		for _, item := range history.Items {
 			if slices.ContainsFunc(item.Changes, func(change store.RecordHistoryChange) bool { return change.FieldID == "evidence" }) {
@@ -114,7 +114,7 @@ func exerciseRecordAccessPolicyAdoption(t *testing.T, repo *store.Store, admin s
 			Revision: record.Revision, RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 		})
 		must(t, err)
-		visible, err = repo.Record(ctx, editor, project.ID, record.ID)
+		visible, err = readWorkItemRecord(repo, ctx, editor, project.ID, record.ID)
 		must(t, err)
 		if string(visible.Values["evidence"]) != historicalEvidence {
 			t.Fatalf("last bound role could not read the retained field: %+v", visible.Values)

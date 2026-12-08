@@ -310,7 +310,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	if flow.State != "completed" || flow.Status != "released" {
 		t.Fatalf("completed node flow did not project its pinned status: %+v", flow)
 	}
-	workspace, err := repo.Workspace(ctx, actor, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, actor, project.ID)
 	must(t, err)
 	index := slices.IndexFunc(workspace.Records, func(record store.Record) bool { return record.ID == item.ID })
 	if index < 0 || workspace.Records[index].Status != flow.Status || workspace.Records[index].Revision != flow.Revision ||

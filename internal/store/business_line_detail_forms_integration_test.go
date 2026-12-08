@@ -103,7 +103,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	}
 	assertForm := func(actor store.Principal, record store.Record, formID string, fieldIDs ...string) store.RecordForm {
 		t.Helper()
-		form, err := repo.RecordDetailForm(ctx, actor, project.ID, record.ID)
+		form, err := readWorkItemRecordDetailForm(repo, ctx, actor, project.ID, record.ID)
 		must(t, err)
 		var actual []string
 		for _, field := range form.Fields {
@@ -156,7 +156,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 		Revision: moving.Revision, BusinessLineID: &childID, Values: clearEvidence,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "detail_form_required_field")
-	afterFailure, err := repo.Record(ctx, editor, project.ID, moving.ID)
+	afterFailure, err := readWorkItemRecord(repo, ctx, editor, project.ID, moving.ID)
 	must(t, err)
 	if afterFailure.BusinessLineID != moving.BusinessLineID || afterFailure.Revision != moving.Revision ||
 		string(afterFailure.Values["evidence"]) != string(moving.Values["evidence"]) {

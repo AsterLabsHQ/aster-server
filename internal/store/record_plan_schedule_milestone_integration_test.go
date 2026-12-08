@@ -178,7 +178,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	if result.ApplicationID == "" || result.ChangedCount < 4 {
 		t.Fatalf("both segments should commit in one batch: %+v", result)
 	}
-	unchanged, err := repo.Record(ctx, admin, project.ID, unrelated.ID)
+	unchanged, err := readWorkItemRecord(repo, ctx, admin, project.ID, unrelated.ID)
 	must(t, err)
 	if unchanged.Revision != unrelated.Revision || !reflect.DeepEqual(unchanged.Schedule, unrelated.Schedule) {
 		t.Fatalf("unrelated task changed: %+v", unchanged)
@@ -191,7 +191,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	if firstUndo != replayed || !reflect.DeepEqual(afterUndo.Settings.NodeSchedules, before.Settings.NodeSchedules) {
 		t.Fatalf("undo did not restore the original node schedules: %+v", afterUndo.Settings)
 	}
-	restored, err := repo.Record(ctx, admin, project.ID, owned.ID)
+	restored, err := readWorkItemRecord(repo, ctx, admin, project.ID, owned.ID)
 	must(t, err)
 	if restored.Schedule != nil {
 		t.Fatalf("undo did not remove the proposed task dates: %+v", restored.Schedule)

@@ -110,7 +110,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	}
 	read := func(actor store.Principal, id string) store.Record {
 		t.Helper()
-		item, err := repo.Record(ctx, actor, project.ID, id)
+		item, err := readWorkItemRecord(repo, ctx, actor, project.ID, id)
 		must(t, err)
 		return item
 	}
@@ -120,7 +120,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	assertValues(read(admin, root.ID).Values, map[string]string{"related-count": `"4"`, "visible-fallback": `"9007199254741100.3"`, "hidden-branch": `"9"`})
 	assertValues(read(member, empty.ID).Values, map[string]string{"related-count": `"0"`, "related-done": `"0"`, "direct-sum": "",
 		"adjusted": "", "visible-fallback": `"0"`, "hidden-branch": `"9"`})
-	rawRollups, err := repo.RecordRollups(ctx, member, project.ID, root.ID)
+	rawRollups, err := readWorkItemRecordRollups(repo, ctx, member, project.ID, root.ID)
 	must(t, err)
 	assertRollupNumber(t, rawRollups, "visible-amount", "9007199254740993.3")
 
@@ -171,7 +171,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected panorama formula record: %s", item.Record.ID)
 		}
 	}
-	workspace, err := repo.Workspace(ctx, member, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, member, project.ID)
 	must(t, err)
 	foundRoot := false
 	for _, item := range workspace.Records {

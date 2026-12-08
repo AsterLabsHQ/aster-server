@@ -7,24 +7,26 @@ import (
 	"strings"
 	"testing"
 
+	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 )
 
 type collaborationTestStore struct {
 	Store
 	definitionTestService
-	actor     store.Principal
+	workitemapi.Service
+	actor     domainworkitem.Actor
 	defActor  definition.Actor
-	workQuery store.MyWorkQuery
+	workQuery domainworkitem.MyWorkQuery
 	project   string
 	member    string
 	role      string
 }
 
-func (s *collaborationTestStore) MyWork(_ context.Context, actor store.Principal, input store.MyWorkQuery) (store.MyWorkPage, error) {
+func (s *collaborationTestStore) MyWork(_ context.Context, actor domainworkitem.Actor, input domainworkitem.MyWorkQuery) (domainworkitem.MyWorkPage, error) {
 	s.actor, s.workQuery = actor, input
-	return store.MyWorkPage{}, nil
+	return domainworkitem.MyWorkPage{}, nil
 }
 
 func (s *collaborationTestStore) SetProjectMember(_ context.Context, actor definition.Actor, project, member, role string) (definition.ProjectMember, error) {
@@ -43,7 +45,7 @@ func TestMyWorkQueryAndPrincipal(t *testing.T) {
 	for _, query := range []string{"limit=0", "limit=101", "limit=30&limit=50", "cursor=a&cursor=b"} {
 		res := httptest.NewRecorder()
 		server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?"+query, nil))
-		if res.Code != http.StatusBadRequest || data.actor.MemberID != "" {
+		if res.Code != http.StatusBadRequest || data.actor.MemberID() != "" {
 			t.Fatalf("invalid query %s reached store or got %d", query, res.Code)
 		}
 	}
@@ -51,7 +53,7 @@ func TestMyWorkQueryAndPrincipal(t *testing.T) {
 	res := httptest.NewRecorder()
 	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?limit=15&cursor=abc&memberId=somebody-else", nil))
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` ||
-		data.actor.MemberID != "member" || data.actor.TenantID != "tenant" ||
+		data.actor.MemberID() != "member" || data.actor.TenantID() != "tenant" ||
 		data.workQuery.Limit != 15 || data.workQuery.Cursor != "abc" {
 		t.Fatalf("unexpected my work response or store call: %d %s, %+v", res.Code, res.Body, data)
 	}

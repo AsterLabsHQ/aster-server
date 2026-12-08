@@ -173,7 +173,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 		t.Fatalf("expected a paged derived metric with two source amounts: %+v", anchorPage)
 	}
 	anchorItem := anchorPage.Items[0]
-	anchor, err := repo.Record(ctx, owner, anchorItem.Project.ID, anchorItem.Record.ID)
+	anchor, err := readWorkItemRecord(repo, ctx, owner, anchorItem.Project.ID, anchorItem.Record.ID)
 	must(t, err)
 	updated, err := repo.UpdateRecord(ctx, owner, anchorItem.Project.ID, anchor.ID, store.UpdateRecordInput{
 		Revision: anchor.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("8.25")},

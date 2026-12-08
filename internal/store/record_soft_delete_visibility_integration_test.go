@@ -69,9 +69,9 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 
 	for _, actor := range []store.Principal{admin, editor} {
 		for _, record := range []store.Record{deletedTarget, deletedSource, deletedArchived} {
-			_, err := repo.Record(ctx, actor, project.ID, record.ID)
+			_, err := readWorkItemRecord(repo, ctx, actor, project.ID, record.ID)
 			requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-			_, err = repo.RecordHistory(ctx, actor, project.ID, record.ID, store.RecordPageQuery{})
+			_, err = readWorkItemRecordHistory(repo, ctx, actor, project.ID, record.ID, store.RecordPageQuery{})
 			requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		}
 		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{})
@@ -86,7 +86,7 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 		if !slices.Equal(ids, expected) {
 			t.Fatalf("active query crossed the deletion boundary for %s: got %v, want %v", actor.MemberID, ids, expected)
 		}
-		archived, err := repo.ArchivedRecords(ctx, actor, project.ID, store.RecordPageQuery{})
+		archived, err := readWorkItemArchivedRecords(repo, ctx, actor, project.ID, store.RecordPageQuery{})
 		must(t, err)
 		if len(archived.Items) != 1 || archived.Items[0].ID != archivedControl.ID {
 			t.Fatalf("archived list crossed the deletion boundary for %s: %+v", actor.MemberID, archived.Items)

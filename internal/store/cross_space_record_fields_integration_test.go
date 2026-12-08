@@ -40,7 +40,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), target.ID, editor.MemberID, "viewer")
 	must(t, err)
 
-	form, err := repo.CreateRecordForm(ctx, editor, source.ID, "bug")
+	form, err := readWorkItemCreateRecordForm(repo, ctx, editor, source.ID, "bug")
 	must(t, err)
 	if len(form.CrossSpaceFields) != 1 || !form.CrossSpaceFields[0].ReadOnly || !form.CrossSpaceFields[0].Required ||
 		form.CrossSpaceFields[0].RelationID != "" || form.CrossSpaceFieldBindingsRevision == nil || *form.CrossSpaceFieldBindingsRevision != 0 {
@@ -90,7 +90,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), target.ID, editor.MemberID, "editor")
 	must(t, err)
-	form, err = repo.CreateRecordForm(ctx, editor, source.ID, "bug")
+	form, err = readWorkItemCreateRecordForm(repo, ctx, editor, source.ID, "bug")
 	must(t, err)
 	if len(form.CrossSpaceFields) != 1 || form.CrossSpaceFields[0].ReadOnly || form.CrossSpaceFields[0].RelationID != relation.ID ||
 		form.CrossSpaceFields[0].Max == nil || *form.CrossSpaceFields[0].Max != max {
@@ -157,7 +157,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	if len(links.Items) != 1 || links.Items[0].Record.ID != peer.ID {
 		t.Fatalf("created field did not produce exactly one canonical edge: %+v", links)
 	}
-	detail, err := repo.RecordDetailForm(ctx, editor, source.ID, created.ID)
+	detail, err := readWorkItemRecordDetailForm(repo, ctx, editor, source.ID, created.ID)
 	must(t, err)
 	if len(detail.CrossSpaceFields) != 1 || detail.CrossSpaceFields[0].RelationID != relation.ID || detail.CrossSpaceFields[0].ReadOnly ||
 		detail.CrossSpaceFieldBindingsRevision == nil || *detail.CrossSpaceFieldBindingsRevision != binding.Revision {
@@ -257,7 +257,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 		},
 	}, "")
 	must(t, err)
-	detail, err = repo.RecordDetailForm(ctx, editor, source.ID, fresh.ID)
+	detail, err = readWorkItemRecordDetailForm(repo, ctx, editor, source.ID, fresh.ID)
 	must(t, err)
 	if len(detail.CrossSpaceFields) != 1 || !detail.CrossSpaceFields[0].ReadOnly {
 		t.Fatalf("creation permission unexpectedly grants later detail edits: %+v", detail)

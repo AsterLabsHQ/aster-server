@@ -79,7 +79,7 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 	}
 	projection := func(actor store.Principal, recordID, eventType string) json.RawMessage {
 		t.Helper()
-		history, err := repo.RecordHistory(ctx, actor, project.ID, recordID, store.RecordPageQuery{})
+		history, err := readWorkItemRecordHistory(repo, ctx, actor, project.ID, recordID, store.RecordPageQuery{})
 		must(t, err)
 		index := slices.IndexFunc(history.Items, func(item store.RecordHistoryEntry) bool { return item.Type == eventType })
 		if index < 0 {

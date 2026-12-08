@@ -98,7 +98,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
 		after, err := repo.RecordNodeFlow(ctx, owner, project.ID, record.ID)
 		must(t, err)
-		actualRecord, err := repo.Record(ctx, owner, project.ID, record.ID)
+		actualRecord, err := readWorkItemRecord(repo, ctx, owner, project.ID, record.ID)
 		must(t, err)
 		if !reflect.DeepEqual(after, currentFlow) || len(actualRecord.Values["evidence"]) != 0 || outboxCount() != beforeEvents {
 			t.Fatalf("blocked final vote changed the ledger, form values, revision or events: before=%+v after=%+v", currentFlow, after)

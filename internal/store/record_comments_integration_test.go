@@ -79,7 +79,7 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 	}
 	assertRecordRevision := func(record store.Record) {
 		t.Helper()
-		current, err := repo.Record(ctx, admin, project.ID, record.ID)
+		current, err := readWorkItemRecord(repo, ctx, admin, project.ID, record.ID)
 		must(t, err)
 		if current.Revision != record.Revision {
 			t.Fatalf("comment operation changed work item revision %d to %d", record.Revision, current.Revision)
@@ -282,7 +282,7 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 	if types != strings.Join([]string{"work_item.comment_created", "work_item.comment_updated", "work_item.comment_deleted"}, ",") || privateMetadata != 3 {
 		t.Fatalf("comment operations lost an event or exposed private content: %s (%d)", types, privateMetadata)
 	}
-	history, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
 	must(t, err)
 	wantRevisions := map[string]int64{"work_item.comment_created": 1, "work_item.comment_updated": 2, "work_item.comment_deleted": 3}
 	for _, entry := range history.Items {

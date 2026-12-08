@@ -88,39 +88,6 @@ func moduleVisibilityGroupOwnershipError() error {
 	return invalid("invalid_module_visibility", "模块可见权限组须为当前租户的全局组或当前空间的自定义组")
 }
 
-func visibleProjectModules(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, admin bool) ([]Module, error) {
-	modules, err := loadProjectModules(ctx, tx, actor.TenantID, projectID)
-	if err != nil || admin {
-		return modules, err
-	}
-	modules, err = filterModuleVisibility(ctx, tx, actor, permissionGroupScope{projectID: projectID}, modules)
-	if err != nil {
-		return nil, err
-	}
-	return filterRestrictedModuleDefaults(ctx, tx, actor, projectID, modules)
-}
-
-func filterRestrictedModuleDefaults(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, modules []Module) ([]Module, error) {
-	ids := moduleDefaultViewIDs(modules)
-	if len(ids) == 0 {
-		return modules, nil
-	}
-	unavailable, err := queryRows(ctx, tx, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	}, `SELECT project_views.id FROM project_views`+projectViewGrantJoinSQL("$4")+`
-		WHERE (project_views.tenant_id,project_views.project_id)=($1,$2)
-		AND project_views.id=ANY($3::text[])
-		AND (project_views.deleted_at IS NOT NULL OR (project_views.access_mode='restricted'
-		AND NOT (view_grant.member_id IS NOT NULL AND `+savedViewTypeVisibleSQL("$4", "false")+`)))`,
-		actor.TenantID, projectID, ids, actor.MemberID)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(modules, func(module Module) bool { return slices.Contains(unavailable, module.DefaultViewID) }), nil
-}
-
 func filterModuleVisibility(ctx context.Context, tx *sql.Tx, actor Principal, scope permissionGroupScope, modules []Module) ([]Module, error) {
 	if !slices.ContainsFunc(modules, func(module Module) bool { return len(module.VisibleGroupIDs) > 0 }) {
 		return modules, nil

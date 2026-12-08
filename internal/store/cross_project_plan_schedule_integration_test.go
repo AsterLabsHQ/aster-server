@@ -163,7 +163,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	if len(applied.Plans) != 2 || applied.ChangedCount < 2 {
 		t.Fatalf("expected both plans to commit: %+v", applied)
 	}
-	current, err := repo.Record(ctx, admin, source.ID, upstream.ID)
+	current, err := readWorkItemRecord(repo, ctx, admin, source.ID, upstream.ID)
 	must(t, err)
 	if current.Schedule == nil || current.Schedule.StartDate != "2026-12-07" || current.Schedule.DueDate != "2026-12-08" {
 		t.Fatalf("source task schedule was not committed: %+v", current.Schedule)

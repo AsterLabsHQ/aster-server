@@ -15,6 +15,7 @@ import (
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/automationkit"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/platform/errs"
 )
 
 const (
@@ -278,6 +279,15 @@ func authorizeRecordForm(ctx context.Context, tx *sql.Tx, actor Actor, projectID
 	if create && !canEdit {
 		return 0, false, forbidden("project_read_only", "当前应用没有项目写权限")
 	}
+	if !create && canEdit {
+		if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsWrite, false); err != nil {
+			var domain *errs.Error
+			if errors.As(err, &domain) && domain.Code == "insufficient_scope" {
+				return revision, false, nil
+			}
+			return 0, false, err
+		}
+	}
 	return revision, canEdit, nil
 }
 
@@ -323,16 +333,25 @@ type recordAccess struct {
 	writing       bool
 	fieldAccess   map[string]map[string]recordFieldAccess
 	groupAccess   *recordGroupAccess
+	formulaAccess *recordFormulaAccess
+	roleDefaults  *recordRoleDefaultsSnapshot
 }
 
 func newRecordAccess(tx *sql.Tx, actor Actor, projectID string) recordAccess {
 	return recordAccess{
-		tx:          tx,
-		actor:       actor,
-		projectID:   projectID,
-		fieldAccess: make(map[string]map[string]recordFieldAccess),
-		groupAccess: &recordGroupAccess{},
+		tx:            tx,
+		actor:         actor,
+		projectID:     projectID,
+		fieldAccess:   make(map[string]map[string]recordFieldAccess),
+		groupAccess:   &recordGroupAccess{},
+		formulaAccess: &recordFormulaAccess{},
+		roleDefaults:  &recordRoleDefaultsSnapshot{},
 	}
+}
+
+func authorizeRecordRead(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) (recordAccess, error) {
+	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
+	return access, err
 }
 
 func authorizeRecordResourceRead(ctx context.Context, tx *sql.Tx, actor Actor, projectID, permissionID string) (recordAccess, int64, error) {

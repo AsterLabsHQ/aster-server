@@ -41,7 +41,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	plans := []store.CrossProjectPlanReference{{ProjectID: source.ID, RecordID: upstream.ID}, {ProjectID: second.ID, RecordID: middle.ID}, {ProjectID: third.ID, RecordID: workflow.ID}}
 	read := func(endpoint store.CrossProjectPlanEndpoint) store.Record {
 		t.Helper()
-		item, err := repo.Record(ctx, admin, endpoint.ProjectID, endpoint.RootRecordID)
+		item, err := readWorkItemRecord(repo, ctx, admin, endpoint.ProjectID, endpoint.RootRecordID)
 		must(t, err)
 		return item
 	}

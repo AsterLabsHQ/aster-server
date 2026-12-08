@@ -13,7 +13,7 @@ const unauthorizedPlanRevisionFixture = "111111111111111111111111111111111111111
 
 func planRootRevisionFixture(t *testing.T, repo *store.Store, actor store.Principal, projectID, rootID string) store.WorkItemRevision {
 	t.Helper()
-	record, err := repo.Record(context.Background(), actor, projectID, rootID)
+	record, err := readWorkItemRecord(repo, context.Background(), actor, projectID, rootID)
 	if err == nil {
 		return record.WorkItemRevision
 	}

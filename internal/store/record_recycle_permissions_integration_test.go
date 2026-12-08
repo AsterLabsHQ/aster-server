@@ -204,7 +204,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		_, err := repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, groupItem.ID, recycleFixtureRevision(t, repo, editor, project.ID, groupItem.ID))
 		return err
 	})
-	_, err = repo.Record(ctx, admin, project.ID, groupItem.ID)
+	_, err = readWorkItemRecord(repo, ctx, admin, project.ID, groupItem.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	assertItems(list(editor, store.RecordPageQuery{}), mine)
 	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(admin), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
@@ -219,7 +219,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	if entry := recover(editor, archived); entry.ArchivedAt == nil || !entry.ArchivedAt.Equal(*archived.ArchivedAt) {
 		t.Fatalf("recover authorization changed ordinary archive state: %+v", entry)
 	}
-	archivePage, err := repo.ArchivedRecords(ctx, editor, project.ID, store.RecordPageQuery{})
+	archivePage, err := readWorkItemArchivedRecords(repo, ctx, editor, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if !slices.ContainsFunc(archivePage.Items, func(item store.Record) bool { return item.ID == archived.ID }) {
 		t.Fatalf("recover authorization did not return the work item to the archive: %+v", archivePage.Items)
@@ -247,7 +247,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	assertItems(list(editor, store.RecordPageQuery{}))
 	parent := create(editor, store.CreateRecordInput{TypeID: creatorType, Title: "有受限依赖的工作项"})
 	child := create(admin, store.CreateRecordInput{TypeID: "private-child", OwnerID: parent.ID, Title: "编辑者不可见的子任务"})
-	_, err = repo.Record(ctx, editor, project.ID, child.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	err = repo.DeleteRecord(ctx, editor, project.ID, parent.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, parent.ID))
 	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")

@@ -101,7 +101,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	invalid.Predecessor = peer(taskID(hidden))
 	_, err = patch(editor, invalid)
 	requireDomainError(t, err, http.StatusNotFound, "cross_project_plan_dependency_not_found")
-	_, err = repo.Record(ctx, editor, predecessorProject.ID, nested.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, predecessorProject.ID, nested.ID)
 	must(t, err)
 	invalid.Predecessor = nestedNode
 	_, err = patch(editor, invalid)

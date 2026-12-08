@@ -79,13 +79,13 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	}
 	zero := int64(0)
 	initial := updateBindings(zero, editor.MemberID)
-	form, err := repo.CreateRecordForm(ctx, editor, project.ID, issue.ID)
+	form, err := readWorkItemCreateRecordForm(repo, ctx, editor, project.ID, issue.ID)
 	must(t, err)
 	if form.CanAssignRoles || form.RoleDefaultsRevision == nil || *form.RoleDefaultsRevision != initial || len(form.RoleDefinitions) != 2 ||
 		len(form.RoleDefaultRules) != 4 || len(form.RoleDefaultBindings) != 3 || len(form.Fields) != 1 || string(form.ConditionValues["switch"]) != "true" {
 		t.Fatalf("non-admin creation form is missing role-default rules, scoped binding data or hidden layout defaults: %+v", form)
 	}
-	otherForm, err := repo.CreateRecordForm(ctx, editor, other.ID, issue.ID)
+	otherForm, err := readWorkItemCreateRecordForm(repo, ctx, editor, other.ID, issue.ID)
 	must(t, err)
 	if otherForm.RoleDefaultsRevision == nil || *otherForm.RoleDefaultsRevision != zero || len(otherForm.RoleDefaultBindings) != 0 {
 		t.Fatalf("a second project inherited mapped people from the same template: %+v", otherForm)
@@ -129,12 +129,12 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 		len(first.RoleAssignments["developer"]) != 0 || first.TaskTemplateApplication == nil || len(first.TaskTemplateApplication.TaskIDs) != 1 {
 		t.Fatalf("ordered workflow-scoped rules or the inline child task failed: %+v", first)
 	}
-	createdChild, err := repo.Record(ctx, owner, project.ID, first.TaskTemplateApplication.TaskIDs[0])
+	createdChild, err := readWorkItemRecord(repo, ctx, owner, project.ID, first.TaskTemplateApplication.TaskIDs[0])
 	must(t, err)
 	if !slices.Equal(createdChild.AssigneeIDs, []string{editor.MemberID}) || !slices.Equal(createdChild.RoleAssignments["qa"], []string{owner.MemberID}) {
 		t.Fatalf("inline child did not inherit parent role personnel and resolve its own role: %+v", createdChild)
 	}
-	detail, err := repo.RecordDetailForm(ctx, editor, project.ID, first.ID)
+	detail, err := readWorkItemRecordDetailForm(repo, ctx, editor, project.ID, first.ID)
 	must(t, err)
 	if detail.RoleDefaultsRevision != nil || len(detail.RoleDefaultRules)+len(detail.RoleDefaultBindings) != 0 {
 		t.Fatalf("detail form received create-only default configuration: %+v", detail)
@@ -193,7 +193,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	must(t, err)
 	app, err := resolveOpenPlatformTestPrincipal(ctx, repo, token.AccessToken)
 	must(t, err)
-	appForm, err := repo.CreateRecordForm(ctx, app, project.ID, issue.ID)
+	appForm, err := readWorkItemCreateRecordForm(repo, ctx, app, project.ID, issue.ID)
 	must(t, err)
 	if appForm.CanAssignRoles || appForm.RoleDefaultsRevision != nil || len(appForm.RoleDefaultBindings)+len(appForm.RoleDefaultRules) != 0 {
 		t.Fatalf("application received project roster mapping metadata: %+v", appForm)

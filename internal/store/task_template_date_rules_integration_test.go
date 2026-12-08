@@ -161,7 +161,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 		first.BaseDurationWorkdays == nil || *first.BaseDurationWorkdays != two || second.Schedule.StartDate != "2026-12-11" {
 		t.Fatalf("scheduler did not use inherited dates, baseline and work calendar: %+v", preview.Items)
 	}
-	task, err := repo.Record(ctx, admin, project.ID, oldIDs[1])
+	task, err := readWorkItemRecord(repo, ctx, admin, project.ID, oldIDs[1])
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, task.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, task.ID), true)
 	must(t, err)

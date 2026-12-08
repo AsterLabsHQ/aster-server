@@ -116,7 +116,7 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 			RelationID: relation.ID, TargetProjectID: to.ID, TargetRecordID: peer.ID, Field: field,
 		})
 	}
-	detail, err := repo.RecordDetailForm(ctx, editor, source.ID, anchor.ID)
+	detail, err := readWorkItemRecordDetailForm(repo, ctx, editor, source.ID, anchor.ID)
 	must(t, err)
 	guard := store.CrossSpaceFieldLinkGuard{
 		FieldID: "delivery", ExpectedConfigRevision: detail.ConfigRevision, ExpectedCrossSpaceFieldBindingsRevision: bindings.Revision,

@@ -99,14 +99,14 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 				t.Fatalf("expected a canonical generated UUIDv7, got %q", id)
 			}
 		}
-		childRead, err := repo.Record(ctx, admin, project.ID, child.ID)
+		childRead, err := readWorkItemRecord(repo, ctx, admin, project.ID, child.ID)
 		must(t, err)
 		if childRead.ID != child.ID || childRead.OwnerID != root.ID {
 			t.Fatalf("native task identity or owner edge was lost: %+v", childRead)
 		}
-		_, err = repo.Record(ctx, admin, other.ID, root.ID)
+		_, err = readWorkItemRecord(repo, ctx, admin, other.ID, root.ID)
 		requireStatus(t, err, http.StatusNotFound)
-		_, err = repo.Record(ctx, admin, project.ID, "business-code")
+		_, err = readWorkItemRecord(repo, ctx, admin, project.ID, "business-code")
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		_, err = db.ExecContext(ctx, `UPDATE tasks SET owner_id=$4 WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
 			admin.TenantID, project.ID, child.ID, foreignRoot.ID)

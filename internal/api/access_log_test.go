@@ -21,6 +21,7 @@ import (
 	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/telemetry"
 	"ones.local/backend/internal/store"
 )
@@ -31,15 +32,15 @@ type accessLogHTTPStore struct {
 	definitionTestService
 }
 
-func (data *accessLogHTTPStore) Record(ctx context.Context, actor store.Principal, projectID, recordID string) (store.Record, error) {
-	data.actor = actor
+func (data *accessLogHTTPStore) Record(ctx context.Context, actor domainworkitem.Actor, projectID, recordID string) (domainworkitem.Record, error) {
+	data.actor = workItemTestPrincipal(actor)
 	if recordID == httpTestBrokenRecordID {
-		return store.Record{}, errors.New("hidden-driver-message")
+		return domainworkitem.Record{}, errors.New("hidden-driver-message")
 	}
 	if recordID == httpTestMissingRecordID {
-		return store.Record{}, &store.Error{Code: "record_not_found", Message: "hidden-domain-message", Status: http.StatusNotFound}
+		return domainworkitem.Record{}, &store.Error{Code: "record_not_found", Message: "hidden-domain-message", Status: http.StatusNotFound}
 	}
-	return store.Record{ID: recordID, Title: "hidden-response-content"}, nil
+	return domainworkitem.Record{ID: recordID, Title: "hidden-response-content"}, nil
 }
 
 func (data *accessLogHTTPStore) TenantMember(_ context.Context, actor authz.Subject, memberID string) (domainidentity.TenantMember, error) {
@@ -53,7 +54,7 @@ func TestAccessLogFilterCoversMatchedAndUnmatchedRequests(t *testing.T) {
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMethodNotAllowed) }),
 	))
 	data := &accessLogHTTPStore{}
-	if err := Register(server, data, Config{Identity: testIdentity(data), OpenPlatform: data}); err != nil {
+	if err := Register(server, data, Config{Identity: testIdentity(data), OpenPlatform: data, WorkItem: data}); err != nil {
 		t.Fatal(err)
 	}
 	const recordPath = "/open/v1/projects/delivery/records/"
@@ -348,7 +349,8 @@ func TestAccessLogFilterTelemetryTraceCorrelationAndLowCardinalityMetrics(t *tes
 	var logOutput bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logOutput, nil))
 	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(logger)))
-	if err := Register(server, &accessLogHTTPStore{}, Config{Identity: testIdentity(nil)}); err != nil {
+	traceData := &accessLogHTTPStore{}
+	if err := Register(server, traceData, Config{Identity: testIdentity(nil), WorkItem: traceData}); err != nil {
 		t.Fatal(err)
 	}
 

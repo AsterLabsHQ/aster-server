@@ -115,7 +115,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	}}, "")
 	assertRead := func(actor store.Principal, id string, allowed bool) {
 		t.Helper()
-		_, err := repo.Record(ctx, actor, project.ID, id)
+		_, err := readWorkItemRecord(repo, ctx, actor, project.ID, id)
 		if allowed {
 			must(t, err)
 		} else {
@@ -136,7 +136,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	}{{zhou, 1}, {lin, 0}} {
 		links, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(scope.actor), project.ID, first.ID, workitemfixture.RecordLinkQueryInput{})
 		must(t, err)
-		rollups, err := repo.RecordRollups(ctx, scope.actor, project.ID, first.ID)
+		rollups, err := readWorkItemRecordRollups(repo, ctx, scope.actor, project.ID, first.ID)
 		must(t, err)
 		var rolled int
 		must(t, json.Unmarshal(rollups.Items[0].Value, &rolled))
@@ -160,7 +160,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	assertRead(zhou, task.ID, true)
 	assertRead(chen, task.ID, true)
 	assertRead(chen, caseRecord.ID, true)
-	currentSecond, err := repo.Record(ctx, admin, project.ID, second.ID)
+	currentSecond, err := readWorkItemRecord(repo, ctx, admin, project.ID, second.ID)
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, second.ID, store.UpdateRecordInput{
 		Revision: currentSecond.Revision, RoleAssignments: map[string][]string{"owner": {zhou.MemberID}},

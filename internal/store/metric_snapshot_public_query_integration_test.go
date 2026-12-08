@@ -151,7 +151,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 			checkCount(captured, 2)
 			result, err := queryRecordDetailMetricChart(repo, ctx, admin, project.ID, root.ID, chart.ID)
 			must(t, err)
-			current, err := repo.Record(ctx, admin, project.ID, root.ID)
+			current, err := readWorkItemRecord(repo, ctx, admin, project.ID, root.ID)
 			must(t, err)
 			if result.Snapshot == nil || result.Snapshot.ID != captured.ID || !result.RecordRevision.Valid() ||
 				string(result.RecordRevision) != string(current.WorkItemRevision) || chart.UpdateMode != "snapshot" {
@@ -194,7 +194,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
 	for _, workflowID := range []string{alternate.ID, flowID} {
-		current, err := repo.Record(ctx, admin, project.ID, root.ID)
+		current, err := readWorkItemRecord(repo, ctx, admin, project.ID, root.ID)
 		must(t, err)
 		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: current.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, current.ID), TargetWorkflowID: workflowID}}}

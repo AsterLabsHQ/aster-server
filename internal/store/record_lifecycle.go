@@ -3,8 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -20,11 +18,6 @@ type ArchivedRecordPage struct {
 	NextCursor string   `json:"nextCursor,omitempty"`
 }
 
-type archivePosition struct {
-	ArchivedAt *time.Time `json:"at"`
-	ID         string     `json:"id"`
-}
-
 func recordPageLimit(limit int) (int, error) {
 	if limit == 0 {
 		return 50, nil
@@ -33,89 +26,6 @@ func recordPageLimit(limit int) (int, error) {
 		return 0, invalid("invalid_limit", "每页工作项数量须为 1 至 100")
 	}
 	return limit, nil
-}
-
-func readArchivePosition(cursor string) (archivePosition, error) {
-	if cursor == "" {
-		return archivePosition{}, nil
-	}
-	invalidCursor := invalid("invalid_cursor", "归档列表分页标识无效")
-	if len(cursor) > 512 {
-		return archivePosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return archivePosition{}, invalidCursor
-	}
-	var position archivePosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.ArchivedAt == nil ||
-		position.ArchivedAt.IsZero() || !ValidWorkItemID(position.ID) {
-		return archivePosition{}, invalidCursor
-	}
-	return position, nil
-}
-
-func (s *Store) ArchivedRecords(ctx context.Context, actor Principal, projectID string, input RecordPageQuery) (ArchivedRecordPage, error) {
-	limit, err := recordPageLimit(input.Limit)
-	if err != nil {
-		return ArchivedRecordPage{}, err
-	}
-	position, err := readArchivePosition(input.Cursor)
-	if err != nil {
-		return ArchivedRecordPage{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return ArchivedRecordPage{}, err
-	}
-	defer tx.Rollback()
-	_, _, role, err := projectAccessWithRole(ctx, tx, actor, projectID, false)
-	if err != nil {
-		return ArchivedRecordPage{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
-	if err != nil {
-		return ArchivedRecordPage{}, err
-	}
-	items, err := queryRows(ctx, tx, scanRecord, recordQuery+`
-		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.archived_at IS NOT NULL
-		  AND ($3::timestamptz IS NULL OR (r.archived_at, r.id) < ($3, $4)) AND `+
-		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.NotDeleted)+` ORDER BY r.archived_at DESC, r.id DESC LIMIT $5`,
-		actor.TenantID, projectID, position.ArchivedAt, sql.NullString{String: position.ID, Valid: position.ID != ""},
-		limit+1, actor.MemberID, role == "admin")
-	if err != nil {
-		return ArchivedRecordPage{}, err
-	}
-	page := ArchivedRecordPage{Items: items}
-	if len(items) > limit {
-		page.Items = items[:limit]
-		last := page.Items[limit-1]
-		raw, err := json.Marshal(archivePosition{ArchivedAt: last.ArchivedAt, ID: last.ID})
-		if err != nil {
-			return ArchivedRecordPage{}, err
-		}
-		page.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
-	}
-	ids := make([]string, 0, len(page.Items))
-	for _, record := range page.Items {
-		ids = append(ids, record.ID)
-	}
-	revisions, err := access.loadWorkItemRevisions(ctx, ids, authzsql.NotDeleted)
-	if err != nil {
-		return ArchivedRecordPage{}, err
-	}
-	for i, record := range page.Items {
-		page.Items[i], err = access.projectRecord(ctx, record)
-		if err != nil {
-			return ArchivedRecordPage{}, err
-		}
-		if revision, ok := revisions[record.ID]; ok {
-			page.Items[i].WorkItemRevision = revision
-		} else {
-			return ArchivedRecordPage{}, invisibleRecord()
-		}
-	}
-	return page, tx.Commit()
 }
 
 func (s *Store) SetRecordArchived(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision, archived bool) (Record, error) {

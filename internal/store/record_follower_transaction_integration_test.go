@@ -57,7 +57,7 @@ func TestRecordFollowerNotificationsCommitWithWorkItem(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications DROP CONSTRAINT reject_follower_notice`)
 	must(t, err)
-	unchanged, err := repo.Record(ctx, admin, project.ID, record.ID)
+	unchanged, err := readWorkItemRecord(repo, ctx, admin, project.ID, record.ID)
 	must(t, err)
 	if unchanged.Revision != record.Revision || !slices.Equal(unchanged.AssigneeIDs, record.AssigneeIDs) {
 		t.Fatalf("work item update escaped the rolled back transaction: %+v", unchanged)

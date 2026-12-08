@@ -76,7 +76,7 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 	t.Run("archived optional failure still vetoes", func(t *testing.T) {
 		record := create(t, "Review with archived evidence")
 		elementID := elementFor(t, record.ID)
-		element, err := repo.Record(ctx, admin, project.ID, elementID)
+		element, err := readWorkItemRecord(repo, ctx, admin, project.ID, elementID)
 		must(t, err)
 		_, err = repo.UpdateRecord(ctx, admin, project.ID, element.ID, store.UpdateRecordInput{
 			Revision: element.Revision, RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
@@ -124,7 +124,7 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 		if newEvidence == olderEvidence {
 			t.Fatalf("new visit reused evidence %s from the previous workflow epoch", olderEvidence)
 		}
-		if _, err = repo.Record(ctx, admin, project.ID, olderEvidence); err != nil {
+		if _, err = readWorkItemRecord(repo, ctx, admin, project.ID, olderEvidence); err != nil {
 			t.Fatalf("old evidence was lost: %v", err)
 		}
 	})

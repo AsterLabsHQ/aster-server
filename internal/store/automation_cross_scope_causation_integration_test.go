@@ -132,7 +132,7 @@ func (f crossScopeCauseFixture) closeProof(t *testing.T, project store.Project, 
 	must(t, err)
 	for _, row := range plan.Rows {
 		if row.NodeID == causeProofNode && len(row.GeneratedDeliverables) == 1 {
-			proof, err := f.Record(ctx, f.owner, project.ID, row.GeneratedDeliverables[0].RecordID)
+			proof, err := readWorkItemRecord(f.Store, ctx, f.owner, project.ID, row.GeneratedDeliverables[0].RecordID)
 			must(t, err)
 			f.complete(t, project, proof, false)
 			return
@@ -158,7 +158,7 @@ func (f crossScopeCauseFixture) complete(t *testing.T, project store.Project, re
 	must(t, err)
 	for _, run := range runs.Items {
 		if run.Status == "succeeded" && run.SourceRecordID == record.ID && run.ResultRecordID == record.ID {
-			result, err := f.Record(ctx, f.owner, project.ID, record.ID)
+			result, err := readWorkItemRecord(f.Store, ctx, f.owner, project.ID, record.ID)
 			must(t, err)
 			if result.Status != "done" {
 				t.Fatalf("upstream rule did not finish the task: %+v", result)
@@ -283,7 +283,7 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 		var oldJob int64
 		must(t, f.db.QueryRowContext(ctx, `SELECT id FROM cross_project_node_start_jobs WHERE (tenant_id,project_id,record_id)=($1,$2,$3)
 			ORDER BY ready_at,id LIMIT 1`, f.owner.TenantID, middle.ID, receiver.ID).Scan(&oldJob))
-		origin, err = f.Record(ctx, f.owner, source.ID, origin.ID)
+		origin, err = readWorkItemRecord(f.Store, ctx, f.owner, source.ID, origin.ID)
 		must(t, err)
 		active := "active"
 		reopened, err := f.UpdateRecord(ctx, f.owner, source.ID, origin.ID, store.UpdateRecordInput{Revision: origin.Revision, Status: &active})

@@ -124,7 +124,7 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	if !slices.Equal(ids, []string{newest.ID, adjustable.ID, old.ID}) || planned.NextCursor != "" || !planned.AdjustmentSearchAvailable {
 		t.Fatalf("saved filtering ignored the planned source patch or first readable column: %+v", planned)
 	}
-	after, err := repo.Record(ctx, editor, project.ID, adjustable.ID)
+	after, err := readWorkItemRecord(repo, ctx, editor, project.ID, adjustable.ID)
 	must(t, err)
 	if got := counts(); got != before || after.Revision != adjustable.Revision || string(after.Values["review"]) != `"exclude"` {
 		t.Fatalf("candidate selection changed persistent state: %+v, before=%v after=%v", after, before, got)

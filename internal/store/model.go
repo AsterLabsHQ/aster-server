@@ -37,6 +37,18 @@ type Project = definitionkit.Project
 
 type Option = crossspacekit.CandidateFieldOption
 
+type (
+	RecordHierarchyParent         = workitemkit.RecordHierarchyParent
+	Member                        = workitemkit.Member
+	Link                          = workitemkit.Link
+	MyWorkQuery                   = workitemkit.MyWorkQuery
+	RecordDetailLayout            = workitemkit.RecordDetailLayout
+	RecordDetailTab               = workitemkit.RecordDetailTab
+	RecordDetailRelatedView       = workitemkit.RecordDetailRelatedView
+	RecordDetailRelatedViewSource = workitemkit.RecordDetailRelatedViewSource
+	RecordDetailRelatedViewColumn = workitemkit.RecordDetailRelatedViewColumn
+)
+
 type Record struct {
 	ID                      string                          `json:"id"`
 	Parent                  *RecordHierarchyParent          `json:"parent,omitempty"`
@@ -66,13 +78,6 @@ type Record struct {
 	recoveredRevision       int64
 }
 
-type Member struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-type Link = workitemkit.Link
-
 type Workspace struct {
 	Project        Project    `json:"project"`
 	Role           string     `json:"role"`
@@ -85,6 +90,17 @@ type Workspace struct {
 	Links          []Link     `json:"links"`
 	// Definition is the project's own definition at ConfigRevision.
 	Definition *ProjectDefinition `json:"definition,omitempty"`
+}
+
+type MyWorkItem struct {
+	Project  Project `json:"project"`
+	Record   Record  `json:"record"`
+	TypeName string  `json:"typeName"`
+}
+
+type MyWorkPage struct {
+	Items      []MyWorkItem `json:"items"`
+	NextCursor string       `json:"nextCursor,omitempty"`
 }
 
 type CreateRecordInput struct {

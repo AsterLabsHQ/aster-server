@@ -65,7 +65,7 @@ func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
 	for _, name := range []string{"", strings.Repeat("测", 121)} {
 		send(http.MethodPost, resource+":recycle", definitionfixture.DeleteSpaceInput{Revision: initial.Revision, ConfirmName: name}, nil, http.StatusBadRequest)
 	}
-	_, err = repo.Workspace(ctx, owner, child.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, owner, child.ID)
 	must(t, err)
 
 	var deleted definitionfixture.SpaceRecycleBinEntry
@@ -74,7 +74,7 @@ func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
 		t.Fatalf("invalid space tombstone: %+v", deleted)
 	}
 	send(http.MethodGet, resource+"/settings", nil, nil, http.StatusNotFound)
-	_, err = repo.Workspace(ctx, owner, child.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, owner, child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	var bin definitionfixture.SpaceRecycleBinPage
 	send(http.MethodGet, "/spaces/recycle-bin?limit=1", nil, &bin, http.StatusOK)
@@ -88,9 +88,9 @@ func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
 	if restored.ID != space.ID || restored.Revision != deleted.Revision+1 || restored.DeletedAt != nil || restored.DeletedByMemberID != "" {
 		t.Fatalf("restore did not clear recycle metadata: %+v", restored)
 	}
-	_, err = repo.Workspace(ctx, owner, child.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, owner, child.ID)
 	must(t, err)
-	_, err = repo.Workspace(ctx, owner, parked.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, owner, parked.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	audit, err := definitionServiceForTest(repo).SpaceAudit(ctx, definitionActorForTest(owner), space.ID, store.SpaceAuditQuery{})
 	must(t, err)

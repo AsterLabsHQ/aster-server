@@ -103,7 +103,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if replay, err := createProjectInOwnSpace(repo, ctx, admin, input); err != nil || replay.ID != main.ID {
 		t.Fatalf("confirmed project creation did not replay: %+v %v", replay, err)
 	}
-	workspace, err := repo.Workspace(ctx, admin, main.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, admin, main.ID)
 	must(t, err)
 	if len(workspace.Records) != 0 {
 		t.Fatal("saving default bindings at project creation unexpectedly created records")
@@ -161,9 +161,9 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_auto_date_rules`)
 	must(t, err)
-	workspace, err = repo.Workspace(ctx, admin, main.ID)
+	workspace, err = readWorkItemWorkspace(repo, ctx, admin, main.ID)
 	must(t, err)
-	peerAfterFailure, err := repo.Record(ctx, admin, target.ID, downstream.ID)
+	peerAfterFailure, err := readWorkItemRecord(repo, ctx, admin, target.ID, downstream.ID)
 	must(t, err)
 	if len(workspace.Records) != 0 || peerAfterFailure.Revision != downstream.Revision {
 		t.Fatal("failed automatic binding left a record or peer revision")
@@ -224,7 +224,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	create.Title = "来源不可读，排期留待处理"
 	deferred, err := repo.CreateRecord(ctx, operator, main.ID, create, "auto-deferred")
 	must(t, err)
-	workspace, err = repo.Workspace(ctx, admin, main.ID)
+	workspace, err = readWorkItemWorkspace(repo, ctx, admin, main.ID)
 	must(t, err)
 	if len(workspace.Records) != 3 || deferred.Revision != 1 || len(rules(deferred)) != 0 {
 		t.Fatalf("peer authorization affected normal creation or left a partial rule batch: %+v", deferred)

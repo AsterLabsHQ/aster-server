@@ -28,7 +28,7 @@ func TestDirectNodeActionRequiresMemberSubjectOnPostgres(t *testing.T) {
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, owner, project, "Node action installation", "editor", scopes)
 	installation := issueEventTestPrincipal(t, repo, credential, scopes)
-	if readable, err := repo.Record(ctx, installation, project.ID, record.ID); err != nil || readable.ID != record.ID {
+	if readable, err := readWorkItemRecord(repo, ctx, installation, project.ID, record.ID); err != nil || readable.ID != record.ID {
 		t.Fatalf("installation fixture lacks access to the underlying item: %+v, %v", readable, err)
 	}
 	mixed := installation

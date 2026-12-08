@@ -70,10 +70,10 @@ func TestGlobalSearchRoughPerformanceOnPostgres(t *testing.T) {
 	}
 	t.Logf("search_benchmark_index_documents titles=%d descriptions=%d comments=%d", titles, descriptionFragments, commentFragments)
 	for _, id := range []int{1, 20} {
-		_, err = repo.Record(ctx, reader, largest.ID, roughSearchRecordID(id))
+		_, err = readWorkItemRecord(repo, ctx, reader, largest.ID, roughSearchRecordID(id))
 		must(t, err)
 	}
-	_, err = repo.Record(ctx, reader, largest.ID, roughSearchRecordID(10))
+	_, err = readWorkItemRecord(repo, ctx, reader, largest.ID, roughSearchRecordID(10))
 	requireStatus(t, err, http.StatusNotFound)
 
 	start = time.Now()

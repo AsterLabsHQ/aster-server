@@ -10,75 +10,15 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/workitemkit"
 )
 
-type RecordRollups struct {
-	RecordID       string             `json:"recordId"`
-	ConfigRevision int64              `json:"configRevision"`
-	Items          []RecordRollupItem `json:"items"`
-}
-
-type RecordRollupItem struct {
-	ID         string          `json:"id"`
-	Name       string          `json:"name"`
-	Operation  string          `json:"operation"`
-	Value      json.RawMessage `json:"value"`
-	ExactValue string          `json:"exactValue,omitempty"`
-}
+type (
+	RecordRollups    = workitemkit.RecordRollups
+	RecordRollupItem = workitemkit.RecordRollupItem
+)
 
 const maxRollupHopRecords = 10000
-
-func (s *Store) RecordRollups(ctx context.Context, actor Principal, projectID, recordID string) (RecordRollups, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return RecordRollups{}, err
-	}
-	defer tx.Rollback()
-	access, revision, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
-	if err != nil {
-		return RecordRollups{}, err
-	}
-	var sourceTypeID string
-	err = tx.QueryRowContext(ctx, `SELECT r.type_id FROM records r WHERE r.tenant_id = $1 AND r.project_id = $2
-		AND r.id = $3 AND r.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted),
-		actor.TenantID, projectID, recordID, access.memberID(), access.admin).Scan(&sourceTypeID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return RecordRollups{}, missing("record_not_found", "工作项不存在或无法访问")
-	}
-	if err != nil {
-		return RecordRollups{}, err
-	}
-	result := RecordRollups{RecordID: recordID, ConfigRevision: revision, Items: []RecordRollupItem{}}
-	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, revision)
-	if err != nil {
-		return RecordRollups{}, err
-	}
-	if len(definition.Rollups) != 0 {
-		// Fast indexed paths still receive large cost estimates when planner statistics are stale.
-		// Skip per-statement JIT compilation on this request-oriented path.
-		if _, err := tx.ExecContext(ctx, `SET LOCAL jit = off`); err != nil {
-			return RecordRollups{}, err
-		}
-		for _, definition := range definition.Rollups {
-			if definition.SourceTypeID != sourceTypeID {
-				continue
-			}
-			value, err := calculateRecordRollup(ctx, access, recordID, definition)
-			if err != nil {
-				return RecordRollups{}, err
-			}
-			item := RecordRollupItem{
-				ID: definition.ID, Name: definition.Name, Operation: definition.Operation, Value: value,
-			}
-			if definition.Operation == rollupSum && string(value) != "null" {
-				// PostgreSQL supplies the decimal as JSON text without a binary float round trip.
-				item.ExactValue = string(value)
-			}
-			result.Items = append(result.Items, item)
-		}
-	}
-	return result, tx.Commit()
-}
 
 type recordRollupQuery struct {
 	path            strings.Builder
@@ -210,21 +150,6 @@ func (query *recordRollupQuery) proof() string {
 	return `, CASE WHEN NOT bounds.overflow AND NOT COALESCE(aggregate.withheld, false) THEN to_jsonb(ARRAY(
 		SELECT DISTINCT reached.id FROM (` + strings.Join(hops, ` UNION ALL `) + `) reached
 		WHERE reached.id <> origin.id LIMIT ` + strconv.Itoa(maxMetricSnapshotRecords+1) + `)) END AS evidence`
-}
-
-func calculateRecordRollup(ctx context.Context, access recordAccess, recordID string, definition ProjectRollup) (json.RawMessage, error) {
-	results, err := calculateRecordRollups(ctx, access, []string{recordID}, definition, false)
-	if err != nil {
-		return nil, err
-	}
-	if len(results) == 0 {
-		return nil, invisibleRecord()
-	}
-	result := results[0]
-	if result.overflow {
-		return nil, conflict("rollup_traversal_limit", "汇总路径的一跳超出 10000 条可见工作项，无法计算完整结果")
-	}
-	return result.value, nil
 }
 
 type calculatedRecordRollup struct {
