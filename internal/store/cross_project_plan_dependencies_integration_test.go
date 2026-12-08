@@ -151,7 +151,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	}
 	_, err = move(editor, targetProject, targetTask, &started)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_start")
-	_, err = repo.SetRecordArchived(ctx, admin, predecessorProject.ID, upstream.ID, lifecycleFixtureRevision(t, repo, admin, predecessorProject.ID, upstream.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, predecessorProject.ID, upstream.ID, lifecycleFixtureRevision(t, repo, admin, predecessorProject.ID, upstream.ID), true)
 	requireDomainError(t, err, http.StatusConflict, "record_has_plan_activity_dependencies")
 
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), predecessorProject.ID, editor.MemberID))
@@ -265,7 +265,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	taskGate.Kind, taskGate.Remove, taskGate.Revision = "", true, planActivityRevisionFixture(t, repo, editor, targetProject.ID, targetRoot.ID, taskID(finishTask))
 	removed, err = patch(editor, taskGate)
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, targetProject.ID, finishTask.ID, lifecycleFixtureRevision(t, repo, admin, targetProject.ID, finishTask.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, targetProject.ID, finishTask.ID, lifecycleFixtureRevision(t, repo, admin, targetProject.ID, finishTask.ID), true)
 	must(t, err)
 	var audited, outbox int
 	must(t, db.QueryRowContext(ctx, `SELECT

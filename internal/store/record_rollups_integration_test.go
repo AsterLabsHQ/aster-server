@@ -136,7 +136,7 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	link("portfolio-work", root, restricted)
 	changeStatus(shared, "doing")
 	changeStatus(restricted, "finished")
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	task := create(store.CreateRecordInput{TypeID: "task", Title: "选定子任务", OwnerID: root.ID})
 	create(store.CreateRecordInput{TypeID: "other-task", Title: "其他子任务", OwnerID: root.ID})

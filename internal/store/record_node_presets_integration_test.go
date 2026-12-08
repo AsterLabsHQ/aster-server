@@ -105,14 +105,14 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	if got := requireNodeState(t, currentFlow, "review", "waiting"); got.Attempt != 0 {
 		t.Fatalf("blocked review has an attempt: %+v", got)
 	}
-	archived, err := repo.SetRecordArchived(ctx, owner, project.ID, current.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, current.ID), true)
+	archived, err := setWorkItemArchived(repo, ctx, owner, project.ID, current.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, current.ID), true)
 	must(t, err)
 	if archived.ArchivedAt == nil {
 		t.Fatalf("preset-only record did not archive: %+v", archived)
 	}
 	_, err = confirm(current.ID, "finance", unrelatedNodeFixtureRevision, 1)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	restored, err := repo.SetRecordArchived(ctx, owner, project.ID, current.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, current.ID), false)
+	restored, err := setWorkItemArchived(repo, ctx, owner, project.ID, current.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, current.ID), false)
 	must(t, err)
 	assertPlanEdge(current.ID, "review", "finance", "finish_to_start", false)
 	assertPlanEdge(current.ID, "release", "review", "finish_to_finish", true)
@@ -149,7 +149,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 		return store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: recordID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, recordID)}}}
 	}
-	blocked, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, migration(oldActive.ID))
+	blocked, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, migration(oldActive.ID))
 	must(t, err)
 	if blocked.CanApply || !slices.ContainsFunc(blocked.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "workflow_migration_plan_dependency_incomplete"
@@ -159,14 +159,14 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	started, err = confirm(oldActive.ID, "finance", requireNodeState(t, started, "finance", "active").ActionRevision, 1)
 	must(t, err)
 	waitingInput := migration(oldActive.ID)
-	waitingPreview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, waitingInput)
+	waitingPreview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, waitingInput)
 	must(t, err)
 	if !waitingPreview.CanApply || !slices.ContainsFunc(waitingPreview.Items[0].NodeChanges, func(change store.RecordWorkflowMigrationNodeChange) bool {
 		return change.TargetNodeID == "handoff" && change.State == "waiting"
 	}) {
 		t.Fatalf("an unopened new node should wait in migration: %+v", waitingPreview)
 	}
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, waitingInput, waitingPreview.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, waitingInput, waitingPreview.PreviewHash)
 	must(t, err)
 	migratedWaiting, err := repo.RecordNodeFlow(ctx, owner, project.ID, oldActive.ID)
 	must(t, err)
@@ -176,12 +176,12 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	assertPlanEdge(oldActive.ID, "handoff", "release", "finish_to_start", true)
 
 	input := migration(oldIdle.ID)
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 	must(t, err)
 	if !preview.CanApply {
 		t.Fatalf("safe preset migration was rejected: %+v", preview)
 	}
-	result, err := repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+	result, err := applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input, preview.PreviewHash)
 	must(t, err)
 	if len(result.Items) != 1 || result.Items[0].ID != oldIdle.ID {
 		t.Fatalf("migration returned the wrong work item: %+v", result.Items)

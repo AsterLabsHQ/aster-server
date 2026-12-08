@@ -120,7 +120,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	withdrawn := create("处理前关闭", "true", "false", original.MemberID)
 	create("application-hidden-inbox-source", "true", "true", original.MemberID)
 	archived := create("工作项已归档", "true", "false", original.MemberID)
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
 	must(t, err)
 
 	var preview automationkit.AutomationCollectionPreview

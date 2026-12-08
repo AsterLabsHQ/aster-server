@@ -46,17 +46,6 @@ type Store interface {
 	TaskTemplateCatalog(context.Context, store.Principal, string) (store.TaskTemplateCatalog, error)
 	PreviewTaskTemplateSchedule(context.Context, store.Principal, string, string, string, store.TaskTemplateScheduleInput) (store.TaskTemplateSchedulePreview, error)
 	ApplyTaskTemplate(context.Context, store.Principal, string, string, string, store.ApplyTaskTemplateInput) (store.ApplyTaskTemplateResult, error)
-	CreateWorkItem(context.Context, store.Principal, string, store.CreateRecordInput, string) (store.Record, error)
-	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
-	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error)
-	PreviewRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error)
-	ApplyRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.WorkItemBatchResult, error)
-	PreviewRecordNodeIntentBatch(context.Context, store.Principal, string, store.RecordBatchNodeActionInput) (store.RecordBatchUpdatePreview, error)
-	EnqueueRecordNodeIntentBatch(context.Context, store.Principal, string, store.RecordBatchNodeActionInput) (store.RecordNodeIntentReceipt, error)
-	PreviewRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error)
-	ApplyRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error)
-	UpdateWorkItem(context.Context, store.Principal, string, string, store.UpdateWorkItemInput) (store.Record, error)
-	RecordNodeSubmissionFlow(context.Context, store.Principal, string, string) (store.RecordNodeFlow, error)
 	RecordPlan(context.Context, store.Principal, string, string) (store.RecordPlan, error)
 	RecordPlanWithOptions(context.Context, store.Principal, string, string, store.RecordPlanOptions) (store.RecordPlan, error)
 	RecordPlanActivityRevision(context.Context, store.Principal, string, string, string) (store.RecordPlanActivityRevisionResult, error)
@@ -92,16 +81,6 @@ type Store interface {
 	ApplyCrossProjectPlanSchedule(context.Context, store.Principal, store.ApplyCrossProjectPlanScheduleInput) (store.CrossProjectPlanScheduleApplyResult, error)
 	UndoCrossProjectPlanSchedule(context.Context, store.Principal, string) (store.CrossProjectPlanScheduleApplyResult, error)
 	UndoRecordPlanSchedule(context.Context, store.Principal, string, string, string) (store.RecordPlanScheduleApplyResult, error)
-	EnqueueRecordNodeIntent(context.Context, store.Principal, string, string, string, string, store.RecordNodeActionInput) (store.RecordNodeIntentReceipt, error)
-	EnqueueRecordNodeNotificationIntent(context.Context, store.Principal, string, string, string, string, string, store.RecordNodeActionInput) (store.RecordNodeIntentReceipt, error)
-	WithdrawRecordNodeIntent(context.Context, store.Principal, string, string) (store.RecordNodeIntentReceipt, error)
-	SetRecordNodeAssignees(context.Context, store.Principal, string, string, string, store.SetRecordNodeAssigneesInput) (store.RecordNodeFlow, error)
-	PreviewRecordWorkflowMigration(context.Context, store.Principal, string, store.RecordWorkflowMigrationInput) (store.RecordWorkflowMigrationPreview, error)
-	ApplyRecordWorkflowMigration(context.Context, store.Principal, string, store.RecordWorkflowMigrationInput, string) (store.RecordWorkflowMigrationResult, error)
-	DeleteRecord(context.Context, store.Principal, string, string, store.WorkItemRevision) error
-	RecordRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.RecordRecycleBinPage, error)
-	RestoreRecordFromRecycleBin(context.Context, store.Principal, string, string, store.WorkItemRevision) (store.RecordRecycleBinEntry, error)
-	SetRecordArchived(context.Context, store.Principal, string, string, store.WorkItemRevision, bool) (store.Record, error)
 }
 
 // Config holds deployment-specific dependencies and settings for the HTTP surface.
@@ -432,88 +411,6 @@ func (s service) applicationIdentity(ctx kratoshttp.Context, actor store.Princip
 
 func serveOpenAPI(ctx kratoshttp.Context) error {
 	return ctx.Blob(http.StatusOK, "application/yaml; charset=utf-8", contract.OpenAPI())
-}
-
-func (s service) createRecord(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.CreateRecordInput](ctx, maxRecordValueJSONBody, validateCreateRecordJSON)
-	if !ok {
-		return nil
-	}
-	if !validIdentifier(input.TypeID) ||
-		(input.OwnerID != "" && !store.ValidWorkItemID(input.OwnerID)) ||
-		(input.WorkflowID != "" && !validIdentifier(input.WorkflowID)) ||
-		!validIdentifiers(input.AssigneeIDs) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid record type, workflow, owner or member identifier")
-	}
-	if input.OwnerNodeID != "" && input.OwnerID == "" {
-		return writeError(ctx, http.StatusBadRequest, "invalid_task_owner_node", "an owner work item is required for a task's node")
-	}
-	if !validRoleAssignments(input.RoleAssignments) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_role_assignments", "use role identifiers and arrays of member identifiers")
-	}
-	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive expected config revision")
-	}
-	if input.ExpectedRoleDefaultsRevision != nil && *input.ExpectedRoleDefaultsRevision < 0 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a nonnegative role defaults revision")
-	}
-	if input.ExpectedCrossSpaceFieldBindingsRevision != nil && *input.ExpectedCrossSpaceFieldBindingsRevision < 0 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a nonnegative cross-space field bindings revision")
-	}
-	key, ok := readIdempotencyKey(ctx)
-	if !ok {
-		return nil
-	}
-	projectID := ctx.Vars().Get("projectId")
-	if guard := input.CrossSpaceRelatedView; guard != nil {
-		if err := guard.ValidateForProject(projectID); err != nil {
-			return s.storeError(ctx, actor.RequestID, err)
-		}
-		if key == "" {
-			return writeError(ctx, http.StatusBadRequest, "invalid_idempotency_key", "supply Idempotency-Key for a cross-space view creation")
-		}
-		if input.ExpectedConfigRevision == nil {
-			return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the peer project's expected config revision")
-		}
-	}
-	result, err := s.storage.CreateWorkItem(ctx, actor, projectID, input, key)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusCreated, store.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
-}
-
-func (s service) updateRecord(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.UpdateWorkItemInput](ctx, maxRecordValueJSONBody, validateUpdateRecordJSON)
-	if !ok {
-		return nil
-	}
-	if !input.Revision.Valid() {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the scoped work item revision")
-	}
-	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive expected config revision")
-	}
-	if !validIdentifiers(input.AssigneeIDs) || (input.Status != nil && !validIdentifier(*input.Status)) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid status or member identifier")
-	}
-	if input.BusinessLineID != nil && *input.BusinessLineID != "" && !validIdentifier(*input.BusinessLineID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid business line identifier")
-	}
-	if !validRoleAssignments(input.RoleAssignments) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_role_assignments", "use role identifiers and arrays of member identifiers")
-	}
-	for fieldID := range input.TransitionValues {
-		if !validIdentifier(fieldID) {
-			return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid transition field identifier")
-		}
-	}
-	vars := ctx.Vars()
-	result, err := s.storage.UpdateWorkItem(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, store.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
 }
 
 func validRoleAssignments(assignments map[string][]string) bool {

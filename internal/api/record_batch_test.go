@@ -8,23 +8,25 @@ import (
 	"testing"
 
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type recordBatchTestStore struct {
 	Store
+	workItemTestService
 	workitemqueryapi.Reader
-	preview, applied store.RecordBatchUpdateInput
+	preview, applied domainworkitem.RecordBatchUpdateInput
 	exported         queryworkitem.RecordExportInput
 }
 
-func (s *recordBatchTestStore) PreviewRecordBatchUpdate(_ context.Context, _ store.Principal, _ string, input store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error) {
+func (s *recordBatchTestStore) PreviewRecordBatchUpdate(_ context.Context, _ domainworkitem.Actor, _ string, input domainworkitem.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error) {
 	s.preview = input
 	return store.RecordBatchUpdatePreview{ConfigRevision: 2, CanApply: true, PreviewHash: strings.Repeat("a", 64)}, nil
 }
 
-func (s *recordBatchTestStore) ApplyRecordBatchUpdate(_ context.Context, _ store.Principal, _ string, input store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error) {
+func (s *recordBatchTestStore) ApplyRecordBatchUpdate(_ context.Context, _ domainworkitem.Actor, _ string, input domainworkitem.RecordBatchUpdateInput) (store.WorkItemBatchResult, error) {
 	s.applied = input
 	return store.WorkItemBatchResult{ConfigRevision: 2}, nil
 }

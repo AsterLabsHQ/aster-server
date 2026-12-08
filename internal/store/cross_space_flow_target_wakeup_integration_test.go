@@ -209,9 +209,9 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	must(t, err)
 	input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: receiver.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, target.ID, receiver.ID)}}}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, target.ID, input)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, target.ID, input)
 	must(t, err)
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, target.ID, input, preview.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, owner, target.ID, input, preview.PreviewHash)
 	must(t, err)
 	migratedAttempt := requireNodeState(t, flow(receiver.ID), gateID, "active").Attempt
 	drain(2)
@@ -234,7 +234,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	if count(receiver.ID, 1, "work_item.node_activated", "skipped", "target_review_issues_open") != 1 {
 		t.Fatal("an unresolved review issue did not block the prerequisite wake")
 	}
-	_, err = repo.SetRecordArchived(ctx, owner, target.ID, issue.Issue.RecordID, lifecycleFixtureRevision(t, repo, owner, target.ID, issue.Issue.RecordID), true)
+	_, err = setWorkItemArchived(repo, ctx, owner, target.ID, issue.Issue.RecordID, lifecycleFixtureRevision(t, repo, owner, target.ID, issue.Issue.RecordID), true)
 	must(t, err)
 	drain(1)
 	requireNodeState(t, flow(receiver.ID), gateID, "completed")

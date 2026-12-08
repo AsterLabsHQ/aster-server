@@ -424,12 +424,12 @@ func TestGlobalSearchEquivalenceOnPostgres(t *testing.T) {
 	searchFixtureTimes(t, db, admin, projHigh.ID, completed.ID, base.Add(24*time.Minute), base.Add(190*time.Minute))
 
 	archived := addRec("REC_ARCHIVED", admin, projHigh, store.CreateRecordInput{TypeID: "bug", Title: "共用词已归档条目"}, 25, 195)
-	archived, err = repo.SetRecordArchived(ctx, admin, projHigh.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, projHigh.ID, archived.ID), true)
+	archived, err = setWorkItemArchived(repo, ctx, admin, projHigh.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, projHigh.ID, archived.ID), true)
 	must(t, err)
 	searchFixtureTimes(t, db, admin, projHigh.ID, archived.ID, base.Add(25*time.Minute), base.Add(195*time.Minute))
 
 	deleted := addRec("REC_DELETED", admin, projHigh, store.CreateRecordInput{TypeID: "bug", Title: "共用词已删除条目"}, 26, 200)
-	must(t, repo.DeleteRecord(ctx, admin, projHigh.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, projHigh.ID, deleted.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, projHigh.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, projHigh.ID, deleted.ID)))
 
 	addRec("REC_UNAUTH", admin, projUnauth, store.CreateRecordInput{TypeID: "bug", Title: "共用词无权条目"}, 27, 205)
 

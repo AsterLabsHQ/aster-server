@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -21,8 +22,8 @@ type recordRecycleBinHTTPStore struct {
 	revision            store.WorkItemRevision
 	query               store.RecordPageQuery
 	calls               int
-	page                store.RecordRecycleBinPage
-	entry               store.RecordRecycleBinEntry
+	page                domainworkitem.RecordRecycleBinPage
+	entry               domainworkitem.RecordRecycleBinEntry
 	err                 error
 }
 
@@ -36,19 +37,19 @@ func (s *recordRecycleBinHTTPStore) capture(actor store.Principal, method, proje
 	s.calls++
 }
 
-func (s *recordRecycleBinHTTPStore) DeleteRecord(_ context.Context, actor store.Principal, projectID, recordID string, revision store.WorkItemRevision) error {
-	s.capture(actor, http.MethodDelete, projectID, recordID, revision)
+func (s *recordRecycleBinHTTPStore) DeleteRecord(_ context.Context, actor domainworkitem.Actor, projectID, recordID string, revision store.WorkItemRevision) error {
+	s.capture(workItemActorPrincipal(actor), http.MethodDelete, projectID, recordID, revision)
 	return s.err
 }
 
-func (s *recordRecycleBinHTTPStore) RecordRecycleBin(_ context.Context, actor store.Principal, projectID string, query store.RecordPageQuery) (store.RecordRecycleBinPage, error) {
-	s.capture(actor, http.MethodGet, projectID, "", "")
+func (s *recordRecycleBinHTTPStore) RecordRecycleBin(_ context.Context, actor domainworkitem.Actor, projectID string, query store.RecordPageQuery) (domainworkitem.RecordRecycleBinPage, error) {
+	s.capture(workItemActorPrincipal(actor), http.MethodGet, projectID, "", "")
 	s.query = query
 	return s.page, s.err
 }
 
-func (s *recordRecycleBinHTTPStore) RestoreRecordFromRecycleBin(_ context.Context, actor store.Principal, projectID, recordID string, revision store.WorkItemRevision) (store.RecordRecycleBinEntry, error) {
-	s.capture(actor, http.MethodPost, projectID, recordID, revision)
+func (s *recordRecycleBinHTTPStore) RestoreRecordFromRecycleBin(_ context.Context, actor domainworkitem.Actor, projectID, recordID string, revision store.WorkItemRevision) (domainworkitem.RecordRecycleBinEntry, error) {
+	s.capture(workItemActorPrincipal(actor), http.MethodPost, projectID, recordID, revision)
 	return s.entry, s.err
 }
 
@@ -107,13 +108,13 @@ func TestRecordRecycleBinTransport(t *testing.T) {
 		t.Fatalf("recycle bin lost its project, empty array or default page size: %s", response.Body)
 	}
 	archived := time.Date(2026, time.November, 27, 9, 30, 0, 0, time.UTC)
-	deleted := store.RecordRecycleBinEntry{
+	deleted := domainworkitem.RecordRecycleBinEntry{
 		ID: httpTestRecordID, TypeID: "task", Title: "Assigned work", DisplayCode: "DEL-1", Revision: "7777777777777777777777777777777777777777777777777777777777777777",
 		DeletedAt: time.Date(2026, time.November, 28, 9, 30, 0, 0, time.UTC), DeletedByMemberID: "member", ArchivedAt: &archived,
 	}
-	data.page = store.RecordRecycleBinPage{Items: []store.RecordRecycleBinEntry{deleted}, NextCursor: "next-page"}
+	data.page = domainworkitem.RecordRecycleBinPage{Items: []domainworkitem.RecordRecycleBinEntry{deleted}, NextCursor: "next-page"}
 	response = sendPanoramaMetricRequest(t, server, http.MethodGet, list+"?limit=14&cursor=first-page", "", testToken, http.StatusOK)
-	var page store.RecordRecycleBinPage
+	var page domainworkitem.RecordRecycleBinPage
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || data.query.Limit != 14 || data.query.Cursor != "first-page" ||
 		len(page.Items) != 1 || !reflect.DeepEqual(page.Items[0], deleted) || page.NextCursor != "next-page" {
 		t.Fatalf("recycle bin lost paging or deletion metadata: %v %s", err, response.Body)
@@ -121,7 +122,7 @@ func TestRecordRecycleBinTransport(t *testing.T) {
 	data.entry = deleted
 	data.entry.Revision = "8888888888888888888888888888888888888888888888888888888888888888"
 	response = sendPanoramaMetricRequest(t, server, http.MethodPost, restore, body, testToken, http.StatusOK)
-	var entry store.RecordRecycleBinEntry
+	var entry domainworkitem.RecordRecycleBinEntry
 	if err := json.Unmarshal(response.Body.Bytes(), &entry); err != nil || !reflect.DeepEqual(entry, data.entry) || data.method != http.MethodPost ||
 		data.projectID != "delivery" || data.recordID != deleted.ID || data.revision != deleted.Revision {
 		t.Fatalf("restore lost path, revision or prior deletion metadata: %v %s", err, response.Body)

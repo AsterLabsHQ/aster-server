@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -18,6 +19,7 @@ const (
 
 type nodeFlowTestStore struct {
 	Store
+	workItemTestService
 	actor                             store.Principal
 	project                           string
 	record                            string
@@ -27,29 +29,29 @@ type nodeFlowTestStore struct {
 	key, notificationToken, withdrawn string
 }
 
-func (s *nodeFlowTestStore) RecordNodeSubmissionFlow(_ context.Context, actor store.Principal, projectID, recordID string) (store.RecordNodeFlow, error) {
-	s.actor, s.project, s.record = actor, projectID, recordID
+func (s *nodeFlowTestStore) RecordNodeSubmissionFlow(_ context.Context, actor domainworkitem.Actor, projectID, recordID string) (store.RecordNodeFlow, error) {
+	s.actor, s.project, s.record = workItemActorPrincipal(actor), projectID, recordID
 	return store.RecordNodeFlow{RecordID: recordID, Revision: 4, SubmissionProfile: "standard", Nodes: []store.RecordNode{
 		{NodeID: "review", SubmissionRevision: initialNodeFlowRevision},
 	}}, nil
 }
 
-func (s *nodeFlowTestStore) EnqueueRecordNodeIntent(_ context.Context, actor store.Principal, projectID, recordID, nodeID string,
+func (s *nodeFlowTestStore) EnqueueRecordNodeIntent(_ context.Context, actor domainworkitem.Actor, projectID, recordID, nodeID string,
 	key string, input store.RecordNodeActionInput,
 ) (store.RecordNodeIntentReceipt, error) {
-	s.actor, s.project, s.record, s.node, s.input, s.key = actor, projectID, recordID, nodeID, input, key
+	s.actor, s.project, s.record, s.node, s.input, s.key = workItemActorPrincipal(actor), projectID, recordID, nodeID, input, key
 	return fixtureNodeIntentReceipt(), nil
 }
 
-func (s *nodeFlowTestStore) EnqueueRecordNodeNotificationIntent(ctx context.Context, actor store.Principal, projectID, recordID, nodeID string,
+func (s *nodeFlowTestStore) EnqueueRecordNodeNotificationIntent(ctx context.Context, actor domainworkitem.Actor, projectID, recordID, nodeID string,
 	key, token string, input store.RecordNodeActionInput,
 ) (store.RecordNodeIntentReceipt, error) {
 	s.notificationToken = token
 	return s.EnqueueRecordNodeIntent(ctx, actor, projectID, recordID, nodeID, key, input)
 }
 
-func (s *nodeFlowTestStore) WithdrawRecordNodeIntent(_ context.Context, actor store.Principal, projectID, intentID string) (store.RecordNodeIntentReceipt, error) {
-	s.actor, s.project, s.withdrawn = actor, projectID, intentID
+func (s *nodeFlowTestStore) WithdrawRecordNodeIntent(_ context.Context, actor domainworkitem.Actor, projectID, intentID string) (store.RecordNodeIntentReceipt, error) {
+	s.actor, s.project, s.withdrawn = workItemActorPrincipal(actor), projectID, intentID
 	return fixtureNodeIntentReceipt(), nil
 }
 
@@ -58,8 +60,8 @@ func fixtureNodeIntentReceipt() store.RecordNodeIntentReceipt {
 	return store.RecordNodeIntentReceipt{ID: httpTestRecordID, AcceptedAt: accepted, ExpiresAt: accepted.Add(time.Minute)}
 }
 
-func (s *nodeFlowTestStore) SetRecordNodeAssignees(_ context.Context, actor store.Principal, projectID, recordID, nodeID string, input store.SetRecordNodeAssigneesInput) (store.RecordNodeFlow, error) {
-	s.actor, s.project, s.record, s.node, s.owners = actor, projectID, recordID, nodeID, input
+func (s *nodeFlowTestStore) SetRecordNodeAssignees(_ context.Context, actor domainworkitem.Actor, projectID, recordID, nodeID string, input store.SetRecordNodeAssigneesInput) (store.RecordNodeFlow, error) {
+	s.actor, s.project, s.record, s.node, s.owners = workItemActorPrincipal(actor), projectID, recordID, nodeID, input
 	return store.RecordNodeFlow{RecordID: recordID, Revision: 5}, nil
 }
 

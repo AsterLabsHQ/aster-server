@@ -93,7 +93,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	}
 	assertBlocked := func(input store.RecordWorkflowMigrationInput) {
 		t.Helper()
-		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
+		preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input)
 		must(t, err)
 		if preview.CanApply || preview.Items[0].Action != "blocked" ||
 			!slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
@@ -101,10 +101,10 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 			}) {
 			t.Fatalf("expected explicit pinned review element migration rejection: %+v", preview)
 		}
-		_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, strings.Repeat("0", 128))
+		_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input, strings.Repeat("0", 128))
 		requireDomainError(t, err, http.StatusConflict, "stale_workflow_migration_preview")
 	}
-	unchanged, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migrationInput(child.ID, "element-flow"))
+	unchanged, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migrationInput(child.ID, "element-flow"))
 	must(t, err)
 	if !unchanged.CanApply || unchanged.Items[0].Action != "unchanged" {
 		t.Fatalf("selecting the existing pin should be a no-op: %+v", unchanged)
@@ -151,12 +151,12 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 
 	apply := func(input store.RecordWorkflowMigrationInput) {
 		t.Helper()
-		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
+		preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input)
 		must(t, err)
 		if !preview.CanApply || preview.Items[0].Action != "migrate" {
 			t.Fatalf("workflow migration unexpectedly blocked: %+v", preview)
 		}
-		_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, preview.PreviewHash)
+		_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input, preview.PreviewHash)
 		must(t, err)
 	}
 	apply(migrationInput(parent.ID, "requirement-review"))

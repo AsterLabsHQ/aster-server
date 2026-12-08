@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"maps"
 	"slices"
 
@@ -17,12 +16,6 @@ const activeRecordNodeEditorSQL = `pm.role IN ('admin','editor') AND m.disabled_
 
 func eligibleRecordNodeEditorSQL() string {
 	return activeRecordNodeEditorSQL + ` AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted)
-}
-
-type SetRecordNodeAssigneesInput struct {
-	Revision  RecordNodeRevision `json:"revision"`
-	MemberIDs []string           `json:"memberIds"`
-	RoleID    string             `json:"roleId,omitempty"`
 }
 
 const currentRecordNodeAssignees = `FROM record_node_assignees owner JOIN records r
@@ -310,7 +303,7 @@ func projectRecordNodeAssignees(ctx context.Context, access recordAccess, record
 	return nil
 }
 
-func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, projectID, recordID, nodeID string,
+func (s *Store) setRecordNodeAssigneesCommand(ctx context.Context, actor Principal, projectID, recordID, nodeID string,
 	input SetRecordNodeAssigneesInput) (RecordNodeFlow, error) {
 	ctx = s.withNotificationWriter(ctx)
 	if actor.IsApplication() {
@@ -447,11 +440,11 @@ func writeRecordNodeAssigneesWithAudit(ctx context.Context, access recordAccess,
 	removed := slices.DeleteFunc(slices.Clone(before), func(memberID string) bool { return slices.Contains(members, memberID) })
 	added := slices.DeleteFunc(slices.Clone(members), func(memberID string) bool { return slices.Contains(before, memberID) })
 	if len(removed) > 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM record_node_assignees owner USING records r
-			WHERE (r.tenant_id,r.project_id,r.id,owner.node_id)=($1,$2,$3,$4)
-			AND (owner.tenant_id,owner.project_id,owner.record_id,owner.flow_config_revision,owner.flow_key)
-			 = (r.tenant_id,r.project_id,r.id,r.flow_config_revision,r.flow_key) AND owner.member_id=ANY($5::text[])`,
-			actor.TenantID, projectID, record.ID, nodeID, removed); err != nil {
+		nodeWriter, err := recordNodeWriterFrom(ctx)
+		if err != nil {
+			return err
+		}
+		if err := nodeWriter.DeleteRecordNodeAssigneesTx(ctx, tx, actor.TenantID, projectID, record.ID, nodeID, removed); err != nil {
 			return err
 		}
 	}
@@ -501,17 +494,11 @@ func insertRecordNodeAssigneeSets(ctx context.Context, tx *sql.Tx, tenantID, pro
 	if len(sets) == 0 {
 		return nil
 	}
-	raw, err := json.Marshal(sets)
+	nodeWriter, err := recordNodeWriterFrom(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO record_node_assignees
-		(tenant_id,project_id,record_id,type_id,flow_config_revision,flow_key,node_id,member_id)
-		SELECT r.tenant_id,r.project_id,r.id,r.type_id,r.flow_config_revision,r.flow_key,node.id,member.id
-		FROM records r CROSS JOIN jsonb_each($4::jsonb) node(id,members)
-		CROSS JOIN LATERAL jsonb_array_elements_text(node.members) member(id)
-		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, tenantID, projectID, recordID, string(raw))
-	return err
+	return nodeWriter.InsertRecordNodeAssigneeSetsTx(ctx, tx, tenantID, projectID, recordID, sets)
 }
 
 func appendRecordNodeAssigneesChanged(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, nodeID string, before, members []string) error {

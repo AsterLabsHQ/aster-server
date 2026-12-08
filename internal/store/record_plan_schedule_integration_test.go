@@ -71,7 +71,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+removed.ID), Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, removed.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, removed.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, removed.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, removed.ID)))
 
 	input := store.RecordPlanScheduleInput{
 		AnchorDate: "2026-12-07", Direction: "forward",
@@ -168,7 +168,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, outside.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, outside.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, outside.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, outside.ID), true)
 	must(t, err)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)

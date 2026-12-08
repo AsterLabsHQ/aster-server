@@ -65,7 +65,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 					RoleMappings: []store.RecordWorkflowMigrationRoleMapping{{SourceRoleID: "developer", TargetRoleID: "qa"}},
 				}},
 			}
-			discovery, err := repo.PreviewRecordWorkflowMigration(ctx, spaceAdmin, project.ID, input)
+			discovery, err := previewWorkItemWorkflowMigration(repo, ctx, spaceAdmin, project.ID, input)
 			must(t, err)
 			if discovery.CanApply || len(discovery.Items) != 1 || !discovery.Items[0].RecordRevision.Valid() {
 				t.Fatalf("space administrator could not obtain a scoped revision for the visible item: %+v", discovery)
@@ -78,7 +78,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 					t.Fatalf("ordinary detail did not confirm the same scope or hid the wrong field: %+v", current)
 				}
 			}
-			preview, err := repo.PreviewRecordWorkflowMigration(ctx, spaceAdmin, project.ID, input)
+			preview, err := previewWorkItemWorkflowMigration(repo, ctx, spaceAdmin, project.ID, input)
 			must(t, err)
 			if !preview.CanApply || len(preview.Items) != 1 {
 				t.Fatalf("space administrator could not prepare an authorized migration: %+v", preview)
@@ -86,24 +86,24 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 
 			ownerRevision := currentWorkItemRevision(t, repo, projectAdmin, project.ID, public.ID)
 			title := "对空间管理员可见的标题更新"
-			_, err = repo.UpdateWorkItem(ctx, projectAdmin, project.ID, public.ID, store.UpdateWorkItemInput{
+			_, err = updateWorkItemRecord(repo, ctx, projectAdmin, project.ID, public.ID, store.UpdateWorkItemInput{
 				Revision: ownerRevision, UpdateRecordInput: store.UpdateRecordInput{Title: &title},
 			})
 			must(t, err)
-			stale, err := repo.ApplyRecordWorkflowMigration(ctx, spaceAdmin, project.ID, input, preview.PreviewHash)
+			stale, err := applyWorkItemWorkflowMigration(repo, ctx, spaceAdmin, project.ID, input, preview.PreviewHash)
 			must(t, err)
 			if len(stale.Items) != 0 || len(stale.Outcomes) != 1 || stale.Outcomes[0].Status != "skipped" ||
 				len(stale.Outcomes[0].Issues) != 1 || stale.Outcomes[0].Issues[0].Code != "stale_revision" {
 				t.Fatalf("a visible edit did not invalidate the old migration preview: %+v", stale)
 			}
-			refresh, err := repo.PreviewRecordWorkflowMigration(ctx, spaceAdmin, project.ID, input)
+			refresh, err := previewWorkItemWorkflowMigration(repo, ctx, spaceAdmin, project.ID, input)
 			must(t, err)
 			if refresh.CanApply || len(refresh.Items) != 1 || !refresh.Items[0].RecordRevision.Valid() ||
 				refresh.Items[0].RecordRevision == input.Records[0].ExpectedRevision {
 				t.Fatalf("stale preview did not return the new visible revision: %+v", refresh)
 			}
 			input.Records[0].ExpectedRevision = refresh.Items[0].RecordRevision
-			preview, err = repo.PreviewRecordWorkflowMigration(ctx, spaceAdmin, project.ID, input)
+			preview, err = previewWorkItemWorkflowMigration(repo, ctx, spaceAdmin, project.ID, input)
 			must(t, err)
 			if !preview.CanApply || preview.PreviewHash == "" {
 				t.Fatalf("refresh did not produce an applicable migration: %+v", preview)
@@ -112,7 +112,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 			withPrivate.Records = append(slices.Clone(input.Records), store.RecordWorkflowMigrationRecordInput{
 				RecordID: private.ID, ExpectedRevision: currentWorkItemRevision(t, repo, projectAdmin, project.ID, private.ID),
 			})
-			blocked, err := repo.PreviewRecordWorkflowMigration(ctx, spaceAdmin, project.ID, withPrivate)
+			blocked, err := previewWorkItemWorkflowMigration(repo, ctx, spaceAdmin, project.ID, withPrivate)
 			must(t, err)
 			if len(blocked.Items) != 2 || !blocked.CanApply || blocked.Items[1].Action != "blocked" ||
 				blocked.Items[1].Title != "" || blocked.Items[1].RecordRevision != "" || len(blocked.Items[1].Issues) != 1 ||
@@ -120,7 +120,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 				t.Fatalf("preview leaked or authorized the restricted work item: %+v", blocked)
 			}
 			ownerRevision = currentWorkItemRevision(t, repo, projectAdmin, project.ID, public.ID)
-			hiddenEdit, err := repo.UpdateWorkItem(ctx, projectAdmin, project.ID, public.ID, store.UpdateWorkItemInput{
+			hiddenEdit, err := updateWorkItemRecord(repo, ctx, projectAdmin, project.ID, public.ID, store.UpdateWorkItemInput{
 				Revision: ownerRevision, UpdateRecordInput: store.UpdateRecordInput{
 					Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"修改后仍隐藏"`)},
 				},
@@ -129,14 +129,14 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 			if hiddenEdit.WorkItemRevision == ownerRevision {
 				t.Fatal("the hidden PATCH did not advance the editing actor's revision")
 			}
-			afterHiddenEdit, err := repo.PreviewRecordWorkflowMigration(ctx, spaceAdmin, project.ID, withPrivate)
+			afterHiddenEdit, err := previewWorkItemWorkflowMigration(repo, ctx, spaceAdmin, project.ID, withPrivate)
 			must(t, err)
 			if !reflect.DeepEqual(blocked, afterHiddenEdit) {
 				t.Fatalf("a hidden edit changed the migration preview: before=%+v after=%+v", blocked, afterHiddenEdit)
 			}
-			_, err = repo.ApplyRecordWorkflowMigration(ctx, spaceAdmin, project.ID, withPrivate, preview.PreviewHash)
+			_, err = applyWorkItemWorkflowMigration(repo, ctx, spaceAdmin, project.ID, withPrivate, preview.PreviewHash)
 			requireDomainError(t, err, http.StatusConflict, "stale_workflow_migration_preview")
-			result, err := repo.ApplyRecordWorkflowMigration(ctx, spaceAdmin, project.ID, withPrivate, blocked.PreviewHash)
+			result, err := applyWorkItemWorkflowMigration(repo, ctx, spaceAdmin, project.ID, withPrivate, blocked.PreviewHash)
 			must(t, err)
 			if len(result.Items) != 1 || result.Items[0].WorkflowID != "hotfix" ||
 				!slices.Equal(result.Items[0].RoleAssignments["qa"], []string{projectAdmin.MemberID}) ||

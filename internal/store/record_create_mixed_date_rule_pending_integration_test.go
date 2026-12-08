@@ -35,7 +35,7 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 	upstreamProject, localProject, downstreamProject := createProject("上游"), createProject("实施"), createProject("下游")
 	createPeer := func(project store.Project, title, day string) store.Record {
 		t.Helper()
-		record, err := repo.CreateWorkItem(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createWorkItemRecord(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "peer-task", Title: title, Schedule: &store.Schedule{StartDate: day, DueDate: day},
 		}, "")
 		must(t, err)
@@ -58,7 +58,7 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 	checkDates(readRecord(upstreamProject, upstream.ID).Schedule, "2026-12-07")
 	// Prove the creator has actual write access to the existing target schedule.
 	targetBefore := readRecord(downstreamProject, downstream.ID)
-	targetBefore, err = repo.UpdateWorkItem(ctx, creator, downstreamProject.ID, downstream.ID, store.UpdateWorkItemInput{
+	targetBefore, err = updateWorkItemRecord(repo, ctx, creator, downstreamProject.ID, downstream.ID, store.UpdateWorkItemInput{
 		Revision:          targetBefore.WorkItemRevision,
 		UpdateRecordInput: store.UpdateRecordInput{Schedule: &store.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-04"}},
 	})
@@ -77,12 +77,12 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 
 	input := store.CreateRecordInput{TypeID: "delivery", Title: "待交接工作项"}
 	const createKey = "mixed-date-defaults"
-	created, err := repo.CreateWorkItem(ctx, creator, localProject.ID, input, createKey)
+	created, err := createWorkItemRecord(repo, ctx, creator, localProject.ID, input, createKey)
 	must(t, err)
 	if !created.WorkItemRevision.Valid() || created.Schedule != nil {
 		t.Fatalf("unexpected create result before applying mixed defaults: %+v", created)
 	}
-	replayed, err := repo.CreateWorkItem(ctx, creator, localProject.ID, input, createKey)
+	replayed, err := createWorkItemRecord(repo, ctx, creator, localProject.ID, input, createKey)
 	must(t, err)
 	if replayed.ID != created.ID || replayed.WorkItemRevision != created.WorkItemRevision || replayed.Schedule != nil {
 		t.Fatalf("create replay changed the original unscheduled result: %+v", replayed)

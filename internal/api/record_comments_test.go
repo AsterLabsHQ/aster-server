@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/authz"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
@@ -26,7 +25,6 @@ const (
 
 type recordCommentHTTPStore struct {
 	testStore
-	workitemapi.Service
 	actor                        domainworkitem.Actor
 	projectID, recordID, itemID  string
 	method, body, idempotencyKey string

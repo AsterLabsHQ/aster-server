@@ -62,27 +62,9 @@ type ApplyTaskTemplateInput struct {
 	ItemValues                            map[string]map[string]json.RawMessage  `json:"itemValues,omitempty"`
 }
 
-type CreateRecordTaskTemplateInput struct {
-	ID                                    string                                 `json:"id,omitempty"`
-	ExpectedTemplateID                    *string                                `json:"expectedTemplateId,omitempty"`
-	Skip                                  bool                                   `json:"skip,omitempty"`
-	AnchorDate                            string                                 `json:"anchorDate,omitempty"`
-	ScheduleDirection                     string                                 `json:"scheduleDirection,omitempty"`
-	ExpectedCalendarRevision              *int64                                 `json:"expectedCalendarRevision,omitempty"`
-	ExpectedBusinessLineDirectoryRevision *int64                                 `json:"expectedBusinessLineDirectoryRevision,omitempty"`
-	AssigneeIDs                           []string                               `json:"assigneeIds,omitempty"`
-	ItemAssignments                       map[string]TaskTemplateItemAssignments `json:"itemAssignments,omitempty"`
-	ItemValues                            map[string]map[string]json.RawMessage  `json:"itemValues,omitempty"`
-}
-
 type CreatedTaskTemplateApplication struct {
 	TemplateID string   `json:"templateId"`
 	TaskIDs    []string `json:"taskIds"`
-}
-
-type TaskTemplateItemAssignments struct {
-	AssigneeIDs     *[]string           `json:"assigneeIds,omitempty"`
-	RoleAssignments map[string][]string `json:"roleAssignments,omitempty"`
 }
 
 type ApplyTaskTemplateResult struct {

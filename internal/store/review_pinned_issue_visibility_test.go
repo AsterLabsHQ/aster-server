@@ -73,9 +73,9 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 				RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, item.ID), TargetWorkflowID: "requirement-review",
 			}},
 		}
-		preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+		preview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 		must(t, err)
-		_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+		_, err = applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input, preview.PreviewHash)
 		must(t, err)
 		current, err := repo.RecordNodeFlow(ctx, owner, project.ID, item.ID)
 		must(t, err)

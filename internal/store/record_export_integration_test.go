@@ -58,7 +58,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	denied := create(store.CreateRecordInput{TypeID: "bug", Title: "可见但未授权导出"})
 	hidden := create(store.CreateRecordInput{TypeID: "requirement", Title: "非参与成员不可见"})
 	archived := create(store.CreateRecordInput{TypeID: "bug", Title: "已归档", AssigneeIDs: []string{editor.MemberID}})
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	parse := func(result store.RecordExportResult) [][]string {
 		t.Helper()

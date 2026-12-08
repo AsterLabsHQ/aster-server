@@ -14,6 +14,14 @@ import (
 var (
 	errMissingWorkItemAttachmentClaimWriter = errors.New("workitem attachment claim writer is required")
 	errMissingWorkItemLinkWriter            = errors.New("workitem link writer is required")
+	errMissingWorkItemRecordCommandWriter   = errors.New("workitem record command writer is required")
+	errMissingWorkItemRecordLifecycleWriter = errors.New("workitem record lifecycle writer is required")
+	errMissingWorkItemRecordNumberingWriter = errors.New("workitem record numbering writer is required")
+	errMissingWorkItemIdempotencyWriter     = errors.New("workitem idempotency receipt writer is required")
+	errMissingWorkItemAssignmentWriter      = errors.New("workitem record assignment writer is required")
+	errMissingWorkItemRecordNodeWriter      = errors.New("workitem record node writer is required")
+	errMissingWorkItemNodeIntentWriter      = errors.New("workitem record node intent writer is required")
+	errMissingWorkItemMigrationWriter       = errors.New("workitem record workflow migration writer is required")
 	defaultTestWorkItemWriter               workitemkit.Writer
 )
 
@@ -33,6 +41,30 @@ func (s *Store) withWorkItemWriter(ctx context.Context) context.Context {
 	}
 	if writer.Links == nil {
 		writer.Links = defaultTestWorkItemWriter.Links
+	}
+	if writer.RecordCommands == nil {
+		writer.RecordCommands = defaultTestWorkItemWriter.RecordCommands
+	}
+	if writer.RecordLifecycle == nil {
+		writer.RecordLifecycle = defaultTestWorkItemWriter.RecordLifecycle
+	}
+	if writer.RecordNumbering == nil {
+		writer.RecordNumbering = defaultTestWorkItemWriter.RecordNumbering
+	}
+	if writer.IdempotencyReceipts == nil {
+		writer.IdempotencyReceipts = defaultTestWorkItemWriter.IdempotencyReceipts
+	}
+	if writer.RecordAssignments == nil {
+		writer.RecordAssignments = defaultTestWorkItemWriter.RecordAssignments
+	}
+	if writer.RecordNodes == nil {
+		writer.RecordNodes = defaultTestWorkItemWriter.RecordNodes
+	}
+	if writer.RecordNodeIntents == nil {
+		writer.RecordNodeIntents = defaultTestWorkItemWriter.RecordNodeIntents
+	}
+	if writer.RecordWorkflowMigrations == nil {
+		writer.RecordWorkflowMigrations = defaultTestWorkItemWriter.RecordWorkflowMigrations
 	}
 	return workitemkit.WithWriter(ctx, writer)
 }
@@ -57,6 +89,54 @@ func linkWriterFrom(ctx context.Context) (workitemkit.LinkWriter, error) {
 		return nil, errMissingWorkItemLinkWriter
 	}
 	return writer, nil
+}
+
+// workItemWriterFrom resolves one workitem write contract from the ctx writer,
+// then the test default, and reports missing explicitly.
+func workItemWriterFrom[T comparable](ctx context.Context, pick func(workitemkit.Writer) T, missing error) (T, error) {
+	var zero T
+	writer := pick(workitemkit.WriterFrom(ctx))
+	if writer == zero {
+		writer = pick(defaultTestWorkItemWriter)
+	}
+	if writer == zero {
+		return zero, missing
+	}
+	return writer, nil
+}
+
+func recordCommandWriterFrom(ctx context.Context) (workitemkit.RecordCommandWriter, error) {
+	return workItemWriterFrom(ctx, func(w workitemkit.Writer) workitemkit.RecordCommandWriter { return w.RecordCommands }, errMissingWorkItemRecordCommandWriter)
+}
+
+func recordLifecycleWriterFrom(ctx context.Context) (workitemkit.RecordLifecycleWriter, error) {
+	return workItemWriterFrom(ctx, func(w workitemkit.Writer) workitemkit.RecordLifecycleWriter { return w.RecordLifecycle }, errMissingWorkItemRecordLifecycleWriter)
+}
+
+func recordNumberingWriterFrom(ctx context.Context) (workitemkit.RecordNumberingWriter, error) {
+	return workItemWriterFrom(ctx, func(w workitemkit.Writer) workitemkit.RecordNumberingWriter { return w.RecordNumbering }, errMissingWorkItemRecordNumberingWriter)
+}
+
+func idempotencyReceiptWriterFrom(ctx context.Context) (workitemkit.IdempotencyReceiptWriter, error) {
+	return workItemWriterFrom(ctx, func(w workitemkit.Writer) workitemkit.IdempotencyReceiptWriter { return w.IdempotencyReceipts }, errMissingWorkItemIdempotencyWriter)
+}
+
+func recordAssignmentWriterFrom(ctx context.Context) (workitemkit.RecordAssignmentWriter, error) {
+	return workItemWriterFrom(ctx, func(w workitemkit.Writer) workitemkit.RecordAssignmentWriter { return w.RecordAssignments }, errMissingWorkItemAssignmentWriter)
+}
+
+func recordNodeWriterFrom(ctx context.Context) (workitemkit.RecordNodeWriter, error) {
+	return workItemWriterFrom(ctx, func(w workitemkit.Writer) workitemkit.RecordNodeWriter { return w.RecordNodes }, errMissingWorkItemRecordNodeWriter)
+}
+
+func recordNodeIntentWriterFrom(ctx context.Context) (workitemkit.RecordNodeIntentWriter, error) {
+	return workItemWriterFrom(ctx, func(w workitemkit.Writer) workitemkit.RecordNodeIntentWriter { return w.RecordNodeIntents }, errMissingWorkItemNodeIntentWriter)
+}
+
+func recordWorkflowMigrationWriterFrom(ctx context.Context) (workitemkit.RecordWorkflowMigrationWriter, error) {
+	return workItemWriterFrom(ctx, func(w workitemkit.Writer) workitemkit.RecordWorkflowMigrationWriter {
+		return w.RecordWorkflowMigrations
+	}, errMissingWorkItemMigrationWriter)
 }
 
 func workItemActorFromPrincipal(principal Principal) (workitemkit.Actor, error) {

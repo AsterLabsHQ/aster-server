@@ -9,19 +9,6 @@ import (
 
 const recordBatchNodeActionOperation = "batch_node_actions"
 
-type RecordBatchNodeActionInput struct {
-	ExpectedConfigRevision int64                       `json:"expectedConfigRevision"`
-	Items                  []RecordBatchNodeActionItem `json:"items"`
-	PreviewHash            string                      `json:"previewHash,omitempty"`
-	IdempotencyKey         string                      `json:"-"`
-}
-
-type RecordBatchNodeActionItem struct {
-	ID     string `json:"id"`
-	NodeID string `json:"nodeId"`
-	RecordNodeActionInput
-}
-
 type recordBatchNodeActionPlan struct {
 	items  []RecordBatchNodeActionItem
 	digest [sha256.Size]byte

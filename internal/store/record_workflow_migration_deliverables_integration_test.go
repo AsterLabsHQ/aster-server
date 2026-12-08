@@ -57,7 +57,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 
 	input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: root.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, root.ID), CompleteNodeIDs: []string{"intake"}}}}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input)
 	must(t, err)
 	if preview.CanApply || !slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "workflow_migration_deliverables_required"
@@ -65,7 +65,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 		t.Fatalf("migration told to complete the gated node was not blocked: %+v", preview)
 	}
 	input.Records[0].CompleteNodeIDs = nil
-	preview, err = repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
+	preview, err = previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input)
 	must(t, err)
 	if !preview.CanApply || !slices.ContainsFunc(preview.Items[0].NodeChanges, func(change store.RecordWorkflowMigrationNodeChange) bool {
 		return change.TargetNodeID == "intake" && change.State == "active" && change.Disposition == "restarted"
@@ -79,7 +79,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT block_migration_artifact_event
 		CHECK (event_type <> 'work_item.created' OR payload #>> '{data,typeId}' <> 'artifact') NOT VALID`)
 	must(t, err)
-	_, applyErr := repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, preview.PreviewHash)
+	_, applyErr := applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input, preview.PreviewHash)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT block_migration_artifact_event`)
 	must(t, err)
 	if applyErr == nil {
@@ -88,7 +88,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	if current := readIntakeDeliverable(); current != originalDeliverable {
 		t.Fatalf("failed migration changed original provenance: %+v", current)
 	}
-	result, err := repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, preview.PreviewHash)
+	result, err := applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input, preview.PreviewHash)
 	must(t, err)
 	current := readIntakeDeliverable()
 	if current.RecordID == originalDeliverable.RecordID || current.SourceConfigRevision != adopted.Revision || current.Title != binding.Title {

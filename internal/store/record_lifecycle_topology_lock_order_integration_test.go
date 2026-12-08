@@ -43,7 +43,7 @@ func TestWorkItemArchiveAndTenantSuspensionLockOrderOnPostgres(t *testing.T) {
 			archive := func() <-chan error {
 				result := make(chan error, 1)
 				go func() {
-					_, err := repo.SetRecordArchived(ctx, operator, project.ID, item.ID, revision, true)
+					_, err := setWorkItemArchived(repo, ctx, operator, project.ID, item.ID, revision, true)
 					result <- err
 				}()
 				return result

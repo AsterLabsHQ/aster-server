@@ -59,20 +59,20 @@ func (s *businessLineHTTPStore) ProjectBusinessLines(_ context.Context, actor do
 	return domain.BusinessLineDirectory{Items: []domain.BusinessLine{}}, nil
 }
 
-func (s *businessLineHTTPStore) CreateWorkItem(_ context.Context, _ store.Principal, projectID string, input store.CreateRecordInput, _ string) (store.Record, error) {
+func (s *businessLineHTTPStore) CreateWorkItem(_ context.Context, _ domainworkitem.Actor, projectID string, input domainworkitem.CreateWorkItemInput, _ string) (domainworkitem.Record, error) {
 	s.resource, s.assignment = projectID, &input.BusinessLineID
 	s.expectedDirectoryRevision = input.ExpectedBusinessLineDirectoryRevision
 	s.skipDefault = input.SkipBusinessLineDefault
 	if s.expectedDirectoryRevision != nil && *s.expectedDirectoryRevision != 1 {
-		return store.Record{}, &store.Error{Status: http.StatusConflict, Code: "stale_business_line_directory_revision"}
+		return domainworkitem.Record{}, &store.Error{Status: http.StatusConflict, Code: "stale_business_line_directory_revision"}
 	}
-	return store.Record{ID: "item", BusinessLineID: input.BusinessLineID}, nil
+	return domainworkitem.Record{ID: "item", BusinessLineID: input.BusinessLineID}, nil
 }
 
-func (s *businessLineHTTPStore) UpdateWorkItem(_ context.Context, _ store.Principal, projectID, recordID string, input store.UpdateWorkItemInput) (store.Record, error) {
+func (s *businessLineHTTPStore) UpdateWorkItem(_ context.Context, _ domainworkitem.Actor, projectID, recordID string, input domainworkitem.UpdateWorkItemInput) (domainworkitem.Record, error) {
 	s.resource, s.assignment = projectID+"/"+recordID, input.BusinessLineID
 	s.roleOverrides = input.RoleAppearanceOverrides
-	return store.Record{ID: recordID}, nil
+	return domainworkitem.Record{ID: recordID}, nil
 }
 
 func (s *businessLineHTTPStore) QueryRecords(_ context.Context, _ queryworkitem.Caller, projectID string, input queryworkitem.RecordQueryInput) (queryworkitem.RecordQueryPage, error) {

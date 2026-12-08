@@ -163,7 +163,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	}
 	task, err := readWorkItemRecord(repo, ctx, admin, project.ID, oldIDs[1])
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, task.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, task.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, task.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, task.ID), true)
 	must(t, err)
 	if after := read(old.ID); len(after.DateRules) != 1 || after.DateRules[0].TargetRowID != "record:"+oldIDs[0] {
 		t.Fatalf("archived task still participates in inherited dates: %+v", after.DateRules)

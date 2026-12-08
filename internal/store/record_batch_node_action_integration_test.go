@@ -137,22 +137,22 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	}
 	for i := range asyncInput.Items {
 		entry := &asyncInput.Items[i]
-		public, err := repo.RecordNodeSubmissionFlow(ctx, reviewer, project.ID, entry.ID)
+		public, err := readWorkItemNodeSubmissionFlow(repo, ctx, reviewer, project.ID, entry.ID)
 		must(t, err)
 		entry.Revision = requireNodeState(t, public, entry.NodeID, "active").SubmissionRevision
 	}
-	admission, err := repo.PreviewRecordNodeIntentBatch(ctx, reviewer, project.ID, asyncInput)
+	admission, err := previewWorkItemNodeIntentBatch(repo, ctx, reviewer, project.ID, asyncInput)
 	must(t, err)
 	if !admission.CanApply || admission.PreviewHash == "" {
 		t.Fatalf("assigned reviewer lost batch submission authority: %+v", admission)
 	}
 	asyncInput.PreviewHash = admission.PreviewHash
-	receipt, err := repo.EnqueueRecordNodeIntentBatch(ctx, reviewer, project.ID, asyncInput)
+	receipt, err := enqueueWorkItemNodeIntentBatch(repo, ctx, reviewer, project.ID, asyncInput)
 	must(t, err)
 	assertImmutableReceipt := func() {
 		t.Helper()
 		before := counts()
-		replayed, err := repo.EnqueueRecordNodeIntentBatch(ctx, reviewer, project.ID, asyncInput)
+		replayed, err := enqueueWorkItemNodeIntentBatch(repo, ctx, reviewer, project.ID, asyncInput)
 		must(t, err)
 		var queued int
 		must(t, db.QueryRowContext(ctx, "SELECT count(*) FROM record_node_intents WHERE tenant_id=$1 AND project_id=$2", owner.TenantID, project.ID).Scan(&queued))
@@ -280,7 +280,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	}
 	selected, err := readWorkItemRecord(repo, ctx, owner, project.ID, late.ID)
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, late.ID, selected.WorkItemRevision, true)
+	_, err = setWorkItemArchived(repo, ctx, owner, project.ID, late.ID, selected.WorkItemRevision, true)
 	must(t, err)
 	assertImmutableReceipt()
 }

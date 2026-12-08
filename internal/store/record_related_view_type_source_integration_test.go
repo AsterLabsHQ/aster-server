@@ -92,9 +92,9 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 			Values: map[string]json.RawMessage{"internal": json.RawMessage(`true`)}})
 		must(t, err)
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, deleted.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, deleted.ID)))
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(editor), project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: linked.ID})
 	must(t, err)
 	read := func(actor store.Principal, cursor string, limit int) workitemfixture.RecordRelatedViewPage {

@@ -203,9 +203,9 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: current.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: otherFlow.ID}}}
-	migrationPreview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
+	migrationPreview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration)
 	must(t, err)
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, migrationPreview.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration, migrationPreview.PreviewHash)
 	must(t, err)
 	if value := summary(admin, item, restrictedWindow); value.TotalMinutes != 0 || value.EntryCount != 0 || len(value.Groups) != 0 ||
 		value.WorkflowID != otherFlow.ID || value.WorkflowEpoch <= restricted.WorkflowEpoch {
@@ -215,7 +215,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	for _, target := range []store.Record{task, item} {
 		_, err = readWorkItemRecord(repo, ctx, admin, project.ID, target.ID)
 		must(t, err)
-		_, err = repo.SetRecordArchived(ctx, admin, project.ID, target.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, target.ID), true)
+		_, err = setWorkItemArchived(repo, ctx, admin, project.ID, target.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, target.ID), true)
 		must(t, err)
 	}
 	if value := summary(admin, item, restrictedWindow); value.TotalMinutes != 18 || value.EntryCount != 1 {

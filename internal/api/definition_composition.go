@@ -26,6 +26,7 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/workitemkit"
 )
 
 // NewDefinitionService connects transactional Identity commands, domain/search
@@ -39,7 +40,7 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 		definition.WithSearchWriter(domainsearch.Writer()),
 		definition.WithViewsWriter(domainviews.Writer()),
 		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))),
-		definition.WithRecordNumberSeriesWriter(store.PersistRecordNumberSeriesTx),
+		definition.WithRecordNumberSeriesWriter(domainworkitem.PersistRecordNumberSeriesTx),
 		definition.WithTemplateSampleSeeder(store.DefinitionTemplateSampleSeeder(nil)),
 		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),
 		definition.WithWorkflowUpgradeBatchExecutor(store.DefinitionWorkflowUpgradeExecutor(nil)),
@@ -105,13 +106,23 @@ func (c definitionProjectMemberCleanup) ClearInactiveMemberAssignments(ctx conte
 	if err != nil {
 		return err
 	}
-	return store.ClearInactiveMemberAssignmentsTx(ctx, tx, c.repo, principal, projectID, memberID)
+	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
+		return store.AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
+	})
+	return domainworkitem.ClearInactiveMemberAssignmentsTx(ctx, tx, events, workitemkit.Actor{
+		Subject:   actor.Subject,
+		Bearer:    actor.Bearer,
+		RequestID: actor.RequestID,
+	}, projectID, memberID)
 }
 
 func (c definitionProjectMemberCleanup) ClearMemberRecordRoles(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
 	principal, err := definitionPrincipal(actor)
 	if err != nil {
 		return err
+	}
+	if c.repo == nil {
+		ctx = workitemkit.WithWriter(ctx, domainworkitem.Writer())
 	}
 	return store.ClearMemberRecordRolesTx(ctx, tx, c.repo, principal, projectID, memberID)
 }
@@ -120,6 +131,9 @@ func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Co
 	principal, err := definitionPrincipal(actor)
 	if err != nil {
 		return err
+	}
+	if c.repo == nil {
+		ctx = workitemkit.WithWriter(ctx, domainworkitem.Writer())
 	}
 	return store.InvalidateMemberNodeVotesTx(ctx, tx, c.repo, principal, projectID, memberID)
 }

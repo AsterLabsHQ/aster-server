@@ -133,7 +133,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 			{RecordID: migrationDependent.ID, ExpectedRevision: currentWorkItemRevision(t, repo, actor, project.ID, migrationDependent.ID), TargetStatusID: "closed"},
 		},
 	}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, actor, project.ID, input)
 	must(t, err)
 	if preview.CanApply || !slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "task_predecessors_incomplete_for_finish"
@@ -146,17 +146,17 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 		{RecordID: migrationPredecessor.ID, ExpectedRevision: currentWorkItemRevision(t, repo, actor, project.ID, migrationPredecessor.ID), TargetStatusID: "closed"},
 		{RecordID: independentMigration.ID, ExpectedRevision: currentWorkItemRevision(t, repo, actor, project.ID, independentMigration.ID), TargetStatusID: "closed"},
 	}
-	preview, err = repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
+	preview, err = previewWorkItemWorkflowMigration(repo, ctx, actor, project.ID, input)
 	must(t, err)
 	if !preview.CanApply {
 		t.Fatalf("migration failed to use predecessor's planned completion: %+v", preview)
 	}
 	editedTitle := "前置任务在预览后更新"
-	editedPredecessor, err := repo.UpdateWorkItem(ctx, actor, project.ID, migrationPredecessor.ID, store.UpdateWorkItemInput{
+	editedPredecessor, err := updateWorkItemRecord(repo, ctx, actor, project.ID, migrationPredecessor.ID, store.UpdateWorkItemInput{
 		Revision: input.Records[2].ExpectedRevision, UpdateRecordInput: store.UpdateRecordInput{Title: &editedTitle},
 	})
 	must(t, err)
-	partial, err := repo.ApplyRecordWorkflowMigration(ctx, actor, project.ID, input, preview.PreviewHash)
+	partial, err := applyWorkItemWorkflowMigration(repo, ctx, actor, project.ID, input, preview.PreviewHash)
 	must(t, err)
 	if len(partial.Items) != 1 || partial.Items[0].ID != independentMigration.ID || partial.Items[0].Status != "closed" ||
 		len(partial.Outcomes) != 4 || partial.Outcomes[3].Status != "migrated" {
@@ -169,9 +169,9 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	}
 	input.Records = input.Records[:3]
 	input.Records[2].ExpectedRevision = editedPredecessor.WorkItemRevision
-	preview, err = repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
+	preview, err = previewWorkItemWorkflowMigration(repo, ctx, actor, project.ID, input)
 	must(t, err)
-	migrated, err := repo.ApplyRecordWorkflowMigration(ctx, actor, project.ID, input, preview.PreviewHash)
+	migrated, err := applyWorkItemWorkflowMigration(repo, ctx, actor, project.ID, input, preview.PreviewHash)
 	must(t, err)
 	if len(migrated.Items) != 3 || slices.ContainsFunc(migrated.Items, func(item store.Record) bool { return item.Status != "closed" }) {
 		t.Fatalf("batch did not complete the selected task dependency chain atomically: %+v", migrated)

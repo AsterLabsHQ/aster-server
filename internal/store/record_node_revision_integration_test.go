@@ -52,7 +52,7 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 	}
 	replaceRoster := func(revision store.RecordNodeRevision, members ...string) error {
 		t.Helper()
-		_, err := repo.SetRecordNodeAssignees(ctx, owner, project.ID, row.ID, "intake",
+		_, err := setWorkItemNodeAssignees(repo, ctx, owner, project.ID, row.ID, "intake",
 			store.SetRecordNodeAssigneesInput{Revision: revision, MemberIDs: members})
 		return err
 	}

@@ -115,7 +115,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	}
 	setRoster := func(item store.Record, nodeID string, members ...string) store.Record {
 		t.Helper()
-		updated, err := repo.SetRecordNodeAssignees(ctx, owner, project.ID, item.ID, nodeID, store.SetRecordNodeAssigneesInput{
+		updated, err := setWorkItemNodeAssignees(repo, ctx, owner, project.ID, item.ID, nodeID, store.SetRecordNodeAssigneesInput{
 			Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, item.ID, nodeID, ""), MemberIDs: append([]string{}, members...),
 		})
 		must(t, err)
@@ -263,13 +263,13 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 
 	archived := create("已归档的工作项", "routine", "", false)
 	archived = setRoster(archived, "intake")
-	archived, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
+	archived, err = setWorkItemArchived(repo, ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, owner, project.ID, archived.ID, store.UpdateRecordInput{
 		Revision: archived.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	requireStatus(t, err, http.StatusNotFound)
-	archived, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), false)
+	archived, err = setWorkItemArchived(repo, ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), false)
 	must(t, err)
 	assertRoster(archived, "intake", "active")
 }
@@ -318,7 +318,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 		Items:  []store.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, owner, project.ID, item.ID)}},
 		Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	}
-	preview, err := repo.PreviewRecordBatchUpdate(ctx, owner, project.ID, batch)
+	preview, err := previewWorkItemBatchUpdate(repo, ctx, owner, project.ID, batch)
 	must(t, err)
 	if preview.CanApply || preview.PreviewHash != "" || len(preview.Items) != 1 ||
 		preview.Items[0].Allowed || preview.Items[0].Code != "node_assignee_default_limit" {
@@ -336,13 +336,13 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	bindings.Bindings[1].MemberIDs = bindings.Bindings[1].MemberIDs[:24]
 	_, err = workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), project.ID, bindings)
 	must(t, err)
-	preview, err = repo.PreviewRecordBatchUpdate(ctx, owner, project.ID, batch)
+	preview, err = previewWorkItemBatchUpdate(repo, ctx, owner, project.ID, batch)
 	must(t, err)
 	if !preview.CanApply || preview.PreviewHash == "" {
 		t.Fatalf("the preview did not accept the 50-member union: %+v", preview)
 	}
 	batch.PreviewHash = preview.PreviewHash
-	result, err := repo.ApplyRecordBatchUpdate(ctx, owner, project.ID, batch)
+	result, err := applyWorkItemBatchUpdate(repo, ctx, owner, project.ID, batch)
 	must(t, err)
 	flow, err := repo.RecordNodeFlow(ctx, owner, project.ID, item.ID)
 	must(t, err)

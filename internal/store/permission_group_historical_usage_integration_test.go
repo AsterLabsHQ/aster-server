@@ -79,7 +79,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	archived := create("hotfix", true)
 	move := create("hotfix", false)
 	regular := create("regular", true)
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
 	must(t, err)
 	adopt := func(update func(*store.ProjectDefinition), previous int64) store.ProjectConfig {
 		t.Helper()
@@ -154,9 +154,9 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: current.Revision, Records: []store.RecordWorkflowMigrationRecordInput{
 		{RecordID: move.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, move.ID), TargetWorkflowID: "hotfix"},
 	}}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, migration)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, migration)
 	must(t, err)
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, migration, preview.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, migration, preview.PreviewHash)
 	must(t, err)
 	verified := list(inspector, 0, "")
 	assertCounts(verified, 1)

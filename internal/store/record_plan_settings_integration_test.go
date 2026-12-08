@@ -80,12 +80,12 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 		ExpectedConfigRevision: adopted.Revision,
 		Records:                []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID)}},
 	}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration)
 	must(t, err)
 	if !preview.CanApply {
 		t.Fatalf("expected to migrate the node workflow: %+v", preview.Items)
 	}
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, preview.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration, preview.PreviewHash)
 	must(t, err)
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_revision")
@@ -110,7 +110,7 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	if preserved != 2 || audited != 1 || emitted != 1 {
 		t.Fatalf("plan history, internal audit or outbox inconsistent: %d, %d, %d", preserved, audited, emitted)
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), true)
 	must(t, err)
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")

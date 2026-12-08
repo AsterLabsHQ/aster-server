@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -28,8 +29,8 @@ type batchTransitionHTTPTestStore struct {
 	apply   int
 }
 
-func (s *batchTransitionHTTPTestStore) PreviewRecordBatchTransition(_ context.Context, actor store.Principal, projectID string, input store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error) {
-	s.actor, s.project, s.input = actor, projectID, input
+func (s *batchTransitionHTTPTestStore) PreviewRecordBatchTransition(_ context.Context, actor domainworkitem.Actor, projectID string, input store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error) {
+	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.preview++
 	return store.RecordBatchUpdatePreview{
 		ConfigRevision: 2, CanApply: true, PreviewHash: batchTransitionHash,
@@ -37,8 +38,8 @@ func (s *batchTransitionHTTPTestStore) PreviewRecordBatchTransition(_ context.Co
 	}, nil
 }
 
-func (s *batchTransitionHTTPTestStore) ApplyRecordBatchTransition(_ context.Context, actor store.Principal, projectID string, input store.RecordBatchTransitionInput) (store.WorkItemBatchResult, error) {
-	s.actor, s.project, s.input = actor, projectID, input
+func (s *batchTransitionHTTPTestStore) ApplyRecordBatchTransition(_ context.Context, actor domainworkitem.Actor, projectID string, input store.RecordBatchTransitionInput) (store.WorkItemBatchResult, error) {
+	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.apply++
 	return store.WorkItemBatchResult{ConfigRevision: 2, Items: []store.WorkItemBatchItem{{ID: "issue", Revision: "4444444444444444444444444444444444444444444444444444444444444444"}, {ID: "work", Revision: "8888888888888888888888888888888888888888888888888888888888888888"}}}, nil
 }

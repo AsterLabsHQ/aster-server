@@ -69,13 +69,13 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	must(t, err)
 	group := store.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, IdempotencyKey: "atomic-node-group",
 		Items: []store.RecordBatchNodeActionItem{itemFor(last), itemFor(first)}}
-	preview, err := repo.PreviewRecordNodeIntentBatch(ctx, owner, target.ID, group)
+	preview, err := previewWorkItemNodeIntentBatch(repo, ctx, owner, target.ID, group)
 	must(t, err)
 	if !preview.CanApply || preview.PreviewHash == "" || len(preview.Items) != 2 {
 		t.Fatalf("hidden predecessor affected admission of batch: %+v", preview)
 	}
 	group.PreviewHash = preview.PreviewHash
-	accepted, err := repo.EnqueueRecordNodeIntentBatch(ctx, owner, target.ID, group)
+	accepted, err := enqueueWorkItemNodeIntentBatch(repo, ctx, owner, target.ID, group)
 	must(t, err)
 	if !store.ValidWorkItemID(accepted.ID) || accepted.AcceptedAt.IsZero() || !accepted.ExpiresAt.After(accepted.AcceptedAt) {
 		t.Fatalf("incomplete receipt: %+v", accepted)
@@ -85,7 +85,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 		retry := group
 		retry.Items = slices.Clone(group.Items)
 		slices.Reverse(retry.Items)
-		got, err := repo.EnqueueRecordNodeIntentBatch(ctx, owner, target.ID, retry)
+		got, err := enqueueWorkItemNodeIntentBatch(repo, ctx, owner, target.ID, retry)
 		must(t, err)
 		if got != accepted {
 			t.Fatalf("receipt changed during processing: got=%+v want=%+v", got, accepted)
@@ -116,7 +116,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	}
 	work := func() error {
 		t.Helper()
-		processed, err := repo.RunNextRecordNodeIntent(ctx)
+		processed, err := runNextWorkItemNodeIntent(repo, ctx)
 		if !processed {
 			t.Fatalf("worker did not claim scheduled job: %v", err)
 		}
@@ -157,13 +157,13 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	must(t, work())
 	assertStates("completed")
 	replay()
-	if withdrawn, err := repo.WithdrawRecordNodeIntent(ctx, owner, target.ID, accepted.ID); err != nil || withdrawn != accepted {
+	if withdrawn, err := withdrawWorkItemNodeIntent(repo, ctx, owner, target.ID, accepted.ID); err != nil || withdrawn != accepted {
 		t.Fatalf("withdraw exposed the private applied state: %+v %v", withdrawn, err)
 	}
 
 	revokedRow := newRecord("角色撤销后重新授权")
 	command := itemFor(revokedRow)
-	other, err := repo.EnqueueRecordNodeIntent(ctx, owner, target.ID, command.ID, command.NodeID, "project-grant-aba", command.RecordNodeActionInput)
+	other, err := enqueueWorkItemNodeIntent(repo, ctx, owner, target.ID, command.ID, command.NodeID, "project-grant-aba", command.RecordNodeActionInput)
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), target.ID, owner.MemberID, "viewer")
 	must(t, err)
@@ -176,7 +176,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	if state, code, _ := loadJob(other.ID); state != "revoked" || code != "intent_authority_changed" {
 		t.Fatalf("regrant revived the earlier authority: %s %s", state, code)
 	}
-	replayRevoked, err := repo.EnqueueRecordNodeIntent(ctx, owner, target.ID, command.ID, command.NodeID, "project-grant-aba", command.RecordNodeActionInput)
+	replayRevoked, err := enqueueWorkItemNodeIntent(repo, ctx, owner, target.ID, command.ID, command.NodeID, "project-grant-aba", command.RecordNodeActionInput)
 	must(t, err)
 	if replayRevoked != other {
 		t.Fatalf("replay disclosed the private revocation: %+v", replayRevoked)

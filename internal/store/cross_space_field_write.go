@@ -114,9 +114,11 @@ func (write crossSpaceFieldWrite) apply(ctx context.Context, access recordAccess
 	if err != nil {
 		return invalid("invalid_fields", "字段值不是有效的 JSON")
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE records SET attributes=$4, revision=revision+1
-		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$5) AND archived_at IS NULL AND deleted_at IS NULL
-		RETURNING revision`, actor.TenantID, projectID, recordID, string(attributes), before.Revision).Scan(&result.Revision)
+	recordWriter, err := recordCommandWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	result.Revision, err = recordWriter.UpdateActiveRecordAttributesTx(ctx, tx, actor.TenantID, projectID, recordID, string(attributes), before.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}

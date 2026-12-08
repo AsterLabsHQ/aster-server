@@ -75,7 +75,7 @@ func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 	}
 	remove := func(item store.Record) {
 		t.Helper()
-		must(t, repo.DeleteRecord(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
+		must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
 	}
 	initial := refresh()
 	remove(hiddenPathLeaf)

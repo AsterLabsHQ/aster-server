@@ -9,6 +9,7 @@ import (
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/testworld/definitionfixture"
 	"ones.local/backend/internal/testworld/workitemfixture"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func DefinitionDBForTest(s *Store) *sql.DB { return s.db }
@@ -21,7 +22,7 @@ func DefinitionServiceForTest(repo *Store) *definitionfixture.Service {
 		authorizeDefinitionProjectBusinessLinesForTest,
 		definitionfixture.WithPlanningWriter(definitionfixture.NewPlanningWriter(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx))),
 		definitionfixture.WithCrossSpaceHooks(CrossSpaceServiceForTest(repo).Hooks()),
-		definitionfixture.WithRecordNumberSeriesWriter(PersistRecordNumberSeriesTx),
+		definitionfixture.WithRecordNumberSeriesWriter(workitemfixture.PersistRecordNumberSeriesTx),
 		definitionfixture.WithTemplateSampleSeeder(DefinitionTemplateSampleSeeder(repo)),
 		definitionfixture.WithProjectRoleDefaultCollaborator(workitemfixture.ProjectRoleDefaultCollaborator()),
 		definitionfixture.WithWorkflowUpgradeBatchExecutor(DefinitionWorkflowUpgradeExecutor(repo)),
@@ -88,7 +89,14 @@ func (c definitionProjectMemberCleanupForTest) ClearInactiveMemberAssignments(ct
 	if err != nil {
 		return err
 	}
-	return ClearInactiveMemberAssignmentsTx(ctx, tx, c.repo, principal, projectID, memberID)
+	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
+		return AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
+	})
+	return workitemfixture.ClearInactiveMemberAssignmentsTx(ctx, tx, events, workitemkit.Actor{
+		Subject:   actor.Subject,
+		Bearer:    actor.Bearer,
+		RequestID: actor.RequestID,
+	}, projectID, memberID)
 }
 
 func (c definitionProjectMemberCleanupForTest) ClearMemberRecordRoles(ctx context.Context, tx *sql.Tx, actor definitionfixture.Actor, projectID, memberID string) error {

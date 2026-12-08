@@ -107,18 +107,50 @@ type (
 	RecordHistoryActor                     = domainworkitem.RecordHistoryActor
 	RecordHistoryEntry                     = domainworkitem.RecordHistoryEntry
 	RecordHistoryPage                      = domainworkitem.RecordHistoryPage
+	CreateWorkItemInput                    = domainworkitem.CreateWorkItemInput
+	CreateRecordTaskTemplateInput          = domainworkitem.CreateRecordTaskTemplateInput
+	TaskTemplateItemAssignments            = domainworkitem.TaskTemplateItemAssignments
+	UpdateWorkItemInput                    = domainworkitem.UpdateWorkItemInput
+	RecordRecycleBinEntry                  = domainworkitem.RecordRecycleBinEntry
+	RecordRecycleBinPage                   = domainworkitem.RecordRecycleBinPage
+	WorkItemBatchItem                      = domainworkitem.WorkItemBatchItem
+	WorkItemBatchResult                    = domainworkitem.WorkItemBatchResult
+	RecordBatchUpdateInput                 = domainworkitem.RecordBatchUpdateInput
+	RecordBatchUpdatePreview               = domainworkitem.RecordBatchUpdatePreview
+	RecordBatchUpdatePreviewItem           = domainworkitem.RecordBatchUpdatePreviewItem
+	RecordBatchTransitionInput             = domainworkitem.RecordBatchTransitionInput
+	RecordBatchTransitionItem              = domainworkitem.RecordBatchTransitionItem
+	RecordBatchLifecycleInput              = domainworkitem.RecordBatchLifecycleInput
+	RecordBatchLifecyclePreview            = domainworkitem.RecordBatchLifecyclePreview
+	RecordBatchLifecyclePreviewItem        = domainworkitem.RecordBatchLifecyclePreviewItem
+	RecordBatchLifecycleResult             = domainworkitem.RecordBatchLifecycleResult
+	RecordNodeActionInput                  = domainworkitem.RecordNodeActionInput
+	RecordBatchNodeActionInput             = domainworkitem.RecordBatchNodeActionInput
+	RecordBatchNodeActionItem              = domainworkitem.RecordBatchNodeActionItem
+	RecordNodeIntentReceipt                = domainworkitem.RecordNodeIntentReceipt
+	RecordNodeFlow                         = domainworkitem.RecordNodeFlow
+	RecordNodeRevision                     = domainworkitem.RecordNodeRevision
+	SetRecordNodeAssigneesInput            = domainworkitem.SetRecordNodeAssigneesInput
+	RecordWorkflowMigrationInput           = domainworkitem.RecordWorkflowMigrationInput
+	RecordWorkflowMigrationPreview         = domainworkitem.RecordWorkflowMigrationPreview
+	RecordWorkflowMigrationResult          = domainworkitem.RecordWorkflowMigrationResult
+	RecordWorkflowMigrationOutcome         = domainworkitem.RecordWorkflowMigrationOutcome
+	RecordCommandEngine                    = domainworkitem.RecordCommandEngine
 	Writer                                 = workitemkit.Writer
 )
 
 var (
-	WithSearchWriter                = domainworkitem.WithSearchWriter
-	WithProjectEvents               = domainworkitem.WithProjectEvents
-	WithLinkCollaborators           = domainworkitem.WithLinkCollaborators
-	ValidRecordCommentID            = domainworkitem.ValidRecordCommentID
-	ValidWorkItemID                 = domainworkitem.ValidWorkItemID
-	ValidateRecordCommentMentionIDs = domainworkitem.ValidateRecordCommentMentionIDs
-	ProjectRoleDefaultKeyLimits     = domainworkitem.ProjectRoleDefaultKeyLimits
-	ClearProjectRoleDefaultMemberTx = domainworkitem.ClearProjectRoleDefaultMemberTx
+	WithSearchWriter                 = domainworkitem.WithSearchWriter
+	WithProjectEvents                = domainworkitem.WithProjectEvents
+	WithLinkCollaborators            = domainworkitem.WithLinkCollaborators
+	WithRecordCommandEngine          = domainworkitem.WithRecordCommandEngine
+	ValidRecordCommentID             = domainworkitem.ValidRecordCommentID
+	ValidWorkItemID                  = domainworkitem.ValidWorkItemID
+	ValidateRecordCommentMentionIDs  = domainworkitem.ValidateRecordCommentMentionIDs
+	ProjectRoleDefaultKeyLimits      = domainworkitem.ProjectRoleDefaultKeyLimits
+	ClearProjectRoleDefaultMemberTx  = domainworkitem.ClearProjectRoleDefaultMemberTx
+	PersistRecordNumberSeriesTx      = domainworkitem.PersistRecordNumberSeriesTx
+	ClearInactiveMemberAssignmentsTx = domainworkitem.ClearInactiveMemberAssignmentsTx
 )
 
 // New constructs a workitem Service backed by conn with domain/search comment indexing wired.

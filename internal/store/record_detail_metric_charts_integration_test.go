@@ -257,9 +257,9 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 		must(t, err)
 		migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: updatedConfig.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: anchor.ID, ExpectedRevision: parent.WorkItemRevision, TargetWorkflowID: destination}}}
-		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
+		preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration)
 		must(t, err)
-		_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, preview.PreviewHash)
+		_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration, preview.PreviewHash)
 		must(t, err)
 		if destination == alternate.ID {
 			_, err = queryRecordDetailMetricChart(repo, ctx, app, project.ID, anchor.ID, adminCharts["intake"].ID)
@@ -273,7 +273,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 
 	anchorInput.Title = "已归档的工作项"
 	archived := create(anchorInput)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	_, err = recordDetailMetricCharts(repo, ctx, admin, project.ID, archived.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")

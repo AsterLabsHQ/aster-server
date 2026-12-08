@@ -49,7 +49,7 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 		t.Helper()
 		item, err := repo.CreateRecord(ctx, actor, project.ID, input, "")
 		must(t, err)
-		must(t, repo.DeleteRecord(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
+		must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
 		return item
 	}
 	groupItem := createDeleted(admin, store.CreateRecordInput{TypeID: grouped, Title: "组授权"})
@@ -71,14 +71,14 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 
 	assertProjectDenied := func(t *testing.T, actor store.Principal, revision int64) {
 		t.Helper()
-		_, err := repo.RecordRecycleBin(ctx, actor, project.ID, store.RecordPageQuery{})
+		_, err := readWorkItemRecycleBin(repo, ctx, actor, project.ID, store.RecordPageQuery{})
 		requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-		_, err = repo.PreviewRecordBatchLifecycle(ctx, actor, project.ID, batchRecycleInput(t, repo, actor, project.ID, "recover", revision, groupItem))
+		_, err = previewWorkItemBatchLifecycle(repo, ctx, actor, project.ID, batchRecycleInput(t, repo, actor, project.ID, "recover", revision, groupItem))
 		requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	}
 	before, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	unconfiguredPage, err := repo.RecordRecycleBin(ctx, editor, project.ID, store.RecordPageQuery{})
+	unconfiguredPage, err := readWorkItemRecycleBin(repo, ctx, editor, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(unconfiguredPage.Items) != 0 || unconfiguredPage.NextCursor != "" {
 		t.Fatalf("unconfigured recover rules exposed entries to the editor: %+v", unconfiguredPage)
@@ -122,7 +122,7 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 			for _, item := range test.expected {
 				expected[item.ID] = true
 			}
-			page, err := repo.RecordRecycleBin(ctx, test.actor, project.ID, store.RecordPageQuery{})
+			page, err := readWorkItemRecycleBin(repo, ctx, test.actor, project.ID, store.RecordPageQuery{})
 			must(t, err)
 			if len(page.Items) != len(expected) || page.NextCursor != "" {
 				t.Fatalf("unexpected recovery candidates: %+v, want %v", page, expected)
@@ -135,7 +135,7 @@ func TestRecordRecoverSQLGoSelectorParityOnPostgres(t *testing.T) {
 				listed[entry.ID] = true
 			}
 
-			preview, err := repo.PreviewRecordBatchLifecycle(ctx, test.actor, project.ID,
+			preview, err := previewWorkItemBatchLifecycle(repo, ctx, test.actor, project.ID,
 				batchRecycleInput(t, repo, test.actor, project.ID, "recover", config.Revision, items...))
 			must(t, err)
 			wantAll := len(expected) == len(items)

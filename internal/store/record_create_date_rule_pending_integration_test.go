@@ -71,7 +71,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	projectInput.Name = "可读发布窗口"
 	windowProject, err := createProjectInOwnSpace(repo, ctx, admin, projectInput)
 	must(t, err)
-	window, err := repo.CreateWorkItem(ctx, admin, windowProject.ID, store.CreateRecordInput{TypeID: "release-window", Title: "发布窗口"}, "")
+	window, err := createWorkItemRecord(repo, ctx, admin, windowProject.ID, store.CreateRecordInput{TypeID: "release-window", Title: "发布窗口"}, "")
 	must(t, err)
 	_, err = repo.UpdateRecordPlan(ctx, admin, windowProject.ID, window.ID, store.UpdateRecordPlanInput{
 		RecordRevision: window.WorkItemRevision, SettingsRevision: planSettingsRevisionFixture(t, repo, admin, windowProject.ID, window.ID),
@@ -120,7 +120,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	}
 	create := func(createCtx context.Context, key string) (store.Record, *store.Schedule) {
 		t.Helper()
-		record, err := repo.CreateWorkItem(createCtx, creator, project.ID, input, key)
+		record, err := createWorkItemRecord(repo, createCtx, creator, project.ID, input, key)
 		must(t, err)
 		plan := read(creator, record.ID)
 		if plan.PendingCrossProjectDateRules != nil {
@@ -133,7 +133,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	}
 	assertInvalidCreate := func() store.Error {
 		t.Helper()
-		_, err := repo.CreateWorkItem(ctx, creator, project.ID, store.CreateRecordInput{TypeID: "delivery"}, "invalid-date-default")
+		_, err := createWorkItemRecord(repo, ctx, creator, project.ID, store.CreateRecordInput{TypeID: "delivery"}, "invalid-date-default")
 		var failure *store.Error
 		if !errors.As(err, &failure) || failure.Status != http.StatusBadRequest {
 			t.Fatalf("invalid visible input did not produce a client error: %v", err)
@@ -226,7 +226,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	created := make(chan store.Record, 1)
 	createDone := make(chan error, 1)
 	go func() {
-		item, err := repo.CreateWorkItem(raceCtx, creator, project.ID, input, "source-revoked-after-preflight")
+		item, err := createWorkItemRecord(repo, raceCtx, creator, project.ID, input, "source-revoked-after-preflight")
 		created <- item
 		createDone <- err
 	}()
@@ -251,7 +251,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	projectInput.PreviewHash = ""
 	privateProject, err := createProjectInOwnSpace(repo, ctx, admin, projectInput)
 	must(t, err)
-	privateTask, err := repo.CreateWorkItem(ctx, admin, privateProject.ID, store.CreateRecordInput{TypeID: "source-task", Title: "受限前置工作"}, "")
+	privateTask, err := createWorkItemRecord(repo, ctx, admin, privateProject.ID, store.CreateRecordInput{TypeID: "source-task", Title: "受限前置工作"}, "")
 	must(t, err)
 	upstreamActivityID := "record:" + upstream.ID
 	zero := 0
@@ -278,7 +278,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 			t.Fatal("ordinary history included an internal date-rule audit event")
 		}
 	}
-	replayed, err := repo.CreateWorkItem(ctx, creator, project.ID, input, "hidden-date-after")
+	replayed, err := createWorkItemRecord(repo, ctx, creator, project.ID, input, "hidden-date-after")
 	must(t, err)
 	if replayed.ID != second.ID || !reflect.DeepEqual(nodeSchedule(read(creator, second.ID), "ship"), secondSchedule) {
 		t.Fatalf("create replay recalculated pending dates: %+v", replayed)
@@ -300,13 +300,13 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 		return *failure
 	}
 	activePeerError := applyWithIncompleteScope()
-	archivedPeer, err := repo.SetRecordArchived(ctx, admin, privateProject.ID, privateTask.ID,
+	archivedPeer, err := setWorkItemArchived(repo, ctx, admin, privateProject.ID, privateTask.ID,
 		planRootRevisionFixture(t, repo, admin, privateProject.ID, privateTask.ID), true)
 	must(t, err)
 	if archivedPeerError := applyWithIncompleteScope(); !reflect.DeepEqual(archivedPeerError, activePeerError) {
 		t.Fatalf("hidden peer lifecycle changed the administrator's error: %+v and %+v", activePeerError, archivedPeerError)
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, privateProject.ID, privateTask.ID, archivedPeer.WorkItemRevision, false)
+	_, err = setWorkItemArchived(repo, ctx, admin, privateProject.ID, privateTask.ID, archivedPeer.WorkItemRevision, false)
 	must(t, err)
 	must(t, repo.ApplyRecordPlanPendingDateRules(ctx, admin, project.ID, second.ID, pending.Revision))
 	updated := read(admin, second.ID)

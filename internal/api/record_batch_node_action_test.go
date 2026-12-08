@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -25,19 +26,19 @@ type batchNodeActionHTTPTestStore struct {
 	apply   int
 }
 
-func (s *batchNodeActionHTTPTestStore) PreviewRecordNodeIntentBatch(_ context.Context, actor store.Principal, projectID string,
+func (s *batchNodeActionHTTPTestStore) PreviewRecordNodeIntentBatch(_ context.Context, actor domainworkitem.Actor, projectID string,
 	input store.RecordBatchNodeActionInput,
 ) (store.RecordBatchUpdatePreview, error) {
-	s.actor, s.project, s.input = actor, projectID, input
+	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.preview++
 	return store.RecordBatchUpdatePreview{ConfigRevision: 2, CanApply: true, PreviewHash: batchTransitionHash,
 		Items: []store.RecordBatchUpdatePreviewItem{{ID: "issue", Allowed: true}, {ID: "task", Allowed: true}}}, nil
 }
 
-func (s *batchNodeActionHTTPTestStore) EnqueueRecordNodeIntentBatch(_ context.Context, actor store.Principal, projectID string,
+func (s *batchNodeActionHTTPTestStore) EnqueueRecordNodeIntentBatch(_ context.Context, actor domainworkitem.Actor, projectID string,
 	input store.RecordBatchNodeActionInput,
 ) (store.RecordNodeIntentReceipt, error) {
-	s.actor, s.project, s.input = actor, projectID, input
+	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.apply++
 	return fixtureNodeIntentReceipt(), nil
 }

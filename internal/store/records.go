@@ -14,6 +14,7 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const createRecordOperation = "create_record"
@@ -84,10 +85,6 @@ func normalizeCreateRecordInput(principal Principal, projectID string, input Cre
 
 func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string) (Record, error) {
 	return s.createRecordCommand(ctx, principal, projectID, input, key, false)
-}
-
-func (s *Store) CreateWorkItem(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string) (Record, error) {
-	return s.createRecordCommand(ctx, principal, projectID, input, key, true)
 }
 
 func (s *Store) createRecordCommand(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string, public bool) (Record, error) {
@@ -590,15 +587,17 @@ func stagePreparedRecordCreation(ctx context.Context, tx *sql.Tx, access recordA
 		return recordCreation{}, err
 	}
 	startDate, dueDate, estimateMinutes := result.Schedule.columns()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO records
-		(tenant_id, project_id, id, type_id, title, status, attributes, config_revision,
-		 planned_start_date, planned_due_date, estimate_minutes, flow_key, created_by_member_id, business_line_id, business_line_space_id, inactive_role_ids,
-		 number_series_id, record_number)
-		VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, NULLIF($9, '')::date, NULLIF($10, '')::date, $11, $12,
-			NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), $16, NULLIF($17, ''), $18)`,
-		principal.TenantID, projectID, result.ID, result.TypeID, result.Title, result.Status, string(attributes), configRevision,
-		startDate, dueDate, estimateMinutes, result.WorkflowID, principal.MemberID, result.BusinessLineID, creation.businessLineSpaceID, inactiveRoleIDs,
-		number.seriesID, number.number); err != nil {
+	recordWriter, err := recordCommandWriterFrom(ctx)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	if err := recordWriter.CreateRecordTx(ctx, tx, workitemkit.CreateRecordRow{
+		TenantID: principal.TenantID, ProjectID: projectID, ID: result.ID, TypeID: result.TypeID, Title: result.Title, Status: result.Status,
+		Attributes: string(attributes), ConfigRevision: configRevision,
+		PlannedStartDate: startDate, PlannedDueDate: dueDate, EstimateMinutes: estimateMinutes, FlowKey: result.WorkflowID,
+		CreatedByMemberID: principal.MemberID, BusinessLineID: result.BusinessLineID, BusinessLineSpaceID: creation.businessLineSpaceID,
+		InactiveRoleIDs: inactiveRoleIDs, NumberSeriesID: number.seriesID, RecordNumber: number.number,
+	}); err != nil {
 		return recordCreation{}, err
 	}
 	fieldIDs := slices.Sorted(maps.Keys(result.Values))
@@ -777,7 +776,7 @@ func (s *Store) UpdateRecord(ctx context.Context, principal Principal, projectID
 	return s.updateRecordCommand(ctx, principal, projectID, recordID, update)
 }
 
-func (s *Store) UpdateWorkItem(ctx context.Context, principal Principal, projectID, recordID string, input UpdateWorkItemInput) (Record, error) {
+func (s *Store) updateWorkItemCommand(ctx context.Context, principal Principal, projectID, recordID string, input UpdateWorkItemInput) (Record, error) {
 	update, err := normalizeRecordUpdateInput(principal, input.UpdateRecordInput, input.Revision.Valid())
 	if err != nil {
 		return Record{}, err
@@ -1117,15 +1116,17 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 		}
 	}
 	startDate, dueDate, estimateMinutes := result.Schedule.columns()
-	err = tx.QueryRowContext(ctx, `UPDATE records SET status = $4, title = $5, attributes = $6, revision = revision + 1,
-		planned_start_date = NULLIF($8, '')::date, planned_due_date = NULLIF($9, '')::date, estimate_minutes = $10,
-		business_line_id = CASE WHEN $11 THEN NULLIF($12, '') ELSE business_line_id END,
-		business_line_space_id = CASE WHEN $11 THEN NULLIF($13, '') ELSE business_line_space_id END,
-		inactive_role_ids = CASE WHEN $14 THEN $15::jsonb ELSE inactive_role_ids END, archived_at = $16
-		WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND revision = $7 RETURNING revision`,
-		principal.TenantID, projectID, recordID, result.Status, result.Title, string(attributes), before.Revision,
-		startDate, dueDate, estimateMinutes, businessLineChanged, result.BusinessLineID, businessLineSpaceID, roleAppearanceChanged, inactiveRoleIDs,
-		result.ArchivedAt).Scan(&result.Revision)
+	recordWriter, err := recordCommandWriterFrom(ctx)
+	if err != nil {
+		return Record{}, err
+	}
+	result.Revision, err = recordWriter.UpdateRecordTx(ctx, tx, workitemkit.UpdateRecordRow{
+		TenantID: principal.TenantID, ProjectID: projectID, RecordID: recordID, Status: result.Status, Title: result.Title,
+		Attributes: string(attributes), Revision: before.Revision,
+		PlannedStartDate: startDate, PlannedDueDate: dueDate, EstimateMinutes: estimateMinutes,
+		BusinessLineChanged: businessLineChanged, BusinessLineID: result.BusinessLineID, BusinessLineSpaceID: businessLineSpaceID,
+		RoleAppearanceChanged: roleAppearanceChanged, InactiveRoleIDs: inactiveRoleIDs, ArchivedAt: result.ArchivedAt,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
@@ -1331,18 +1332,11 @@ func validateAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID stri
 }
 
 func replaceAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, memberIDs []string) error {
-	_, err := tx.ExecContext(ctx, `WITH requested AS MATERIALIZED (
-		SELECT member_id FROM unnest($4::text[]) AS assignment(member_id)
-	), removed AS (
-		DELETE FROM record_assignees current_assignment
-		WHERE (current_assignment.tenant_id,current_assignment.project_id,current_assignment.record_id)=($1,$2,$3)
-			AND NOT EXISTS (SELECT 1 FROM requested w WHERE w.member_id=current_assignment.member_id)
-	)
-	INSERT INTO record_assignees (tenant_id, project_id, record_id, member_id)
-	SELECT $1, $2, $3, member_id FROM requested WHERE true
-	ON CONFLICT (tenant_id, project_id, record_id, member_id) DO NOTHING`,
-		tenantID, projectID, recordID, memberIDs)
-	return err
+	writer, err := recordAssignmentWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	return writer.ReplaceRecordAssigneesTx(ctx, tx, tenantID, projectID, recordID, memberIDs)
 }
 
 func validateFields(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, values, previous map[string]json.RawMessage) error {

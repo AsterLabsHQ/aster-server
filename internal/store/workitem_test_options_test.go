@@ -31,6 +31,7 @@ func WorkItemServiceForTest(repo *Store) *workitemfixture.Service {
 			return AppendWorkItemProjectEventTx(ctx, tx, repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
 		})),
 		workitemfixture.WithLinkCollaborators(WorkItemLinkCollaborators(repo)),
+		workitemfixture.WithRecordCommandEngine(WorkItemCommandEngine(repo)),
 	)
 }
 

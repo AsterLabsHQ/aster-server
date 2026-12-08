@@ -255,7 +255,7 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	publicAudience := create(store.CreateRecordInput{TypeID: "audience-only", Title: "规则公开可见项目"})
 	other := searchFixtureRecord(t, repo, admin, otherProject.ID, store.CreateRecordInput{TypeID: "bug", Title: public.Title})
 	archived := create(store.CreateRecordInput{TypeID: "bug", Title: "归档搜索只对成员可用"})
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	for _, record := range []store.Record{public, audience} {
 		_, err := workItemServiceForTest(repo).CreateRecordComment(ctx, workItemActorForTest(admin), project.ID, record.ID, workitemfixture.CreateRecordCommentInput{
@@ -399,9 +399,9 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 		Revision: completed.Revision, Status: &closed,
 	})
 	must(t, err)
-	archived, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	archived, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, deleted.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, deleted.ID)))
 
 	base := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
 	for index, item := range []store.Record{first, otherCreator, otherType, completed, archived, deleted} {

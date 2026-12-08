@@ -108,7 +108,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 				"lead": {owner.MemberID}, "qa": {nodeReviewer.MemberID, nextLead.MemberID},
 			}}, "")
 		must(t, err)
-		_, err = repo.SetRecordNodeAssignees(ctx, owner, project.ID, row.ID, "review", store.SetRecordNodeAssigneesInput{
+		_, err = setWorkItemNodeAssignees(repo, ctx, owner, project.ID, row.ID, "review", store.SetRecordNodeAssigneesInput{
 			Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, row.ID, "review", ""), MemberIDs: []string{nodeReviewer.MemberID},
 		})
 		must(t, err)
@@ -232,12 +232,12 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	}, {
 		RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, record.ID), TargetWorkflowID: "delivery-flow",
 	}}}
-	migrationPreview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, migration)
+	migrationPreview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, migration)
 	must(t, err)
 	if !migrationPreview.CanApply {
 		t.Fatalf("needed a real workflow migration to test stale provenance: %+v", migrationPreview)
 	}
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, migration, migrationPreview.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, migration, migrationPreview.PreviewHash)
 	must(t, err)
 	if seen := inbox(nextLead); len(seen) != 1 || seen[0].Content == nil ||
 		!slices.Equal(seen[0].Content.Paragraphs, []string{"节点：***"}) || seen[0].Content.Link == nil ||

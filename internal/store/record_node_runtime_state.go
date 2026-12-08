@@ -7,20 +7,6 @@ import (
 	"time"
 )
 
-type RecordNodeActionInput struct {
-	Revision     RecordNodeRevision         `json:"revision"`
-	Attempt      int                        `json:"attempt"`
-	Action       string                     `json:"action"`
-	TargetNodeID string                     `json:"targetNodeId,omitempty"`
-	Reason       string                     `json:"reason,omitempty"`
-	Values       map[string]json.RawMessage `json:"values,omitempty"`
-	// ConclusionID and Comment are the confirming owner's personal conclusion on a review node.
-	ConclusionID string `json:"conclusionId,omitempty"`
-	Comment      string `json:"comment,omitempty"`
-	// OverallConclusionID is chosen by the vote that completes an independent review, or by an override.
-	OverallConclusionID string `json:"overallConclusionId,omitempty"`
-}
-
 type recordNodeState struct {
 	Attempts []RecordNodeAttempt `json:"attempts"`
 }

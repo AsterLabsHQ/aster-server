@@ -53,7 +53,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}
 	set := func(actor store.Principal, nodeID string, revision store.RecordNodeRevision, ids ...string) (store.RecordNodeFlow, error) {
 		t.Helper()
-		return repo.SetRecordNodeAssignees(ctx, actor, project.ID, item.ID, nodeID, store.SetRecordNodeAssigneesInput{
+		return setWorkItemNodeAssignees(repo, ctx, actor, project.ID, item.ID, nodeID, store.SetRecordNodeAssigneesInput{
 			Revision: revision, MemberIDs: append([]string{}, ids...),
 		})
 	}
@@ -194,9 +194,9 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	for _, targetWorkflow := range []string{alt.ID, "delivery-flow"} {
 		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, item.ID), TargetWorkflowID: targetWorkflow}}}
-		preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+		preview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 		must(t, err)
-		_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+		_, err = applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input, preview.PreviewHash)
 		must(t, err)
 		migrated := read(owner)
 		if migrated.WorkflowID != targetWorkflow || len(requireNodeState(t, migrated, "intake", "active").AssigneeIDs) != 0 || myWorkContains(first) {

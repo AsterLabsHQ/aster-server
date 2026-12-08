@@ -39,7 +39,7 @@ func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T)
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, hidden.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, hidden.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, hidden.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, hidden.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, hidden.ID)))
 	visible, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "可见工作项"}, "")
 	must(t, err)
 	visibleRevision := lifecycleFixtureRevision(t, repo, editor, project.ID, visible.ID)
@@ -48,14 +48,14 @@ func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T)
 	recoverRequest := batchRecycleInput(t, repo, editor, project.ID, "recover", config.Revision, hidden)
 	read := func() (store.RecordRecycleBinPage, store.RecordBatchLifecyclePreview) {
 		t.Helper()
-		page, err := repo.RecordRecycleBin(ctx, editor, project.ID, store.RecordPageQuery{})
+		page, err := readWorkItemRecycleBin(repo, ctx, editor, project.ID, store.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != 0 || page.NextCursor != "" {
 			t.Fatalf("a protected row appeared in the editor's recycle list: %+v", page)
 		}
-		_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, hidden.ID, unmatchedWorkItemRevision)
+		_, err = restoreWorkItemFromRecycleBin(repo, ctx, editor, project.ID, hidden.ID, unmatchedWorkItemRevision)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, visible.ID, visibleRevision), http.StatusForbidden, "record_action_forbidden")
+		requireDomainError(t, deleteWorkItemRecord(repo, ctx, editor, project.ID, visible.ID, visibleRevision), http.StatusForbidden, "record_action_forbidden")
 		preview := assertBatchRecycleBlock(t, repo, editor, project.ID, recoverRequest, hidden.ID, "record_not_found")
 		return page, preview
 	}
@@ -75,11 +75,11 @@ func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T)
 	if !reflect.DeepEqual(afterPage, beforePage) || !reflect.DeepEqual(afterPreview, beforePreview) {
 		t.Fatalf("a hidden type policy changed the public recycle response: %+v / %+v", afterPage, afterPreview)
 	}
-	adminPage, err := repo.RecordRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{})
+	adminPage, err := readWorkItemRecycleBin(repo, ctx, admin, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(adminPage.Items) != 1 || adminPage.Items[0].ID != hidden.ID {
 		t.Fatalf("the authorized administrator cannot see the tombstone: %+v", adminPage)
 	}
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, hidden.ID, adminPage.Items[0].Revision)
+	_, err = restoreWorkItemFromRecycleBin(repo, ctx, admin, project.ID, hidden.ID, adminPage.Items[0].Revision)
 	must(t, err)
 }

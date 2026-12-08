@@ -30,6 +30,7 @@ type RecordPlanCrossProjectDateRulePresetsResult struct {
 
 func (s *Store) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, actor Principal, projectID, rootID string,
 	input ApplyRecordPlanCrossProjectDateRulePresetsInput) (RecordPlanCrossProjectDateRulePresetsResult, error) {
+	ctx = s.withNotificationWriter(ctx)
 	seed := CrossProjectPlanReference{ProjectID: projectID, RecordID: rootID}
 	plans, projects, err := parseCrossProjectDateRulePresetBindings(seed, input)
 	if err != nil {

@@ -100,7 +100,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	}
 	setOwners := func(projectID, id, nodeID string, members ...string) {
 		t.Helper()
-		_, err := repo.SetRecordNodeAssignees(ctx, owner, projectID, id, nodeID,
+		_, err := setWorkItemNodeAssignees(repo, ctx, owner, projectID, id, nodeID,
 			store.SetRecordNodeAssigneesInput{Revision: nodeAssigneeFixtureRevision(t, repo, owner, projectID, id, nodeID, ""), MemberIDs: append([]string{}, members...)})
 		must(t, err)
 	}

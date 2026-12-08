@@ -41,7 +41,7 @@ func scanRecordRecycleBinEntry(row scanner) (RecordRecycleBinEntry, error) {
 	return entry, err
 }
 
-func (s *Store) RecordRecycleBin(ctx context.Context, actor Principal, projectID string, input RecordPageQuery) (RecordRecycleBinPage, error) {
+func (s *Store) recordRecycleBinQuery(ctx context.Context, actor Principal, projectID string, input RecordPageQuery) (RecordRecycleBinPage, error) {
 	if actor.IsApplication() {
 		return RecordRecycleBinPage{}, applicationOperationForbidden()
 	}
@@ -93,7 +93,7 @@ func (s *Store) RecordRecycleBin(ctx context.Context, actor Principal, projectID
 	return page, tx.Commit()
 }
 
-func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) error {
+func (s *Store) deleteRecordCommand(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) error {
 	ctx = s.withNotificationWriter(ctx)
 	return s.writeRecordRecycleBin(ctx, actor, projectID, recordID, revision, func(access recordAccess) error {
 		record, err := access.loadRecordRecycleTarget(ctx, recordID, false)
@@ -119,7 +119,7 @@ func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, re
 	})
 }
 
-func (s *Store) RestoreRecordFromRecycleBin(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) (RecordRecycleBinEntry, error) {
+func (s *Store) restoreRecordFromRecycleBinCommand(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) (RecordRecycleBinEntry, error) {
 	ctx = s.withNotificationWriter(ctx)
 	var entry RecordRecycleBinEntry
 	err := s.writeRecordRecycleBin(ctx, actor, projectID, recordID, revision, func(access recordAccess) error {
@@ -175,12 +175,12 @@ func (access recordAccess) checkRecordRecycleChange(ctx context.Context, record 
 
 func (access recordAccess) writeRecordDeleted(ctx context.Context, record Record) (int64, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
+	lifecycleWriter, err := recordLifecycleWriterFrom(ctx)
+	if err != nil {
+		return 0, err
+	}
 	var deletedAt time.Time
-	err := tx.QueryRowContext(ctx, `UPDATE records
-		SET deleted_at=clock_timestamp(),deleted_by_member_id=$5,revision=revision+1
-		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NULL
-		RETURNING revision,deleted_at`, actor.TenantID, projectID, record.ID, record.Revision, actor.MemberID).
-		Scan(&record.Revision, &deletedAt)
+	record.Revision, deletedAt, err = lifecycleWriter.MarkRecordDeletedTx(ctx, tx, actor.TenantID, projectID, record.ID, record.Revision, actor.MemberID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, staleRecordRecycleRevision()
 	}
@@ -211,10 +211,11 @@ func (access recordAccess) writeRecordRecovered(ctx context.Context, record Reco
 	if err != nil {
 		return RecordRecycleBinEntry{}, err
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE records
-		SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1,recovered_revision=revision+1
-		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NOT NULL RETURNING revision`,
-		actor.TenantID, projectID, record.ID, record.Revision).Scan(&record.Revision)
+	lifecycleWriter, err := recordLifecycleWriterFrom(ctx)
+	if err != nil {
+		return RecordRecycleBinEntry{}, err
+	}
+	record.Revision, err = lifecycleWriter.MarkRecordRecoveredTx(ctx, tx, actor.TenantID, projectID, record.ID, record.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RecordRecycleBinEntry{}, staleRecordRecycleRevision()
 	}

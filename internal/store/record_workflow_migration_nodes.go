@@ -6,22 +6,6 @@ import (
 	"time"
 )
 
-type RecordWorkflowMigrationNodeMapping struct {
-	SourceNodeID string `json:"sourceNodeId"`
-	TargetNodeID string `json:"targetNodeId"`
-}
-
-type RecordWorkflowMigrationNodeChange struct {
-	SourceNodeID string `json:"sourceNodeId,omitempty"`
-	TargetNodeID string `json:"targetNodeId,omitempty"`
-	SourceName   string `json:"sourceName,omitempty"`
-	TargetName   string `json:"targetName,omitempty"`
-	SourceState  string `json:"sourceState,omitempty"`
-	Action       string `json:"action"`
-	State        string `json:"state,omitempty"`
-	Disposition  string `json:"disposition,omitempty"`
-}
-
 const (
 	migratedNodeCarried   = "carried"
 	migratedNodeComplete  = "confirmed_by_migration"

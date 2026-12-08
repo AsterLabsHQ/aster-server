@@ -157,6 +157,7 @@ type Service struct {
 	searchWriter      searchkit.Writer
 	projectEvents     workitemkit.ProjectEventWriter
 	linkCollaborators workitemkit.LinkCollaborators
+	commands          workitemkit.RecordCommandEngine
 }
 
 // NewService constructs a workitem Service backed by tx and options.
@@ -174,9 +175,17 @@ func NewService(tx *platformdb.TxManager, opts ...Option) *Service {
 // injection into legacy Store and cross-domain collaborators.
 func Writer() workitemkit.Writer {
 	return workitemkit.Writer{
-		AttachmentClaims:    attachmentClaimWriter{},
-		RoleDefaultBindings: roleDefaultBindingsWriter{},
-		Links:               linkWriter{},
+		AttachmentClaims:         attachmentClaimWriter{},
+		RoleDefaultBindings:      roleDefaultBindingsWriter{},
+		Links:                    linkWriter{},
+		RecordCommands:           recordCommandWriter{},
+		RecordLifecycle:          recordLifecycleWriter{},
+		RecordNumbering:          recordNumberingWriter{},
+		IdempotencyReceipts:      idempotencyReceiptWriter{},
+		RecordAssignments:        recordAssignmentWriter{},
+		RecordNodes:              recordNodeWriter{},
+		RecordNodeIntents:        recordNodeIntentWriter{},
+		RecordWorkflowMigrations: recordWorkflowMigrationWriter{},
 	}
 }
 

@@ -7,6 +7,9 @@ import (
 
 type workflowJobRepository interface {
 	RunNextCrossProjectNodeStart(context.Context) (bool, error)
+}
+
+type workItemWorkflowWorker interface {
 	RunNextRecordNodeIntent(context.Context) (bool, error)
 }
 
@@ -23,7 +26,7 @@ type recordImportWorker interface {
 	RunNextRecordImport(context.Context) (bool, error)
 }
 
-func startWorkflowJobs(parent context.Context, jobs workflowJobRepository, crossSpace crossSpaceWorkflowWorker, definitions definitionWorkflowWorker, imports recordImportWorker) func() {
+func startWorkflowJobs(parent context.Context, jobs workflowJobRepository, crossSpace crossSpaceWorkflowWorker, definitions definitionWorkflowWorker, imports recordImportWorker, workItems workItemWorkflowWorker) func() {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	workers.Go(func() {
@@ -42,7 +45,7 @@ func startWorkflowJobs(parent context.Context, jobs workflowJobRepository, cross
 		runProjectRecordWorker(ctx, "record imports", imports.RunNextRecordImport)
 	})
 	workers.Go(func() {
-		runProjectRecordWorker(ctx, "member node submissions", jobs.RunNextRecordNodeIntent)
+		runProjectRecordWorker(ctx, "member node submissions", workItems.RunNextRecordNodeIntent)
 	})
 	return func() {
 		cancel()

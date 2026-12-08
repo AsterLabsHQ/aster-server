@@ -119,7 +119,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	_, err = changeStatus(owner, pinned, closed)
 	requireDomainError(t, err, http.StatusConflict, "record_has_active_children")
 	assertSame(rejectedBefore)
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, child.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, child.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, owner, project.ID, child.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, child.ID), true)
 	must(t, err)
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_fail_status_archived_outbox
@@ -148,7 +148,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 		t.Fatalf("auto-archived record was missing from or inconsistent in archive page: %+v", page)
 	}
 
-	restored, err := repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), false)
+	restored, err := setWorkItemArchived(repo, ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), false)
 	must(t, err)
 	if restored.Status != closed || restored.ArchivedAt != nil || restored.Revision != archived.Revision+1 {
 		t.Fatalf("restore changed status, the pinned workflow, or unrelated state: %+v", restored)

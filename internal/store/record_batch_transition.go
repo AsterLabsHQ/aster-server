@@ -10,20 +10,6 @@ import (
 
 const recordBatchTransitionOperation = "batch_transition_records"
 
-type RecordBatchTransitionInput struct {
-	ExpectedConfigRevision int64                       `json:"expectedConfigRevision"`
-	Items                  []RecordBatchTransitionItem `json:"items"`
-	PreviewHash            string                      `json:"previewHash,omitempty"`
-	IdempotencyKey         string                      `json:"-"`
-}
-
-type RecordBatchTransitionItem struct {
-	ID               string                     `json:"id"`
-	Revision         WorkItemRevision           `json:"revision"`
-	Status           string                     `json:"status"`
-	TransitionValues map[string]json.RawMessage `json:"transitionValues,omitempty"`
-}
-
 func prepareRecordBatchTransition(actor Principal, projectID string, input RecordBatchTransitionInput) (recordBatchUpdatePlan, error) {
 	if input.ExpectedConfigRevision < 1 || len(input.Items) == 0 || len(input.Items) > maxRecordBatchUpdateItems {
 		return recordBatchUpdatePlan{}, invalid("invalid_record_batch_transition", "须提供有效的配置修订号和 1 至 50 条工作项")
@@ -74,7 +60,7 @@ func prepareRecordBatchTransition(actor Principal, projectID string, input Recor
 		operation: recordBatchTransitionOperation, digest: sha256.Sum256(payload)}, nil
 }
 
-func (s *Store) PreviewRecordBatchTransition(ctx context.Context, actor Principal, projectID string, input RecordBatchTransitionInput) (RecordBatchUpdatePreview, error) {
+func (s *Store) previewRecordBatchTransitionCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchTransitionInput) (RecordBatchUpdatePreview, error) {
 	if actor.IsApplication() {
 		return RecordBatchUpdatePreview{}, applicationOperationForbidden()
 	}
@@ -85,7 +71,7 @@ func (s *Store) PreviewRecordBatchTransition(ctx context.Context, actor Principa
 	return s.previewRecordBatchUpdate(ctx, actor, projectID, plan)
 }
 
-func (s *Store) ApplyRecordBatchTransition(ctx context.Context, actor Principal, projectID string, input RecordBatchTransitionInput) (WorkItemBatchResult, error) {
+func (s *Store) applyRecordBatchTransitionCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchTransitionInput) (WorkItemBatchResult, error) {
 	if actor.IsApplication() {
 		return WorkItemBatchResult{}, applicationOperationForbidden()
 	}

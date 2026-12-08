@@ -28,10 +28,10 @@ func (s *lifecycleTestStore) ArchivedRecords(_ context.Context, actor domainwork
 	return domainworkitem.ArchivedRecordPage{NextCursor: "next-page"}, nil
 }
 
-func (s *lifecycleTestStore) SetRecordArchived(_ context.Context, actor store.Principal, project, record string, revision store.WorkItemRevision, archived bool) (store.Record, error) {
-	s.actor, s.project, s.record = actor, project, record
+func (s *lifecycleTestStore) SetRecordArchived(_ context.Context, actor domainworkitem.Actor, project, record string, revision store.WorkItemRevision, archived bool) (domainworkitem.Record, error) {
+	s.actor, s.project, s.record = workItemActorPrincipal(actor), project, record
 	s.revision, s.archived = revision, archived
-	return store.Record{ID: record, WorkItemRevision: "4444444444444444444444444444444444444444444444444444444444444444"}, nil
+	return domainworkitem.Record{ID: record, WorkItemRevision: "4444444444444444444444444444444444444444444444444444444444444444"}, nil
 }
 
 func (s *lifecycleTestStore) RecordHistory(_ context.Context, actor domainworkitem.Actor, project, record string, query domainworkitem.RecordPageQuery) (domainworkitem.RecordHistoryPage, error) {

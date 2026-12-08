@@ -122,9 +122,9 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: configRevision, Records: []store.RecordWorkflowMigrationRecordInput{{
 			RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, record.ID), TargetWorkflowID: "hotfix",
 		}}}
-		preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+		preview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 		must(t, err)
-		_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+		_, err = applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input, preview.PreviewHash)
 		must(t, err)
 		result, err := readWorkItemRecord(repo, ctx, owner, project.ID, record.ID)
 		must(t, err)
@@ -152,7 +152,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	newer = finish(newer, map[string]json.RawMessage{"proof": json.RawMessage("18"), "handoff": json.RawMessage("22")})
 	active, archived, newer = migrate(active, current.Revision), migrate(archived, current.Revision), migrate(newer, current.Revision)
 	untouched := create(nil)
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, editor} {
 		history, err := readWorkItemRecordHistory(repo, ctx, member, project.ID, active.ID, store.RecordPageQuery{})

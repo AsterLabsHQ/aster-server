@@ -29,6 +29,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/viewskit"
 )
@@ -42,11 +43,12 @@ type itemList[T any] struct {
 type testStore struct {
 	Store
 	definitionTestService
+	workItemTestService
 	projectPrincipal store.Principal
 	created          bool
 	project          string
 	key              string
-	input            store.CreateRecordInput
+	input            domainworkitem.CreateWorkItemInput
 	createError      error
 }
 
@@ -69,9 +71,9 @@ func (s *testStore) Projects(_ context.Context, actor definition.Actor) ([]defin
 	return nil, nil
 }
 
-func (s *testStore) CreateWorkItem(_ context.Context, _ store.Principal, project string, input store.CreateRecordInput, key string) (store.Record, error) {
+func (s *testStore) CreateWorkItem(_ context.Context, _ domainworkitem.Actor, project string, input domainworkitem.CreateWorkItemInput, key string) (domainworkitem.Record, error) {
 	s.created, s.project, s.key, s.input = true, project, key, input
-	return store.Record{ID: "record-123"}, s.createError
+	return domainworkitem.Record{ID: "record-123"}, s.createError
 }
 
 func TestProjectCredentialSelectsIdentity(t *testing.T) {
@@ -319,6 +321,16 @@ type definitionTestService = definitionapi.Service
 type viewsWriteTestService = viewsapi.WriteService
 
 type workItemTestService = workitemapi.Service
+
+func workItemActorPrincipal(actor domainworkitem.Actor) store.Principal {
+	return store.Principal{
+		TenantID:       actor.TenantID(),
+		MemberID:       actor.MemberID(),
+		AppID:          actor.ApplicationID(),
+		InstallationID: actor.InstallationID(),
+		RequestID:      actor.RequestID,
+	}
+}
 
 func viewsActorPrincipal(actor viewskit.Actor) store.Principal {
 	return store.PrincipalFromViewsActor(actor)

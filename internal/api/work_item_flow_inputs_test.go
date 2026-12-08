@@ -7,25 +7,27 @@ import (
 	"strings"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type workItemFlowTestStore struct {
 	Store
+	workItemTestService
 	actor   store.Principal
 	project string
-	item    store.CreateRecordInput
-	changed store.UpdateWorkItemInput
+	item    domainworkitem.CreateWorkItemInput
+	changed domainworkitem.UpdateWorkItemInput
 }
 
-func (s *workItemFlowTestStore) CreateWorkItem(_ context.Context, actor store.Principal, project string, input store.CreateRecordInput, _ string) (store.Record, error) {
-	s.actor, s.project, s.item = actor, project, input
-	return store.Record{ID: "item", WorkflowID: input.WorkflowID}, nil
+func (s *workItemFlowTestStore) CreateWorkItem(_ context.Context, actor domainworkitem.Actor, project string, input domainworkitem.CreateWorkItemInput, _ string) (domainworkitem.Record, error) {
+	s.actor, s.project, s.item = workItemActorPrincipal(actor), project, input
+	return domainworkitem.Record{ID: "item", WorkflowID: input.WorkflowID}, nil
 }
 
-func (s *workItemFlowTestStore) UpdateWorkItem(_ context.Context, actor store.Principal, project, itemID string, input store.UpdateWorkItemInput) (store.Record, error) {
-	s.actor, s.project, s.changed = actor, project, input
-	return store.Record{ID: itemID, WorkItemRevision: input.Revision}, nil
+func (s *workItemFlowTestStore) UpdateWorkItem(_ context.Context, actor domainworkitem.Actor, project, itemID string, input domainworkitem.UpdateWorkItemInput) (domainworkitem.Record, error) {
+	s.actor, s.project, s.changed = workItemActorPrincipal(actor), project, input
+	return domainworkitem.Record{ID: itemID, WorkItemRevision: input.Revision}, nil
 }
 
 func TestWorkItemFlowCommandInputs(t *testing.T) {

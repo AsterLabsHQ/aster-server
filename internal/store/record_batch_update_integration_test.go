@@ -73,7 +73,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	must(t, err)
 	expectBlocked := func(actor store.Principal, input store.RecordBatchUpdateInput, code string) {
 		t.Helper()
-		preview, err := repo.PreviewRecordBatchUpdate(ctx, actor, project.ID, input)
+		preview, err := previewWorkItemBatchUpdate(repo, ctx, actor, project.ID, input)
 		must(t, err)
 		if preview.CanApply || preview.PreviewHash != "" || len(preview.Items) != 1 || preview.Items[0].Allowed || preview.Items[0].Code != code {
 			t.Fatalf("expected %s, got %+v", code, preview)
@@ -85,7 +85,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	restricted := clear
 	restricted.Items = rows(records[0])
 	expectBlocked(ordinary, restricted, "record_action_forbidden")
-	_, err = repo.PreviewRecordBatchUpdate(ctx, viewer, project.ID, restricted)
+	_, err = previewWorkItemBatchUpdate(repo, ctx, viewer, project.ID, restricted)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	_, err = repo.UpdateRecord(ctx, ordinary, project.ID, records[0].ID, store.UpdateRecordInput{
 		Revision: records[0].Revision, Values: notes,
@@ -104,7 +104,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		return
 	}
 	beforePreview := getAudit()
-	preview, err := repo.PreviewRecordBatchUpdate(ctx, editor, project.ID, clear)
+	preview, err := previewWorkItemBatchUpdate(repo, ctx, editor, project.ID, clear)
 	must(t, err)
 	if !preview.CanApply || len(preview.PreviewHash) != 64 || len(preview.Items) != 2 || getAudit() != beforePreview {
 		t.Fatalf("expected an authorized and read-only preview, got %+v", preview)
@@ -114,7 +114,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	updated, err := repo.UpdateRecord(ctx, owner, project.ID, records[1].ID, store.UpdateRecordInput{Revision: records[1].Revision, Title: &changed})
 	must(t, err)
 	beforeFailedWrite := getAudit()
-	_, err = repo.ApplyRecordBatchUpdate(ctx, editor, project.ID, clear)
+	_, err = applyWorkItemBatchUpdate(repo, ctx, editor, project.ID, clear)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	first, err := readWorkItemRecord(repo, ctx, owner, project.ID, records[0].ID)
 	must(t, err)
@@ -122,10 +122,10 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		t.Fatal("a stale later row left partial writes or events")
 	}
 	clear.Items = rows(first, updated)
-	preview, err = repo.PreviewRecordBatchUpdate(ctx, editor, project.ID, clear)
+	preview, err = previewWorkItemBatchUpdate(repo, ctx, editor, project.ID, clear)
 	must(t, err)
 	clear.PreviewHash = preview.PreviewHash
-	result, err := repo.ApplyRecordBatchUpdate(ctx, editor, project.ID, clear)
+	result, err := applyWorkItemBatchUpdate(repo, ctx, editor, project.ID, clear)
 	must(t, err)
 	if len(result.Items) != 2 || result.ConfigRevision != config.Revision {
 		t.Fatalf("unexpected receipt: %+v", result)
@@ -142,7 +142,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	if afterWrite[0]-beforeFailedWrite[0] != 6 || afterWrite[1]-beforeFailedWrite[1] != 6 {
 		t.Fatalf("expected ordinary field, assignment, and schedule events for both rows: %v -> %v", beforeFailedWrite, afterWrite)
 	}
-	replayed, err := repo.ApplyRecordBatchUpdate(ctx, editor, project.ID, clear)
+	replayed, err := applyWorkItemBatchUpdate(repo, ctx, editor, project.ID, clear)
 	must(t, err)
 	if !reflect.DeepEqual(replayed, result) || getAudit() != afterWrite {
 		t.Fatalf("idempotent retry changed the receipt or events: %+v", replayed)
@@ -159,14 +159,14 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	must(t, err)
 	linkedPatch := store.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(dependent, anchor),
 		AssigneeIDs: []string{}, Schedule: &store.Schedule{}}
-	linkedPreview, err := repo.PreviewRecordBatchUpdate(ctx, editor, project.ID, linkedPatch)
+	linkedPreview, err := previewWorkItemBatchUpdate(repo, ctx, editor, project.ID, linkedPatch)
 	must(t, err)
 	if !linkedPreview.CanApply {
 		t.Fatalf("each item is writable under the original relationship graph: %+v", linkedPreview)
 	}
 	linkedPatch.PreviewHash = linkedPreview.PreviewHash
 	beforeLinked := getAudit()
-	_, err = repo.ApplyRecordBatchUpdate(ctx, editor, project.ID, linkedPatch)
+	_, err = applyWorkItemBatchUpdate(repo, ctx, editor, project.ID, linkedPatch)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	for _, item := range []store.Record{dependent, anchor} {
 		record, err := readWorkItemRecord(repo, ctx, editor, project.ID, item.ID)
@@ -188,7 +188,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	grantingPatch := store.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(anchor, dependent), AssigneeIDs: []string{editor.MemberID}}
-	grantingPreview, err := repo.PreviewRecordBatchUpdate(ctx, editor, project.ID, grantingPatch)
+	grantingPreview, err := previewWorkItemBatchUpdate(repo, ctx, editor, project.ID, grantingPatch)
 	must(t, err)
 	if !grantingPreview.CanApply {
 		t.Fatalf("the alternate anchor should make both rows visible during preview: %+v", grantingPreview)
@@ -198,7 +198,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, dependent.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	beforeGrant := getAudit()
-	_, err = repo.ApplyRecordBatchUpdate(ctx, editor, project.ID, grantingPatch)
+	_, err = applyWorkItemBatchUpdate(repo, ctx, editor, project.ID, grantingPatch)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	untouched, err := readWorkItemRecord(repo, ctx, editor, project.ID, anchor.ID)
 	must(t, err)

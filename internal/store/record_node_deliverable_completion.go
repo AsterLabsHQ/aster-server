@@ -8,8 +8,6 @@ import (
 	"maps"
 	"slices"
 	"time"
-
-	"ones.local/backend/internal/authzsql"
 )
 
 const deliverableAutomaticNodeActorID = "plan-deliverable-auto-complete"
@@ -299,11 +297,12 @@ func (command deliverableNodeCompletion) complete(ctx context.Context, access re
 // assignee, and user-audience mutations stay on the ordinary command path.
 func (command deliverableNodeCompletion) persist(ctx context.Context, access recordAccess, before Record,
 	state recordNodeState, mutation *recordNodeMutation) error {
-	err := command.tx.QueryRowContext(ctx, `UPDATE records r SET status=$4, revision=revision+1
-		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND (r.revision,r.flow_key)=($5,$6) AND `+
-		authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active)+` RETURNING r.revision`,
-		command.tenantID, command.projectID, command.recordID, mutation.record.Status, command.recordRevision, command.workflowID).
-		Scan(&mutation.record.Revision)
+	recordWriter, err := recordCommandWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	mutation.record.Revision, err = recordWriter.UpdateDeliverableNodeStatusTx(ctx, command.tx,
+		command.tenantID, command.projectID, command.recordID, mutation.record.Status, command.recordRevision, command.workflowID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}

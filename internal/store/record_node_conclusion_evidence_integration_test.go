@@ -83,7 +83,7 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 		confirm(t, element.ID, "decide", "nogo")
-		_, err = repo.SetRecordArchived(ctx, admin, project.ID, element.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, element.ID), true)
+		_, err = setWorkItemArchived(repo, ctx, admin, project.ID, element.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, element.ID), true)
 		must(t, err)
 		before := requireNodeState(t, readFlow(t, record.ID), "review", "active")
 		if !before.CanSubmit || !before.SubmissionRevision.Valid() {
@@ -109,9 +109,9 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID),
 				TargetWorkflowID: "requirement-review"}}}
-		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
+		preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input)
 		must(t, err)
-		migrated, err := repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, preview.PreviewHash)
+		migrated, err := applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input, preview.PreviewHash)
 		must(t, err)
 		if len(migrated.Items) != 1 {
 			t.Fatalf("workflow did not migrate: %+v", migrated)

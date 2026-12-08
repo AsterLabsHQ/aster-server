@@ -293,9 +293,13 @@ func bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapsh
 			}, nil
 		},
 		FinalizeReviewElementWrite: func(ctx context.Context, eventType, deliverableID string) (json.RawMessage, error) {
+			recordWriter, err := recordCommandWriterFrom(ctx)
+			if err != nil {
+				return nil, err
+			}
 			source := scope.source
-			if err := tx.QueryRowContext(ctx, `UPDATE records SET revision=revision+1
-				WHERE (tenant_id,project_id,id)=($1,$2,$3) RETURNING revision`, tenantID, projectID, source.ID).Scan(&source.Revision); err != nil {
+			source.Revision, err = recordWriter.IncrementRecordRevisionTx(ctx, tx, tenantID, projectID, source.ID)
+			if err != nil {
 				return nil, err
 			}
 			if err := appendEvent(ctx, tx, actor, projectID, eventType, recordResource(source), map[string]string{
@@ -306,7 +310,7 @@ func bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapsh
 			if _, err := reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, source.ID, deliverableID); err != nil {
 				return nil, err
 			}
-			source, err := findRecord(ctx, tx, tenantID, projectID, source.ID)
+			source, err = findRecord(ctx, tx, tenantID, projectID, source.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -351,9 +355,13 @@ func bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapsh
 					if err := finishRecordWithInitialLinks(ctx, scope.recordAccess, staged, links); err != nil {
 						return err
 					}
+					recordWriter, err := recordCommandWriterFrom(ctx)
+					if err != nil {
+						return err
+					}
 					source := scope.source
-					if err := tx.QueryRowContext(ctx, `UPDATE records SET revision=revision+1
-						WHERE (tenant_id,project_id,id)=($1,$2,$3) RETURNING revision`, tenantID, projectID, source.ID).Scan(&source.Revision); err != nil {
+					source.Revision, err = recordWriter.IncrementRecordRevisionTx(ctx, tx, tenantID, projectID, source.ID)
+					if err != nil {
 						return err
 					}
 					if err := appendEvent(ctx, tx, actor, projectID, recordReviewIssueRaisedEvent, recordResource(source), recordReviewIssueEventData{
@@ -361,7 +369,7 @@ func bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapsh
 					}); err != nil {
 						return err
 					}
-					_, err := reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, staged.ID)
+					_, err = reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, staged.ID)
 					return err
 				},
 			}, nil
@@ -442,8 +450,11 @@ func (access recordAccess) recoverTrimmedRecordReviewElement(ctx context.Context
 	if err != nil || sourceID == "" {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE records SET revision=revision+1 WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
-		tenantID, projectID, sourceID); err != nil {
+	recordWriter, err := recordCommandWriterFrom(ctx)
+	if err != nil {
+		return err
+	}
+	if err := recordWriter.TouchRecordRevisionTx(ctx, tx, tenantID, projectID, sourceID); err != nil {
 		return err
 	}
 	_, err = reconcileDeliverableAutomaticNodes(ctx, tx, access.actor, projectID, sourceID, deliverableID)

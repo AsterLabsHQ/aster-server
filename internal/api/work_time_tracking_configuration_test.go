@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	workitemapi "ones.local/backend/internal/api/workitem"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
@@ -170,7 +169,6 @@ func TestOverallScheduleDefinitionTransport(t *testing.T) {
 
 type overallScheduleSchemaHTTPStore struct {
 	testStore
-	workitemapi.Service
 }
 
 func (s *overallScheduleSchemaHTTPStore) ProjectRecordSchema(context.Context, domainworkitem.Actor, string) (domainworkitem.ProjectRecordSchema, error) {

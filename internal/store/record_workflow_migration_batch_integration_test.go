@@ -80,9 +80,9 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 			{RecordID: statusRecord.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, statusRecord.ID)},
 		},
 	}
-	_, err = repo.PreviewRecordWorkflowMigration(ctx, editor, project.ID, input)
+	_, err = previewWorkItemWorkflowMigration(repo, ctx, editor, project.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	unmapped, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	unmapped, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 	must(t, err)
 	if !unmapped.CanApply || len(unmapped.Items) != 2 || len(unmapped.Groups) != 2 ||
 		!slices.ContainsFunc(unmapped.Items[1].Issues, func(issue store.ConfigurationIssue) bool {
@@ -95,7 +95,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	withPeer.Records = append(slices.Clone(input.Records), store.RecordWorkflowMigrationRecordInput{
 		RecordID: statusPeer.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, statusPeer.ID),
 	})
-	grouped, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, withPeer)
+	grouped, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, withPeer)
 	must(t, err)
 	statusGroupIndex := slices.IndexFunc(grouped.Groups, func(group store.RecordWorkflowMigrationGroup) bool {
 		return group.Kind == "deleted_status" && group.SourceID == reviewing
@@ -107,12 +107,12 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	withPeer.GroupMappings = input.GroupMappings
 	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(editor), project.ID, statusRecord.ID, "", true))
 	must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(editor), project.ID, nodeRecord.ID, "", true))
-	grouped, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, withPeer)
+	grouped, err = previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, withPeer)
 	must(t, err)
 	if !grouped.CanApply || grouped.Items[1].TargetStatusID != "validation" || grouped.Items[2].TargetStatusID != "validation" {
 		t.Fatalf("one group choice must apply to both work items: %+v", grouped)
 	}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 	must(t, err)
 	verifyWorkflowBatchPreview(t, preview, v2.Revision)
 	staleInput, staleHash := input, preview.PreviewHash
@@ -123,16 +123,16 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	})
 	must(t, err)
 	input.Records[1].ExpectedRevision = currentWorkItemRevision(t, repo, owner, project.ID, statusRecord.ID)
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input, preview.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_workflow_migration_preview")
 
-	preview, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	preview, err = previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 	must(t, err)
 	verifyWorkflowBatchPreview(t, preview, v2.Revision)
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_batch_workflow_migration
 		CHECK (event_type <> 'work_item.workflow_migrated' OR details->>'previousStatus' <> 'reviewing') NOT VALID`)
 	must(t, err)
-	_, auditFailure := repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+	_, auditFailure := applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input, preview.PreviewHash)
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT reject_batch_workflow_migration`)
 	must(t, err)
 	if auditFailure == nil {
@@ -151,7 +151,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	if receipts != 0 {
 		t.Fatalf("failed batch left %d migration receipts", receipts)
 	}
-	partial, err := repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, staleInput, staleHash)
+	partial, err := applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, staleInput, staleHash)
 	must(t, err)
 	if len(partial.Outcomes) != 2 || partial.Outcomes[0].Status != "migrated" || partial.Outcomes[1].Status != "skipped" ||
 		len(partial.Outcomes[1].Issues) != 1 || partial.Outcomes[1].Issues[0].Code != "stale_revision" ||
@@ -159,7 +159,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 		string(partial.Items[0].Values["evidence"]) != `"之前已提交的验证记录"` {
 		t.Fatalf("eligible work item did not migrate independently of the stale record: %+v", partial)
 	}
-	result, err := repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+	result, err := applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input, preview.PreviewHash)
 	must(t, err)
 	if len(result.Outcomes) != 2 || result.Outcomes[0].Status != "skipped" || result.Outcomes[1].Status != "migrated" ||
 		len(result.Items) != 1 || result.Items[0].Title != edited.Title || result.Items[0].Status != "validation" ||
@@ -309,18 +309,18 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 		}
 		return choices
 	}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 	must(t, err)
 	if preview.CanApply {
 		t.Fatalf("preview did not require shared choices: %+v", preview)
 	}
 	input.GroupMappings = withGroupChoices(preview)
-	preview, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	preview, err = previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 	must(t, err)
 	if !preview.CanApply {
 		t.Fatalf("shared role mapping and removed segment completion should be viable: %+v", preview)
 	}
-	result, err := repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+	result, err := applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input, preview.PreviewHash)
 	must(t, err)
 	if len(result.Items) != 3 {
 		t.Fatalf("manual selection should include completed records: %+v", result)
@@ -346,7 +346,7 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 	v3, err := publishProjectDefinition(ctx, repo, owner, project.ID, definition)
 	must(t, err)
 	input = store.RecordWorkflowMigrationInput{ExpectedConfigRevision: v3.Revision, Records: records[2:3]}
-	preview, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	preview, err = previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 	must(t, err)
 	input.GroupMappings = withGroupChoices(preview)
 	for _, check := range []struct {
@@ -357,7 +357,7 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 		{[]string{"new-review"}, "workflow_migration_node_conclusion_required"},
 	} {
 		input.Records[0].CompleteNodeIDs = check.complete
-		preview, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+		preview, err = previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 		must(t, err)
 		if preview.CanApply || len(preview.Items[0].Issues) != 1 || preview.Items[0].Issues[0].Code != check.code {
 			t.Fatalf("completion bypassed the target review requirement: %+v", preview)

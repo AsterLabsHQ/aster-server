@@ -303,9 +303,9 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: additional.ID, ExpectedRevision: current.WorkItemRevision, TargetWorkflowID: alternateFlow}}}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, first.ID, migration)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, first.ID, migration)
 	must(t, err)
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, first.ID, migration, preview.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, first.ID, migration, preview.PreviewHash)
 	must(t, err)
 	check(bucket(query(nodeQuery), first.ID), map[string]string{"actual": "50", "with-access": "2"})
 	logTime(first, additional, "intake", workDate, 5, "new-pin-entry")

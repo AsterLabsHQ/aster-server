@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -14,6 +15,7 @@ const migrationRevision = "ddddddddddddddddddddddddddddddddddddddddddddddddddddd
 
 type recordWorkflowMigrationTestStore struct {
 	Store
+	workItemTestService
 	actor   store.Principal
 	project string
 	input   store.RecordWorkflowMigrationInput
@@ -21,16 +23,16 @@ type recordWorkflowMigrationTestStore struct {
 	calls   int
 }
 
-func (s *recordWorkflowMigrationTestStore) PreviewRecordWorkflowMigration(_ context.Context, actor store.Principal, project string, input store.RecordWorkflowMigrationInput) (store.RecordWorkflowMigrationPreview, error) {
-	s.actor, s.project, s.input = actor, project, input
+func (s *recordWorkflowMigrationTestStore) PreviewRecordWorkflowMigration(_ context.Context, actor domainworkitem.Actor, project string, input store.RecordWorkflowMigrationInput) (store.RecordWorkflowMigrationPreview, error) {
+	s.actor, s.project, s.input = workItemActorPrincipal(actor), project, input
 	s.calls++
 	return store.RecordWorkflowMigrationPreview{ProjectConfigRevision: input.ExpectedConfigRevision}, nil
 }
 
-func (s *recordWorkflowMigrationTestStore) ApplyRecordWorkflowMigration(_ context.Context, actor store.Principal, project string, input store.RecordWorkflowMigrationInput, hash string) (store.RecordWorkflowMigrationResult, error) {
-	s.actor, s.project, s.input, s.hash = actor, project, input, hash
+func (s *recordWorkflowMigrationTestStore) ApplyRecordWorkflowMigration(_ context.Context, actor domainworkitem.Actor, project string, input store.RecordWorkflowMigrationInput, hash string) (domainworkitem.RecordWorkflowMigrationResult, error) {
+	s.actor, s.project, s.input, s.hash = workItemActorPrincipal(actor), project, input, hash
 	s.calls++
-	return store.RecordWorkflowMigrationResult{Items: []store.Record{{ID: input.Records[0].RecordID, Revision: 23, WorkItemRevision: migrationRevision}}}, nil
+	return domainworkitem.RecordWorkflowMigrationResult{Items: []domainworkitem.Record{{ID: input.Records[0].RecordID, Revision: 23, WorkItemRevision: migrationRevision}}}, nil
 }
 
 func TestRecordWorkflowMigrationRoutes(t *testing.T) {

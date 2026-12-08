@@ -216,11 +216,11 @@ func migratePlanDraftRecord(t *testing.T, repo *store.Store, admin store.Princip
 			RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, projectID, record.ID),
 		}},
 	}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, projectID, input)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, projectID, input)
 	must(t, err)
 	if !preview.CanApply {
 		t.Fatalf("workflow revision fixture cannot migrate: %+v", preview.Items)
 	}
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, projectID, input, preview.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, projectID, input, preview.PreviewHash)
 	must(t, err)
 }

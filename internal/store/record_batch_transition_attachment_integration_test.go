@@ -70,7 +70,7 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 		}
 	}
 	for _, rejected := range []string{leftFile.ID, differentUploader.ID} {
-		preview, err := repo.PreviewRecordBatchTransition(ctx, qa, project.ID, input(leftFile.ID, rejected))
+		preview, err := previewWorkItemBatchTransition(repo, ctx, qa, project.ID, input(leftFile.ID, rejected))
 		must(t, err)
 		if preview.CanApply || preview.PreviewHash != "" || !slices.ContainsFunc(preview.Items, func(item store.RecordBatchUpdatePreviewItem) bool {
 			return !item.Allowed && item.Code == "invalid_attachment_reference"
@@ -80,7 +80,7 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 		assertUnchanged()
 	}
 	stale := input(leftFile.ID, expiresBeforeApply.ID)
-	preview, err := repo.PreviewRecordBatchTransition(ctx, qa, project.ID, stale)
+	preview, err := previewWorkItemBatchTransition(repo, ctx, qa, project.ID, stale)
 	must(t, err)
 	if !preview.CanApply || preview.PreviewHash == "" {
 		t.Fatalf("independent per-row files did not pass preflight: %+v", preview)
@@ -90,20 +90,20 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, owner.TenantID, project.ID, expiresBeforeApply.ID)
 	must(t, err)
 	stale.PreviewHash, stale.IdempotencyKey = preview.PreviewHash, "expired-batch-attachment"
-	_, err = repo.ApplyRecordBatchTransition(ctx, qa, project.ID, stale)
+	_, err = applyWorkItemBatchTransition(repo, ctx, qa, project.ID, stale)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
 	assertUnchanged()
 
 	confirmed := input(leftFile.ID, validRight.ID)
-	preview, err = repo.PreviewRecordBatchTransition(ctx, qa, project.ID, confirmed)
+	preview, err = previewWorkItemBatchTransition(repo, ctx, qa, project.ID, confirmed)
 	must(t, err)
 	if !preview.CanApply || preview.PreviewHash == "" {
 		t.Fatalf("corrected per-row files did not pass preflight: %+v", preview)
 	}
 	confirmed.PreviewHash, confirmed.IdempotencyKey = preview.PreviewHash, "valid-batch-attachments"
-	result, err := repo.ApplyRecordBatchTransition(ctx, qa, project.ID, confirmed)
+	result, err := applyWorkItemBatchTransition(repo, ctx, qa, project.ID, confirmed)
 	must(t, err)
-	replayed, err := repo.ApplyRecordBatchTransition(ctx, qa, project.ID, confirmed)
+	replayed, err := applyWorkItemBatchTransition(repo, ctx, qa, project.ID, confirmed)
 	must(t, err)
 	if len(result.Items) != 2 || !reflect.DeepEqual(result, replayed) {
 		t.Fatalf("batch receipt did not replay its final rows: %+v / %+v", result, replayed)

@@ -44,7 +44,7 @@ type notificationNodeIntentProof struct {
 	signature []byte
 }
 
-func (s *Store) EnqueueRecordNodeNotificationIntent(ctx context.Context, actor Principal, projectID, recordID, nodeID,
+func (s *Store) enqueueRecordNodeNotificationIntentCommand(ctx context.Context, actor Principal, projectID, recordID, nodeID,
 	key, token string, input RecordNodeActionInput,
 ) (RecordNodeIntentReceipt, error) {
 	input = normalizeRecordNodeAction(input)

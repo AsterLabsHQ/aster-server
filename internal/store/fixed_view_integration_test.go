@@ -95,10 +95,10 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	createdLater := create(project.ID, "gate", "评审三", reader.MemberID)
 	assertQuery(reader, query, first.ID, second.ID)
 
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, second.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, second.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, second.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, second.ID), true)
 	must(t, err)
 	assertQuery(reader, query, first.ID)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, second.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, second.ID), false)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, second.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, second.ID), false)
 	must(t, err)
 	assertQuery(reader, query, first.ID, second.ID)
 

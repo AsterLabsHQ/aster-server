@@ -130,7 +130,7 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 	lifecycle := createReview("归档要素")
 	archived, err := readWorkItemRecord(repo, ctx, admin, project.ID, bindingID(lifecycle.ID, "pending"))
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	lifecycleRow := readNode(admin, lifecycle.ID)
 	assertCounts(lifecycleRow, 5, 0, 4)
