@@ -69,10 +69,10 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	source, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "review", Title: "双人会签",
+	source, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "review", Title: "双人会签",
 		RoleAssignments: map[string][]string{"reviewer": {first.MemberID, last.MemberID}}}, "")
 	must(t, err)
-	task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "task", OwnerID: source.ID, Title: "提交任务"}, "")
+	task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "task", OwnerID: source.ID, Title: "提交任务"}, "")
 	must(t, err)
 	plan, err := repo.RecordPlan(ctx, admin, project.ID, source.ID)
 	must(t, err)
@@ -92,7 +92,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	}
 	transition := func(record store.Record, status string) store.Record {
 		t.Helper()
-		updated, err := repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		updated, err := updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return updated
 	}
@@ -120,7 +120,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		return counts
 	}
 	beforeCreation := creationCounts()
-	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "done-task", OwnerID: source.ID, Title: "初始即完成的任务"}, "")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "done-task", OwnerID: source.ID, Title: "初始即完成的任务"}, "")
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
 	if after := creationCounts(); after != beforeCreation {
 		t.Fatalf("blocked creation left records, deliverable provenance or events: before=%v after=%v", beforeCreation, after)
@@ -186,7 +186,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		t.Helper()
 		events := eventCount()
 		done := "accepted"
-		_, err := repo.UpdateRecord(ctx, last, project.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &done})
+		_, err := updateRecordForTest(repo, ctx, last, project.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &done})
 		assertGateError(err, taskArtifact)
 		unchanged, err := readWorkItemRecord(repo, ctx, last, project.ID, task.ID)
 		must(t, err)
@@ -214,7 +214,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	must(t, err)
 	assertTaskBlocked()
 
-	nodeTask, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "node-task", OwnerID: source.ID, Title: "节点流任务",
+	nodeTask, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "node-task", OwnerID: source.ID, Title: "节点流任务",
 		RoleAssignments: map[string][]string{"reviewer": {last.MemberID}}}, "")
 	must(t, err)
 	plan, err = repo.RecordPlan(ctx, admin, project.ID, source.ID)

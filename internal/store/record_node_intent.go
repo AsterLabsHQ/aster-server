@@ -42,71 +42,8 @@ func (s *Store) enqueueRecordNodeIntentCommand(ctx context.Context, actor Princi
 	})
 }
 
-func (s *Store) enqueueRecordNodeIntentBatchCommand(ctx context.Context, actor Principal, projectID string,
-	input RecordBatchNodeActionInput,
-) (RecordNodeIntentReceipt, error) {
-	plan, err := prepareRecordBatchNodeActions(actor, projectID, input)
-	if err != nil {
-		return RecordNodeIntentReceipt{}, err
-	}
-	if input.PreviewHash != hex.EncodeToString(plan.digest[:]) {
-		return RecordNodeIntentReceipt{}, conflict("invalid_record_batch_preview", "批量节点操作内容或修订号已变化，请重新预检")
-	}
-	return s.enqueueRecordNodeIntent(ctx, actor, projectID, nodeIntentPlan{
-		operation: batchNodeIntent, idempotencyKey: input.IdempotencyKey, expectedRevision: input.ExpectedConfigRevision, items: plan.items,
-	})
-}
-
-func (s *Store) previewRecordNodeIntentBatchCommand(ctx context.Context, actor Principal, projectID string,
-	input RecordBatchNodeActionInput,
-) (RecordBatchUpdatePreview, error) {
-	if actor.IsApplication() {
-		return RecordBatchUpdatePreview{}, applicationOperationForbidden()
-	}
-	plan, err := prepareRecordBatchNodeActions(actor, projectID, input)
-	if err != nil {
-		return RecordBatchUpdatePreview{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return RecordBatchUpdatePreview{}, err
-	}
-	defer tx.Rollback()
-	_, revision, role, err := projectRoleAccess(ctx, tx, actor, projectID, false)
-	if err != nil {
-		return RecordBatchUpdatePreview{}, err
-	}
-	if revision != input.ExpectedConfigRevision {
-		return RecordBatchUpdatePreview{}, staleRecordBatchConfig()
-	}
-	access := newRecordAccess(tx, actor, projectID)
-	access.admin, access.projectEditor = role == "admin", role == "editor"
-	if _, err := access.readNodeIntentMemberFence(ctx, false); err != nil {
-		return RecordBatchUpdatePreview{}, err
-	}
-	result := RecordBatchUpdatePreview{ConfigRevision: revision, CanApply: true,
-		Items: make([]RecordBatchUpdatePreviewItem, 0, len(plan.items))}
-	claims := make(map[string]string)
-	for _, row := range plan.items {
-		item := RecordBatchUpdatePreviewItem{ID: row.ID, Allowed: true}
-		admitted, err := access.admitRecordNodeAction(ctx, row.ID, row.NodeID, row.RecordNodeActionInput, true)
-		if err == nil {
-			_, err = access.nodeIntentAttachments(ctx, admitted, claims)
-		}
-		if err != nil {
-			var problem *Error
-			if !errors.As(err, &problem) || problem.Status >= 500 {
-				return RecordBatchUpdatePreview{}, err
-			}
-			result.CanApply = false
-			item.Allowed, item.Code, item.Message = false, problem.Code, problem.Message
-		}
-		result.Items = append(result.Items, item)
-	}
-	if result.CanApply {
-		result.PreviewHash = hex.EncodeToString(plan.digest[:])
-	}
-	return result, tx.Commit()
+func staleRecordBatchConfig() error {
+	return conflict("stale_config_revision", "项目配置已更新，请刷新后重新预检")
 }
 
 func (s *Store) enqueueRecordNodeIntent(ctx context.Context, actor Principal, projectID string,

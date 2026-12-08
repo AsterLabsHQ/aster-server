@@ -36,7 +36,7 @@ type recordWorkflowMigrationEntry struct {
 }
 
 func (s *Store) previewRecordWorkflowMigrationCommand(ctx context.Context, actor Principal, projectID string, input RecordWorkflowMigrationInput) (RecordWorkflowMigrationPreview, error) {
-	ctx = s.withReviewWriter(ctx)
+	ctx = s.withWorkItemWriter(s.withReviewWriter(ctx))
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return RecordWorkflowMigrationPreview{}, err

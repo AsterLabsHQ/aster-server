@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit"
@@ -11,8 +10,6 @@ import (
 	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/workitemkit"
 )
-
-var errMissingCrossSpaceWriter = errors.New("cross-space transaction writer is required")
 
 // WithCrossSpaceHooks injects transaction-bound cross-space events and writes.
 func WithCrossSpaceHooks(hooks crossspacekit.Hooks) StoreOption {
@@ -27,12 +24,7 @@ func (s *Store) withCrossSpaceHooks(ctx context.Context) context.Context {
 func CrossSpaceCollaborators(writer notificationkit.Writer, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer, recordFlowWriter definitionkit.ProjectRecordFlowWriter, workItemWriters ...workitemkit.Writer) crossspacekit.Collaborators {
 	var workItemWriter workitemkit.Writer
 	for _, candidate := range workItemWriters {
-		if candidate.AttachmentClaims != nil {
-			workItemWriter.AttachmentClaims = candidate.AttachmentClaims
-		}
-		if candidate.RoleDefaultBindings != nil {
-			workItemWriter.RoleDefaultBindings = candidate.RoleDefaultBindings
-		}
+		mergeWorkItemWriter(&workItemWriter, candidate)
 	}
 	return crossspacekit.Collaborators{
 		WithNotificationWriter: func(ctx context.Context) context.Context {
@@ -41,7 +33,7 @@ func CrossSpaceCollaborators(writer notificationkit.Writer, reviewWriter reviewk
 		LoadClosedReviewGate: loadCrossSpaceClosedReviewGateWithWriter(reviewWriter),
 		Worker:               crossSpaceWorkerCollaborators(),
 		LinkWrite:            crossSpaceLinkWriteCollaborators(),
-		LinkRead:             crossSpaceLinkReadCollaborators(),
+		LinkRead:             crossSpaceLinkReadCollaborators(workItemWriter),
 		Relations:            crossSpaceRelationCollaborators(),
 		Sync:                 crossSpaceSyncCollaborators(),
 		Bindings:             crossSpaceBindingCollaborators(),

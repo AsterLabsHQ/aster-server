@@ -15,7 +15,7 @@ func TestRecordAuthorizationRejectsMixedAndUnverifiedSubjectsOnPostgres(t *testi
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, member, project.ID, sampleProjectDefinition())
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, member, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "Readable work item"}, "")
+	record, err := createRecordForTest(repo, ctx, member, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "Readable work item"}, "")
 	must(t, err)
 
 	scopes := []string{store.ApplicationScopeWorkItemsRead}

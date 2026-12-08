@@ -57,7 +57,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	first, second := newSource("授权节点来源", openSummary), newSource("仅管理员节点来源", adminSummary)
 	createParent := func(project store.Project, title string, estimate int) store.Record {
 		t.Helper()
-		parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
+		parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID, contributor.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
 		must(t, err)
@@ -75,7 +75,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	excluded := createParent(first, "固定清单外", 700)
 	createChild := func(project store.Project, parent store.Record, kind string) store.Record {
 		t.Helper()
-		child, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: kind, OwnerID: parent.ID}, "")
+		child, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: kind, OwnerID: parent.ID}, "")
 		must(t, err)
 		return child
 	}
@@ -292,7 +292,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	}
 	activePrimary, err := readWorkItemRecord(repo, ctx, admin, first.ID, primary.ID)
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, first.ID, primary.ID, store.UpdateRecordInput{Revision: activePrimary.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, first.ID, primary.ID, store.UpdateRecordInput{Revision: activePrimary.Revision,
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}}})
 	must(t, err)
 	check(bucket(query(byMember), contributor.MemberID), map[string]string{"actual": "40", "entries": "2", "pairs": "1"})

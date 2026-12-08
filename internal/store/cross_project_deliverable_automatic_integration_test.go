@@ -37,13 +37,13 @@ func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T)
 	upstream, downstream := project("外部部署"), project("下游验收")
 	create := func(projectID, typeID string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, projectID, store.CreateRecordInput{TypeID: typeID, Title: typeID}, "")
+		record, err := createRecordForTest(repo, ctx, admin, projectID, store.CreateRecordInput{TypeID: typeID, Title: typeID}, "")
 		must(t, err)
 		return record
 	}
 	advance := func(projectID string, record store.Record, status string) store.Record {
 		t.Helper()
-		result, err := repo.UpdateRecord(ctx, admin, projectID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		result, err := updateRecordForTest(repo, ctx, admin, projectID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return result
 	}

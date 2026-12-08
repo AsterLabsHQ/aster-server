@@ -40,7 +40,7 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 			input.AssigneeIDs = []string{editor.MemberID}
 			input.RoleAssignments = map[string][]string{"qa": {editor.MemberID}}
 		}
-		result, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		result, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return result
 	}
@@ -178,7 +178,7 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	requireStatus(t, err, http.StatusNotFound)
 
 	closed := "closed"
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, assigned.ID, store.UpdateRecordInput{Revision: assigned.Revision, Status: &closed})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, assigned.ID, store.UpdateRecordInput{Revision: assigned.Revision, Status: &closed})
 	must(t, err)
 	draft.Workflows[0].Statuses[1].Category = "in_progress"
 	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
@@ -190,7 +190,7 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	_, err = queryRecords(repo, ctx, editor, project.ID, limited)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	current := create("bug", "新版工作项", nil, false)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, current.ID, store.UpdateRecordInput{Revision: current.Revision, Status: &closed})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, current.ID, store.UpdateRecordInput{Revision: current.Revision, Status: &closed})
 	must(t, err)
 	closedView, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(admin), project.ID, store.ViewInput{
 		Name: "已完成", Visibility: "shared", Mode: "list", StatusID: "done",

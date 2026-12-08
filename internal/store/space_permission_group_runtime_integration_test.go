@@ -77,7 +77,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 	checkProject := func(project store.Project, allowed bool) {
 		t.Helper()
 		for _, typeID := range []string{"restricted", "conditional"} {
-			row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: "范围测试"}, "")
+			row, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: "范围测试"}, "")
 			must(t, err)
 			points, err := queryRecords(repo, ctx, member, project.ID, store.RecordQueryInput{})
 			must(t, err)
@@ -85,14 +85,14 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 				t.Fatalf("row listed outside effective scope: project=%s type=%s found=%t allowed=%t", project.Name, typeID, found, allowed)
 			}
 		}
-		row, err := repo.CreateRecord(ctx, admin, project.ID, recordInput, "")
+		row, err := createRecordForTest(repo, ctx, admin, project.ID, recordInput, "")
 		must(t, err)
 		visible, err := readWorkItemRecord(repo, ctx, member, project.ID, row.ID)
 		must(t, err)
 		if _, hasPrivate := visible.Values["private"]; hasPrivate != allowed {
 			t.Fatalf("unexpected field disclosure for %s: %+v", project.Name, visible.Values)
 		}
-		_, err = repo.CreateRecord(ctx, member, project.ID, recordInput, "")
+		_, err = createRecordForTest(repo, ctx, member, project.ID, recordInput, "")
 		if allowed {
 			must(t, err)
 		} else {
@@ -110,7 +110,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 		_, err = db.ExecContext(ctx, `UPDATE entity_types SET read_group_ids = ARRAY[$3::text,$4::text]
 			WHERE (tenant_id, project_id, id) = ($1,$2,'restricted')`, admin.TenantID, inside.ID, groupID, foreignID)
 		must(t, err)
-		row, err := repo.CreateRecord(ctx, admin, inside.ID, store.CreateRecordInput{TypeID: "restricted", Title: "锁边界"}, "")
+		row, err := createRecordForTest(repo, ctx, admin, inside.ID, store.CreateRecordInput{TypeID: "restricted", Title: "锁边界"}, "")
 		must(t, err)
 
 		tx, err := db.BeginTx(ctx, nil)
@@ -123,7 +123,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 		writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		title := "同空间的编辑不等待异空间权限组"
-		updated, err := repo.UpdateRecord(writeCtx, member, inside.ID, row.ID, store.UpdateRecordInput{Revision: row.Revision, Title: &title})
+		updated, err := updateRecordForTest(repo, writeCtx, member, inside.ID, row.ID, store.UpdateRecordInput{Revision: row.Revision, Title: &title})
 		must(t, err)
 		if updated.Title != title {
 			t.Fatalf("eligible record edit was not applied: %+v", updated)

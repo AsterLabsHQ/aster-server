@@ -101,7 +101,7 @@ func (f crossScopeCauseFixture) create(t *testing.T, project store.Project, type
 	if typeID == causeReviewKind {
 		input.RoleAssignments = map[string][]string{"lead": {f.owner.MemberID}}
 	}
-	item, err := f.CreateRecord(t.Context(), f.owner, project.ID, input, "")
+	item, err := createRecordForTest(f.Store, t.Context(), f.owner, project.ID, input, "")
 	must(t, err)
 	return item
 }
@@ -146,12 +146,12 @@ func (f crossScopeCauseFixture) complete(t *testing.T, project store.Project, re
 	ctx := t.Context()
 	if !automated {
 		done := "done"
-		_, err := f.UpdateRecord(ctx, f.owner, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &done})
+		_, err := updateRecordForTest(f.Store, ctx, f.owner, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &done})
 		must(t, err)
 		return ""
 	}
 	title := "等待自动化结束的部署"
-	_, err := f.UpdateRecord(ctx, f.owner, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Title: &title})
+	_, err := updateRecordForTest(f.Store, ctx, f.owner, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Title: &title})
 	must(t, err)
 	drainAutomation(t, ctx, f.Store)
 	runs, err := store.AutomationServiceForTest(f.Store).ListAutomationRuns(ctx, store.AutomationActorForTest(f.owner), project.ID, causeUpstream, automationkit.RecordPageQuery{})
@@ -286,7 +286,7 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 		origin, err = readWorkItemRecord(f.Store, ctx, f.owner, source.ID, origin.ID)
 		must(t, err)
 		active := "active"
-		reopened, err := f.UpdateRecord(ctx, f.owner, source.ID, origin.ID, store.UpdateRecordInput{Revision: origin.Revision, Status: &active})
+		reopened, err := updateRecordForTest(f.Store, ctx, f.owner, source.ID, origin.ID, store.UpdateRecordInput{Revision: origin.Revision, Status: &active})
 		must(t, err)
 		f.complete(t, source, reopened, false)
 		f.nodeState(t, middle, receiver, causeProofNode, "waiting")
@@ -321,7 +321,7 @@ func TestAutomationCausationThroughLocalTaskDependencyOnPostgres(t *testing.T) {
 	plan := f.create(t, target, causePlanKind, "验收计划")
 	createTask := func(title string) store.Record {
 		t.Helper()
-		item, err := f.CreateRecord(ctx, f.owner, target.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(f.Store, ctx, f.owner, target.ID, store.CreateRecordInput{
 			Title: title, TypeID: causeReviewTask, OwnerID: plan.ID, RoleAssignments: map[string][]string{"lead": {f.owner.MemberID}},
 		}, "")
 		must(t, err)
@@ -367,7 +367,7 @@ func TestAutomationCausationAtMixedScopeStartGateOnPostgres(t *testing.T) {
 		automated := f.create(t, source, causeTaskKind, "自动完成的远程前置")
 		manual := f.create(t, source, causeTaskKind, "人工完成的远程前置")
 		receiver := f.create(t, target, causeReviewKind, "等待本地与远程前置的验收")
-		local, err := f.CreateRecord(ctx, f.owner, target.ID, store.CreateRecordInput{
+		local, err := createRecordForTest(f.Store, ctx, f.owner, target.ID, store.CreateRecordInput{
 			Title: "等待人工远程前置的本地任务", TypeID: causeReviewTask, OwnerID: receiver.ID, RoleAssignments: map[string][]string{"lead": {f.owner.MemberID}},
 		}, "")
 		must(t, err)

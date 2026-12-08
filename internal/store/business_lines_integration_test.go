@@ -105,7 +105,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	must(t, err)
 
 	create := func(title, line, key string) (store.Record, error) {
-		return repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title, BusinessLineID: line}, key)
+		return createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title, BusinessLineID: line}, key)
 	}
 	_, err = create("跨空间归属无效", "external", "")
 	requireStatus(t, err, http.StatusBadRequest)
@@ -170,17 +170,17 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 		t.Fatalf("archiving the line hid the historical records: %+v", history)
 	}
 	same := item.BusinessLineID
-	if untouched, err := repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, BusinessLineID: &same}); err != nil || untouched.Revision != item.Revision {
+	if untouched, err := updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, BusinessLineID: &same}); err != nil || untouched.Revision != item.Revision {
 		t.Fatalf("resubmitting the same historical value changed the record: %+v / %v", untouched, err)
 	}
 	newGroup := "studio"
-	updated, err := repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, BusinessLineID: &newGroup})
+	updated, err := updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, BusinessLineID: &newGroup})
 	must(t, err)
 	if updated.BusinessLineID != newGroup || updated.Revision != item.Revision+1 {
 		t.Fatalf("reassignment did not advance the work item: %+v", updated)
 	}
 	clear := ""
-	cleared, err := repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision, BusinessLineID: &clear})
+	cleared, err := updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision, BusinessLineID: &clear})
 	must(t, err)
 	if cleared.BusinessLineID != "" || cleared.Revision != updated.Revision+1 {
 		t.Fatalf("clear failed to remove the persisted assignment: %+v", cleared)

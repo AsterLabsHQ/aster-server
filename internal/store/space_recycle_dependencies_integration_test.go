@@ -33,9 +33,9 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		root, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: name}, "")
+		root, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: name}, "")
 		must(t, err)
-		task, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "date-task", Title: name + "排期", OwnerID: root.ID}, "")
+		task, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "date-task", Title: name + "排期", OwnerID: root.ID}, "")
 		must(t, err)
 		return endpoint{projectID: project.ID, rootID: root.ID, taskID: task.ID}
 	}

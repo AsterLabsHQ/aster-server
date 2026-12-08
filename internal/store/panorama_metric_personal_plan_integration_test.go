@@ -55,7 +55,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 			_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, role)
 			must(t, err)
 		}
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "实施", TypeID: "delivery",
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: "实施", TypeID: "delivery",
 			RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}}}, "")
 		must(t, err)
 		return project, item
@@ -81,7 +81,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	}
 	writeManual(first, manualItem, 120, "2026-12-07", "2026-12-08")
 	writeManual(second, manualItem, 200, "2026-12-07", "2026-12-11")
-	unselected, err := repo.CreateRecord(ctx, admin, manual.ID, store.CreateRecordInput{Title: "清单外", TypeID: "delivery",
+	unselected, err := createRecordForTest(repo, ctx, admin, manual.ID, store.CreateRecordInput{Title: "清单外", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {first.MemberID}}}, "")
 	must(t, err)
 	writeManual(first, unselected, 999, "2026-12-07", "2026-12-08")
@@ -94,7 +94,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	must(t, err)
 	createTask := func(project store.Project, item store.Record, nodeID, kind, memberID string, estimate int) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			Title: kind, TypeID: kind, OwnerID: item.ID, OwnerNodeID: nodeID, AssigneeIDs: []string{memberID},
 			Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08", EstimateMinutes: minutes(estimate)},
 		}, "")
@@ -197,7 +197,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	assertChart(first, 0, "", "")
 	_, err = drilldownPanoramaMetricChart(repo, ctx, first, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
-	_, err = repo.UpdateRecord(ctx, admin, dynamic.ID, participantTask.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, dynamic.ID, participantTask.ID, store.UpdateRecordInput{
 		Revision: participantTask.Revision, Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},
 	})
 	must(t, err)

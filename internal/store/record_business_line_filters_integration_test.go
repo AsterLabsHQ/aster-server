@@ -45,7 +45,7 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, line, title string) string {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: title, TypeID: kind, BusinessLineID: line}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: title, TypeID: kind, BusinessLineID: line}, "")
 		must(t, err)
 		return record.ID
 	}

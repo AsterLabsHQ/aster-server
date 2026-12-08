@@ -110,7 +110,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		for _, role := range memberships {
 			assignments[role] = []string{member.MemberID}
 		}
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: title, Values: values, RoleAssignments: assignments,
 		}, "")
 		must(t, err)

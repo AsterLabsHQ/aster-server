@@ -64,12 +64,12 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 			Target: store.CrossSpaceFlowTarget{WorkflowID: "node-flow", NodeID: automaticID}}},
 	})
 	must(t, err)
-	receiver, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "接收项", WorkflowID: "node-flow",
+	receiver, err := createRecordForTest(repo, ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "接收项", WorkflowID: "node-flow",
 		RoleAssignments: map[string][]string{"qa": {owner.MemberID}}}, "")
 	must(t, err)
 	createOrigin := func(title string) string {
 		t.Helper()
-		origin, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
+		origin, err := createRecordForTest(repo, ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, origin.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: receiver.ID,
@@ -82,7 +82,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 		t.Helper()
 		before, err := readWorkItemRecord(repo, ctx, owner, source.ID, id)
 		must(t, err)
-		after, err := repo.UpdateRecord(ctx, owner, source.ID, id, store.UpdateRecordInput{Revision: before.Revision, Status: &status})
+		after, err := updateRecordForTest(repo, ctx, owner, source.ID, id, store.UpdateRecordInput{Revision: before.Revision, Status: &status})
 		must(t, err)
 		return after.Revision
 	}
@@ -184,7 +184,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	assertAudit(assertRun(second, fresh, 2, "succeeded", "applied"), 1, 1)
 	consume(false)
 
-	receiver, err = repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "Issue-gated receiver",
+	receiver, err = createRecordForTest(repo, ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "Issue-gated receiver",
 		WorkflowID: "node-flow", RoleAssignments: map[string][]string{"qa": {owner.MemberID}}}, "")
 	must(t, err)
 	origin := createOrigin("Issue-gated origin")
@@ -210,13 +210,13 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	progress, done := "in_progress", "done"
 	currentIssue, err := readWorkItemRecord(repo, ctx, owner, target.ID, issue.Issue.RecordID)
 	must(t, err)
-	working, err := repo.UpdateRecord(ctx, owner, target.ID, issue.Issue.RecordID, store.UpdateRecordInput{
+	working, err := updateRecordForTest(repo, ctx, owner, target.ID, issue.Issue.RecordID, store.UpdateRecordInput{
 		Revision: currentIssue.Revision, Status: &progress,
 	})
 	must(t, err)
 	assertRun(origin, originalRevision, 1, "skipped", "target_review_issues_open")
 	consume(false)
-	_, err = repo.UpdateRecord(ctx, owner, target.ID, issue.Issue.RecordID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, owner, target.ID, issue.Issue.RecordID, store.UpdateRecordInput{
 		Revision: working.Revision, Status: &done,
 	})
 	must(t, err)

@@ -73,7 +73,7 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 			Source: store.CrossSpaceFlowSource{WorkflowID: graph, Kind: store.CrossSpaceFlowNodeActivated, NodeID: review}})
 	create := func(project store.Project, workflowID, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: workflowID, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: workflowID, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -92,7 +92,7 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 	}
 	status := func(project store.Project, item store.Record, next string) {
 		t.Helper()
-		_, err := repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: read(project, item).Revision, Status: &next})
+		_, err := updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: read(project, item).Revision, Status: &next})
 		must(t, err)
 	}
 	node := func(project store.Project, item store.Record, expected string) {
@@ -172,7 +172,7 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 	status(initial, a, "closed")
 	consume(true)
 	assertSystemWake(c, "work_item.status_changed", "pending", "")
-	_, err := repo.UpdateRecord(ctx, owner, intermediate.ID, b.ID, store.UpdateRecordInput{
+	_, err := updateRecordForTest(repo, ctx, owner, intermediate.ID, b.ID, store.UpdateRecordInput{
 		Revision: read(intermediate, b).Revision, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"private"`)},
 	})
 	must(t, err)

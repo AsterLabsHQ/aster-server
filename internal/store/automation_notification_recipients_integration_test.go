@@ -56,7 +56,7 @@ func TestAutomationNotificationRecipientSelectorsOnPostgres(t *testing.T) {
 	_, err = store.AutomationServiceForTest(repo).PutAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, "invalid-scheduled-rule", invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "初稿",
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "初稿",
 		AssigneeIDs:     []string{operator.MemberID, follower.MemberID},
 		RoleAssignments: map[string][]string{"lead": {operator.MemberID}, "qa": {follower.MemberID}}}, "")
 	must(t, err)
@@ -67,7 +67,7 @@ func TestAutomationNotificationRecipientSelectorsOnPostgres(t *testing.T) {
 		admin.TenantID, disabledMember)
 	must(t, err)
 	title := "修改后的交付项"
-	item, err = repo.UpdateRecord(ctx, operator, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
+	item, err = updateRecordForTest(repo, ctx, operator, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
 	must(t, err)
 	eventID := statusAutomationEventID(t, db, admin, project, item, eventType)
 	preview := func(ruleID string) map[string]store.AutomationNotificationRecipientResolution {

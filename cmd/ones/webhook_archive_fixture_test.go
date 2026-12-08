@@ -25,6 +25,7 @@ import (
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
@@ -199,7 +200,7 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *sto
 	archiveMust(t, db.QueryRowContext(ctx, `SELECT start_position FROM event_subscriptions WHERE (tenant_id,id)=($1,$2)`,
 		fixture.TenantID, fixture.SubscriptionID).Scan(&fixture.StartPosition))
 	for index, status := range []int{http.StatusNoContent, http.StatusServiceUnavailable, 0} {
-		record := createWebhookArchiveRecord(t, ctx, repo, owner, project.ID, fmt.Sprintf("Webhook archive sample %d", index+1))
+		record := createWebhookArchiveRecord(t, ctx, db, repo, owner, project.ID, fmt.Sprintf("Webhook archive sample %d", index+1))
 		job := leaseWebhookArchiveJob(t, ctx, platform, fixture, record.ID, 1)
 		fixture.Messages[index] = webhookArchiveMessageFor(t, job)
 		if status != 0 {
@@ -220,7 +221,7 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *sto
 	if fixture.DispatchPosition != fixture.Queue[2].Position || fixture.StartPosition >= fixture.DispatchPosition {
 		t.Fatal("source dispatch progress did not end at the third event")
 	}
-	unqueued := createWebhookArchiveRecord(t, ctx, repo, owner, project.ID, "Webhook archive committed but unqueued")
+	unqueued := createWebhookArchiveRecord(t, ctx, db, repo, owner, project.ID, "Webhook archive committed but unqueued")
 	fixture.UnqueuedRecordID = unqueued.ID
 	archiveMust(t, db.QueryRowContext(ctx, `SELECT position,event_id FROM event_outbox
 		WHERE (tenant_id,project_id,event_type)=($1,$2,'work_item.created') AND payload #>> '{resource,id}'=$3`,
@@ -288,9 +289,12 @@ func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platfo
 	}
 }
 
-func createWebhookArchiveRecord(t *testing.T, ctx context.Context, repo *store.Store, owner store.Principal, id, title string) store.Record {
+func createWebhookArchiveRecord(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store, owner store.Principal, id, title string) domainworkitem.Record {
 	t.Helper()
-	record, err := repo.CreateRecord(ctx, owner, id, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
+	subject, err := owner.AuthorizationSubject()
+	archiveMust(t, err)
+	workItems := api.NewWorkItemService(platformdb.NewTxManager(db), repo)
+	record, err := workItems.CreateRecord(ctx, domainworkitem.Actor{Subject: subject, RequestID: owner.RequestID}, id, domainworkitem.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 	archiveMust(t, err)
 	return record
 }

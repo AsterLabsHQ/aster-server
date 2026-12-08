@@ -18,11 +18,11 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 	release := publishDefinitionFixture(t, repo, actor, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "草稿依赖", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "计划"}, "")
+	root, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "计划"}, "")
 	must(t, err)
 	create := func(title string) store.Record {
 		t.Helper()
-		result, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "draft-task", Title: title, OwnerID: root.ID}, "")
+		result, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "draft-task", Title: title, OwnerID: root.ID}, "")
 		must(t, err)
 		return result
 	}

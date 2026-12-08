@@ -122,7 +122,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	}()
 	create := func(typ, title string, values map[string]json.RawMessage, assignees ...string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typ, Title: title, Values: values, AssigneeIDs: assignees}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typ, Title: title, Values: values, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return record
 	}
@@ -189,9 +189,9 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	}) {
 		t.Fatalf("unexpected event projection for restricted records: %+v", page.Items)
 	}
-	_, err = repo.CreateRecord(ctx, app, project.ID, store.CreateRecordInput{TypeID: "asset", Title: "被条件拒绝的创建", Values: privateValues}, "conditional-create")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, store.CreateRecordInput{TypeID: "asset", Title: "被条件拒绝的创建", Values: privateValues}, "conditional-create")
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
-	_, err = repo.UpdateRecord(ctx, app, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: privateValues})
+	_, err = updateRecordForTest(repo, ctx, app, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: privateValues})
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
 	var forbiddenRows int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE project_id = $1 AND title = '被条件拒绝的创建'`, project.ID).Scan(&forbiddenRows))
@@ -200,7 +200,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	if forbiddenRows != 0 || reloaded.Revision != public.Revision {
 		t.Fatal("failed conditional write left a persisted change")
 	}
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: privateValues})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: privateValues})
 	must(t, err)
 	ready, err := openPlatformTestService(repo).CheckWebhookDelivery(ctx, *leased)
 	must(t, err)

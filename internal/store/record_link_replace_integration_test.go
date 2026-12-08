@@ -51,7 +51,7 @@ func createReplacementRecord(t *testing.T, repo *store.Store, admin store.Princi
 		must(t, err)
 		input.Values = map[string]json.RawMessage{"priority": value}
 	}
-	record, err := repo.CreateRecord(t.Context(), admin, projectID, input, key)
+	record, err := createRecordForTest(repo, t.Context(), admin, projectID, input, key)
 	must(t, err)
 	return record
 }

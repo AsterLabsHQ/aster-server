@@ -31,7 +31,7 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: "hotfix", Title: title,
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: "hotfix", Title: title,
 			RoleAssignments: map[string][]string{"qa": {qa.MemberID}}}, "")
 		must(t, err)
 		return item

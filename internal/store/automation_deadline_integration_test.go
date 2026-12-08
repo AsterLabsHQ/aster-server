@@ -108,7 +108,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 			must(t, err)
 			input.Values["launch"] = raw
 		}
-		result, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		result, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return result
 	}
@@ -180,7 +180,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	request(http.MethodPost, "planned:preview", map[string]string{"recordId": active.ID, "eventId": "another-origin"}, http.StatusBadRequest)
 	request(http.MethodPost, "planned:preview", map[string]string{"eventId": "another-origin"}, http.StatusBadRequest)
 	deferred := newRecord("处理前已改期", date.Format(time.DateOnly), "", "\"urgent\"")
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, deferred.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, deferred.ID, store.UpdateRecordInput{
 		Revision: deferred.Revision, Schedule: &store.Schedule{DueDate: date.AddDate(0, 0, 12).Format(time.DateOnly)},
 	})
 	must(t, err)
@@ -255,7 +255,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 
 	current := get(active.ID)
-	current, err = repo.UpdateRecord(ctx, admin, project.ID, active.ID, store.UpdateRecordInput{
+	current, err = updateRecordForTest(repo, ctx, admin, project.ID, active.ID, store.UpdateRecordInput{
 		Revision: current.Revision, Schedule: &store.Schedule{DueDate: nextDate.Format(time.DateOnly)},
 	})
 	must(t, err)
@@ -280,7 +280,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Fatalf("deadline occurrences lost their native record reference: %d", nativeOccurrenceCount)
 	}
 	current = get(active.ID)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, active.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, active.ID, store.UpdateRecordInput{
 		Revision: current.Revision, Schedule: &store.Schedule{DueDate: date.Format(time.DateOnly)},
 	})
 	must(t, err)
@@ -320,7 +320,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	cleared, err = setWorkItemArchived(repo, ctx, admin, project.ID, cleared.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, cleared.ID), false)
 	must(t, err)
 	projectedDate(cleared.ID, date.Format(time.DateOnly))
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, cleared.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, cleared.ID, store.UpdateRecordInput{
 		Revision: cleared.Revision, Values: map[string]json.RawMessage{"launch": json.RawMessage("null")},
 	})
 	must(t, err)

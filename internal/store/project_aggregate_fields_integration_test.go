@@ -78,7 +78,7 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	grantMember(target)
 	create := func(project store.Project, typeID, title string, values map[string]json.RawMessage) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, Values: values}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, Values: values}, "")
 		must(t, err)
 		return item
 	}

@@ -25,7 +25,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 			Name: title, SpaceID: space.ID}, release.Revision)
 		must(t, err)
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return project, item
 	}
@@ -168,7 +168,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 
 	// Starting at a nested task cannot silently substitute its owner plan when the link is pinned there.
 	ownerProject, parent := create("拥有重叠子计划的项目", "scope-task")
-	child, err := repo.CreateRecord(ctx, admin, ownerProject.ID, store.CreateRecordInput{
+	child, err := createRecordForTest(repo, ctx, admin, ownerProject.ID, store.CreateRecordInput{
 		TypeID: "scope-task", Title: "重叠子计划", OwnerID: parent.ID,
 	}, "")
 	must(t, err)

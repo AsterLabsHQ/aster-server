@@ -90,7 +90,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 	drainRecordImports(t, ctx, importer, 10)
 
 	// 2. Manual CreateRecord must NOT carry origin or importId.
-	manual, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	manual, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "bug",
 		Title:  "手工创建条目",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
@@ -361,7 +361,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	}
 
 	// Now create 1 manual work item: BOTH rule-default and rule-imported must fire.
-	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "bug",
 		Title:  "手工触发自动化",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
@@ -538,7 +538,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	must(t, err)
 	for _, rec := range ws.Records {
 		if len(rec.AssigneeIDs) > 0 {
-			_, err = repo.UpdateRecord(ctx, admin, project.ID, rec.ID, store.UpdateRecordInput{
+			_, err = updateRecordForTest(repo, ctx, admin, project.ID, rec.ID, store.UpdateRecordInput{
 				Revision:    rec.Revision,
 				AssigneeIDs: []string{},
 			})

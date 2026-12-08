@@ -73,11 +73,11 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 			NotificationTemplate: &store.NotificationTemplate{Title: "{{workItem.title}}"}},
 	})
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "规则通知来源"}, "")
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "规则通知来源"}, "")
 	must(t, err)
 	enqueue := func(t *testing.T, title string) store.NotificationChannelDeliveryReceipt {
 		t.Helper()
-		item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
+		item, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
 		must(t, err)
 		drainAutomation(t, ctx, repo)
 		runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.RecordPageQuery{})
@@ -232,7 +232,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		case <-bounded.Done():
 			t.Fatalf("worker did not reach the sender: %v", bounded.Err())
 		}
-		_, err := repo.CreateRecord(bounded, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "并发新建工作项"}, "")
+		_, err := createRecordForTest(repo, bounded, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "并发新建工作项"}, "")
 		must(t, err)
 		off, on := false, true
 		disabled, err := channels.UpdateSpaceNotificationChannel(bounded, openPlatformSubject(admin), admin.RequestID, project.SpaceID, channel.ID, notificationfixture.UpdateNotificationChannelInput{

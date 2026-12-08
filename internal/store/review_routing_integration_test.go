@@ -110,7 +110,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 	// requirement creates a review whose API element has already concluded with elementConclusion.
 	requirement := func(title, elementConclusion string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: title,
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: title,
 			Values:          map[string]json.RawMessage{"highload": json.RawMessage("false")},
 			RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 		must(t, err)
@@ -126,7 +126,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 				}
 				record, err := readWorkItemRecord(repo, ctx, admin, project.ID, element.RecordID)
 				must(t, err)
-				_, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision,
+				_, err = updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision,
 					RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
 				must(t, err)
 				must(t, act(record.ID, "decide", elementConclusion))

@@ -59,7 +59,7 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 			}
 			input.RoleAssignments = map[string][]string{roleID: {member.MemberID}}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -168,7 +168,7 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	}
 	other := createLinkTestProject(t, repo, admin, "相同关联标识的隔离项目")
 	// IDs are local to the project. Make only the cursor's project differ.
-	peer, err := repo.CreateRecord(ctx, admin, other.ID, store.CreateRecordInput{TypeID: "bug", Title: "为隔离项目生成流程快照"}, "")
+	peer, err := createRecordForTest(repo, ctx, admin, other.ID, store.CreateRecordInput{TypeID: "bug", Title: "为隔离项目生成流程快照"}, "")
 	must(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO records (tenant_id,project_id,id,type_id,title,status,config_revision,flow_key)
 		SELECT tenant_id,project_id,$3,type_id,'其他项目同一标识',status,config_revision,flow_key FROM records
@@ -241,7 +241,7 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 			must(t, err)
 			input.Values = map[string]json.RawMessage{"priority": value}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -413,7 +413,7 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	_, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(app), prepared)
 	must(t, err)
 	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(write), project.ID, selectorLink))
-	_, err = repo.UpdateRecord(ctx, write, project.ID, eligible.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, write, project.ID, eligible.ID, store.UpdateRecordInput{
 		Revision: eligible.Revision, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)},
 	})
 	must(t, err)

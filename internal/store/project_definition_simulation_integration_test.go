@@ -61,7 +61,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	actual, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "保留已发布配置的正在处理的工作项"}, "")
+	actual, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "保留已发布配置的正在处理的工作项"}, "")
 	must(t, err)
 	actual, err = readWorkItemRecord(repo, ctx, owner, project.ID, actual.ID)
 	must(t, err)
@@ -256,7 +256,7 @@ func TestProjectDefinitionSimulationUsesProjectTaskTemplatesOnPostgres(t *testin
 	}}
 	overlay, err := definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(active))
 	must(t, err)
-	fixture, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "当前定义仍可创建工序"}, "")
+	fixture, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "当前定义仍可创建工序"}, "")
 	must(t, err)
 	if fixture.WorkflowID != "regular" {
 		t.Fatalf("published configuration setup is invalid: %+v", fixture)

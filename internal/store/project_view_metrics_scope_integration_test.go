@@ -74,7 +74,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 	}
 	makeIssue := func(title, line string, owners []string, amount, eligible, sealed string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "issue", Title: title, BusinessLineID: line, AssigneeIDs: owners,
 			Values: map[string]json.RawMessage{
 				"amount": json.RawMessage(amount), "eligible": json.RawMessage(eligible),
@@ -97,7 +97,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 	wrongFormula := makeIssue("release delivery wrong view formula", "delivery", owners, "100", "false", "false")
 	wrongStatus := makeIssue("release delivery closed", "delivery", owners, "100", "true", "false")
 	closed := "closed"
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, wrongStatus.ID, store.UpdateRecordInput{Revision: wrongStatus.Revision, Status: &closed})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, wrongStatus.ID, store.UpdateRecordInput{Revision: wrongStatus.Revision, Status: &closed})
 	must(t, err)
 	pinned := []string{first.ID, second.ID, hidden.ID, wrongSavedSearch.ID, wrongChartSearch.ID,
 		wrongLine.ID, wrongAssignee.ID, wrongField.ID, wrongFormula.ID, wrongStatus.ID}

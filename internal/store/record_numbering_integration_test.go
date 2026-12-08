@@ -19,7 +19,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(projectID, kind, title, key string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, actor, projectID, store.CreateRecordInput{TypeID: kind, Title: title}, key)
+		item, err := createRecordForTest(repo, ctx, actor, projectID, store.CreateRecordInput{TypeID: kind, Title: title}, key)
 		must(t, err)
 		return item
 	}
@@ -62,7 +62,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_numbered_create_event
 		CHECK (event_type <> 'work_item.created') NOT VALID`)
 	must(t, err)
-	if _, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "中途失败"}, ""); err == nil {
+	if _, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "中途失败"}, ""); err == nil {
 		t.Fatal("expected a failed outbox write after number allocation")
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_numbered_create_event`)
@@ -159,7 +159,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	for _, title := range []string{"并行一", "并行二"} {
 		go func() {
 			<-started
-			item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
+			item, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
 			issued <- allocation{item, err}
 		}()
 	}
@@ -180,6 +180,6 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	if last := create(project.ID, "bug", "最大号码", ""); last.DisplayCode != "REQ-9223372036854775806" {
 		t.Fatalf("incorrect last representable number: %q", last.DisplayCode)
 	}
-	_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "号码耗尽"}, "")
+	_, err = createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "号码耗尽"}, "")
 	requireDomainError(t, err, http.StatusConflict, "record_number_series_exhausted")
 }

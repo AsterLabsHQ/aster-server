@@ -18,7 +18,10 @@ func (s *Store) withNotificationWriter(ctx context.Context) context.Context {
 }
 
 func notificationWriterFrom(ctx context.Context) notificationkit.Writer {
-	writer, _ := ctx.Value(notificationWriterKey{}).(notificationkit.Writer)
+	if writer, ok := ctx.Value(notificationWriterKey{}).(notificationkit.Writer); ok {
+		return writer
+	}
+	writer, _ := notificationkit.WriterFrom(ctx)
 	return writer
 }
 

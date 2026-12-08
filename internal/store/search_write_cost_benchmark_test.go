@@ -90,14 +90,14 @@ func TestSearchWriteCostOnPostgres(t *testing.T) {
 		}
 	}
 	for _, input := range inputs[:warmups] {
-		_, err := repo.CreateRecord(ctx, actor, project.ID, input, "")
+		_, err := createRecordForTest(repo, ctx, actor, project.ID, input, "")
 		must(t, err)
 	}
 	durations := make([]time.Duration, 0, count)
 	batchStart := time.Now()
 	for _, input := range inputs[warmups:] {
 		start := time.Now()
-		_, err := repo.CreateRecord(ctx, actor, project.ID, input, "")
+		_, err := createRecordForTest(repo, ctx, actor, project.ID, input, "")
 		durations = append(durations, time.Since(start))
 		must(t, err)
 	}
@@ -127,7 +127,7 @@ func TestSearchUpdateWriteCostOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	rec, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+	rec, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "bench_item",
 		Title:  "接口评审更新基准工作项",
 		Values: map[string]json.RawMessage{
@@ -143,7 +143,7 @@ func TestSearchUpdateWriteCostOnPostgres(t *testing.T) {
 		for i := range warmups {
 			in := build(i)
 			in.Revision = rev
-			updated, err := repo.UpdateRecord(ctx, actor, project.ID, rec.ID, in)
+			updated, err := updateRecordForTest(repo, ctx, actor, project.ID, rec.ID, in)
 			must(t, err)
 			rev = updated.Revision
 		}
@@ -153,7 +153,7 @@ func TestSearchUpdateWriteCostOnPostgres(t *testing.T) {
 			in := build(i)
 			in.Revision = rev
 			start := time.Now()
-			updated, err := repo.UpdateRecord(ctx, actor, project.ID, rec.ID, in)
+			updated, err := updateRecordForTest(repo, ctx, actor, project.ID, rec.ID, in)
 			durations = append(durations, time.Since(start))
 			must(t, err)
 			rev = updated.Revision

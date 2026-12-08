@@ -190,7 +190,7 @@ func assertExternalGanttPeer(t *testing.T, world authzWorkItemWorld, queryPath s
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "public-plan-task", Key: "public-plan-task", Name: "External task", IsTask: true})
 	configureGanttWorkflow(&definition.Workflows[0], "External intake")
 	donor := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor, store.CreateProjectInput{Name: "External schedule", SpaceID: world.project.SpaceID}, definition)).require(t)
-	donorRoot := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, donor.ID, store.CreateRecordInput{
+	donorRoot := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, donor.ID, store.CreateRecordInput{
 		TypeID: "ticket-donor", Title: "External plan", Values: map[string]json.RawMessage{"state-donor": json.RawMessage(`"done-donor"`)},
 	}, "")).require(t)
 	setGanttNodeSchedule(t, world, donor.ID, donorRoot.ID, store.Schedule{StartDate: "2026-06-08", DueDate: "2026-06-09"})
@@ -343,7 +343,7 @@ func setScheduleHTTPOverall(t *testing.T, world authzWorkItemWorld, path string,
 
 func createGanttTask(t *testing.T, world authzWorkItemWorld, projectID, rootID, kind, title, start, end string) store.Record {
 	t.Helper()
-	return authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, projectID, store.CreateRecordInput{
+	return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, projectID, store.CreateRecordInput{
 		TypeID: kind, Title: title, OwnerID: rootID, Schedule: &store.Schedule{StartDate: start, DueDate: end},
 	}, "")).require(t)
 }

@@ -43,7 +43,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 
 	makeBug := func(title, priority string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title,
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title,
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(priority)}}, "")
 		must(t, err)
 		return record
@@ -141,7 +141,7 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 		AND o.payload #>> '{actor,automationRunId}' = a.actor_automation_run_id
 		AND o.customer_payload #>> '{actor,automationRunId}' IS NULL`, 2)
 
-	actual, err = repo.UpdateRecord(ctx, admin, project.ID, matching.ID, store.UpdateRecordInput{
+	actual, err = updateRecordForTest(repo, ctx, admin, project.ID, matching.ID, store.UpdateRecordInput{
 		Revision: actual.Revision, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"manual"`)},
 	})
 	must(t, err)

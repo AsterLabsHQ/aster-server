@@ -15,6 +15,7 @@ import (
 	planningapi "ones.local/backend/internal/api/planning"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit"
 	"ones.local/backend/internal/domain/definition"
 	domainplanning "ones.local/backend/internal/domain/planning"
@@ -41,7 +42,7 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 		definition.WithViewsWriter(domainviews.Writer()),
 		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))),
 		definition.WithRecordNumberSeriesWriter(domainworkitem.PersistRecordNumberSeriesTx),
-		definition.WithTemplateSampleSeeder(store.DefinitionTemplateSampleSeeder(nil)),
+		definition.WithTemplateSampleSeeder(newWorkItemPipelineService(tx, nil, crossspacekit.Hooks{}).TemplateSampleSeeder()),
 		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),
 		definition.WithWorkflowUpgradeBatchExecutor(store.DefinitionWorkflowUpgradeExecutor(nil)),
 		definition.WithConfigRuntime(store.DefinitionConfigRuntime()),
@@ -61,7 +62,7 @@ func WithDefinitionStore(repo *store.Store) definition.Option {
 	return func(svc *definition.Service) {
 		definition.WithProjectEventAppender(definitionProjectEventAppender(repo))(svc)
 		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{repo: repo})(svc)
-		definition.WithTemplateSampleSeeder(store.DefinitionTemplateSampleSeeder(repo))(svc)
+		definition.WithTemplateSampleSeeder(newWorkItemPipelineService(nil, repo, repo.CrossSpaceHooks()).TemplateSampleSeeder())(svc)
 		definition.WithWorkflowUpgradeBatchExecutor(store.DefinitionWorkflowUpgradeExecutor(repo))(svc)
 	}
 }
@@ -121,10 +122,14 @@ func (c definitionProjectMemberCleanup) ClearMemberRecordRoles(ctx context.Conte
 	if err != nil {
 		return err
 	}
-	if c.repo == nil {
-		ctx = workitemkit.WithWriter(ctx, domainworkitem.Writer())
-	}
-	return store.ClearMemberRecordRolesTx(ctx, tx, c.repo, principal, projectID, memberID)
+	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
+		return store.AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
+	})
+	return domainworkitem.ClearMemberRecordRolesTx(ctx, tx, events, workitemkit.Actor{
+		Subject:   actor.Subject,
+		Bearer:    actor.Bearer,
+		RequestID: actor.RequestID,
+	}, projectID, memberID)
 }
 
 func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {

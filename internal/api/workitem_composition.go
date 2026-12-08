@@ -12,6 +12,8 @@ import (
 	workitemapi "ones.local/backend/internal/api/workitem"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/domain/definition"
+	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -20,42 +22,85 @@ import (
 	"ones.local/backend/internal/workitemkit"
 )
 
-// NewWorkItemService connects the workitem domain directly to domain/search
-// comment indexing and narrow transaction-bound project event, link, and
-// command collaborators.
+// NewWorkItemService connects the workitem domain directly to domain/search,
+// domain/definition record flow pinning, domain/review issue gates,
+// domain/crossspace hooks, narrow unextracted planning hooks, and the remaining
+// Phase-2 command hooks, and binds its transactional RecordPipeline onto repo.
 func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...domainworkitem.Option) *domainworkitem.Service {
-	all := make([]domainworkitem.Option, 0, len(opts)+4)
+	all := make([]domainworkitem.Option, 0, len(opts)+8)
 	all = append(all,
 		domainworkitem.WithSearchWriter(domainsearch.Writer()),
-		domainworkitem.WithProjectEvents(workitemkit.ProjectEventWriterFunc(workItemProjectEventAppender(repo))),
+		domainworkitem.WithRecordFlowWriter(definition.RecordFlowWriter()),
+		domainworkitem.WithReviewWriter(review.Writer()),
+		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
 		domainworkitem.WithLinkCollaborators(store.WorkItemLinkCollaborators(repo)),
+		domainworkitem.WithPlanningHooks(store.WorkItemPlanningHooks(repo)),
 		domainworkitem.WithRecordCommandEngine(store.WorkItemCommandEngine(repo)),
 	)
+	if repo != nil {
+		if hooks := repo.CrossSpaceHooks(); hooks.Writer.WriteInitialLinks != nil || hooks.OnProjectEvent != nil {
+			all = append(all, domainworkitem.WithCrossSpaceHooks(hooks))
+		}
+	} else if tx != nil && tx.DB() != nil {
+		all = append(all, domainworkitem.WithCrossSpaceHooks(NewCrossSpaceService(tx.DB()).Hooks()))
+	}
 	all = append(all, opts...)
-	return domainworkitem.NewService(tx, all...)
+	svc := domainworkitem.NewService(tx, all...)
+	if repo != nil {
+		repo.BindWorkItemPipeline(svc.Pipeline())
+	}
+	return svc
+}
+
+func newWorkItemPipelineService(tx *platformdb.TxManager, repo *store.Store, crossSpace crossspacekit.Hooks) *domainworkitem.Service {
+	opts := []domainworkitem.Option{
+		domainworkitem.WithSearchWriter(domainsearch.Writer()),
+		domainworkitem.WithRecordFlowWriter(definition.RecordFlowWriter()),
+		domainworkitem.WithReviewWriter(review.Writer()),
+		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
+		domainworkitem.WithPlanningHooks(store.WorkItemPlanningHooks(repo)),
+	}
+	if crossSpace.Writer.WriteInitialLinks != nil || crossSpace.OnProjectEvent != nil {
+		opts = append(opts, domainworkitem.WithCrossSpaceHooks(crossSpace))
+	}
+	return domainworkitem.NewService(tx, opts...)
 }
 
 func workItemPrincipal(actor workitemkit.Actor) (store.Principal, error) {
+	if actor.IsSystem() {
+		return store.Principal{TenantID: actor.SystemTenantID, RequestID: actor.RequestID}, nil
+	}
 	principal := store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: actor.RequestID}
 	if actor.Kind() == authz.Installation {
-		var err error
-		principal, err = store.PrincipalFromInstallationBearer(actor.Bearer)
-		if err != nil {
-			return store.Principal{}, invalidWorkItemApplicationToken()
+		if actor.Bearer != (authz.InstallationBearer{}) {
+			var err error
+			principal, err = store.PrincipalFromInstallationBearer(actor.Bearer)
+			if err != nil {
+				return store.Principal{}, invalidWorkItemApplicationToken()
+			}
+			principal.RequestID = actor.RequestID
+		} else {
+			principal.AppID = actor.Subject.ApplicationID()
+			principal.InstallationID = actor.Subject.InstallationID()
 		}
-		principal.RequestID = actor.RequestID
 	}
 	return principal, nil
 }
 
-func workItemProjectEventAppender(repo *store.Store) func(context.Context, *sql.Tx, workitemkit.Actor, string, string, workitemkit.ProjectEventResource, any) error {
-	return func(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
-		principal, err := workItemPrincipal(actor)
-		if err != nil {
-			return err
-		}
-		return store.AppendWorkItemProjectEventTx(ctx, tx, repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
+type workItemProjectEventWriter struct {
+	repo *store.Store
+}
+
+func (w workItemProjectEventWriter) AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
+	return w.AppendProjectEventWithChanges(ctx, tx, actor, projectID, eventType, resource, data, nil, nil)
+}
+
+func (w workItemProjectEventWriter) AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any, changes []workitemkit.RecordHistoryChange, syncAudit *workitemkit.CrossSpaceStatusAudit) error {
+	principal, err := workItemPrincipal(actor)
+	if err != nil {
+		return err
 	}
+	return store.AppendWorkItemProjectEventWithChangesTx(ctx, tx, w.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data, changes, syncAudit)
 }
 
 type workItemCrossSpaceAttachAdapter struct {

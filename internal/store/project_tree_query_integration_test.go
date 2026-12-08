@@ -58,7 +58,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 			values["category"] = json.RawMessage(`"regular"`)
 			values["rank"] = rank[title]
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, Values: values}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -73,7 +73,7 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	link(a, a2)
 	b := create("group", "B own match", true)
 	link(b, create("work", "B1 filtered child", false))
-	c, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	c, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "group", Title: "C context", Values: map[string]json.RawMessage{
 			"category": json.RawMessage(`"regular"`), "rank": json.RawMessage("9"),
 		},
@@ -186,12 +186,12 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	}
 	assertRows(query(formulaView, store.RecordTreeQuery{Limit: 1, ExpandDepth: 2, Cursor: formulaFirst.NextCursor}), b.ID)
 
-	task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "task", Title: "unique-task-search-token", OwnerID: a1.ID,
 		Values: map[string]json.RawMessage{"include": json.RawMessage("true")},
 	}, "")
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "task", Title: "Filtered task", OwnerID: c1.ID,
 		Values: map[string]json.RawMessage{"include": json.RawMessage("false")},
 	}, "")
@@ -226,7 +226,7 @@ func TestProjectTreeBatchExpansionIsBoundedOnPostgres(t *testing.T) {
 	definition := hierarchyTreeDefinition()
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "宽层级根项"}, "")
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "宽层级根项"}, "")
 	must(t, err)
 	_, err = db.ExecContext(ctx, `WITH added AS (
 		INSERT INTO records (tenant_id,project_id,id,type_id,title,status,config_revision,flow_key)

@@ -3,7 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
-	"time"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 // A flow worker mints a status command after checking the current rule, edge,
@@ -42,68 +43,38 @@ func crossSpaceStatusSystemActor(actor Principal, tenantID string) bool {
 }
 
 func (write crossSpaceStatusWrite) apply(ctx context.Context, access recordAccess) error {
-	update, err := normalizeRecordUpdate(access.actor, UpdateRecordInput{
-		Status: &write.to, Revision: write.revision, ExpectedConfigRevision: &write.configRevision,
-	})
+	pipeline, err := recordPipelineFrom(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = applyRecordUpdate(ctx, access, write.configRevision, write.job.TargetRecordID, update, false, &write)
+	accessCtx, err := workItemAccessFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
+	configRev := write.configRevision
+	status := write.to
+	_, err = pipeline.UpdateRecordTx(ctx, access.tx, workitemkit.UpdateRecordTxRequest{
+		Access:         accessCtx,
+		ConfigRevision: write.configRevision,
+		RecordID:       write.job.TargetRecordID,
+		Input: workitemkit.UpdateRecordTxInput{
+			Status:                 &status,
+			Revision:               write.revision,
+			ExpectedConfigRevision: &configRev,
+			CrossSpaceStatus: &workitemkit.CrossSpaceStatusWriteInput{
+				Tx:             write.tx,
+				JobID:          write.job.ID,
+				TenantID:       write.job.TenantID,
+				ProjectID:      write.job.TargetProjectID,
+				RecordID:       write.job.TargetRecordID,
+				WorkflowID:     write.workflowID,
+				FromStatus:     write.from,
+				ToStatus:       write.to,
+				ConfigRevision: write.configRevision,
+				Revision:       write.revision,
+				Cause:          workitemkit.AutomationCause{ProjectID: write.cause.ProjectID, RunID: write.cause.RunID},
+			},
+		},
+	})
 	return err
-}
-
-func (write crossSpaceStatusWrite) matches(ctx context.Context, access recordAccess, configRevision int64, recordID string, input recordUpdate, dryRun bool) bool {
-	return write.tx != nil && write.tx == access.tx && write.job.ID != "" && write.job.TenantID != "" &&
-		crossSpaceStatusSystemActor(access.actor, write.job.TenantID) && automationCauseFrom(ctx, access.tx, access.actor.TenantID) == write.cause &&
-		access.writing && !access.admin && !access.projectEditor &&
-		write.job.TargetProjectID == access.projectID && write.job.TargetRecordID == recordID &&
-		configRevision == write.configRevision && input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision == write.configRevision &&
-		input.Revision == write.revision && input.Status != nil && *input.Status == write.to &&
-		!dryRun && !input.batch && !input.scheduleProvided && !input.deferRecordAudienceCheck &&
-		input.Title == nil && input.Values == nil && input.TransitionValues == nil && input.BusinessLineID == nil &&
-		input.Schedule == nil && input.AssigneeIDs == nil && input.RoleAssignments == nil && input.RoleAppearanceOverrides == nil &&
-		input.roleAssignmentPatchID == "" && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
-}
-
-func (write crossSpaceStatusWrite) audit(archivedAt *time.Time, archiveOnEnter bool, cause automationCause) crossSpaceStatusAudit {
-	receipt := crossSpaceStatusAudit{
-		tx: write.tx, tenantID: write.job.TenantID, projectID: write.job.TargetProjectID, jobID: write.job.ID,
-		record: eventResource{Type: "work_item", ID: write.job.TargetRecordID, Revision: write.revision + 1},
-		from:   write.from, to: write.to, cause: cause,
-	}
-	if archiveOnEnter && archivedAt != nil {
-		receipt.archivedAt = *archivedAt
-	}
-	return receipt
-}
-
-type crossSpaceStatusAudit struct {
-	tx                         *sql.Tx
-	tenantID, projectID, jobID string
-	record                     eventResource
-	from, to                   string
-	archivedAt                 time.Time
-	cause                      automationCause
-}
-
-func (audit crossSpaceStatusAudit) syncJobID() string { return audit.jobID }
-
-func (audit crossSpaceStatusAudit) matches(tx *sql.Tx, actor Principal, projectID, eventType string, resource eventResource,
-	data any, changes []RecordHistoryChange, cause automationCause,
-) bool {
-	if tx == nil || audit.tx != tx || audit.jobID == "" || audit.tenantID == "" || !crossSpaceStatusSystemActor(actor, audit.tenantID) ||
-		cause != audit.cause || audit.projectID != projectID || resource != audit.record || resource.Type != "work_item" || resource.ID == "" ||
-		resource.Revision < 1 || len(changes) != 0 {
-		return false
-	}
-	switch eventType {
-	case "work_item.status_changed":
-		edge, ok := data.(map[string]any)
-		return ok && len(edge) == 2 && edge["previousStatus"] == audit.from && edge["status"] == audit.to
-	case "work_item.archived":
-		archive, ok := data.(map[string]time.Time)
-		return ok && len(archive) == 1 && !audit.archivedAt.IsZero() && archive["archivedAt"].Equal(audit.archivedAt)
-	default:
-		return false
-	}
 }

@@ -31,7 +31,7 @@ func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T
 	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "rich-note"})
 	_, err = publishProjectDefinition(ctx, repo, actor, project.ID, definition)
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "接口评审", Values: map[string]json.RawMessage{
 			"evidence":  json.RawMessage(`"初始 ＡＢＣ"`),
 			"rich-note": json.RawMessage(`"# 说明\n\n**接口内容**"`),
@@ -87,7 +87,7 @@ func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T
 	assertAbsent("comment", deleted.ID)
 
 	updatedTitle := "接口交付"
-	record, err = repo.UpdateRecord(ctx, actor, project.ID, record.ID, store.UpdateRecordInput{
+	record, err = updateRecordForTest(repo, ctx, actor, project.ID, record.ID, store.UpdateRecordInput{
 		Revision: record.Revision, Title: &updatedTitle, Values: map[string]json.RawMessage{"evidence": json.RawMessage("null")},
 	})
 	must(t, err)
@@ -114,7 +114,7 @@ func TestWorkItemSearchFragmentsFollowTransactionalWritesOnPostgres(t *testing.T
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_search_fixture_create
 		CHECK (event_type <> 'work_item.created') NOT VALID`)
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "事务回滚片段"}, "")
+	_, err = createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "事务回滚片段"}, "")
 	if err == nil {
 		t.Fatal("expected record creation to fail after staging its search fragment")
 	}
@@ -137,7 +137,7 @@ func TestRecordNodeSubmissionUpdatesSearchFragmentsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, actor, project.ID, nodeFlowConfiguration())
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "节点表单索引",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}, "qa": {actor.MemberID}},
 	}, "")
@@ -176,7 +176,7 @@ func TestSearchReindexRetainsUnboundDescriptionOnPostgres(t *testing.T) {
 	}
 	_, err = publishProjectDefinition(ctx, repo, actor, project.ID, projectDefinition)
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "article", Title: "说明记录",
 		Values: map[string]json.RawMessage{"body": json.RawMessage(`"**说明内容**"`), "category": json.RawMessage(`"metadata"`)},
 	}, "")

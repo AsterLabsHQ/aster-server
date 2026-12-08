@@ -195,16 +195,16 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	visibleReq, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	visibleReq, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "可见需求", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	hiddenReq, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	hiddenReq, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "隐藏需求",
 	}, "")
 	must(t, err)
 
-	bug1, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	bug1, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID:      "bug",
 		Title:       "可导入导出测试",
 		AssigneeIDs: []string{admin.MemberID, editor.MemberID},

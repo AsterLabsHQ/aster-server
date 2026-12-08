@@ -67,13 +67,13 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	create := func(title string, members ...string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title, AssigneeIDs: members}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title, AssigneeIDs: members}, "")
 		must(t, err)
 		return record
 	}
 	source := create("confidential-source-title", lin.MemberID)
 	sourceEvent := statusAutomationEventID(t, db, admin, project, source, eventType)
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, source.ID,
+	updated, err := updateRecordForTest(repo, ctx, admin, project.ID, source.ID,
 		store.UpdateRecordInput{Revision: source.Revision, AssigneeIDs: []string{zhou.MemberID, chen.MemberID}})
 	must(t, err)
 	withoutRecipients := create("暂未分配负责人")
@@ -223,10 +223,10 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	if restored := inbox(zhou); len(restored.Items) != 1 || restored.UnreadCount != 1 {
 		t.Fatalf("hidden receipt was changed or lost during permission adjustment: %+v", restored)
 	}
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, source.ID,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, source.ID,
 		store.UpdateRecordInput{Revision: actual.Revision, AssigneeIDs: []string{chen.MemberID}})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, blockedRecord.ID,
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, blockedRecord.ID,
 		store.UpdateRecordInput{Revision: blockedRecord.Revision, AssigneeIDs: []string{}})
 	must(t, err)
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, zhou.MemberID))
@@ -266,7 +266,7 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	when := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour).Add(12 * time.Hour)
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "有明确排期的交付项", AssigneeIDs: []string{recipient.MemberID},
 		Schedule: &store.Schedule{DueDate: when.Format(time.DateOnly)},
 	}, "")

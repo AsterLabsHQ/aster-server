@@ -22,7 +22,7 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(typ, owner, title string) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: typ, OwnerID: owner, Title: title}, "")
+		row, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: typ, OwnerID: owner, Title: title}, "")
 		must(t, err)
 		return row
 	}
@@ -86,11 +86,11 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	assertProjected(false, false)
 
 	started, done := "in_progress", "done"
-	_, err = repo.UpdateRecord(ctx, actor, project.ID, taskTarget.ID, store.UpdateRecordInput{Revision: taskTarget.Revision, Status: &started})
+	_, err = updateRecordForTest(repo, ctx, actor, project.ID, taskTarget.ID, store.UpdateRecordInput{Revision: taskTarget.Revision, Status: &started})
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete")
-	mixedTarget, err = repo.UpdateRecord(ctx, actor, project.ID, mixedTarget.ID, store.UpdateRecordInput{Revision: mixedTarget.Revision, Status: &started})
+	mixedTarget, err = updateRecordForTest(repo, ctx, actor, project.ID, mixedTarget.ID, store.UpdateRecordInput{Revision: mixedTarget.Revision, Status: &started})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, actor, project.ID, mixedTarget.ID, store.UpdateRecordInput{Revision: mixedTarget.Revision, Status: &done})
+	_, err = updateRecordForTest(repo, ctx, actor, project.ID, mixedTarget.ID, store.UpdateRecordInput{Revision: mixedTarget.Revision, Status: &done})
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
 
 	input := store.RecordPlanScheduleInput{AnchorDate: "2026-12-07", Direction: "forward"}

@@ -37,22 +37,22 @@ func exerciseConfigurableProjects(t *testing.T, db *sql.DB, repo *store.Store, a
 	}}
 	config, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "缺少必填字段"}, "")
+	_, err = createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "缺少必填字段"}, "")
 	requireStatus(t, err, http.StatusBadRequest)
 	input := store.CreateRecordInput{
 		TypeID: "requirement", Title: "支付页改版", Values: map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)},
 		AssigneeIDs: []string{actor.MemberID},
 	}
-	requirement, err := repo.CreateRecord(ctx, actor, project.ID, input, "")
+	requirement, err := createRecordForTest(repo, ctx, actor, project.ID, input, "")
 	must(t, err)
 	if requirement.Status != "backlog" || len(requirement.AssigneeIDs) != 1 {
 		t.Fatalf("wrong configured status or assignment: %+v", requirement)
 	}
-	bug, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "按钮不可用"}, "")
+	bug, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "按钮不可用"}, "")
 	must(t, err)
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, store.Link{RelationID: "requirement-bugs", SourceID: requirement.ID, TargetID: bug.ID})
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "task", Title: "独立任务"}, "")
+	_, err = createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "task", Title: "独立任务"}, "")
 	must(t, err)
 
 	portable, err := viewsServiceForTest(repo).CreateView(ctx, viewsActorForTest(actor), project.ID, store.ViewInput{
@@ -95,12 +95,12 @@ func exerciseConfigurableProjects(t *testing.T, db *sql.DB, repo *store.Store, a
 	editable.Workflow.Transitions = []store.WorkflowTransition{{From: "backlog", To: "review"}, {From: "review", To: "implementing"}, {From: "implementing", To: "released"}}
 	config, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 	must(t, err)
-	newRecord, err := repo.CreateRecord(ctx, actor, project.ID, input, "")
+	newRecord, err := createRecordForTest(repo, ctx, actor, project.ID, input, "")
 	must(t, err)
 	implementing := "implementing"
-	_, err = repo.UpdateRecord(ctx, actor, project.ID, newRecord.ID, store.UpdateRecordInput{Revision: newRecord.Revision, Status: &implementing})
+	_, err = updateRecordForTest(repo, ctx, actor, project.ID, newRecord.ID, store.UpdateRecordInput{Revision: newRecord.Revision, Status: &implementing})
 	requireStatus(t, err, http.StatusConflict)
-	updated, err := repo.UpdateRecord(ctx, actor, project.ID, requirement.ID, store.UpdateRecordInput{Revision: requirement.Revision, Status: &implementing,
+	updated, err := updateRecordForTest(repo, ctx, actor, project.ID, requirement.ID, store.UpdateRecordInput{Revision: requirement.Revision, Status: &implementing,
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)}})
 	must(t, err)
 	if updated.Status != implementing || string(updated.Values["priority"]) != `"normal"` {
@@ -118,9 +118,9 @@ func exerciseContentTemplate(t *testing.T, repo *store.Store, actor store.Princi
 	ctx := t.Context()
 	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "制作项目", TemplateID: "content"})
 	must(t, err)
-	shot, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "SH100"}, "")
+	shot, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "SH100"}, "")
 	must(t, err)
-	cast, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+	cast, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "asset", Title: "主角", Values: map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)},
 	}, "")
 	must(t, err)
@@ -128,15 +128,15 @@ func exerciseContentTemplate(t *testing.T, repo *store.Store, actor store.Princi
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, link)
 	must(t, err)
 	edit := store.UpdateRecordInput{Revision: cast.Revision, Values: map[string]json.RawMessage{"asset_class": json.RawMessage(`"prop"`)}}
-	_, err = repo.UpdateRecord(ctx, actor, project.ID, cast.ID, edit)
+	_, err = updateRecordForTest(repo, ctx, actor, project.ID, cast.ID, edit)
 	requireStatus(t, err, http.StatusConflict)
 	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, link))
 	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(actor), project.ID, link))
-	prop, err := repo.UpdateRecord(ctx, actor, project.ID, cast.ID, edit)
+	prop, err := updateRecordForTest(repo, ctx, actor, project.ID, cast.ID, edit)
 	must(t, err)
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(actor), project.ID, store.Link{RelationID: "props", SourceID: shot.ID, TargetID: prop.ID})
 	must(t, err)
-	task, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+	task, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "task", Title: "制作道具", OwnerID: prop.ID, AssigneeIDs: []string{actor.MemberID},
 	}, "")
 	must(t, err)

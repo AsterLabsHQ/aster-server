@@ -29,7 +29,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -127,7 +127,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	templateID := config.TaskTemplates[0].ID
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "研发计划"}, "")
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "研发计划"}, "")
 	must(t, err)
 	preview := func(actor store.Principal, date, direction string) (store.TaskTemplateSchedulePreview, error) {
 		return repo.PreviewTaskTemplateSchedule(ctx, actor, project.ID, parent.ID, templateID,
@@ -200,7 +200,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	create := store.CreateRecordInput{TypeID: "requirement", Title: "新排期", TaskTemplate: &store.CreateRecordTaskTemplateInput{
 		ID: templateID, AnchorDate: "2026-12-03", ScheduleDirection: "backward", ExpectedCalendarRevision: &forward.CalendarRevision,
 	}}
-	_, err = repo.CreateRecord(ctx, admin, project.ID, create, "workday-calendar-idempotency")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, create, "workday-calendar-idempotency")
 	requireDomainError(t, err, http.StatusConflict, "stale_work_calendar_revision")
 	workspace, err := readWorkItemWorkspace(repo, ctx, admin, project.ID)
 	must(t, err)
@@ -208,7 +208,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		t.Fatalf("stale calendar left partial records: %d", len(workspace.Records))
 	}
 	create.TaskTemplate.ExpectedCalendarRevision = &updated.Revision
-	created, err := repo.CreateRecord(ctx, admin, project.ID, create, "workday-calendar-idempotency")
+	created, err := createRecordForTest(repo, ctx, admin, project.ID, create, "workday-calendar-idempotency")
 	must(t, err)
 	if created.TaskTemplateApplication == nil || len(created.TaskTemplateApplication.TaskIDs) != len(backward.Items) {
 		t.Fatalf("creation did not apply the configured template: %+v", created)
@@ -219,7 +219,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		t.Fatalf("creation did not use the latest calendar: %+v", worked.Schedule)
 	}
 	create.TaskTemplate.ExpectedCalendarRevision = &forward.CalendarRevision
-	receipt, err := repo.CreateRecord(ctx, admin, project.ID, create, "workday-calendar-idempotency")
+	receipt, err := createRecordForTest(repo, ctx, admin, project.ID, create, "workday-calendar-idempotency")
 	must(t, err)
 	if receipt.ID != created.ID || !reflect.DeepEqual(receipt.TaskTemplateApplication, created.TaskTemplateApplication) {
 		t.Fatalf("creation retry did not preserve application receipt: %+v", receipt)
@@ -235,7 +235,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		t.Fatalf("project template copy lost baseline workdays: %+v", copied.Items)
 	}
 
-	archived, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "已归档计划"}, "")
+	archived, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "已归档计划"}, "")
 	must(t, err)
 	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
@@ -267,7 +267,7 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 	templateID := config.TaskTemplates[0].ID
 	create := func(title string, options *store.CreateRecordTaskTemplateInput, key string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "requirement", Title: title, TaskTemplate: options,
 		}, key)
 		must(t, err)
@@ -365,13 +365,13 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 
 	docs := applied.Items[1]
 	started, done := "in_progress", "done"
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, docs.ID, store.UpdateRecordInput{Revision: docs.Revision, Status: &started})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, docs.ID, store.UpdateRecordInput{Revision: docs.Revision, Status: &started})
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete")
 	build := applied.Items[0]
-	build, err = repo.UpdateRecord(ctx, admin, project.ID, build.ID, store.UpdateRecordInput{Revision: build.Revision, Status: &started})
+	build, err = updateRecordForTest(repo, ctx, admin, project.ID, build.ID, store.UpdateRecordInput{Revision: build.Revision, Status: &started})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, build.ID, store.UpdateRecordInput{Revision: build.Revision, Status: &done})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, build.ID, store.UpdateRecordInput{Revision: build.Revision, Status: &done})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, docs.ID, store.UpdateRecordInput{Revision: docs.Revision, Status: &started})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, docs.ID, store.UpdateRecordInput{Revision: docs.Revision, Status: &started})
 	must(t, err)
 }

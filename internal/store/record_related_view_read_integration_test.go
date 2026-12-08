@@ -74,7 +74,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(actor store.Principal, project store.Project, kind, title, time string, fields map[string]json.RawMessage) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, Values: fields}, "")
+		item, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, Values: fields}, "")
 		must(t, err)
 		_, err = db.ExecContext(ctx, `UPDATE records SET created_at=$1::timestamptz WHERE tenant_id=$2 AND project_id=$3 AND id=$4`, time, admin.TenantID, project.ID, item.ID)
 		must(t, err)
@@ -89,7 +89,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	privatePeer := create(admin, peerProject, "delivery", "受限交付", "2025-01-04T00:00:00Z", peerFields)
 	olderPeer := create(member, peerProject, "delivery", "早期交付", older, peerFields)
 	for _, item := range []store.Record{visiblePeer, privatePeer, olderPeer} {
-		_, err := repo.UpdateRecord(ctx, admin, peerProject.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+		_, err := updateRecordForTest(repo, ctx, admin, peerProject.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 			Values: map[string]json.RawMessage{"secret-actual": json.RawMessage(`"内部加急原因"`)}})
 		must(t, err)
 	}

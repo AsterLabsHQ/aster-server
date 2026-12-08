@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 // A type and selected workflow share one snapshot per project revision.
@@ -133,18 +135,6 @@ func normalizeRecordRoles(input map[string][]string) (map[string][]string, error
 	return assignments, nil
 }
 
-func validateRecordRoles(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, definitions []ProjectRoleDefinition, input map[string][]string) (map[string][]string, error) {
-	return validateRecordRoleAssignments(ctx, tx, actor, projectID, definitions, input, nil, false)
-}
-
-func validateRecordRoleAssignments(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, definitions []ProjectRoleDefinition,
-	input, retained map[string][]string, requireEditor bool) (map[string][]string, error) {
-	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, true); err != nil {
-		return nil, err
-	}
-	return checkRecordRoleAssignments(ctx, tx, actor.TenantID, projectID, definitions, input, retained, requireEditor)
-}
-
 func checkRecordRoleAssignments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, definitions []ProjectRoleDefinition,
 	input, retained map[string][]string, requireEditor bool) (map[string][]string, error) {
 	byID := indexBy(definitions, func(role ProjectRoleDefinition) string { return role.ID })
@@ -214,10 +204,6 @@ func changedRecordRoles(before, after map[string][]string) []string {
 	return ids
 }
 
-func appendRecordRolesChanged(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, changedRoleIDs []string) error {
-	return appendEvent(ctx, tx, actor, projectID, recordRolesChangedEvent, recordResource(record), map[string][]string{"roleIds": changedRoleIDs})
-}
-
 type recordRolesChangedData struct {
 	RoleIDs []string `json:"roleIds"`
 	before  *Record
@@ -227,49 +213,18 @@ func roleChangeEventData(data any) recordRolesChangedData {
 	switch fields := data.(type) {
 	case recordRolesChangedData:
 		return fields
+	case workitemkit.RecordRolesChangedEventData:
+		var before *Record
+		if fields.Before != nil {
+			converted := storeRecordFromWorkItem(*fields.Before)
+			before = &converted
+		}
+		return recordRolesChangedData{RoleIDs: fields.RoleIDs, before: before}
 	case map[string][]string:
 		return recordRolesChangedData{RoleIDs: fields["roleIds"]}
 	default:
 		return recordRolesChangedData{}
 	}
-}
-
-func appendRecordRolesChangedFrom(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, before, record Record, roleIDs []string) error {
-	data := recordRolesChangedData{RoleIDs: roleIDs, before: &before}
-	return appendEvent(ctx, tx, actor, projectID, recordRolesChangedEvent, recordResource(record), data)
-}
-
-func clearMemberRecordRoles(ctx context.Context, tx *sql.Tx, actor Principal, projectID, memberID string) error {
-	assignmentWriter, err := recordAssignmentWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	recordWriter, err := recordCommandWriterFrom(ctx)
-	if err != nil {
-		return err
-	}
-	changes, err := assignmentWriter.RemoveMemberRecordRolesTx(ctx, tx, actor.TenantID, projectID, memberID)
-	if err != nil {
-		return err
-	}
-	for _, item := range changes {
-		record := Record{ID: item.RecordID}
-		attempts, err := invalidateRecordNodeMemberVotes(ctx, tx, actor.TenantID, projectID, record.ID, memberID)
-		if err != nil {
-			return err
-		}
-		record.Revision, err = recordWriter.IncrementRecordRevisionTx(ctx, tx, actor.TenantID, projectID, record.ID)
-		if err != nil {
-			return err
-		}
-		if err := appendRecordRolesChanged(ctx, tx, actor, projectID, record, item.RoleIDs); err != nil {
-			return err
-		}
-		if err := appendRecordNodeConfirmationsRevoked(ctx, tx, actor, projectID, record, attempts); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func authorizeRecordTransition(actor Principal, record Record, status string) (*RecordTransitionForm, error) {

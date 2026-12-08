@@ -42,7 +42,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "双人会签",
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "双人会签",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {second.MemberID}}}, "")
 	must(t, err)
 	read := func(actor store.Principal) store.RecordNodeFlow {
@@ -144,7 +144,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}
 	setEvidence := func(value string) {
 		t.Helper()
-		_, err := repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{
+		_, err := updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{
 			Revision: read(owner).Revision, Values: map[string]json.RawMessage{"evidence": json.RawMessage(value)},
 		})
 		must(t, err)
@@ -207,7 +207,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	// A role-scope selection regains eligibility with the same role, but not its old vote.
 	updateScope := func(ids ...string) {
 		t.Helper()
-		_, err := repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{
+		_, err := updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{
 			Revision: read(owner).Revision, RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": ids},
 		})
 		must(t, err)

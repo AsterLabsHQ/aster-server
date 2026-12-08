@@ -80,9 +80,9 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID}},
 	})
 	must(t, err)
-	anchor, err := repo.CreateRecord(ctx, admin, left.ID, store.CreateRecordInput{TypeID: "bug", Title: "需求待发版"}, "")
+	anchor, err := createRecordForTest(repo, ctx, admin, left.ID, store.CreateRecordInput{TypeID: "bug", Title: "需求待发版"}, "")
 	must(t, err)
-	peer, err := repo.CreateRecord(ctx, admin, right.ID, store.CreateRecordInput{TypeID: "bug", Title: "待选择发布"}, "")
+	peer, err := createRecordForTest(repo, ctx, admin, right.ID, store.CreateRecordInput{TypeID: "bug", Title: "待选择发布"}, "")
 	must(t, err)
 	counts := func() [3]int {
 		t.Helper()
@@ -100,7 +100,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	if len(candidates.Items) != 1 || candidates.Items[0].ID != peer.ID || candidates.ViewGuard == nil {
 		t.Fatalf("stored default did not qualify for the view: %+v", candidates)
 	}
-	_, err = repo.UpdateRecord(ctx, admin, right.ID, peer.ID, store.UpdateRecordInput{Revision: peer.Revision,
+	_, err = updateRecordForTest(repo, ctx, admin, right.ID, peer.ID, store.UpdateRecordInput{Revision: peer.Revision,
 		Values: map[string]json.RawMessage{"ready-id": json.RawMessage(`false`)}})
 	must(t, err)
 	before := counts()
@@ -135,7 +135,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 			t.Fatalf("missing valid target option: %+v", options)
 		}
 		option := options.Items[0]
-		return repo.CreateRecord(ctx, editor, right.ID, store.CreateRecordInput{TypeID: "bug", Title: title, Values: values,
+		return createRecordForTest(repo, ctx, editor, right.ID, store.CreateRecordInput{TypeID: "bug", Title: title, Values: values,
 			ExpectedConfigRevision:                  &option.ConfigRevision,
 			ExpectedCrossSpaceFieldBindingsRevision: &option.CrossSpaceFieldBindingsRevision,
 			CrossSpaceRelatedView:                   &store.CreateRecordCrossSpaceRelatedView{AnchorProjectID: left.ID, AnchorRecordID: anchor.ID, CrossSpaceRelatedViewGuard: *options.Guard},
@@ -160,7 +160,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 
 	seed := func(title, ready, proof string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, right.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, right.ID, store.CreateRecordInput{
 			TypeID: "bug", Title: title, Values: map[string]json.RawMessage{
 				"ready-id": json.RawMessage(ready), proofFieldID: json.RawMessage(proof),
 			},

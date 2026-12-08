@@ -1,54 +1,21 @@
 package store
 
 import (
-	"encoding/base64"
-	"encoding/json"
-	"time"
-
 	"ones.local/backend/internal/viewskit"
 )
 
 type (
+	RecordPageQuery     = viewskit.RecordPageQuery
 	ViewRecycleBinEntry = viewskit.ViewRecycleBinEntry
 	ViewRecycleBinPage  = viewskit.ViewRecycleBinPage
 )
 
-type recycleBinPosition struct {
-	Scope     string     `json:"scope"`
-	DeletedAt *time.Time `json:"at"`
-	ID        string     `json:"id"`
-}
-
-func recycleBinPagination(input RecordPageQuery, actor Principal, kind, containerID string) (int, recycleBinPosition, error) {
-	limit, err := recordPageLimit(input.Limit)
-	if err != nil {
-		return 0, recycleBinPosition{}, err
+func recordPageLimit(limit int) (int, error) {
+	if limit == 0 {
+		return 50, nil
 	}
-	scopeBytes, err := json.Marshal([]string{actor.TenantID, actor.MemberID, kind, containerID})
-	if err != nil {
-		return 0, recycleBinPosition{}, err
+	if limit < 1 || limit > 100 {
+		return 0, invalid("invalid_limit", "每页工作项数量须为 1 至 100")
 	}
-	scope := recordQueryChecksum(scopeBytes)
-	if input.Cursor == "" {
-		return limit, recycleBinPosition{Scope: scope}, nil
-	}
-	invalidCursor := invalid("invalid_cursor", "回收站分页标识无效")
-	if len(input.Cursor) > 512 {
-		return 0, recycleBinPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(input.Cursor)
-	var position recycleBinPosition
-	if err != nil || json.Unmarshal(raw, &position) != nil || position.Scope != scope || position.DeletedAt == nil ||
-		position.DeletedAt.IsZero() || !configIdentifier.MatchString(position.ID) {
-		return 0, recycleBinPosition{}, invalidCursor
-	}
-	return limit, position, nil
-}
-
-func recycleBinCursor(scope, id string, deletedAt time.Time) (string, error) {
-	encoded, err := json.Marshal(recycleBinPosition{Scope: scope, DeletedAt: &deletedAt, ID: id})
-	if err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(encoded), nil
+	return limit, nil
 }

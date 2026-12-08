@@ -39,7 +39,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(project, title, workflow string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project, store.CreateRecordInput{Title: title, TypeID: "bug", WorkflowID: workflow}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project, store.CreateRecordInput{Title: title, TypeID: "bug", WorkflowID: workflow}, "")
 		must(t, err)
 		return record
 	}

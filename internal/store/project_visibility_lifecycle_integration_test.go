@@ -55,7 +55,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	subscription, err = openPlatformTestService(repo).ActivateVerifiedWebhook(ctx, openPlatformEventActor(app), prepared)
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Pinned work"}, "")
+	_, err = createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Pinned work"}, "")
 	must(t, err)
 	job, err := openPlatformTestService(repo).LeaseWebhookDelivery(ctx)
 	must(t, err)
@@ -101,7 +101,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 		assertListed(actor, false)
 		_, err = queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-		_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Blocked write"}, "")
+		_, err = createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Blocked write"}, "")
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	}
 	grants, err := openPlatformTestService(repo).ApplicationProjectGrants(ctx, openPlatformSubject(owner), credential.Installation.ID)

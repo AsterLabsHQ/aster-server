@@ -62,7 +62,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "issue", Title: "两种角色都有确认资格", RoleAssignments: map[string][]string{
 			"qa": {reviewer.MemberID}, "engineering": {reviewer.MemberID}, "owner": {editor.MemberID},
 		},
@@ -96,21 +96,21 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	if len(appForm.RoleAppearanceOptions) != 0 {
 		t.Fatalf("application received member-only role options: %+v", appForm.RoleAppearanceOptions)
 	}
-	latest, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "新版限制切换"}, "")
+	latest, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "新版限制切换"}, "")
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, latest.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, latest.ID, store.UpdateRecordInput{
 		Revision: latest.Revision, RoleAppearanceOverrides: map[string]bool{"qa": false},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_appearance_override")
 
 	change := func(actor store.Principal, id string, revision int64, roleID string, enable bool) (store.Record, error) {
-		return repo.UpdateRecord(ctx, actor, project.ID, id, store.UpdateRecordInput{
+		return updateRecordForTest(repo, ctx, actor, project.ID, id, store.UpdateRecordInput{
 			Revision: revision, RoleAppearanceOverrides: map[string]bool{roleID: enable},
 		})
 	}
 	_, err = change(app, item.ID, confirmation.Revision, "qa", false)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: confirmation.Revision, RoleAppearanceOverrides: map[string]bool{"qa": false},
 		RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 	})
@@ -145,7 +145,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	_, err = change(editor, item.ID, removed.Revision, "qa", false)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 
-	private, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	private, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "private", Title: "撤权事务验收", RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 	}, "")
 	must(t, err)

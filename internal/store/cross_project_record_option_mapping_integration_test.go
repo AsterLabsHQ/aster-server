@@ -66,7 +66,7 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 			values[checksField], err = json.Marshal(checks)
 			must(t, err)
 		}
-		result, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: name, Values: values}, "")
+		result, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: name, Values: values}, "")
 		must(t, err)
 		return result
 	}

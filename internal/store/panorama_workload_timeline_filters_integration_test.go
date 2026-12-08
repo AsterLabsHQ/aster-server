@@ -51,7 +51,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	}
 	parent := func(projectID, member, name string, intake, build int) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, projectID, store.CreateRecordInput{TypeID: "delivery", Title: name,
+		item, err := createRecordForTest(repo, ctx, admin, projectID, store.CreateRecordInput{TypeID: "delivery", Title: name,
 			RoleAssignments: map[string][]string{"lead": {member}, "developer": {member}},
 		}, "")
 		must(t, err)
@@ -67,7 +67,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	}
 	ordinary := func(projectID, parentID, member, title string, plan *store.Schedule) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, projectID, store.CreateRecordInput{TypeID: "timeline-task", Title: title,
+		task, err := createRecordForTest(repo, ctx, admin, projectID, store.CreateRecordInput{TypeID: "timeline-task", Title: title,
 			OwnerID: parentID, AssigneeIDs: []string{member}, Schedule: plan,
 		}, "")
 		must(t, err)

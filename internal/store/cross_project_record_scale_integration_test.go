@@ -82,14 +82,14 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 				rank = &value
 				values[rankID] = json.RawMessage(strconv.Itoa(value))
 			}
-			record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind.ID, Title: "验收 " + term, Values: values}, "")
+			record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind.ID, Title: "验收 " + term, Values: values}, "")
 			must(t, err)
 			createdAt := startingTime.Add(time.Duration(index/3) * time.Second)
 			_, err = db.ExecContext(ctx, `UPDATE records SET created_at=$1 WHERE (tenant_id,project_id,id)=($2,$3,$4)`,
 				createdAt, admin.TenantID, project.ID, record.ID)
 			must(t, err)
 			if typeIndex == 0 {
-				_, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind.ID, Title: "仅匹配来源 " + term, Values: values}, "")
+				_, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind.ID, Title: "仅匹配来源 " + term, Values: values}, "")
 				must(t, err)
 			}
 			query := workitemqueryfixture.RecordQueryInput{Search: term}

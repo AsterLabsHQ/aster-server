@@ -3,10 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"maps"
 	"slices"
-	"strings"
 
 	"ones.local/backend/internal/crossspacekit"
 )
@@ -14,88 +12,6 @@ import (
 type CrossSpaceFieldValue = crossspacekit.CrossSpaceFieldValue
 
 type CrossSpaceFieldLinkGuard = crossspacekit.CrossSpaceFieldLinkGuard
-
-func normalizeCrossSpaceFieldValues(projectID string, input map[string][]CrossSpaceFieldValue) (map[string][]CrossSpaceFieldValue, error) {
-	return crossspacekit.NormalizeFieldValues(projectID, input)
-}
-
-func (s *Store) writeRecordWithCrossSpaceProjects(ctx context.Context, actor Principal, projectID string,
-	values map[string][]CrossSpaceFieldValue, viewAnchorProject string, dateRuleProjects []string, fn func(*sql.Tx, int64, bool, bool) error) error {
-	targets := make(map[string]bool)
-	for _, endpoints := range values {
-		for _, endpoint := range endpoints {
-			targets[endpoint.ProjectID] = true
-		}
-	}
-	if viewAnchorProject != "" {
-		targets[viewAnchorProject] = true
-	}
-	return s.writeRecordWithLockedPeerProjects(ctx, actor, projectID, targets, dateRuleProjects, fn)
-}
-
-func (s *Store) writeRecordWithLockedPeerProjects(ctx context.Context, actor Principal, projectID string,
-	targets map[string]bool, dateRuleProjects []string, fn func(*sql.Tx, int64, bool, bool) error) error {
-	if len(targets) == 0 && len(dateRuleProjects) == 0 {
-		// Default templates can generate node tasks that depend on the active tenant directory.
-		return s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, revision int64) error {
-			return fn(tx, revision, true, true)
-		})
-	}
-	if automationExecutionForActor(ctx, actor) != nil {
-		return applicationOperationForbidden()
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return err
-	}
-	if len(dateRuleProjects) != 0 {
-		if err := lockCreateRecordDateRuleMemberAccount(ctx, tx, actor); err != nil {
-			return err
-		}
-	}
-	// Lock admitted projects in one stable order before app scope can lock the
-	// installation. Never take a peer project lock after the installation.
-	locked, err := lockRecordCreationProjects(ctx, tx, actor, projectID, targets, dateRuleProjects, false)
-	if err != nil {
-		return err
-	}
-	if !locked[projectID] {
-		revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
-		if err != nil {
-			return err
-		}
-		if revision == 0 {
-			return conflict("project_unpublished", "项目配置尚未发布")
-		}
-		return missing("project_not_found", "项目不存在或无法访问")
-	}
-	revision, err := projectRevisionForScope(ctx, tx, actor, projectID, ApplicationScopeWorkItemsWrite, true)
-	if err != nil {
-		return err
-	}
-	if revision == 0 {
-		return conflict("project_unpublished", "项目配置尚未发布")
-	}
-	// Missing peer grants are surfaced on new commands, after the anchor-only
-	// receipt can be safely replayed.
-	fieldsLocked := true
-	for peer := range targets {
-		fieldsLocked = fieldsLocked && locked[peer]
-	}
-	dateRulesLocked := true
-	for _, peer := range dateRuleProjects {
-		_, admitted := locked[peer]
-		dateRulesLocked = dateRulesLocked && admitted
-	}
-	if err := fn(tx, revision, fieldsLocked, dateRulesLocked); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
 
 // The result maps admitted project IDs to their lock mode. A shared date
 // source is readable, while only the anchor and explicit targets can be written.
@@ -153,72 +69,6 @@ func scanRecordCreationProjectID(row scanner) (string, error) {
 	var id string
 	err := row.Scan(&id)
 	return id, err
-}
-
-func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind ProjectWorkItemType, workflowID string,
-	values map[string][]CrossSpaceFieldValue, expectedRevision *int64, attachment *resolvedCrossSpaceViewAttachment) ([]CreateCrossSpaceRecordLinkInput, error) {
-	var links []CreateCrossSpaceRecordLinkInput
-	if attachment != nil {
-		if len(attachment.workflowIDs) != 0 && !slices.Contains(attachment.workflowIDs, workflowID) {
-			return nil, crossSpaceLinkUnavailable()
-		}
-		links = append(links, attachment.link)
-	}
-	if len(values) == 0 && expectedRevision == nil && !hasRequiredCrossSpaceField(kind, workflowID) {
-		return links, nil
-	}
-	snapshot, err := loadCrossSpaceFieldBindings(ctx, access.tx, access.actor.TenantID, access.projectID)
-	if err != nil {
-		return nil, err
-	}
-	if expectedRevision != nil && *expectedRevision != snapshot.Revision {
-		return nil, conflict("stale_cross_space_field_bindings_revision", "跨空间关联字段绑定已变更，请刷新表单并重新选择")
-	}
-	fields := indexBy(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) string { return field.ID })
-	bindings := crossSpaceFieldRelationIDs(snapshot.Bindings, kind.ID)
-	for id := range values {
-		if field, ok := fields[id]; !ok || !field.Applies("create", workflowID) {
-			return nil, invalid("invalid_cross_space_field", "跨空间关联字段未在当前创建表单或工作流中启用")
-		}
-	}
-	for _, field := range kind.CrossSpaceFields {
-		if !field.Applies("create", workflowID) {
-			continue
-		}
-		targets := values[field.ID]
-		if len(targets) == 0 && !field.RequiredOnCreate {
-			continue
-		}
-		relationID := bindings[field.ID]
-		if relationID == "" {
-			return nil, conflict("cross_space_field_unbound", "跨空间关联字段缺少项目绑定，请联系项目管理员")
-		}
-		linkedFromView := attachment != nil && attachment.link.RelationID == relationID
-		if len(targets) == 0 && !linkedFromView {
-			return nil, invalid("cross_space_field_required", "请填写必填的跨空间关联字段")
-		}
-		for _, target := range targets {
-			if linkedFromView && target.ProjectID == attachment.link.TargetProjectID && target.RecordID == attachment.link.TargetRecordID {
-				continue
-			}
-			revision, _, err := authorizeRecordForm(ctx, access.tx, access.actor, target.ProjectID, true)
-			var domain *Error
-			if (errors.As(err, &domain) && (domain.Status == 403 || domain.Status == 404)) || (err == nil && revision == 0) {
-				return nil, crossSpaceLinkUnavailable()
-			}
-			if err != nil {
-				return nil, err
-			}
-			links = append(links, CreateCrossSpaceRecordLinkInput{RelationID: relationID, TargetProjectID: target.ProjectID, TargetRecordID: target.RecordID})
-		}
-	}
-	if len(links) > crossspacekit.MaxCreateFieldValues {
-		return nil, crossspacekit.InvalidFieldValues()
-	}
-	// Separate installations can touch more than one of the same bilateral
-	// relations even when their project sets are disjoint.
-	slices.SortStableFunc(links, func(a, b CreateCrossSpaceRecordLinkInput) int { return strings.Compare(a.RelationID, b.RelationID) })
-	return links, nil
 }
 
 func hasRequiredCrossSpaceField(kind ProjectWorkItemType, workflowID string) bool {

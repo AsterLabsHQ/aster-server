@@ -59,11 +59,11 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "发布跟踪"}, "")
+	anchor, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "发布跟踪"}, "")
 	must(t, err)
 	issue := func(title, review string) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title,
+		row, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title,
 			Values: map[string]json.RawMessage{"review": json.RawMessage(`"` + review + `"`)},
 		}, "")
 		must(t, err)
@@ -129,19 +129,19 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 				ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision},
 		},
 	}
-	_, err = repo.CreateRecord(ctx, editor, project.ID, newIssue, createKey)
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, newIssue, createKey)
 	writeMismatch(err)
 	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{good.ID})
 	must(t, err)
 	newIssue.Title = "include-title guarded create"
-	created, err := repo.CreateRecord(ctx, editor, project.ID, newIssue, createKey)
+	created, err := createRecordForTest(repo, ctx, editor, project.ID, newIssue, createKey)
 	must(t, err)
 
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(editor), project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: blocked.ID})
 	must(t, err)
 	newIssue.Title = "excluded direct create"
 	newIssue.InitialLinks = []store.CreateRecordInitialLink{{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID}}
-	_, err = repo.CreateRecord(ctx, editor, project.ID, newIssue, "")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, newIssue, "")
 	must(t, err)
 	page, err := workItemServiceForTest(repo).ReadRecordRelatedView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, viewID, store.RecordPageQuery{})
 	must(t, err)
@@ -149,7 +149,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 		t.Fatalf("saved membership was not enforced by displayed rows: %+v", page)
 	}
 
-	conflicting, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "不同来源给出不同判定",
+	conflicting, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "不同来源给出不同判定",
 		Values: map[string]json.RawMessage{"review": json.RawMessage(`"include"`), "protected-review": json.RawMessage(`"exclude"`)},
 	}, "")
 	must(t, err)

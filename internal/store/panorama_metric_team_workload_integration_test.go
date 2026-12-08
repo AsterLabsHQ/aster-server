@@ -59,7 +59,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 			_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, role)
 			must(t, err)
 		}
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "delivery", Title: name,
 			RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {first.MemberID}},
 		}, "")
@@ -102,7 +102,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	setPublished(private, privateItem, store.RecordPlanNodeSchedule{NodeID: "intake", Schedule: schedule(monday, tuesday, 888)})
 	createTask := func(kind, title, memberID string, value store.Schedule) {
 		t.Helper()
-		_, err := repo.CreateRecord(ctx, admin, allowed.ID, store.CreateRecordInput{
+		_, err := createRecordForTest(repo, ctx, admin, allowed.ID, store.CreateRecordInput{
 			TypeID: kind, Title: title, OwnerID: item.ID, OwnerNodeID: "build", AssigneeIDs: []string{memberID}, Schedule: &value,
 		}, "")
 		must(t, err)
@@ -206,7 +206,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	if strings.Contains(string(encoded), hiddenTaskTitle) {
 		t.Fatal("team workload drilldown exposed restricted task details")
 	}
-	empty, err := repo.CreateRecord(ctx, admin, allowed.ID, store.CreateRecordInput{
+	empty, err := createRecordForTest(repo, ctx, admin, allowed.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "空排期查询", RoleAssignments: map[string][]string{"developer": {first.MemberID}},
 	}, "")
 	must(t, err)
@@ -222,7 +222,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	}
 	setPublished(allowed, empty, store.RecordPlanNodeSchedule{NodeID: "build", Schedule: schedule(monday, friday, 300)})
 	unassigned := schedule(tuesday, tuesday, 500)
-	_, err = repo.CreateRecord(ctx, admin, allowed.ID, store.CreateRecordInput{
+	_, err = createRecordForTest(repo, ctx, admin, allowed.ID, store.CreateRecordInput{
 		TypeID: "open-task", Title: "暂未分派的计划", OwnerID: empty.ID, OwnerNodeID: "build", Schedule: &unassigned,
 	}, "")
 	must(t, err)

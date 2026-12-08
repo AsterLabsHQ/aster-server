@@ -100,7 +100,8 @@ func bindImportExportApplicationExecution(ctx context.Context, tx *sql.Tx, queue
 	execution := &recordImportApplicationExecution{
 		proof: proof, sessionID: queued.ImportID, projects: maps.Clone(projects), scopes: scopes,
 	}
-	return context.WithValue(ctx, recordImportApplicationExecutionKey{}, execution), nil
+	ctx = context.WithValue(ctx, recordImportApplicationExecutionKey{}, execution)
+	return importexportkit.WithApplicationExecution(ctx, execution), nil
 }
 
 func snapshotImportExportApplicationAuthorization(ctx context.Context, tx *sql.Tx, actor importexportkit.Actor, projectID string) (importexportkit.ApplicationAuthorization, error) {
@@ -165,6 +166,33 @@ func (execution *recordImportApplicationExecution) requireInstallation(tx *sql.T
 
 func (execution *recordImportApplicationExecution) requireProject(tx *sql.Tx, actor Principal, projectID string, write bool) error {
 	if err := execution.requireInstallation(tx, actor, "", write); err != nil {
+		return err
+	}
+	canWrite, admitted := execution.projects[projectID]
+	if !admitted || (write && !canWrite) {
+		return missing("project_not_found", "项目不存在或无法访问")
+	}
+	return nil
+}
+
+// SessionID satisfies importexportkit.ApplicationExecution.
+func (execution *recordImportApplicationExecution) SessionID() string {
+	return execution.sessionID
+}
+
+// RequireInstallation satisfies importexportkit.ApplicationExecution so
+// internal/domain/workitem authorizes queued app imports identically.
+func (execution *recordImportApplicationExecution) RequireInstallation(tx *sql.Tx, subject authz.Subject, tokenDigest [32]byte, scope string, lock bool) error {
+	if tx == nil || execution.proof.tx != tx || tokenDigest != [32]byte{} || subject.InstallationID() == "" || subject != execution.proof.subject || (lock && !execution.proof.locked) {
+		return invalidApplicationToken()
+	}
+	return requireApplicationScope(execution.scopes, scope)
+}
+
+// RequireProject satisfies importexportkit.ApplicationExecution so
+// internal/domain/workitem authorizes queued app project access identically.
+func (execution *recordImportApplicationExecution) RequireProject(tx *sql.Tx, subject authz.Subject, tokenDigest [32]byte, projectID string, write bool) error {
+	if err := execution.RequireInstallation(tx, subject, tokenDigest, "", write); err != nil {
 		return err
 	}
 	canWrite, admitted := execution.projects[projectID]

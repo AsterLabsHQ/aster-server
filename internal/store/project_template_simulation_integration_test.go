@@ -115,12 +115,12 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Sto
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	actual, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: "hotfix", Title: "流程模拟对照项",
+	actual, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: "hotfix", Title: "流程模拟对照项",
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}, "developer": {editor.MemberID}}}, "template-sim-actual")
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, actual.ID, store.UpdateRecordInput{Revision: actual.Revision, Status: &passStatus.TargetStatusID})
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, actual.ID, store.UpdateRecordInput{Revision: actual.Revision, Status: &passStatus.TargetStatusID})
 	requireDomainError(t, err, http.StatusBadRequest, missing.Steps[0].Issue.Code)
-	actual, err = repo.UpdateRecord(ctx, editor, project.ID, actual.ID, store.UpdateRecordInput{Revision: actual.Revision,
+	actual, err = updateRecordForTest(repo, ctx, editor, project.ID, actual.ID, store.UpdateRecordInput{Revision: actual.Revision,
 		Status: &passStatus.TargetStatusID, TransitionValues: passStatus.Values})
 	must(t, err)
 	if actual.Status != status.Status || !reflect.DeepEqual(actual.Values, status.Values) {

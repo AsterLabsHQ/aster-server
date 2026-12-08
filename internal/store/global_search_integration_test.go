@@ -75,7 +75,7 @@ func searchFixtureTimes(t *testing.T, db *sql.DB, actor store.Principal, project
 
 func searchFixtureRecord(t *testing.T, repo *store.Store, actor store.Principal, projectID string, input store.CreateRecordInput) store.Record {
 	t.Helper()
-	record, err := repo.CreateRecord(t.Context(), actor, projectID, input, "")
+	record, err := createRecordForTest(repo, t.Context(), actor, projectID, input, "")
 	must(t, err)
 	return record
 }
@@ -285,12 +285,12 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	assertSearchItemIDs(t, query(reader, publicAudience.Title), 1, publicAudience.ID)
 	assertSearchItemIDs(t, query(reader, "评论检索标记", "comment"), 1, public.ID)
 
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, privateField.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, privateField.ID, store.UpdateRecordInput{
 		Revision: privateField.Revision, RoleAssignments: map[string][]string{"qa": {}},
 	})
 	must(t, err)
 	assertSearchItemIDs(t, query(reader, "共用证据", "description"), 1, public.ID)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, participant.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, participant.ID, store.UpdateRecordInput{
 		Revision: participant.Revision, AssigneeIDs: []string{},
 	})
 	must(t, err)
@@ -395,7 +395,7 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 	outsideScope := create(admin, otherProject, "bug", "另一空间")
 
 	closed := "closed"
-	completed, err = repo.UpdateRecord(ctx, admin, project.ID, completed.ID, store.UpdateRecordInput{
+	completed, err = updateRecordForTest(repo, ctx, admin, project.ID, completed.ID, store.UpdateRecordInput{
 		Revision: completed.Revision, Status: &closed,
 	})
 	must(t, err)
@@ -565,7 +565,7 @@ func TestGlobalSearchAuthorizedPaginationOnPostgres(t *testing.T) {
 		return pages
 	}
 	beforeMember, beforeApplication := capture(t, member), capture(t, application)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, old.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, old.ID, store.UpdateRecordInput{
 		Revision: old.Revision,
 		Values:   map[string]json.RawMessage{"evidence": json.RawMessage(`"分页边界 私有阶段"`)},
 	})

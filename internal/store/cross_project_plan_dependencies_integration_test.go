@@ -43,7 +43,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -54,7 +54,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	finishTask := create(targetProject, "wbs-task", targetRoot.ID, "下游联调")
 	upstream := create(predecessorProject, "wbs-task", predecessorRoot.ID, "上游任务")
 	hidden := create(predecessorProject, "wbs-private", predecessorRoot.ID, "上游内部任务")
-	nested, err := repo.CreateRecord(ctx, admin, predecessorProject.ID, store.CreateRecordInput{
+	nested, err := createRecordForTest(repo, ctx, admin, predecessorProject.ID, store.CreateRecordInput{
 		TypeID: "wbs-flow-task", OwnerID: hidden.ID, Title: "受限分支的子任务", RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 	}, "")
 	must(t, err)
@@ -147,7 +147,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 
 	started, done := "in_progress", "done"
 	move := func(actor store.Principal, project store.Project, task store.Record, status *string) (store.Record, error) {
-		return repo.UpdateRecord(ctx, actor, project.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: status})
+		return updateRecordForTest(repo, ctx, actor, project.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: status})
 	}
 	_, err = move(editor, targetProject, targetTask, &started)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_start")

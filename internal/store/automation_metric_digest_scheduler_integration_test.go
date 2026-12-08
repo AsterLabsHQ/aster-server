@@ -22,7 +22,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 		Types: []store.ProjectWorkItemType{{ID: "work", Key: "work", Name: "工作项"}}})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "度量摘要排程项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: "工作项"}, "")
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: "工作项"}, "")
 	must(t, err)
 	for _, member := range []string{"zhou", "lin"} {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member, "viewer")

@@ -27,7 +27,7 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 		Name: "评论通知", SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, author, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, author, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "交付笔记",
 	}, "")
 	must(t, err)

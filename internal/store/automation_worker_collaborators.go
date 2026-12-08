@@ -14,9 +14,6 @@ import (
 )
 
 func automationWorkerCollaborators(crossSpace crossspacekit.Hooks, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer, recordFlowWriter definitionkit.ProjectRecordFlowWriter, workItemWriter workitemkit.Writer) automationkit.WorkerCollaborators {
-	withWriters := func(ctx context.Context) context.Context {
-		return workitemkit.WithWriter(definitionkit.WithProjectRecordFlowWriter(reviewkit.WithWriter(searchkit.WithWriter(crossspacekit.WithHooks(ctx, crossSpace), searchWriter), reviewWriter), recordFlowWriter), workItemWriter)
-	}
 	return automationkit.WorkerCollaborators{
 		LockedProjectScopeActive: lockedProjectScopeActive,
 		LoadExecution: func(ctx context.Context, tx *sql.Tx, rule automationkit.AutomationRuleRevision, lock bool) (context.Context, automationkit.Actor, error) {
@@ -27,18 +24,9 @@ func automationWorkerCollaborators(crossSpace crossspacekit.Hooks, reviewWriter 
 		ValidateExecutionDefinition:  validateAutomationExecutionDefinition,
 		ValidateRecurrenceConditions: validateAutomationRecurrenceConditionsTx,
 		ValidateMetricDigest:         validateMetricDigestAutomation,
-		TransitionWorkItem: func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-			return transitionAutomationWorkItem(withWriters(ctx), tx, input)
-		},
-		UpdateWorkItemFields: func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-			return updateAutomationWorkItemFields(withWriters(ctx), tx, input)
-		},
-		CreateWorkItem: func(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-			return createAutomationWorkItem(withWriters(ctx), tx, input)
-		},
-		LoadNotificationRecipients: loadAutomationWorkerRecipients,
-		LoadNotificationChannel:    loadAutomationWorkerChannel,
-		MetricDigestChannel:        metricDigestChannel,
+		LoadNotificationRecipients:   loadAutomationWorkerRecipients,
+		LoadNotificationChannel:      loadAutomationWorkerChannel,
+		MetricDigestChannel:          metricDigestChannel,
 	}
 }
 
@@ -89,82 +77,6 @@ func loadAutomationActionWorkItem(ctx context.Context, tx *sql.Tx, input automat
 	}
 	source, err := findRecord(ctx, tx, actor.TenantID, input.ProjectID, input.SourceID)
 	return access, source, err
-}
-
-func transitionAutomationWorkItem(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-	ctx = context.WithValue(ctx, notificationWriterKey{}, input.Notifications)
-	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
-	if err != nil {
-		return "", err
-	}
-	result, err := applyAutomationStatusTransition(ctx, access, input.ConfigRevision, source, input.Action, input.DryRun)
-	return result.ID, err
-}
-
-func updateAutomationWorkItemFields(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-	ctx = context.WithValue(ctx, notificationWriterKey{}, input.Notifications)
-	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
-	if err != nil {
-		return "", err
-	}
-	update, err := normalizeRecordUpdate(access.actor, UpdateRecordInput{Revision: source.Revision, Values: input.Action.Values})
-	if err != nil {
-		return "", err
-	}
-	result, err := updateRecordInTransaction(ctx, access, input.ConfigRevision, source.ID, update, input.DryRun)
-	return result.ID, err
-}
-
-func createAutomationWorkItem(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput) (string, error) {
-	ctx = context.WithValue(ctx, notificationWriterKey{}, input.Notifications)
-	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
-	if err != nil {
-		return "", err
-	}
-	actor, action := access.actor, input.Action
-	projectID, configRevision := input.ProjectID, input.ConfigRevision
-	if err := access.requireVisible(ctx, source.ID); err != nil {
-		return "", err
-	}
-	if source.ArchivedAt != nil {
-		return "", missing("record_not_found", "工作项不存在或无法访问")
-	}
-	title, err := normalizeTitle(action.Title)
-	if err != nil {
-		return "", err
-	}
-	creationInput := CreateRecordInput{TypeID: action.TypeID, Title: title, Values: action.Values}
-	if input.DryRun {
-		creation, err := prepareRecordCreation(ctx, tx, access, actor, projectID, configRevision, creationInput, false)
-		if err != nil {
-			return "", err
-		}
-		if err := access.checkAutomationRecordAudience(ctx, creation.Record); err != nil {
-			return "", err
-		}
-		remaining := maxGeneratedPlanDeliverables
-		if err := validateAutomationPlanDeliverables(ctx, access, creation, &remaining); err != nil {
-			return "", err
-		}
-		result, err := access.projectRecord(ctx, creation.Record)
-		return result.ID, err
-	}
-	record, err := createRecordInTransaction(ctx, tx, access, actor, projectID, configRevision, creationInput)
-	if err != nil {
-		return "", err
-	}
-	changed, err := reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, record.ID)
-	if err != nil {
-		return "", err
-	}
-	if len(changed) != 0 {
-		record, err = findRecord(ctx, tx, actor.TenantID, projectID, record.ID)
-		if err != nil {
-			return "", err
-		}
-	}
-	result, err := access.projectRecord(ctx, record)
-	return result.ID, err
 }
 
 func loadAutomationWorkerRecipients(ctx context.Context, tx *sql.Tx, input automationkit.WorkItemMutationInput,

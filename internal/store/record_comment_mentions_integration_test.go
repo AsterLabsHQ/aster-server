@@ -36,7 +36,7 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	}
 	makeItem := func(kind, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return item
 	}

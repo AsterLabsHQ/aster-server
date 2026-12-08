@@ -78,7 +78,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}}
 		}
-		result, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		result, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return result
 	}
@@ -90,7 +90,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	}
 	move := func(record store.Record, status string) store.Record {
 		t.Helper()
-		changed, err := repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		changed, err := updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return changed
 	}
@@ -151,7 +151,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		t.Fatalf("status preview exposed incorrect source metadata: %+v", first)
 	}
 	editedTitle := "关闭截止前改名"
-	record, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Title: &editedTitle})
+	record, err = updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Title: &editedTitle})
 	must(t, err)
 	if unchanged := assertPreview(preview("status-dwell", record.ID, "")); !unchanged.Equal(firstAt) {
 		t.Fatal("editing an unrelated field restarted the status clock")

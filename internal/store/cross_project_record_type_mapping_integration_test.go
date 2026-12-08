@@ -38,7 +38,7 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	}, store.ProjectField{ID: "delivery-state", Key: "delivery-stage", Name: "交付阶段", Kind: "text"})
 	create := func(project store.Project, typeID, title string, values map[string]json.RawMessage) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, Values: values}, "")
+		row, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, Values: values}, "")
 		must(t, err)
 		return row
 	}

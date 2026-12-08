@@ -23,7 +23,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	deleted, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(owner), parked.ID, parked.LifecycleRevision)
 	must(t, err)
-	work, err := repo.CreateRecord(ctx, owner, active.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Original work"}, "")
+	work, err := createRecordForTest(repo, ctx, owner, active.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Original work"}, "")
 	must(t, err)
 	settings, err := definitionServiceForTest(repo).SpaceSettings(ctx, definitionActorForTest(owner), active.SpaceID)
 	must(t, err)
@@ -59,7 +59,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	pids := make(chan int32, 1)
 	writeResult := make(chan error, 1)
 	go func() {
-		_, err := repo.CreateRecord(context.WithValue(writerCtx, tenantOnboardingPIDKey{}, pids), owner, active.ID,
+		_, err := createRecordForTest(repo, context.WithValue(writerCtx, tenantOnboardingPIDKey{}, pids), owner, active.ID,
 			store.CreateRecordInput{TypeID: "requirement", Title: "Writer waiting on the child lock"}, "")
 		writeResult <- err
 	}()
@@ -113,7 +113,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 		assertProject(actor, active.ID, 0)
 		_, err = queryRecords(repo, ctx, actor, active.ID, store.RecordQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-		_, err = repo.CreateRecord(ctx, actor, active.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Blocked write"}, "")
+		_, err = createRecordForTest(repo, ctx, actor, active.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Blocked write"}, "")
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	}
 	assertProject(owner, store.DemoProjectID, 1)

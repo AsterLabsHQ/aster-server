@@ -130,7 +130,7 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 
 	createEvent := func(title string) int64 {
 		t.Helper()
-		_, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title}, "")
+		_, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title}, "")
 		must(t, err)
 		var position int64
 		must(t, db.QueryRowContext(ctx, `SELECT max(position) FROM event_outbox WHERE (tenant_id, project_id) = ($1, $2)`,

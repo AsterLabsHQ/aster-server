@@ -2,16 +2,66 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 )
+
+type recordBatchNodeActionPlanForTest struct {
+	items  []RecordBatchNodeActionItem
+	digest [sha256.Size]byte
+}
+
+func prepareRecordBatchNodeActionsForTest(actor Principal, projectID string, input RecordBatchNodeActionInput) (recordBatchNodeActionPlanForTest, error) {
+	if input.ExpectedConfigRevision < 1 || len(input.Items) == 0 || len(input.Items) > 50 {
+		return recordBatchNodeActionPlanForTest{}, invalid("invalid_record_batch_node_action", "须提供有效的配置修订号和 1 至 50 条工作项")
+	}
+	items := slices.Clone(input.Items)
+	slices.SortFunc(items, func(a, b RecordBatchNodeActionItem) int { return strings.Compare(a.ID, b.ID) })
+	for i := range items {
+		item := &items[i]
+		if !ValidWorkItemID(item.ID) || !configIdentifier.MatchString(item.NodeID) || (i > 0 && item.ID == items[i-1].ID) {
+			return recordBatchNodeActionPlanForTest{}, invalid("invalid_record_batch_node_action", "须提供有效的工作项和节点标识，每个工作项只可提交一次")
+		}
+		if item.Action != "confirm" && item.Action != "return" {
+			return recordBatchNodeActionPlanForTest{}, invalid("invalid_record_batch_node_action", "批量节点操作只支持确认或退回")
+		}
+		item.Reason = strings.TrimSpace(item.Reason)
+		if item.Action == "confirm" && len(item.Values) == 0 {
+			item.Values = nil
+		}
+		if err := validateRecordNodeAction(item.RecordNodeActionInput); err != nil {
+			return recordBatchNodeActionPlanForTest{}, err
+		}
+		if len(item.Values) > 80 {
+			return recordBatchNodeActionPlanForTest{}, invalid("invalid_fields", "每条工作项的节点表单最多可提交 80 个字段")
+		}
+		for id := range item.Values {
+			if !configIdentifier.MatchString(id) {
+				return recordBatchNodeActionPlanForTest{}, invalid("invalid_fields", "字段标识无效")
+			}
+		}
+	}
+	payload, err := json.Marshal(struct {
+		Operation, TenantID, ProjectID, MemberID string
+		ConfigRevision                           int64
+		Items                                    []RecordBatchNodeActionItem
+	}{"batch_node_actions", actor.TenantID, projectID, actor.MemberID, input.ExpectedConfigRevision, items})
+	if err != nil {
+		return recordBatchNodeActionPlanForTest{}, invalid("invalid_fields", "字段值不是有效的 JSON")
+	}
+	return recordBatchNodeActionPlanForTest{items: items, digest: sha256.Sum256(payload)}, nil
+}
 
 func (s *Store) PreviewNativeRecordBatchNodeActions(ctx context.Context, actor Principal, projectID string, input RecordBatchNodeActionInput) (RecordBatchUpdatePreview, error) {
 	if actor.IsApplication() {
 		return RecordBatchUpdatePreview{}, applicationOperationForbidden()
 	}
-	plan, err := prepareRecordBatchNodeActions(actor, projectID, input)
+	plan, err := prepareRecordBatchNodeActionsForTest(actor, projectID, input)
 	if err != nil {
 		return RecordBatchUpdatePreview{}, err
 	}
@@ -57,7 +107,7 @@ func (s *Store) ApplyNativeRecordBatchNodeActions(ctx context.Context, actor Pri
 	if actor.IsApplication() {
 		return applicationOperationForbidden()
 	}
-	plan, err := prepareRecordBatchNodeActions(actor, projectID, input)
+	plan, err := prepareRecordBatchNodeActionsForTest(actor, projectID, input)
 	if err != nil {
 		return err
 	}

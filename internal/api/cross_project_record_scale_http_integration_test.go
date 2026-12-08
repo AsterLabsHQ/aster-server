@@ -86,7 +86,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 		if i == projectCount {
 			rank = 0
 		}
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createAPITestRecord(t, newWorkItemTestService(db, repo), ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: typeID, Title: fmt.Sprintf("发布容量验收 %03d", rank), Values: map[string]json.RawMessage{
 				"state-scale": json.RawMessage(`"done-scale"`), rankFieldID: json.RawMessage(strconv.Itoa(rank)),
 			},

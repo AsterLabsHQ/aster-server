@@ -69,7 +69,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		if amount != "" {
 			values["amount"] = json.RawMessage(amount)
 		}
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "work", Title: title, Values: values}, "")
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "work", Title: title, Values: values}, "")
 		must(t, err)
 		return store.PanoramaViewRecordRef{ProjectID: project.ID, RecordID: item.ID}
 	}
@@ -81,7 +81,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	makeRecord(first, "Release excluded by fixed scope", "pending", "2000", true)
 	privateRef := func(title string, assignees ...string) store.PanoramaViewRecordRef {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, first.ID, store.CreateRecordInput{TypeID: "private", Title: title, AssigneeIDs: assignees}, "")
+		item, err := createRecordForTest(repo, ctx, owner, first.ID, store.CreateRecordInput{TypeID: "private", Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return store.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: item.ID}
 	}

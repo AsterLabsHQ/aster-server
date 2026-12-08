@@ -43,33 +43,6 @@ func readBusinessLineDirectory(ctx context.Context, tx *sql.Tx, tenantID, spaceI
 	return result, err
 }
 
-func resolveRecordBusinessLine(ctx context.Context, tx *sql.Tx, tenantID, projectID, lineID string, write bool) (string, string, int64, error) {
-	if !configIdentifier.MatchString(lineID) {
-		return "", "", 0, unavailableBusinessLine()
-	}
-	var spaceID string
-	if err := tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`, tenantID, projectID).Scan(&spaceID); err != nil {
-		return "", "", 0, err
-	}
-	if write {
-		// Directory changes lock the head before changing the lineage. Keep the
-		// shared lock until the work-item transaction commits its routing and assignment.
-		var revision int64
-		err := tx.QueryRowContext(ctx, businessLineDirectoryRevisionSQL+` FOR SHARE`, tenantID, spaceID).Scan(&revision)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", "", 0, unavailableBusinessLine()
-		}
-		if err != nil {
-			return "", "", 0, err
-		}
-	}
-	routing, revision, err := readActiveBusinessLineRouting(ctx, tx, tenantID, spaceID, lineID)
-	if err != nil {
-		return "", "", revision, err
-	}
-	return spaceID, routing.key, revision, nil
-}
-
 type businessLineRouting struct {
 	key       string
 	ancestors []string

@@ -51,36 +51,6 @@ func resolveNodeAssigneeDefaults(node ProjectWorkflowNode, record Record, busine
 	return slices.Sorted(maps.Keys(selected)), nil
 }
 
-func (access recordAccess) planRecordNodeAssigneeDefaults(ctx context.Context, flow recordFlowSnapshot, record Record, businessLineKey string) (map[string][]string, error) {
-	if flow.NodeFlow == nil {
-		return nil, nil
-	}
-	var bindings map[string][]string
-	if slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
-		return node.AssigneeDefaults != nil && effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect
-	}) {
-		snapshot, err := access.loadRecordRoleDefaults(ctx)
-		if err != nil {
-			return nil, err
-		}
-		bindings = snapshot.bindings
-	}
-	var planned map[string][]string
-	for _, node := range flow.NodeFlow.Nodes {
-		members, err := resolveNodeAssigneeDefaults(node, record, businessLineKey, bindings)
-		if err != nil {
-			return nil, err
-		}
-		if len(members) > 0 {
-			if planned == nil {
-				planned = make(map[string][]string)
-			}
-			planned[node.ID] = members
-		}
-	}
-	return planned, nil
-}
-
 func initializeRecordNodeAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, planned map[string][]string) (map[string][]string, error) {
 	if len(planned) == 0 {
 		return nil, nil

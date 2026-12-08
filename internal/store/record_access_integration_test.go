@@ -36,12 +36,12 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	publicInput := store.CreateRecordInput{TypeID: "bug", Title: "公开工作项", AssigneeIDs: []string{editor.MemberID}}
-	public, err := repo.CreateRecord(ctx, editor, project.ID, publicInput, "access-receipt")
+	public, err := createRecordForTest(repo, ctx, editor, project.ID, publicInput, "access-receipt")
 	must(t, err)
 	if public.Values["evidence"] != nil {
 		t.Fatalf("create exposed the restricted default: %#v", public.Values)
 	}
-	private, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "参与者工作项"}, "")
+	private, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "参与者工作项"}, "")
 	must(t, err)
 	link := store.Link{RelationID: "issue_requirement", SourceID: public.ID, TargetID: private.ID}
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, link)
@@ -78,7 +78,7 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	private, err = setWorkItemArchived(repo, ctx, admin, project.ID, private.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, private.ID), false)
 	must(t, err)
-	private, err = repo.UpdateRecord(ctx, admin, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{editor.MemberID}})
+	private, err = updateRecordForTest(repo, ctx, admin, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{editor.MemberID}})
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, private.ID)
 	must(t, err)
@@ -87,26 +87,26 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	if len(privateHistory.Items) != 1 || privateHistory.NextCursor == "" {
 		t.Fatalf("assigned member could not page through work item history: %+v", privateHistory)
 	}
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{}})
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{}})
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, private.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = readWorkItemRecordHistory(repo, ctx, editor, project.ID, private.ID, store.RecordPageQuery{Limit: 1, Cursor: privateHistory.NextCursor})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	creatorInput := store.CreateRecordInput{TypeID: "requirement", Title: "创建人可见"}
-	created, err := repo.CreateRecord(ctx, editor, project.ID, creatorInput, "")
+	created, err := createRecordForTest(repo, ctx, editor, project.ID, creatorInput, "")
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, created.ID)
 	must(t, err)
 
 	secret := map[string]json.RawMessage{"evidence": json.RawMessage(`"internal edit"`)}
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: secret})
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: secret})
 	requireStatus(t, err, http.StatusForbidden)
-	public, err = repo.UpdateRecord(ctx, admin, project.ID, public.ID, store.UpdateRecordInput{
+	public, err = updateRecordForTest(repo, ctx, admin, project.ID, public.ID, store.UpdateRecordInput{
 		Revision: public.Revision, RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	})
 	must(t, err)
-	public, err = repo.UpdateRecord(ctx, editor, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: secret})
+	public, err = updateRecordForTest(repo, ctx, editor, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: secret})
 	must(t, err)
 	history, err := readWorkItemRecordHistory(repo, ctx, editor, project.ID, public.ID, store.RecordPageQuery{})
 	must(t, err)
@@ -117,13 +117,13 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	}) {
 		t.Fatalf("assigned QA could not read the protected history change: %#v", history)
 	}
-	public, err = repo.UpdateRecord(ctx, admin, project.ID, public.ID, store.UpdateRecordInput{
+	public, err = updateRecordForTest(repo, ctx, admin, project.ID, public.ID, store.UpdateRecordInput{
 		Revision: public.Revision, RoleAssignments: map[string][]string{},
 	})
 	must(t, err)
 	result, err := readWorkItemRecord(repo, ctx, editor, project.ID, public.ID)
 	must(t, err)
-	retry, err := repo.CreateRecord(ctx, editor, project.ID, publicInput, "access-receipt")
+	retry, err := createRecordForTest(repo, ctx, editor, project.ID, publicInput, "access-receipt")
 	must(t, err)
 	if result.Values["evidence"] != nil || retry.Values["evidence"] != nil || retry.ID != public.ID || retry.Revision != 1 {
 		t.Fatalf("field projection or creation receipt diverged: record=%#v retry=%#v", result, retry)
@@ -168,7 +168,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	other := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, other.MemberID, "editor")
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "固定旧版表单", WorkflowID: "hotfix",
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}, "developer": {other.MemberID}},
 	}, "")
@@ -184,7 +184,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	must(t, err)
 	closed := "closed"
 	answer := json.RawMessage(`"pinned form answer"`)
-	_, err = repo.UpdateRecord(ctx, other, project.ID, record.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, other, project.ID, record.ID, store.UpdateRecordInput{
 		Revision: record.Revision, Status: &closed, Values: map[string]json.RawMessage{"evidence": answer},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
@@ -199,7 +199,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	must(t, err)
 	config, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, third.Revision)
 	must(t, err)
-	record, err = repo.UpdateRecord(ctx, editor, project.ID, record.ID, store.UpdateRecordInput{
+	record, err = updateRecordForTest(repo, ctx, editor, project.ID, record.ID, store.UpdateRecordInput{
 		Revision: record.Revision, Status: &closed, TransitionValues: map[string]json.RawMessage{"evidence": answer},
 	})
 	must(t, err)
@@ -250,11 +250,11 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 		t.Fatalf("view did not use the migrated workflow's status category: %+v", newView.Items)
 	}
 	open := "open"
-	reopened, err := repo.UpdateRecord(ctx, other, project.ID, record.ID, store.UpdateRecordInput{
+	reopened, err := updateRecordForTest(repo, ctx, other, project.ID, record.ID, store.UpdateRecordInput{
 		Revision: migrated.Items[0].Revision, Status: &open,
 	})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, other, project.ID, record.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, other, project.ID, record.ID, store.UpdateRecordInput{
 		Revision: reopened.Revision, Status: &closed, TransitionValues: map[string]json.RawMessage{"evidence": json.RawMessage(`42`)},
 	})
 	must(t, err)

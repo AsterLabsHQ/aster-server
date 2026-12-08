@@ -23,7 +23,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 	projectPath := "/open/v1/projects/" + world.project.ID
 	createReview := func(t *testing.T, title string, visible json.RawMessage) store.Record {
 		t.Helper()
-		return authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
 			TypeID: "review-spec", Title: title, Values: map[string]json.RawMessage{"include-visible": visible},
 			RoleAssignments: map[string][]string{"reviewer": {world.admin.MemberID}},
 		}, "")).require(t)
@@ -38,7 +38,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		}
 		adminActor := workItemActorForAPITest(t, world.admin)
 		visible := authzWorldResult(world.workItems.Record(world.ctx, adminActor, world.project.ID, visibleID)).require(t)
-		authzWorldResult(world.repo.UpdateRecord(world.ctx, world.admin, world.project.ID, visibleID, store.UpdateRecordInput{
+		authzWorldResult(updateAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, visibleID, store.UpdateRecordInput{
 			Revision: visible.Revision, RoleAssignments: map[string][]string{"decider": {world.admin.MemberID}},
 		})).require(t)
 		flow := authzWorldResult(world.workItems.RecordNodeSubmissionFlow(world.ctx, adminActor, world.project.ID, visibleID)).require(t)

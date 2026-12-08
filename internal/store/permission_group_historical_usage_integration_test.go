@@ -71,7 +71,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 				"late_public": json.RawMessage(`"` + privateValue + `"`),
 			}
 		}
-		result, err := repo.CreateRecord(ctx, owner, project.ID, input, "")
+		result, err := createRecordForTest(repo, ctx, owner, project.ID, input, "")
 		must(t, err)
 		return result
 	}

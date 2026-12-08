@@ -38,7 +38,7 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {owner.MemberID}, "qa": {owner.MemberID}}
 		}
-		record, err := repo.CreateRecord(ctx, owner, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -77,7 +77,7 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 	}
 	move := func(task store.Record, status string) store.Record {
 		t.Helper()
-		result, err := repo.UpdateRecord(ctx, editor, project.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &status})
+		result, err := updateRecordForTest(repo, ctx, editor, project.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &status})
 		must(t, err)
 		return result
 	}

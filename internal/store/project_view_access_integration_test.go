@@ -41,7 +41,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	}
 	create := func(title string, assignees ...string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "gate", Title: title, AssigneeIDs: assignees}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "gate", Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return record
 	}

@@ -104,34 +104,30 @@ type MyWorkPage struct {
 }
 
 type CreateRecordInput struct {
-	ExpectedConfigRevision                  *int64                             `json:"expectedConfigRevision,omitempty"`
-	ExpectedWorkflowID                      *string                            `json:"expectedWorkflowId,omitempty"`
-	ExpectedRoleDefaultsRevision            *int64                             `json:"expectedRoleDefaultsRevision,omitempty"`
-	ExpectedCrossSpaceFieldBindingsRevision *int64                             `json:"expectedCrossSpaceFieldBindingsRevision,omitempty"`
-	ExpectedBusinessLineDirectoryRevision   *int64                             `json:"expectedBusinessLineDirectoryRevision,omitempty"`
-	TypeID                                  string                             `json:"typeId"`
-	BusinessLineID                          string                             `json:"businessLineId,omitempty"`
-	SkipBusinessLineDefault                 bool                               `json:"skipBusinessLineDefault,omitempty"`
-	Title                                   string                             `json:"title"`
-	Values                                  map[string]json.RawMessage         `json:"values,omitempty"`
-	OwnerID                                 string                             `json:"ownerId,omitempty"`
-	OwnerNodeID                             string                             `json:"ownerNodeId,omitempty"`
-	AssigneeIDs                             []string                           `json:"assigneeIds,omitempty"`
-	Schedule                                *Schedule                          `json:"schedule,omitempty"`
-	WorkflowID                              string                             `json:"workflowId,omitempty"`
-	RoleAssignments                         map[string][]string                `json:"roleAssignments,omitempty"`
-	RoleAppearanceOverrides                 map[string]bool                    `json:"roleAppearanceOverrides,omitempty"`
-	TaskTemplate                            *CreateRecordTaskTemplateInput     `json:"taskTemplate,omitempty"`
-	InitialLinks                            []CreateRecordInitialLink          `json:"initialLinks,omitempty"`
-	CrossSpaceFieldValues                   map[string][]CrossSpaceFieldValue  `json:"crossSpaceFieldValues,omitempty"`
-	CrossSpaceRelatedView                   *CreateRecordCrossSpaceRelatedView `json:"crossSpaceRelatedView,omitempty"`
-
-	// Copied from the applied template inside the record creation transaction.
-	taskTemplateBaseDuration *int
-	taskTemplateNewParent    bool
-	crossSpaceViewAttachment *resolvedCrossSpaceViewAttachment
-	importID                 string
+	ExpectedConfigRevision                  *int64                                           `json:"expectedConfigRevision,omitempty"`
+	ExpectedWorkflowID                      *string                                          `json:"expectedWorkflowId,omitempty"`
+	ExpectedRoleDefaultsRevision            *int64                                           `json:"expectedRoleDefaultsRevision,omitempty"`
+	ExpectedCrossSpaceFieldBindingsRevision *int64                                           `json:"expectedCrossSpaceFieldBindingsRevision,omitempty"`
+	ExpectedBusinessLineDirectoryRevision   *int64                                           `json:"expectedBusinessLineDirectoryRevision,omitempty"`
+	TypeID                                  string                                           `json:"typeId"`
+	BusinessLineID                          string                                           `json:"businessLineId,omitempty"`
+	SkipBusinessLineDefault                 bool                                             `json:"skipBusinessLineDefault,omitempty"`
+	Title                                   string                                           `json:"title"`
+	Values                                  map[string]json.RawMessage                       `json:"values,omitempty"`
+	OwnerID                                 string                                           `json:"ownerId,omitempty"`
+	OwnerNodeID                             string                                           `json:"ownerNodeId,omitempty"`
+	AssigneeIDs                             []string                                         `json:"assigneeIds,omitempty"`
+	Schedule                                *Schedule                                        `json:"schedule,omitempty"`
+	WorkflowID                              string                                           `json:"workflowId,omitempty"`
+	RoleAssignments                         map[string][]string                              `json:"roleAssignments,omitempty"`
+	RoleAppearanceOverrides                 map[string]bool                                  `json:"roleAppearanceOverrides,omitempty"`
+	TaskTemplate                            *CreateRecordTaskTemplateInput                   `json:"taskTemplate,omitempty"`
+	InitialLinks                            []CreateRecordInitialLink                        `json:"initialLinks,omitempty"`
+	CrossSpaceFieldValues                   map[string][]CrossSpaceFieldValue                `json:"crossSpaceFieldValues,omitempty"`
+	CrossSpaceRelatedView                   *crossspacekit.CreateRecordCrossSpaceRelatedView `json:"crossSpaceRelatedView,omitempty"`
 }
+
+type CreateRecordCrossSpaceRelatedView = crossspacekit.CreateRecordCrossSpaceRelatedView
 
 type CreateRecordInitialLink = workitemkit.CreateRecordInitialLink
 

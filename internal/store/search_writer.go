@@ -34,19 +34,3 @@ func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID s
 		Values: record.Values,
 	}, titleChanged, fieldIDs)
 }
-
-func removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
-	writer := searchkit.WriterFrom(ctx)
-	if writer == nil {
-		return nil
-	}
-	return writer.RemoveRecordDocuments(ctx, tx, tenantID, projectID, recordIDs)
-}
-
-func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
-	writer := searchkit.WriterFrom(ctx)
-	if writer == nil {
-		return nil
-	}
-	return writer.SyncRecordDocumentsBatch(ctx, tx, tenantID, projectID, recordIDs)
-}

@@ -138,7 +138,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	}
 	create := func(kind string, values map[string]json.RawMessage) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{Title: kind, TypeID: kind, Values: values}, "")
+		row, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{Title: kind, TypeID: kind, Values: values}, "")
 		must(t, err)
 		return row
 	}
@@ -179,7 +179,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusNotFound)
 
 	values := map[string]json.RawMessage{"private": json.RawMessage(`"继承授权可以写"`)}
-	fieldRow, err = repo.UpdateRecord(ctx, inherited, project.ID, fieldRow.ID, store.UpdateRecordInput{Revision: fieldRow.Revision, Values: values})
+	fieldRow, err = updateRecordForTest(repo, ctx, inherited, project.ID, fieldRow.ID, store.UpdateRecordInput{Revision: fieldRow.Revision, Values: values})
 	must(t, err)
 	_, err = setWorkItemArchived(repo, ctx, inherited, project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archiveRow.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
@@ -215,7 +215,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	}
 	assertAccess(inherited, false, false)
 	assertAccess(explicit, true, false)
-	_, err = repo.UpdateRecord(ctx, inherited, project.ID, fieldRow.ID, store.UpdateRecordInput{Revision: fieldRow.Revision, Values: values})
+	_, err = updateRecordForTest(repo, ctx, inherited, project.ID, fieldRow.ID, store.UpdateRecordInput{Revision: fieldRow.Revision, Values: values})
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = setWorkItemArchived(repo, ctx, inherited, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archived.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")

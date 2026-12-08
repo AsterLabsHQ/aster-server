@@ -34,7 +34,7 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, title, owner string, members ...string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, OwnerID: owner, AssigneeIDs: members}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, OwnerID: owner, AssigneeIDs: members}, "")
 		must(t, err)
 		return record
 	}

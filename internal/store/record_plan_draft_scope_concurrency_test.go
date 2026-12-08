@@ -34,11 +34,11 @@ func TestPlanDraftScopedDependencyReplacementRechecksGroupRevocationOnPostgres(t
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "计划"}, "")
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "计划"}, "")
 	must(t, err)
 	createTask := func(typeID, title string) string {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, OwnerID: root.ID}, "")
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, OwnerID: root.ID}, "")
 		must(t, err)
 		return task.ID
 	}

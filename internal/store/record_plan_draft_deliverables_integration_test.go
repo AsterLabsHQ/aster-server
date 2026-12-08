@@ -33,12 +33,12 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "编辑中的交付工作项",
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "编辑中的交付工作项",
 		RoleAssignments: map[string][]string{"developer": {editor.MemberID}}, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"旧版本"`)}}, "")
 	must(t, err)
 	createArtifact := func(title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "artifact", Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "artifact", Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -47,13 +47,13 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	newLink := store.Link{SourceID: root.ID, TargetID: replacement.ID, RelationID: port.RelationID}
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, old)
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, root.ID, store.UpdateRecordInput{Revision: root.Revision,
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, root.ID, store.UpdateRecordInput{Revision: root.Revision,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"绕过草稿"`)}})
 	requireStatus(t, err, http.StatusForbidden)
 	requireStatus(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(editor), project.ID, old), http.StatusForbidden)
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(editor), project.ID, newLink)
 	requireStatus(t, err, http.StatusForbidden)
-	publishable, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "编辑者可发布的工作项",
+	publishable, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "编辑者可发布的工作项",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}}}, "")
 	must(t, err)
 	projectConfig, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
@@ -176,11 +176,11 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, publisher.MemberID, "editor")
 	must(t, err)
 	assignments := map[string][]string{"lead": {publisher.MemberID}}
-	first, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "原交付来源", RoleAssignments: assignments}, "")
+	first, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "原交付来源", RoleAssignments: assignments}, "")
 	must(t, err)
-	next, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "新交付来源", RoleAssignments: assignments}, "")
+	next, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "新交付来源", RoleAssignments: assignments}, "")
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "关联授权的交付项", RoleAssignments: assignments,
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "关联授权的交付项", RoleAssignments: assignments,
 		Values: map[string]json.RawMessage{fieldID: json.RawMessage(`"draft"`)}}, "")
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, publisher, project.ID, root.ID)
@@ -216,7 +216,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	before, err := readWorkItemRecord(repo, ctx, publisher, project.ID, root.ID)
 	must(t, err)
 	ready := map[string]json.RawMessage{fieldID: json.RawMessage(`"ready"`)}
-	_, err = repo.UpdateRecord(ctx, publisher, project.ID, root.ID, store.UpdateRecordInput{Revision: before.Revision, Values: ready})
+	_, err = updateRecordForTest(repo, ctx, publisher, project.ID, root.ID, store.UpdateRecordInput{Revision: before.Revision, Values: ready})
 	requireDomainError(t, err, http.StatusConflict, "relation_filter_conflict")
 	publish(&store.RecordPlanDraftDeliverables{Fields: ready, Links: []store.RecordPlanDraftDeliverableLink{
 		{ProjectPlanDeliverableRelation: port, TargetIDs: []string{}},
@@ -229,7 +229,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	}
 	readyLink := store.Link{RelationID: readyRelationID, SourceID: first.ID, TargetID: root.ID}
 	assertReplacementLinks(t, repo, publisher, project.ID, root.ID, "inbound", readyLink)
-	stranger, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "未授权交付来源"}, "")
+	stranger, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "未授权交付来源"}, "")
 	must(t, err)
 	request, publisherRevision := stageAndPreview(&store.RecordPlanDraftDeliverables{
 		Fields: map[string]json.RawMessage{"evidence": json.RawMessage(`"不可写入"`)},

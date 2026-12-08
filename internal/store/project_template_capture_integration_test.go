@@ -64,7 +64,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		BusinessLineFilter: &store.BusinessLineFilter{LineIDs: []string{"local-line"}},
 	})
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, owner, firstSource.ID, store.CreateRecordInput{TypeID: "bug", Title: "仅来源项目中的工作项"}, "")
+	_, err = createRecordForTest(repo, ctx, owner, firstSource.ID, store.CreateRecordInput{TypeID: "bug", Title: "仅来源项目中的工作项"}, "")
 	must(t, err)
 	unpublished, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), firstSource.ID)
 	must(t, err)

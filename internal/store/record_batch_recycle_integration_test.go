@@ -20,7 +20,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
 	pack, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
 	must(t, err)
@@ -117,7 +117,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 	input = ready(batchRecycleInput(t, repo, admin, project.ID, "delete", config.Revision, parent, predecessor, successor), successor.ID, predecessor.ID, parent.ID)
 	title := "预检后更新的母工作项"
-	parent, err = repo.UpdateRecord(ctx, admin, project.ID, parent.ID, store.UpdateRecordInput{Revision: parent.Revision, Title: &title})
+	parent, err = updateRecordForTest(repo, ctx, admin, project.ID, parent.ID, store.UpdateRecordInput{Revision: parent.Revision, Title: &title})
 	must(t, err)
 	assertBatchRecycleBlock(t, repo, admin, project.ID, input, parent.ID, "stale_revision")
 	beforeFailure := counts()
@@ -186,9 +186,9 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 
 	t.Run("an owner returns to its archive before an active child can recover", func(t *testing.T) {
 		ctx := t.Context()
-		owner, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "被归档的所属工作项"}, "")
+		owner, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "被归档的所属工作项"}, "")
 		must(t, err)
-		child, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "task", Title: "原本活跃的子任务", OwnerID: owner.ID}, "")
+		child, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "task", Title: "原本活跃的子任务", OwnerID: owner.ID}, "")
 		must(t, err)
 		must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, child.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, child.ID)))
 		child.Revision++
@@ -277,7 +277,7 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, title, ownerID string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, OwnerID: ownerID}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, OwnerID: ownerID}, "")
 		must(t, err)
 		return item
 	}

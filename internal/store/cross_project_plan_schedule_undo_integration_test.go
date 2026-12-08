@@ -29,11 +29,11 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	source, target := createProject("撤回上游"), createProject("撤回下游")
 	estimate := 75
 	original := &store.Schedule{DueDate: "2026-12-04", EstimateMinutes: &estimate}
-	upstream, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{
+	upstream, err := createRecordForTest(repo, ctx, admin, source.ID, store.CreateRecordInput{
 		TypeID: "undo-task", Title: "已有单边日期", Schedule: original,
 	}, "")
 	must(t, err)
-	downstream, err := repo.CreateRecord(ctx, admin, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点交付"}, "")
+	downstream, err := createRecordForTest(repo, ctx, admin, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点交付"}, "")
 	must(t, err)
 	predecessor := store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID}
 	linked := true
@@ -218,7 +218,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	editedReceipt := apply()
 	current := readState().upstream
 	changedEstimate := 90
-	_, err = repo.UpdateRecord(ctx, admin, source.ID, upstream.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, source.ID, upstream.ID, store.UpdateRecordInput{
 		Revision: current.Revision, Schedule: &store.Schedule{StartDate: current.Schedule.StartDate, DueDate: current.Schedule.DueDate, EstimateMinutes: &changedEstimate},
 	})
 	must(t, err)

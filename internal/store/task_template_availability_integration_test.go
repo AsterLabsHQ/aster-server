@@ -78,7 +78,7 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 	assertCatalog(ungrouped, false)
 	createParent := func(title string) store.Record {
 		t.Helper()
-		parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "parent", Title: title}, "")
+		parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "parent", Title: title}, "")
 		must(t, err)
 		return parent
 	}

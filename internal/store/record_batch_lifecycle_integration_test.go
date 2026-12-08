@@ -24,7 +24,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
-	parent, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
+	parent, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
 	pack, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, "requirement_delivery", store.ApplyTaskTemplateInput{})
 	must(t, err)
@@ -33,7 +33,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	}
 	move := func(item store.Record, status string) store.Record {
 		t.Helper()
-		result, err := repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &status})
+		result, err := updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &status})
 		must(t, err)
 		return result
 	}
@@ -108,7 +108,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	archive = conditions("archive", parent, predecessor, successor)
 	archive.PreviewHash = preview(archive, archivalOrder...).PreviewHash
 	title := "预检后的变更"
-	successor, err = repo.UpdateRecord(ctx, owner, project.ID, successor.ID, store.UpdateRecordInput{Revision: successor.Revision, Title: &title})
+	successor, err = updateRecordForTest(repo, ctx, owner, project.ID, successor.ID, store.UpdateRecordInput{Revision: successor.Revision, Title: &title})
 	must(t, err)
 	stale, err := previewWorkItemBatchLifecycle(repo, ctx, editor, project.ID, archive)
 	must(t, err)
@@ -266,7 +266,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(typeID, title, ownerID string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, OwnerID: ownerID}, "")
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, OwnerID: ownerID}, "")
 		must(t, err)
 		return record
 	}
@@ -341,7 +341,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	_, err = applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, groupBatch)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 
-	anchor, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	anchor, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "audience-anchor", Title: "编辑员参与的授权工作项", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)

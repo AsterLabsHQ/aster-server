@@ -122,10 +122,10 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	for _, project := range []store.Project{projectA, projectB} {
 		_, err := publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 		must(t, err)
-		_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "公共项"}, "")
+		_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "公共项"}, "")
 		must(t, err)
 	}
-	_, err = repo.CreateRecord(ctx, admin, projectA.ID, store.CreateRecordInput{TypeID: "sealed", Title: "受限项"}, "")
+	_, err = createRecordForTest(repo, ctx, admin, projectA.ID, store.CreateRecordInput{TypeID: "sealed", Title: "受限项"}, "")
 	must(t, err)
 	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{Name: "全景公共汇总", SpaceID: projectA.SpaceID, Visibility: "shared",
 		Sources: []store.PanoramaViewSource{{ProjectID: projectA.ID, TypeID: "bug"}, {ProjectID: projectA.ID, TypeID: "sealed"}, {ProjectID: projectB.ID, TypeID: "bug"}},
@@ -220,7 +220,7 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, donor.ID, definition)
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, admin, donor.ID, store.CreateRecordInput{TypeID: "bug", Title: "应用无权查看"}, "")
+	_, err = createRecordForTest(repo, ctx, admin, donor.ID, store.CreateRecordInput{TypeID: "bug", Title: "应用无权查看"}, "")
 	must(t, err)
 	nextSources := append(slices.Clone(view.Sources), store.PanoramaViewSource{ProjectID: donor.ID, TypeID: "bug"})
 	_, err = viewsServiceForTest(repo).UpdatePanoramaView(ctx, viewsActorForTest(admin), view.ID, store.PanoramaViewEditInput{Revision: view.Revision, Sources: &nextSources})

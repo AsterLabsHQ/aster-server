@@ -57,13 +57,13 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"protected-evidence"`)},
 	}
 	const key = "record-access-replay"
-	item, err := repo.CreateRecord(ctx, owner, project.ID, create, key)
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, create, key)
 	must(t, err)
-	visible, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "visible", Title: "公开工作项"}, "")
+	visible, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "visible", Title: "公开工作项"}, "")
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, outsider, project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.UpdateRecord(ctx, outsider, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &create.Title})
+	_, err = updateRecordForTest(repo, ctx, outsider, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &create.Title})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = repo.RecordNodeFlow(ctx, outsider, project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
@@ -90,7 +90,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		slices.ContainsFunc(form.Fields, func(field store.Field) bool { return field.ID == "evidence" }) {
 		t.Fatal("node form exposed protected metadata or hid the usable field")
 	}
-	_, err = repo.UpdateRecord(ctx, lead, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: create.Values})
+	_, err = updateRecordForTest(repo, ctx, lead, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: create.Values})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	firstNodeAction.Values = map[string]json.RawMessage{"extended": json.RawMessage("true"), "evidence": json.RawMessage(`"new-private-value"`)}
 	firstNodeAction.Revision = requireNodeState(t, flow, "intake", "active").ActionRevision
@@ -122,23 +122,23 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
 	title := "更新后的私有标题"
-	updated, err := repo.UpdateRecord(ctx, lead, project.ID, item.ID, store.UpdateRecordInput{Revision: flow.Revision, Title: &title})
+	updated, err := updateRecordForTest(repo, ctx, lead, project.ID, item.ID, store.UpdateRecordInput{Revision: flow.Revision, Title: &title})
 	must(t, err)
 	if updated.Title != title || updated.Values["evidence"] != nil {
 		t.Fatal("ordinary update failed to project its response")
 	}
 	defaultInput := store.CreateRecordInput{TypeID: "delivery", Title: "使用系统默认值"}
-	withDefault, err := repo.CreateRecord(ctx, lead, project.ID, defaultInput, "")
+	withDefault, err := createRecordForTest(repo, ctx, lead, project.ID, defaultInput, "")
 	must(t, err)
 	withDefaultAdmin, err := readWorkItemRecord(repo, ctx, owner, project.ID, withDefault.ID)
 	must(t, err)
 	if withDefault.Values["evidence"] != nil || string(withDefaultAdmin.Values["evidence"]) != `"project-configured-default"` {
 		t.Fatal("server configured default was not retained under the creation field projection")
 	}
-	assigned, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "仅经指派可见",
+	assigned, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "仅经指派可见",
 		AssigneeIDs: []string{outsider.MemberID}}, "")
 	must(t, err)
-	unassigned, err := repo.UpdateRecord(ctx, outsider, project.ID, assigned.ID, store.UpdateRecordInput{Revision: assigned.Revision, AssigneeIDs: []string{}})
+	unassigned, err := updateRecordForTest(repo, ctx, outsider, project.ID, assigned.ID, store.UpdateRecordInput{Revision: assigned.Revision, AssigneeIDs: []string{}})
 	must(t, err)
 	if unassigned.ID != assigned.ID || unassigned.Values["evidence"] != nil {
 		t.Fatal("removing one's participation did not return a field-projected mutation response")
@@ -160,14 +160,14 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		must(t, err)
 		_, err = readWorkItemRecord(repo, ctx, app, project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		_, err = repo.UpdateRecord(ctx, app, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision, Title: &title})
+		_, err = updateRecordForTest(repo, ctx, app, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision, Title: &title})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		_, err = repo.CreateRecord(ctx, app, project.ID, defaultInput, "")
+		_, err = createRecordForTest(repo, ctx, app, project.ID, defaultInput, "")
 		requireDomainError(t, err, http.StatusForbidden, "record_type_access_forbidden")
 	})
 
 	t.Run("retired form field keeps its policy", func(t *testing.T) {
-		pinned, err := repo.CreateRecord(ctx, owner, project.ID, create, "")
+		pinned, err := createRecordForTest(repo, ctx, owner, project.ID, create, "")
 		must(t, err)
 		newDraft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
 		must(t, err)
@@ -199,7 +199,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(secondAdmin), project.ID, owner.MemberID, "editor")
 	must(t, err)
-	replayed, err := repo.CreateRecord(ctx, owner, project.ID, create, key)
+	replayed, err := createRecordForTest(repo, ctx, owner, project.ID, create, key)
 	must(t, err)
 	if replayed.ID != item.ID || replayed.Revision != item.Revision || replayed.Title != item.Title || replayed.Values["evidence"] != nil {
 		t.Fatal("replay failed to retain its original receipt under the current field permissions")

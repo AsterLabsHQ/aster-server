@@ -34,14 +34,14 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reviewAdmin.MemberID, "admin")
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付计划",
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付计划",
 		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
 	must(t, err)
 	dates := func(day string) store.Schedule { return store.Schedule{StartDate: day, DueDate: day} }
 	createTask := func(title, day string) store.Record {
 		t.Helper()
 		schedule := dates(day)
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "plan-task", Title: title, OwnerID: root.ID, Schedule: &schedule}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "plan-task", Title: title, OwnerID: root.ID, Schedule: &schedule}, "")
 		must(t, err)
 		return record
 	}
@@ -201,7 +201,7 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	must(t, err)
 	newEstimate := dates("2027-01-18")
 	newEstimate.EstimateMinutes = &work
-	_, err = repo.UpdateRecord(ctx, publisher, project.ID, pack.ID, store.UpdateRecordInput{Revision: row(after, task(pack.ID)).RecordRevision, Schedule: &newEstimate})
+	_, err = updateRecordForTest(repo, ctx, publisher, project.ID, pack.ID, store.UpdateRecordInput{Revision: row(after, task(pack.ID)).RecordRevision, Schedule: &newEstimate})
 	must(t, err)
 	adminStaged := readDraft(admin)
 	_, err = repo.PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: adminStaged.Revision})

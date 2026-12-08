@@ -85,7 +85,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 		t.Helper()
 		encodedEvidence, _ := json.Marshal(evidence)
 		encodedExtended, _ := json.Marshal(extended)
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: "delivery", Title: title, BusinessLineID: line,
 			Values: map[string]json.RawMessage{"extended": encodedExtended, "evidence": encodedEvidence},
 		}, "")
@@ -125,7 +125,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	update := func(item store.Record, input store.UpdateRecordInput) store.Record {
 		t.Helper()
 		input.Revision = item.Revision
-		updated, err := repo.UpdateRecord(ctx, owner, project.ID, item.ID, input)
+		updated, err := updateRecordForTest(repo, ctx, owner, project.ID, item.ID, input)
 		must(t, err)
 		return updated
 	}
@@ -265,7 +265,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	archived = setRoster(archived, "intake")
 	archived, err = setWorkItemArchived(repo, ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, owner, project.ID, archived.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, owner, project.ID, archived.ID, store.UpdateRecordInput{
 		Revision: archived.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	requireStatus(t, err, http.StatusNotFound)
@@ -312,9 +312,9 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	}
 	saved, err := workItemServiceForTest(repo).ReplaceProjectRoleDefaultBindings(ctx, workItemActorForTest(owner), project.ID, bindings)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "待补填"}, "")
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "待补填"}, "")
 	must(t, err)
-	batch := store.RecordBatchUpdateInput{ExpectedConfigRevision: saved.ConfigRevision,
+	batch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: saved.ConfigRevision,
 		Items:  []store.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, owner, project.ID, item.ID)}},
 		Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	}
@@ -324,7 +324,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 		preview.Items[0].Allowed || preview.Items[0].Code != "node_assignee_default_limit" {
 		t.Fatalf("the preview did not reject the 52-member union: %+v", preview)
 	}
-	_, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: batch.Values})
+	_, err = updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: batch.Values})
 	requireDomainError(t, err, http.StatusBadRequest, "node_assignee_default_limit")
 	current, err := readWorkItemRecord(repo, ctx, owner, project.ID, item.ID)
 	must(t, err)
@@ -387,7 +387,7 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 		Bindings: []workitemfixture.ProjectRoleDefaultBinding{{Key: "review", MemberIDs: []string{editor.MemberID}}},
 	})
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, owner, retained.ID, store.CreateRecordInput{TypeID: "delivery", Title: "历史固定流程实例"}, "")
+	item, err := createRecordForTest(repo, ctx, owner, retained.ID, store.CreateRecordInput{TypeID: "delivery", Title: "历史固定流程实例"}, "")
 	must(t, err)
 
 	draft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
@@ -411,7 +411,7 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids=ARRAY['lead']
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'delivery','extended')`, owner.TenantID, retained.ID)
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, owner, retained.ID, item.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, owner, retained.ID, item.ID, store.UpdateRecordInput{
 		Revision: item.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	must(t, err)

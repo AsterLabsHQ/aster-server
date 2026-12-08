@@ -110,7 +110,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 		if editorMayAdjust {
 			input.RoleAssignments = map[string][]string{"qa": {editor.MemberID}}
 		}
-		item, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return item
 	}
@@ -238,7 +238,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 
 	seedSibling := func(name, reviewEnabled string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, target.ID, store.CreateRecordInput{TypeID: "bug", Title: name,
+		item, err := createRecordForTest(repo, ctx, admin, target.ID, store.CreateRecordInput{TypeID: "bug", Title: name,
 			Values: map[string]json.RawMessage{
 				"priority": json.RawMessage(`"urgent"`), "review-priority": json.RawMessage(`"waiting"`), "review-enabled": json.RawMessage(reviewEnabled),
 			},

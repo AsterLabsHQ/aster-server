@@ -52,7 +52,7 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 	must(t, err)
 	var path []store.Record
 	for index := range 6 {
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "note", Title: fmt.Sprintf("权限条目 %d", index), AssigneeIDs: []string{viewer.MemberID},
 			Values: map[string]json.RawMessage{"inherits": json.RawMessage(fmt.Sprintf("%t", index < 5))},
 		}, "")
@@ -69,7 +69,7 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
 	last := path[len(path)-1]
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, last.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, last.ID, store.UpdateRecordInput{
 		Revision: last.Revision, Values: map[string]json.RawMessage{"inherits": json.RawMessage(`true`)},
 	})
 	must(t, err)
@@ -81,7 +81,7 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 	}
 	_, err = readWorkItemRecord(repo, ctx, admin, project.ID, path[3].ID)
 	must(t, err)
-	terminal, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	terminal, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "source", Title: "受组保护的来源", AssigneeIDs: []string{viewer.MemberID},
 	}, "")
 	must(t, err)
@@ -101,7 +101,7 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 	must(t, err)
 	assertPermissionGroupRevocationOverlap(t, db, viewer, project.ID, group.ID, http.StatusNotFound, "record_not_found", func(ctx context.Context) error {
 		title := "撤权后不得提交"
-		_, err := repo.UpdateRecord(ctx, viewer, project.ID, path[0].ID, store.UpdateRecordInput{Revision: path[0].Revision, Title: &title})
+		_, err := updateRecordForTest(repo, ctx, viewer, project.ID, path[0].ID, store.UpdateRecordInput{Revision: path[0].Revision, Title: &title})
 		return err
 	})
 }

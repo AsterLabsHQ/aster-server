@@ -56,7 +56,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), peer.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源事项"}, "")
+	anchor, err := createRecordForTest(repo, ctx, admin, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源事项"}, "")
 	must(t, err)
 	one := 1
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), source.SpaceID, store.CreateCrossSpaceRelationInput{
@@ -115,18 +115,18 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	copied.SourceID = "same-slot"
 	wrongSource := input
 	wrongSource.CrossSpaceRelatedView = &copied
-	_, err = repo.CreateRecord(ctx, admin, peer.ID, wrongSource, "copied-source-view")
+	_, err = createRecordForTest(repo, ctx, admin, peer.ID, wrongSource, "copied-source-view")
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_view")
-	_, err = repo.CreateRecord(ctx, editor, peer.ID, input, "copied-administrator-view")
+	_, err = createRecordForTest(repo, ctx, editor, peer.ID, input, "copied-administrator-view")
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_view")
-	_, err = repo.CreateRecord(ctx, admin, peer.ID, input, "view-create-retry")
+	_, err = createRecordForTest(repo, ctx, admin, peer.ID, input, "view-create-retry")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	if r, l, e := counts(); r != beforeRecords || l != beforeLinks || e != beforeEvents {
 		t.Fatalf("failed link leaked a record, link or event: %+v %+v %+v", r, l, e)
 	}
 	input.Title = "验收通过的新事项"
 	input.WorkflowID = "hotfix"
-	_, err = repo.CreateRecord(ctx, admin, peer.ID, input, "view-create-retry")
+	_, err = createRecordForTest(repo, ctx, admin, peer.ID, input, "view-create-retry")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	input.WorkflowID = "regular"
 	overLimit := input
@@ -137,7 +137,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		explicit = append(explicit, store.CrossSpaceFieldValue{ProjectID: source.ID, RecordID: id.String()})
 	}
 	overLimit.CrossSpaceFieldValues = map[string][]store.CrossSpaceFieldValue{requiredField: explicit}
-	_, err = repo.CreateRecord(ctx, admin, peer.ID, overLimit, "view-create-limit")
+	_, err = createRecordForTest(repo, ctx, admin, peer.ID, overLimit, "view-create-limit")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_field_values")
 	type outcome struct {
 		record store.Record
@@ -146,7 +146,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	results := make(chan outcome, 2)
 	for range 2 {
 		go func() {
-			record, err := repo.CreateRecord(ctx, admin, peer.ID, input, "view-create-retry")
+			record, err := createRecordForTest(repo, ctx, admin, peer.ID, input, "view-create-retry")
 			results <- outcome{record, err}
 		}()
 	}
@@ -166,18 +166,18 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	}
 	original := input
 	input.Title = "另一个验收事项"
-	_, err = repo.CreateRecord(ctx, admin, peer.ID, input, "view-create-retry")
+	_, err = createRecordForTest(repo, ctx, admin, peer.ID, input, "view-create-retry")
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
-	_, err = repo.CreateRecord(ctx, admin, peer.ID, input, "view-create-capacity")
+	_, err = createRecordForTest(repo, ctx, admin, peer.ID, input, "view-create-capacity")
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	if r, l, e := counts(); r != beforeRecords+1 || l != beforeLinks+1 || e != beforeEvents+3 {
 		t.Fatalf("capacity error failed to roll back: records=%d links=%d events=%d", r, l, e)
 	}
 	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, store.CrossSpaceActorForTest(admin), peer.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, admin, peer.ID, input, "stale-view-relation")
+	_, err = createRecordForTest(repo, ctx, admin, peer.ID, input, "stale-view-relation")
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_relation_revision")
-	replayed, err := repo.CreateRecord(ctx, admin, peer.ID, original, "view-create-retry")
+	replayed, err := createRecordForTest(repo, ctx, admin, peer.ID, original, "view-create-retry")
 	must(t, err)
 	if replayed.ID != created.record.ID {
 		t.Fatalf("idempotent replay after revocation returned a different record: %+v", replayed)

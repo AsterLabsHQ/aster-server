@@ -33,7 +33,7 @@ func TestProjectAttachmentSharedQuotaOnPostgres(t *testing.T) {
 	}
 	owned, err := upload(ctx, editor, "abc")
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{
 		TypeID: attachmentTypeID, Title: "挂载后仍占用配额",
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, owned.ID)},
 	}, "")

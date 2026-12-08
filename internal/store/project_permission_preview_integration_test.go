@@ -64,7 +64,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 	must(t, err)
 	const confidentialValue = "confidential-preview-evidence"
-	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "待复核缺陷", AssigneeIDs: []string{"zhou", "lin", "chen"},
 		RoleAssignments: map[string][]string{"qa": {"zhou"}}, Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"" + confidentialValue + "\"")},
 	}, "")
@@ -147,7 +147,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	if _, exists := view.Values["evidence"]; exists {
 		t.Fatal("working record projection showed a field denied by preview")
 	}
-	_, err = repo.UpdateRecord(ctx, member("lin"), project.ID, item.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, member("lin"), project.ID, item.ID, store.UpdateRecordInput{
 		Revision: item.Revision, Values: map[string]json.RawMessage{"priority": json.RawMessage("\"normal\"")},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
@@ -180,7 +180,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	})
 	must(t, err)
 	check(preview("lin").Record.Read, "record_type_access_forbidden")
-	item, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{
+	item, err = updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: item.Revision, AssigneeIDs: []string{"zhou", "chen"},
 	})
 	must(t, err)

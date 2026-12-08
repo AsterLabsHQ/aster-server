@@ -38,7 +38,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	must(t, err)
 	issue := func(project store.Project, title, priority string) store.PanoramaViewRecordRef {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title,
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title,
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(`"` + priority + `"`)},
 		}, "")
 		must(t, err)
@@ -49,10 +49,10 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	filteredItem := issue(second, "D selected but filtered", "normal")
 	issue(first, "0 not selected", "urgent")
 	replacement := issue(second, "C add later", "urgent")
-	private, err := repo.CreateRecord(ctx, owner, first.ID, store.CreateRecordInput{TypeID: "private-case", Title: "E hidden selected item"}, "")
+	private, err := createRecordForTest(repo, ctx, owner, first.ID, store.CreateRecordInput{TypeID: "private-case", Title: "E hidden selected item"}, "")
 	must(t, err)
 	privateRef := store.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: private.ID}
-	wrongType, err := repo.CreateRecord(ctx, owner, first.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Wrong source type"}, "")
+	wrongType, err := createRecordForTest(repo, ctx, owner, first.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Wrong source type"}, "")
 	must(t, err)
 	wrongTypeRef := store.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: wrongType.ID}
 	selected := []store.PanoramaViewRecordRef{firstItem, secondItem, filteredItem, privateRef}

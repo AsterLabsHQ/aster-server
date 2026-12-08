@@ -82,7 +82,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 		if workflow == flowID {
 			input.RoleAssignments = map[string][]string{"qa": {owner.MemberID}}
 		}
-		item, err := repo.CreateRecord(ctx, owner, projectID, input, "")
+		item, err := createRecordForTest(repo, ctx, owner, projectID, input, "")
 		must(t, err)
 		return item
 	}
@@ -97,7 +97,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	finish := func(projectID string, source store.Record) {
 		t.Helper()
 		status := "closed"
-		_, err := repo.UpdateRecord(ctx, owner, projectID, source.ID, store.UpdateRecordInput{Revision: source.Revision, Status: &status})
+		_, err := updateRecordForTest(repo, ctx, owner, projectID, source.ID, store.UpdateRecordInput{Revision: source.Revision, Status: &status})
 		must(t, err)
 	}
 	flow := func(recordID string) store.RecordNodeFlow {

@@ -33,7 +33,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title, sealed string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: title,
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: title,
 			Values: map[string]json.RawMessage{"sealed": json.RawMessage(sealed), "amount": json.RawMessage("7")}}, "")
 		must(t, err)
 		return item
@@ -177,7 +177,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	_, err = queryMetricBoardChart(repo, ctx, app, board.ID, boardChart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_missing")
 
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, first.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, first.ID, store.UpdateRecordInput{
 		Revision: first.Revision, Values: map[string]json.RawMessage{"sealed": json.RawMessage("true")},
 	})
 	must(t, err)

@@ -37,7 +37,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 			if len(catalog.Items) != 3 || len(rules) != 0 {
 				t.Fatalf("expected three dormant presets and no executable rules: catalog=%+v rules=%+v", catalog.Items, rules)
 			}
-			defaultItem, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: tc.typeID, Title: "默认流程"}, "")
+			defaultItem, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: tc.typeID, Title: "默认流程"}, "")
 			must(t, err)
 			if defaultItem.WorkflowID != tc.defaultWorkflow {
 				t.Fatalf("built-in default workflow changed: %s", defaultItem.WorkflowID)
@@ -62,7 +62,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 				}
 				ruleByPreset[preset.ID] = rule
 			}
-			item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 				TypeID: tc.typeID, WorkflowID: tc.nodeWorkflow, Title: "通知验收",
 				RoleAssignments: map[string][]string{tc.firstRole: {admin.MemberID}, tc.nextRole: {nodeOwner.MemberID}},
 				AssigneeIDs:     []string{retained.MemberID},
@@ -71,7 +71,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 			flow, err := repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, tc.firstNode,
 				store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, tc.firstNode), Attempt: 1, Action: "confirm"})
 			must(t, err)
-			item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
+			item, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 				Revision: flow.Revision, AssigneeIDs: []string{retained.MemberID, newAssignee.MemberID},
 			})
 			must(t, err)

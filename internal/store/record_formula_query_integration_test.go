@@ -57,7 +57,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -277,7 +277,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = queryRecords(repo, ctx, reader, project.ID, viewPage)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, lowAmount.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, lowAmount.ID, store.UpdateRecordInput{
 		Revision: lowAmount.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("9007199254740993.13")},
 	})
 	must(t, err)

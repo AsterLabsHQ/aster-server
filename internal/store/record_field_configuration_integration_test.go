@@ -55,7 +55,7 @@ func exerciseTypedFieldConfiguration(t *testing.T, ctx context.Context, repo *st
 	first := publish()
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "结构化字段项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "work", Title: "保留历史默认值"}, "")
+	item, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "work", Title: "保留历史默认值"}, "")
 	must(t, err)
 	var actualTags []string
 	must(t, json.Unmarshal(item.Values["tags"], &actualTags))
@@ -63,7 +63,7 @@ func exerciseTypedFieldConfiguration(t *testing.T, ctx context.Context, repo *st
 		string(item.Values["progress"]) != "99.999999999999999999" {
 		t.Fatalf("typed defaults lost order, range or precision: %+v", item.Values)
 	}
-	_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "work", Title: "显式空数组",
+	_, err = createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "work", Title: "显式空数组",
 		Values: map[string]json.RawMessage{"tags": json.RawMessage(`[]`)}}, "")
 	must(t, err)
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(actor), project.ID)

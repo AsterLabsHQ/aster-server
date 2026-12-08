@@ -46,7 +46,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}

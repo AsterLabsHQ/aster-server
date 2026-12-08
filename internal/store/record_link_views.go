@@ -70,10 +70,6 @@ func recordLinkViewUnavailable() error {
 	return missing("record_link_view_not_found", "当前详情表单中没有此关联视图")
 }
 
-func validRelatedViewSource(viewID, sourceID string) bool {
-	return (viewID == "" && sourceID == "") || (configIdentifier.MatchString(viewID) && configIdentifier.MatchString(sourceID))
-}
-
 func (view configuredDetailLinkView) source(sourceID string) (ProjectDetailRelatedViewSource, error) {
 	for _, source := range view.definition.Sources {
 		if source.ID == sourceID {
@@ -131,18 +127,6 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 		}
 	}
 	return configuredDetailLinkView{}, recordLinkViewUnavailable()
-}
-
-func resolveRecordLinkView(ctx context.Context, access recordAccess, recordID string, revision int64, viewID, sourceID string) (*recordLinkView, error) {
-	configured, err := findConfiguredDetailLinkView(ctx, access, recordID, revision, viewID)
-	if err != nil {
-		return nil, err
-	}
-	source, err := configured.source(sourceID)
-	if err != nil {
-		return nil, err
-	}
-	return projectConfiguredLocalLinkView(configured, source)
 }
 
 func projectConfiguredLocalLinkView(configured configuredDetailLinkView, source ProjectDetailRelatedViewSource) (*recordLinkView, error) {

@@ -1,4 +1,4 @@
-package store
+package workitem
 
 import (
 	"context"
@@ -11,22 +11,14 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const (
 	maxRecordBatchUpdateItems  = 50
 	recordBatchUpdateOperation = "batch_update_records"
 )
-
-type RecordBatchUpdateInput struct {
-	ExpectedConfigRevision int64                      `json:"expectedConfigRevision"`
-	Items                  []WorkItemBatchItem        `json:"items"`
-	Values                 map[string]json.RawMessage `json:"values,omitempty"`
-	AssigneeIDs            []string                   `json:"assigneeIds,omitempty"`
-	Schedule               *Schedule                  `json:"schedule,omitempty"`
-	PreviewHash            string                     `json:"previewHash,omitempty"`
-	IdempotencyKey         string                     `json:"-"`
-}
 
 type recordBatchUpdatePlan struct {
 	items          []recordBatchUpdateEntry
@@ -47,7 +39,7 @@ func (plan recordBatchUpdatePlan) newAttachmentClaims() map[string]string {
 	return nil
 }
 
-func prepareRecordBatchUpdate(actor Principal, projectID string, input RecordBatchUpdateInput) (recordBatchUpdatePlan, error) {
+func prepareRecordBatchUpdate(actor Actor, projectID string, input RecordBatchUpdateInput) (recordBatchUpdatePlan, error) {
 	if input.ExpectedConfigRevision < 1 || len(input.Items) == 0 || len(input.Items) > maxRecordBatchUpdateItems {
 		return recordBatchUpdatePlan{}, invalid("invalid_record_batch_update", "须提供有效的配置修订号和 1 至 50 条工作项")
 	}
@@ -69,7 +61,7 @@ func prepareRecordBatchUpdate(actor Principal, projectID string, input RecordBat
 	if len(input.Values) == 0 {
 		input.Values = nil
 	}
-	update, err := normalizeRecordUpdateInput(actor, UpdateRecordInput{
+	update, err := normalizeRecordUpdateInput(actor, workitemkit.UpdateRecordTxInput{
 		ExpectedConfigRevision: &input.ExpectedConfigRevision,
 		Values:                 input.Values,
 		AssigneeIDs:            input.AssigneeIDs,
@@ -88,7 +80,7 @@ func prepareRecordBatchUpdate(actor Principal, projectID string, input RecordBat
 		AssigneeIDs                                   []string
 		Schedule                                      *Schedule
 		ScheduleProvided                              bool
-	}{actor.TenantID, projectID, actor.MemberID, actor.InstallationID, input.ExpectedConfigRevision,
+	}{actor.TenantID(), projectID, actor.MemberID(), actor.InstallationID(), input.ExpectedConfigRevision,
 		items, update.Values, update.AssigneeIDs, update.Schedule, update.scheduleProvided})
 	if err != nil {
 		return recordBatchUpdatePlan{}, invalid("invalid_fields", "字段值不是有效的 JSON")
@@ -102,7 +94,8 @@ func prepareRecordBatchUpdate(actor Principal, projectID string, input RecordBat
 		operation: recordBatchUpdateOperation, digest: sha256.Sum256(payload)}, nil
 }
 
-func (s *Store) previewRecordBatchUpdateCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchUpdateInput) (RecordBatchUpdatePreview, error) {
+// PreviewRecordBatchUpdate dry-runs a batch field, assignee, and schedule update.
+func (s *Service) PreviewRecordBatchUpdate(ctx context.Context, actor Actor, projectID string, input RecordBatchUpdateInput) (RecordBatchUpdatePreview, error) {
 	plan, err := prepareRecordBatchUpdate(actor, projectID, input)
 	if err != nil {
 		return RecordBatchUpdatePreview{}, err
@@ -110,54 +103,57 @@ func (s *Store) previewRecordBatchUpdateCommand(ctx context.Context, actor Princ
 	return s.previewRecordBatchUpdate(ctx, actor, projectID, plan)
 }
 
-func (s *Store) previewRecordBatchUpdate(ctx context.Context, actor Principal, projectID string, plan recordBatchUpdatePlan) (RecordBatchUpdatePreview, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return RecordBatchUpdatePreview{}, err
-	}
-	defer tx.Rollback()
-	revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
-	if err != nil {
-		return RecordBatchUpdatePreview{}, err
-	}
-	if actor.IsApplication() {
-		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
-			return RecordBatchUpdatePreview{}, err
-		}
-	}
-	if revision != plan.configRevision {
-		return RecordBatchUpdatePreview{}, staleRecordBatchConfig()
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
-	if err != nil {
-		return RecordBatchUpdatePreview{}, err
-	}
-	preview := RecordBatchUpdatePreview{ConfigRevision: revision, CanApply: true, Items: make([]RecordBatchUpdatePreviewItem, 0, len(plan.items))}
-	attachmentClaims := plan.newAttachmentClaims()
-	for _, row := range plan.items {
-		item := RecordBatchUpdatePreviewItem{ID: row.id, Allowed: true}
-		update := row.update
-		update.batchTransitionAttachmentClaims = attachmentClaims
-		record, err := updateRecordInTransaction(ctx, access, revision, row.id, update, true)
+func (s *Service) previewRecordBatchUpdate(ctx context.Context, actor Actor, projectID string, plan recordBatchUpdatePlan) (RecordBatchUpdatePreview, error) {
+	var preview RecordBatchUpdatePreview
+	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
 		if err != nil {
-			var domain *Error
-			if !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
-				return RecordBatchUpdatePreview{}, err
-			}
-			item.Allowed, item.Code, item.Message = false, domain.Code, domain.Message
-			preview.CanApply = false
-		} else {
-			item.WillArchive = record.ArchivedAt != nil
+			return err
 		}
-		preview.Items = append(preview.Items, item)
+		if actor.IsApplication() {
+			if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, false); err != nil {
+				return err
+			}
+		}
+		if revision != plan.configRevision {
+			return staleRecordBatchConfig()
+		}
+		access, err := loadRecordAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return err
+		}
+		preview = RecordBatchUpdatePreview{ConfigRevision: revision, CanApply: true, Items: make([]RecordBatchUpdatePreviewItem, 0, len(plan.items))}
+		attachmentClaims := plan.newAttachmentClaims()
+		for _, row := range plan.items {
+			item := RecordBatchUpdatePreviewItem{ID: row.id, Allowed: true}
+			update := row.update
+			update.batchTransitionAttachmentClaims = attachmentClaims
+			record, err := s.updateRecordInTransaction(ctx, access, revision, row.id, update, true)
+			if err != nil {
+				var domain *errs.Error
+				if !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
+					return err
+				}
+				item.Allowed, item.Code, item.Message = false, domain.Code, domain.Message
+				preview.CanApply = false
+			} else {
+				item.WillArchive = record.ArchivedAt != nil
+			}
+			preview.Items = append(preview.Items, item)
+		}
+		if preview.CanApply {
+			preview.PreviewHash = hex.EncodeToString(plan.digest[:])
+		}
+		return nil
+	})
+	if err != nil {
+		return RecordBatchUpdatePreview{}, err
 	}
-	if preview.CanApply {
-		preview.PreviewHash = hex.EncodeToString(plan.digest[:])
-	}
-	return preview, tx.Commit()
+	return preview, nil
 }
 
-func (s *Store) applyRecordBatchUpdateCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchUpdateInput) (WorkItemBatchResult, error) {
+// ApplyRecordBatchUpdate applies a previewed batch update.
+func (s *Service) ApplyRecordBatchUpdate(ctx context.Context, actor Actor, projectID string, input RecordBatchUpdateInput) (WorkItemBatchResult, error) {
 	plan, err := prepareRecordBatchUpdate(actor, projectID, input)
 	if err != nil {
 		return WorkItemBatchResult{}, err
@@ -165,8 +161,7 @@ func (s *Store) applyRecordBatchUpdateCommand(ctx context.Context, actor Princip
 	return s.applyRecordBatchUpdate(ctx, actor, projectID, plan, input.PreviewHash, input.IdempotencyKey)
 }
 
-func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, projectID string, plan recordBatchUpdatePlan, previewHash, idempotencyKey string) (WorkItemBatchResult, error) {
-	ctx = s.withNotificationWriter(ctx)
+func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor Actor, projectID string, plan recordBatchUpdatePlan, previewHash, idempotencyKey string) (WorkItemBatchResult, error) {
 	if previewHash != hex.EncodeToString(plan.digest[:]) {
 		return WorkItemBatchResult{}, conflict("invalid_record_batch_preview", "批量修改内容或修订号已变化，请重新预检")
 	}
@@ -176,9 +171,9 @@ func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, pro
 	receiptScope := newIdempotencyReceiptScope(actor, projectID, plan.operation, idempotencyKey)
 	var result WorkItemBatchResult
 	guardTenant := plan.operation == recordBatchTransitionOperation && !actor.IsApplication()
-	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, guardTenant, func(tx *sql.Tx, revision int64) error {
+	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, applicationScopeWorkItemsWrite, guardTenant, func(tx *sql.Tx, revision int64) error {
 		if actor.IsApplication() {
-			if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, true); err != nil {
+			if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, true); err != nil {
 				return err
 			}
 		}
@@ -201,14 +196,14 @@ func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, pro
 		for _, row := range plan.items {
 			update := row.update
 			update.batchTransitionAttachmentClaims = attachmentClaims
-			if _, err := updateRecordInTransaction(ctx, access, revision, row.id, update, true); err != nil {
+			if _, err := s.updateRecordInTransaction(ctx, access, revision, row.id, update, true); err != nil {
 				return err
 			}
 		}
 		ids := make([]string, 0, len(plan.items))
 		var usedArchiveTopology bool
 		for _, row := range plan.items {
-			updated, err := updateRecordInTransaction(ctx, access, revision, row.id, row.update, false)
+			updated, err := s.updateRecordInTransaction(ctx, access, revision, row.id, row.update, false)
 			if err != nil {
 				return err
 			}
@@ -247,12 +242,13 @@ func (access recordAccess) checkBatchAttachmentChanges(ctx context.Context, reco
 	if len(changedIDs) == 0 {
 		return nil
 	}
-	fields, err := queryRows(ctx, access.tx, func(row scanner) (string, error) {
+	rows, err := access.tx.QueryContext(ctx, `SELECT id FROM field_defs WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3
+		AND kind = $4 AND id = ANY($5::text[])`, access.actor.TenantID(), access.projectID, record.TypeID, attachmentFieldKind, changedIDs)
+	fields, err := scanRows(rows, err, func(row scanner) (string, error) {
 		var id string
 		err := row.Scan(&id)
 		return id, err
-	}, `SELECT id FROM field_defs WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3
-		AND kind = $4 AND id = ANY($5::text[])`, access.actor.TenantID, access.projectID, record.TypeID, attachmentFieldKind, changedIDs)
+	})
 	if err != nil {
 		return err
 	}
@@ -268,40 +264,6 @@ func (access recordAccess) checkBatchAttachmentChanges(ctx context.Context, reco
 		}
 	}
 	return nil
-}
-
-// Check the proposed values and assignees against the current audience graph.
-// Apply subsequently checks every row against the graph after all writes.
-func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, record Record) error {
-	if access.admin {
-		return nil
-	}
-	value, err := json.Marshal(record.Values)
-	if err != nil {
-		return err
-	}
-	roles, err := json.Marshal(record.RoleAssignments)
-	if err != nil {
-		return err
-	}
-	memberID := access.memberID()
-	assigned := memberID != "" && slices.Contains(record.AssigneeIDs, memberID)
-	for _, role := range record.RoleAssignments {
-		assigned = assigned || (memberID != "" && slices.Contains(role, memberID))
-	}
-	var allowed bool
-	err = access.tx.QueryRowContext(ctx, `SELECT
-		(kind.visibility = 'project' OR candidate.participant)
-		AND project_record_audience_path_allows_with_candidate(r.tenant_id, r.project_id, r.id,
-			r.created_by_member_id, $6::jsonb, kind.visibility_rules, $4, ARRAY[r.id], candidate.participant, $7::text[], $8::jsonb)
-		FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
-		CROSS JOIN LATERAL (SELECT NULLIF($4, '') IS NOT NULL AND (COALESCE(r.created_by_member_id = $4, false) OR $5) AS participant) candidate
-		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`,
-		access.actor.TenantID, access.projectID, record.ID, memberID, assigned, string(value), sliceOrEmpty(record.AssigneeIDs), string(roles)).Scan(&allowed)
-	if err == nil && !allowed {
-		return recordAudienceForbidden()
-	}
-	return err
 }
 
 type recordBatchUpdateReceipt struct {
@@ -327,7 +289,7 @@ func (access recordAccess) replayWorkItemBatch(ctx context.Context, scope idempo
 		if err := access.requireRecordVisibility(ctx, item.ID, scope.operation != recordBatchTransitionOperation); err != nil {
 			return false, err
 		}
-		record, err := findRecordIncludingArchived(ctx, access.tx, access.actor.TenantID, access.projectID, item.ID)
+		record, err := findFullRecordIncludingArchived(ctx, access.tx, access.actor.TenantID(), access.projectID, item.ID)
 		if err != nil {
 			return false, err
 		}

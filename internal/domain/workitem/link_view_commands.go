@@ -593,20 +593,19 @@ func (s *Service) writeRelatedViewFieldAdjustments(ctx context.Context, access r
 	if len(item.Changes) == 0 {
 		return nil
 	}
-	if s.linkCollaborators.UpdateRecordValues == nil {
-		return errors.New("workitem record values updater is not configured")
-	}
 	values := make(map[string]json.RawMessage, len(item.Changes))
 	for _, change := range item.Changes {
 		values[change.FieldID] = change.After
 	}
-	return s.linkCollaborators.UpdateRecordValues(ctx, access.tx, access.actor, workitemkit.RecordValuesUpdateInput{
-		ProjectID:      access.projectID,
-		Admin:          access.admin,
-		ConfigRevision: item.ConfigRevision,
-		RecordID:       item.RecordID,
-		RecordRevision: item.Revision,
-		Values:         values,
-		DryRun:         dryRun,
+	configRev := item.ConfigRevision
+	update, err := normalizeRecordUpdate(access.actor, workitemkit.UpdateRecordTxInput{
+		Revision:               item.Revision,
+		Values:                 values,
+		ExpectedConfigRevision: &configRev,
 	})
+	if err != nil {
+		return err
+	}
+	_, err = s.updateRecordInTransaction(ctx, access, item.ConfigRevision, item.RecordID, update, dryRun)
+	return err
 }

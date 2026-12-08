@@ -32,14 +32,14 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, outsideNode.MemberID, "editor")
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "交付计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}, "developer": {editor.MemberID}, "qa": {editor.MemberID}},
 	}, "")
 	must(t, err)
 	create := func(kind, title, ownerNode string, schedule *store.Schedule) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: title, OwnerID: root.ID, OwnerNodeID: ownerNode, Schedule: schedule,
 		}, "")
 		must(t, err)

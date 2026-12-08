@@ -33,7 +33,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {owner.MemberID}, "qa": qaMembers}
 		}
-		record, err := repo.CreateRecord(ctx, owner, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -54,7 +54,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	add(nodeTask, "", root, "review", "finish_to_finish")
 	add(root, "", root, "review", "finish_to_finish")
 	move := func(record store.Record, status string) (store.Record, error) {
-		return repo.UpdateRecord(ctx, owner, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		return updateRecordForTest(repo, ctx, owner, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 	}
 	act := func(actor store.Principal, record store.Record, node string, attempt int, withEvidence bool) (store.RecordNodeFlow, error) {
 		input := store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, record.ID, node), Attempt: attempt, Action: "confirm"}

@@ -45,7 +45,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需要会签",
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需要会签",
 		Values:          map[string]json.RawMessage{"extended": json.RawMessage("true")},
 		RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {second.MemberID}, "qa": {second.MemberID}}}, "")
 	must(t, err)
@@ -168,7 +168,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	}
 	// The any-owner path can retry a veto without materializing the earlier
 	// negative opinion or needing a peer in the rendezvous.
-	record, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	record, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", WorkflowID: single.ID, Title: "任选负责人评审",
 		RoleAssignments: map[string][]string{"lead": {first.MemberID}, "developer": {second.MemberID}, "qa": {second.MemberID}},
 	}, "")
@@ -217,7 +217,7 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 			must(t, err)
 			_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 			must(t, err)
-			record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 				TypeID: "delivery", Title: kind, Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 				RoleAssignments: map[string][]string{"lead": {member.MemberID}, "developer": {member.MemberID}, "qa": {member.MemberID}},
 			}, "")
@@ -239,7 +239,7 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 				t.Fatal("unsupported admission queued work")
 			}
 
-			privileged, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			privileged, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 				TypeID: "delivery", Title: "direct admin",
 				Values:          map[string]json.RawMessage{"extended": json.RawMessage("false")},
 				RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}},
@@ -289,7 +289,7 @@ func TestRecordNodeIntentRendezvousDoesNotSplitBatchesOnPostgres(t *testing.T) {
 	must(t, err)
 	var targets []store.Record
 	for _, title := range []string{"批量会签甲", "批量会签乙"} {
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
 			Values:          map[string]json.RawMessage{"extended": json.RawMessage("false")},
 			RoleAssignments: map[string][]string{"lead": {primary.MemberID}, "developer": {peer.MemberID}, "qa": {peer.MemberID}}},
 			"")

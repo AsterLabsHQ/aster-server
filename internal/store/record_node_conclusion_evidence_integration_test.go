@@ -37,7 +37,7 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 
 	create := func(t *testing.T, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {admin.MemberID}},
 		}, "")
 		must(t, err)
@@ -78,7 +78,7 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 		elementID := elementFor(t, record.ID)
 		element, err := readWorkItemRecord(repo, ctx, admin, project.ID, elementID)
 		must(t, err)
-		_, err = repo.UpdateRecord(ctx, admin, project.ID, element.ID, store.UpdateRecordInput{
+		_, err = updateRecordForTest(repo, ctx, admin, project.ID, element.ID, store.UpdateRecordInput{
 			Revision: element.Revision, RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
 		})
 		must(t, err)

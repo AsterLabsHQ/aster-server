@@ -111,7 +111,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	reqRecord, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	reqRecord, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "关联目标需求",
 	}, "")
 	must(t, err)
@@ -308,10 +308,10 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Build an existing 9-edge hierarchy chain in DB: r0 -> r1 -> ... -> r9 (ancestor depth of r9 is 9).
-	prev, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "链条节点0"}, "")
+	prev, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "链条节点0"}, "")
 	must(t, err)
 	for i := 1; i <= 9; i++ {
-		next, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		next, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "requirement",
 			Title:  "链条节点",
 			InitialLinks: []store.CreateRecordInitialLink{
@@ -385,7 +385,7 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 	}
 
 	// Bug type only allows requirement -> bug (no bug -> bug self-hierarchy): #rowNumber and bug parent ID must fail.
-	existingBug, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "已有缺陷"}, "")
+	existingBug, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "已有缺陷"}, "")
 	must(t, err)
 	bugCSV := strings.Join([]string{
 		"__title,__parent",
@@ -527,19 +527,19 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	}
 
 	// 3. Non-disclosure of invisible vs non-existent referenced work items across __parent, __relation, __cross_space.
-	visibleReq, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	visibleReq, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "可见需求", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	hiddenReq, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	hiddenReq, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "不可见需求",
 	}, "")
 	must(t, err)
-	visiblePeer, err := repo.CreateRecord(ctx, admin, peerProject.ID, store.CreateRecordInput{
+	visiblePeer, err := createRecordForTest(repo, ctx, admin, peerProject.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "可见对端", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	hiddenPeer, err := repo.CreateRecord(ctx, admin, peerProject.ID, store.CreateRecordInput{
+	hiddenPeer, err := createRecordForTest(repo, ctx, admin, peerProject.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "不可见对端",
 	}, "")
 	must(t, err)

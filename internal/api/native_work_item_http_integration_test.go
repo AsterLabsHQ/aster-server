@@ -242,8 +242,8 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		t.Fatalf("delete request did not correlate with the durable audit and customer outbox: actor=%q err=%v", deleteActor, err)
 	}
 	send(http.MethodGet, records+"/"+child.ID, app, "", nil, http.StatusNotFound)
-	var restored store.RecordRecycleBinEntry
-	var recycled store.RecordRecycleBinPage
+	var restored domainworkitem.RecordRecycleBinEntry
+	var recycled domainworkitem.RecordRecycleBinPage
 	read(send(http.MethodGet, "/open/v1/projects/"+projectID+"/record-recycle-bin", member, "", nil, http.StatusOK), &recycled)
 	var recoveryRevision store.WorkItemRevision
 	for _, item := range recycled.Items {

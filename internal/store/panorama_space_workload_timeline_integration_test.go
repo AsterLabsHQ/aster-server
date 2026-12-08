@@ -65,7 +65,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	plan := func(minutes int) *store.Schedule {
 		return &store.Schedule{StartDate: day, DueDate: day, EstimateMinutes: &minutes}
 	}
-	parent, err := repo.CreateRecord(ctx, admin, localProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点交付",
+	parent, err := createRecordForTest(repo, ctx, admin, localProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点交付",
 		RoleAssignments: map[string][]string{"lead": {selected}},
 	}, "")
 	must(t, err)
@@ -75,7 +75,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	must(t, err)
 	task := func(projectID, kind, title, member, ownerID, nodeID string, schedule *store.Schedule) store.Record {
 		t.Helper()
-		created, err := repo.CreateRecord(ctx, admin, projectID, store.CreateRecordInput{TypeID: kind, Title: title,
+		created, err := createRecordForTest(repo, ctx, admin, projectID, store.CreateRecordInput{TypeID: kind, Title: title,
 			AssigneeIDs: []string{member}, OwnerID: ownerID, OwnerNodeID: nodeID, Schedule: schedule,
 		}, "")
 		must(t, err)

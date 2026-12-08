@@ -29,7 +29,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	for _, project := range []store.Project{home, source} {
 		_, err = publishProjectDefinition(ctx, repo, admin, project.ID, sampleProjectDefinition())
 		must(t, err)
-		_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "公开事项"}, "")
+		_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "公开事项"}, "")
 		must(t, err)
 	}
 	credential := installStatusAutomationApp(t, repo, admin, home)
@@ -63,7 +63,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 		Name: "日报频道", Kind: "feishu_bot", EndpointURL: "https://bot.example/hooks/digest",
 	})
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "快照之后新增"}, "")
+	_, err = createRecordForTest(repo, ctx, admin, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "快照之后新增"}, "")
 	must(t, err)
 	const ruleID = "multi-source-metric-digest"
 	ruleInput := store.AutomationRuleInput{

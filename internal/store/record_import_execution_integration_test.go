@@ -77,7 +77,7 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// 1. Create one work item manually via Store.CreateRecord.
-	manual, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	manual, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID:      "bug",
 		Title:       "对比一致性工作项",
 		AssigneeIDs: []string{editor.MemberID},
@@ -228,7 +228,7 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	must(t, err)
 
 	// Existing parent record that we will archive AFTER preview to trigger a runtime row failure!
-	archivedAfterPreview, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	archivedAfterPreview, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "bug",
 		Title:  "预览后将被归档的父项",
 	}, "existing-parent-1")

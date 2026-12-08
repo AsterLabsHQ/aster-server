@@ -41,7 +41,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		config.Modules = []store.Module{{ID: "bugs", TypeID: "bug", Name: moduleName, DefaultViewID: view.ID}}
 		config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 		must(t, err)
-		_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "不应复制的实例",
+		_, err = createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "不应复制的实例",
 			AssigneeIDs: []string{spaceMember.MemberID}, RoleAssignments: map[string][]string{"qa": {spaceMember.MemberID}}}, "")
 		must(t, err)
 		return project, config, view

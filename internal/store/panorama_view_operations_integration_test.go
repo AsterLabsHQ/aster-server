@@ -63,7 +63,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 		if phase != "" {
 			values[project.Name+"-phase"] = json.RawMessage(`"` + project.Name + "-" + phase + `"`)
 		}
-		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "work", Title: title, Values: values}, "")
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "work", Title: title, Values: values}, "")
 		must(t, err)
 		return record
 	}

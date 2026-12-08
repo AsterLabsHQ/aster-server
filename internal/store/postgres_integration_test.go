@@ -70,9 +70,9 @@ func TestProjectModelOnPostgres(t *testing.T) {
 	}
 	before := events()
 	taskInput := store.CreateRecordInput{TypeID: taskType, Title: "材质检查", OwnerID: alanID, AssigneeIDs: []string{"zhou", "chen"}}
-	task, err := repo.CreateRecord(ctx, actor, projectID, taskInput, "task-create")
+	task, err := createRecordForTest(repo, ctx, actor, projectID, taskInput, "task-create")
 	must(t, err)
-	again, err := repo.CreateRecord(ctx, actor, projectID, taskInput, "task-create")
+	again, err := createRecordForTest(repo, ctx, actor, projectID, taskInput, "task-create")
 	must(t, err)
 	if task.ID != again.ID || len(task.AssigneeIDs) != 2 || task.OwnerID != alanID || events() != before+1 {
 		t.Fatalf("unexpected idempotency or task result: %v %v", task, again)
@@ -80,7 +80,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 	failedTask := taskInput
 	failedTask.Title = "错误指派"
 	failedTask.AssigneeIDs = []string{"missing-member"}
-	if _, err := repo.CreateRecord(ctx, actor, projectID, failedTask, ""); err == nil || events() != before+1 {
+	if _, err := createRecordForTest(repo, ctx, actor, projectID, failedTask, ""); err == nil || events() != before+1 {
 		t.Fatalf("invalid assignment did not roll back: %v", err)
 	}
 	var failedRows int
@@ -90,9 +90,9 @@ func TestProjectModelOnPostgres(t *testing.T) {
 	}
 	status := "in_progress"
 	update := store.UpdateRecordInput{Revision: task.Revision, Status: &status, AssigneeIDs: []string{"lin"}}
-	updated, err := repo.UpdateRecord(ctx, actor, projectID, task.ID, update)
+	updated, err := updateRecordForTest(repo, ctx, actor, projectID, task.ID, update)
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, actor, projectID, task.ID, update)
+	_, err = updateRecordForTest(repo, ctx, actor, projectID, task.ID, update)
 	requireStatus(t, err, http.StatusConflict)
 	if updated.Status != status || len(updated.AssigneeIDs) != 1 || updated.AssigneeIDs[0] != "lin" {
 		t.Fatalf("wrong task after update: %v", updated)
@@ -103,7 +103,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 	if !errors.As(err, &invalidCategory) || invalidCategory.Code != "invalid_link_category" {
 		t.Fatalf("expected prop to be rejected as a cast member: %v", err)
 	}
-	newShot, err := repo.CreateRecord(ctx, actor, projectID, store.CreateRecordInput{TypeID: shotType, Title: "SH030"}, "")
+	newShot, err := createRecordForTest(repo, ctx, actor, projectID, store.CreateRecordInput{TypeID: shotType, Title: "SH030"}, "")
 	must(t, err)
 	results := make(chan error, 2)
 	for _, target := range []string{firstShotID, secondShotID} {
@@ -154,7 +154,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 		CHECK (event_type <> 'work_item.created') NOT VALID`)
 	must(t, err)
 	const rollbackTitle = "验证事件写入失败回滚"
-	_, err = repo.CreateRecord(ctx, actor, projectID, store.CreateRecordInput{TypeID: shotType, Title: rollbackTitle}, "rollback")
+	_, err = createRecordForTest(repo, ctx, actor, projectID, store.CreateRecordInput{TypeID: shotType, Title: rollbackTitle}, "rollback")
 	if err == nil {
 		t.Fatal("expected outbox insertion to fail")
 	}

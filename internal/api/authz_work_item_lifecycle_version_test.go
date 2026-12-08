@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -93,7 +94,7 @@ func TestWorkItemRecycleRevisionHTTPABAOnPostgres(t *testing.T) {
 	remove := func(revision store.WorkItemRevision) store.WorkItemRevision {
 		t.Helper()
 		world.http.request(http.MethodDelete, path+"?revision="+string(revision), world.owner, nil, http.StatusNoContent)
-		var page store.RecordRecycleBinPage
+		var page domainworkitem.RecordRecycleBinPage
 		body := world.http.request(http.MethodGet, recycle, world.owner, nil, http.StatusOK)
 		if err := json.Unmarshal(body, &page); err != nil || len(page.Items) != 1 || page.Items[0].ID != item.ID ||
 			!page.Items[0].Revision.Valid() || page.Items[0].Revision == revision {
@@ -110,7 +111,7 @@ func TestWorkItemRecycleRevisionHTTPABAOnPostgres(t *testing.T) {
 			}
 			return ""
 		}
-		var entry store.RecordRecycleBinEntry
+		var entry domainworkitem.RecordRecycleBinEntry
 		if err := json.Unmarshal(body, &entry); err != nil || entry.ID != item.ID || !entry.Revision.Valid() ||
 			entry.Revision != get().Revision {
 			t.Fatalf("restore did not return the current live revision: %v %s", err, body)

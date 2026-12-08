@@ -90,7 +90,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 
 	create := func(title, lineID string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "issue", Title: title, BusinessLineID: lineID,
 			RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 			Values: map[string]json.RawMessage{
@@ -146,13 +146,13 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	assertForm(reviewer, unassigned, "qa-detail", "summary", "secret")
 	assertForm(editor, unassigned, "default-detail", "summary")
 
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, moving.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, moving.ID, store.UpdateRecordInput{
 		Revision: moving.Revision, Values: map[string]json.RawMessage{"secret": json.RawMessage(`"越权写入"`)},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	childID := "verification-child"
 	clearEvidence := map[string]json.RawMessage{"evidence": json.RawMessage("null")}
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, moving.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, moving.ID, store.UpdateRecordInput{
 		Revision: moving.Revision, BusinessLineID: &childID, Values: clearEvidence,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "detail_form_required_field")
@@ -162,12 +162,12 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 		string(afterFailure.Values["evidence"]) != string(moving.Values["evidence"]) {
 		t.Fatalf("a rejected mixed edit changed the record: %+v", afterFailure)
 	}
-	moved, err := repo.UpdateRecord(ctx, editor, project.ID, moving.ID, store.UpdateRecordInput{
+	moved, err := updateRecordForTest(repo, ctx, editor, project.ID, moving.ID, store.UpdateRecordInput{
 		Revision: moving.Revision, BusinessLineID: &childID,
 	})
 	must(t, err)
 	assertForm(editor, moved, "default-detail", "summary")
-	moved, err = repo.UpdateRecord(ctx, editor, project.ID, moved.ID, store.UpdateRecordInput{
+	moved, err = updateRecordForTest(repo, ctx, editor, project.ID, moved.ID, store.UpdateRecordInput{
 		Revision: moved.Revision, Values: clearEvidence,
 	})
 	must(t, err)

@@ -84,7 +84,7 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 	const day = "2026-12-08"
 	createScheduled := func(kind string, minutes int, lead store.Principal) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: kind, RoleAssignments: map[string][]string{
 				"lead": {lead.MemberID}, "developer": {subject.MemberID},
 			},

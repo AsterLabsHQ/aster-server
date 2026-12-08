@@ -52,7 +52,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		MemberIDs: []string{scheduledMember, unplannedMember, unusedMember}, SpaceIDs: []string{space.ID}}
 	team, err := store.PlanningForTest(repo).CreatePlanningTeam(ctx, admin, teamInput)
 	must(t, err)
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "默认视角交付事项", RoleAssignments: map[string][]string{"lead": {scheduledMember}},
 	}, "")
 	must(t, err)
@@ -66,7 +66,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	must(t, err)
 	createTask := func(node, member, title string, schedule *store.Schedule) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "timeline-task", Title: title, OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: []string{member}, Schedule: schedule,
 		}, "")
 		must(t, err)

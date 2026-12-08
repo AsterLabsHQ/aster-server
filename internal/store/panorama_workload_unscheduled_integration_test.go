@@ -75,7 +75,7 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	}
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return item
 	}
@@ -109,7 +109,7 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	newTask("不可见的普通任务", "private-task", blank.ID, first.MemberID, nil)
 	closed := newTask("已完成但无排期的任务", "pending-task", blank.ID, first.MemberID, nil)
 	for _, status := range []string{"in_progress", "done"} {
-		closed, err = repo.UpdateRecord(ctx, admin, project.ID, closed.ID, store.UpdateRecordInput{Revision: closed.Revision, Status: &status})
+		closed, err = updateRecordForTest(repo, ctx, admin, project.ID, closed.ID, store.UpdateRecordInput{Revision: closed.Revision, Status: &status})
 		must(t, err)
 	}
 	whole := func(kind, title string) store.Record {
@@ -180,7 +180,7 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	if firstPage.NextCursor == "" {
 		t.Fatal("pending rows did not produce a cursor")
 	}
-	_, err = repo.UpdateRecord(ctx, first, project.ID, direct.ID, store.UpdateRecordInput{Revision: direct.Revision,
+	_, err = updateRecordForTest(repo, ctx, first, project.ID, direct.ID, store.UpdateRecordInput{Revision: direct.Revision,
 		Schedule: &store.Schedule{StartDate: tuesday, DueDate: tuesday, EstimateMinutes: &estimate}})
 	must(t, err)
 	limit.Cursor = firstPage.NextCursor

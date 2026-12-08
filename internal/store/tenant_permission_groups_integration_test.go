@@ -196,13 +196,13 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, observer.MemberID, "viewer")
 	must(t, err)
 	create := store.CreateRecordInput{TypeID: "issue", Title: "需要权限组的审批项"}
-	item, err := repo.CreateRecord(ctx, editor, project.ID, create, "group-member-create")
+	item, err := createRecordForTest(repo, ctx, editor, project.ID, create, "group-member-create")
 	must(t, err)
-	node, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	node, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "同样受权限组保护的节点流", RoleAssignments: map[string][]string{"lead": {editor.MemberID}},
 	}, "")
 	must(t, err)
-	private, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "private-entry", Title: "参与者范围继续生效"}, "")
+	private, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "private-entry", Title: "参与者范围继续生效"}, "")
 	must(t, err)
 	credential := installLinkTestApplication(t, repo, admin, project, "权限组不可代替应用授权测试", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
@@ -212,32 +212,32 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	before := actionPolicyCounts(t, db, admin.TenantID, project.ID)
 	_, err = readWorkItemCreateRecordForm(repo, ctx, outsider, project.ID, "issue")
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
-	_, err = repo.CreateRecord(ctx, outsider, project.ID, create, "not-in-permission-group")
+	_, err = createRecordForTest(repo, ctx, outsider, project.ID, create, "not-in-permission-group")
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
-	_, err = repo.CreateRecord(ctx, observer, project.ID, create, "observer-not-elevated")
+	_, err = createRecordForTest(repo, ctx, observer, project.ID, create, "observer-not-elevated")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.CreateRecord(ctx, app, project.ID, create, "app-not-elevated")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, create, "app-not-elevated")
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
 	newTitle := "权限组成员更新"
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, Title: &newTitle})
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, Title: &newTitle})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"仍不得写受限字段"`)},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	closed := "closed"
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &closed})
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &closed})
 	requireDomainError(t, err, http.StatusForbidden, "transition_role_required")
 	if after := actionPolicyCounts(t, db, admin.TenantID, project.ID); after != before {
 		t.Fatalf("denied group operations wrote records, audit, outbox or batches: %v -> %v", before, after)
 	}
-	item, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &newTitle})
+	item, err = updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &newTitle})
 	must(t, err)
-	item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	item, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	})
 	must(t, err)
-	item, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &closed,
+	item, err = updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &closed,
 		TransitionValues: map[string]json.RawMessage{"evidence": json.RawMessage(`"同时通过权限组和固定审核角色"`)},
 	})
 	must(t, err)
@@ -257,7 +257,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	}}
 	updateGroup(true, observer.MemberID)
 	before = actionPolicyCounts(t, db, admin.TenantID, project.ID)
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &newTitle})
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &newTitle})
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
 	_, err = repo.ActOnRecordNode(ctx, editor, project.ID, node.ID, "intake", nodeAction)
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
@@ -283,7 +283,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	must(t, err)
 	updateGroup(false, editor.MemberID, observer.MemberID)
 	before = actionPolicyCounts(t, db, admin.TenantID, project.ID)
-	_, err = repo.CreateRecord(ctx, editor, project.ID, create, "inactive-group-does-not-grant")
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, create, "inactive-group-does-not-grant")
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
 	_, err = setWorkItemArchived(repo, ctx, editor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), false)
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
@@ -306,7 +306,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 		t.Fatalf("reactivation did not restore permissions against the current project config: %+v", item)
 	}
 	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, group.ID, http.StatusForbidden, actionPolicyDenied, func(ctx context.Context) error {
-		_, err := repo.CreateRecord(ctx, editor, project.ID, create, "group-revocation-overlap")
+		_, err := createRecordForTest(repo, ctx, editor, project.ID, create, "group-revocation-overlap")
 		return err
 	})
 	exerciseGroupDataWriteRevocationOverlap(t, db, repo, admin, editor)
@@ -391,12 +391,12 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *sto
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{
 		TypeID: "field-restricted", Title: "可编辑金额", Values: map[string]json.RawMessage{"amount": json.RawMessage("10")},
 	}, "")
 	must(t, err)
 	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, fieldGroup.ID, http.StatusForbidden, "field_write_forbidden", func(ctx context.Context) error {
-		_, err := repo.UpdateRecord(ctx, editor, project.ID, record.ID, store.UpdateRecordInput{
+		_, err := updateRecordForTest(repo, ctx, editor, project.ID, record.ID, store.UpdateRecordInput{
 			Revision: record.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("20")},
 		})
 		return err
@@ -406,13 +406,13 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *sto
 	if after.Revision != record.Revision || string(after.Values["amount"]) != "10" {
 		t.Fatalf("field change committed after group revocation: %+v", after)
 	}
-	record, err = repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{
+	record, err = createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{
 		TypeID: "type-restricted", Title: "可以访问此工作项",
 	}, "")
 	must(t, err)
 	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, typeGroup.ID, http.StatusNotFound, "record_not_found", func(ctx context.Context) error {
 		newTitle := "应拒绝的标题更新"
-		_, err := repo.UpdateRecord(ctx, editor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Title: &newTitle})
+		_, err := updateRecordForTest(repo, ctx, editor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Title: &newTitle})
 		return err
 	})
 	after, err = readWorkItemRecord(repo, ctx, admin, project.ID, record.ID)

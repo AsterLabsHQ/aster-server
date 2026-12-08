@@ -7,9 +7,13 @@ import (
 )
 
 // NewImportExportService connects the import domain to the transaction-bound
-// project authorization, work-item commands, and event writers.
+// project authorization, direct domain/workitem record pipeline, and event writers.
 func NewImportExportService(tx *platformdb.TxManager, repo *store.Store) *importexport.Service {
-	collaborators := store.ImportExportProjectCollaborators()
+	workItems := NewWorkItemService(tx, repo)
+	if repo != nil {
+		repo.BindWorkItemPipeline(workItems.Pipeline())
+	}
+	collaborators := store.ImportExportProjectCollaborators(workItems.Pipeline())
 	collaborators.Execution = repo.ImportExportExecutionCollaborators()
 	return importexport.NewService(tx, collaborators)
 }

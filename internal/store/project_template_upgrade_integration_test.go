@@ -67,7 +67,7 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 		Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision,
 	})
 	must(t, err)
-	existing, err := repo.CreateRecord(ctx, admin, local.ID, store.CreateRecordInput{
+	existing, err := createRecordForTest(repo, ctx, admin, local.ID, store.CreateRecordInput{
 		TypeID: "issue", Title: "已有工作项", Values: map[string]json.RawMessage{"note": json.RawMessage(`"历史记录"`)},
 	}, "")
 	must(t, err)

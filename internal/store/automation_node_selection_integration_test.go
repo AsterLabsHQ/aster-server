@@ -83,7 +83,7 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 			t.Fatalf("rule did not persist the canonical subset: %+v", saved.Trigger)
 		}
 	}
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "同时到期的并行节点", TypeID: "delivery", RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 	}, "")
 	must(t, err)

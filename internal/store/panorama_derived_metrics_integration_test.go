@@ -175,14 +175,14 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 	anchorItem := anchorPage.Items[0]
 	anchor, err := readWorkItemRecord(repo, ctx, owner, anchorItem.Project.ID, anchorItem.Record.ID)
 	must(t, err)
-	updated, err := repo.UpdateRecord(ctx, owner, anchorItem.Project.ID, anchor.ID, store.UpdateRecordInput{
+	updated, err := updateRecordForTest(repo, ctx, owner, anchorItem.Project.ID, anchor.ID, store.UpdateRecordInput{
 		Revision: anchor.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("8.25")},
 	})
 	must(t, err)
 	anchorRequest.Cursor = anchorPage.NextCursor
 	_, err = drilldownPanoramaMetrics(repo, ctx, reader, view.ID, anchorRequest)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	_, err = repo.UpdateRecord(ctx, owner, anchorItem.Project.ID, anchor.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, owner, anchorItem.Project.ID, anchor.ID, store.UpdateRecordInput{
 		Revision: updated.Revision, Values: map[string]json.RawMessage{"amount": anchor.Values["amount"]},
 	})
 	must(t, err)

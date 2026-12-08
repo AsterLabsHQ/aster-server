@@ -51,13 +51,13 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	}
 	create := func(name, flowID string) store.Record {
 		t.Helper()
-		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: name, WorkflowID: flowID}, "")
+		row, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: name, WorkflowID: flowID}, "")
 		must(t, err)
 		return row
 	}
 	status := func(row store.Record, target string) store.Record {
 		t.Helper()
-		updated, err := repo.UpdateRecord(ctx, admin, project.ID, row.ID, store.UpdateRecordInput{Revision: row.Revision, Status: &target})
+		updated, err := updateRecordForTest(repo, ctx, admin, project.ID, row.ID, store.UpdateRecordInput{Revision: row.Revision, Status: &target})
 		must(t, err)
 		return updated
 	}
@@ -70,7 +70,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	const changed = "work_item.status_changed"
 	readyTrigger := status(create("保持旧流程定义的事项", workflow), "review")
 	title := "验收期间更新标题"
-	ready, err := repo.UpdateRecord(ctx, admin, project.ID, readyTrigger.ID, store.UpdateRecordInput{Revision: readyTrigger.Revision, Title: &title})
+	ready, err := updateRecordForTest(repo, ctx, admin, project.ID, readyTrigger.ID, store.UpdateRecordInput{Revision: readyTrigger.Revision, Title: &title})
 	must(t, err)
 	staleTrigger := status(create("处理前离开源状态", workflow), "review")
 	stale := status(staleTrigger, "parked")
@@ -102,7 +102,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 		t.Fatalf("existing record lost its workflow pin: %+v", actual)
 	}
 	closed := "closed"
-	_, err = repo.UpdateRecord(ctx, application, project.ID, ready.ID, store.UpdateRecordInput{Revision: ready.Revision, Status: &closed})
+	_, err = updateRecordForTest(repo, ctx, application, project.ID, ready.ID, store.UpdateRecordInput{Revision: ready.Revision, Status: &closed})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	var beforeOutbox int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID).Scan(&beforeOutbox))
@@ -245,7 +245,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 		if typeID == "role-issue" {
 			input.RoleAssignments = map[string][]string{"approver": {admin.MemberID}}
 		}
-		row, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		row, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return row
 	}
@@ -290,7 +290,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	}
 	for i, check := range checks {
 		title := check.record.Title + "待自动化处理"
-		row, err := repo.UpdateRecord(ctx, admin, project.ID, check.record.ID, store.UpdateRecordInput{Revision: check.record.Revision, Title: &title})
+		row, err := updateRecordForTest(repo, ctx, admin, project.ID, check.record.ID, store.UpdateRecordInput{Revision: check.record.Revision, Title: &title})
 		must(t, err)
 		checks[i].record = row
 		eventID := statusAutomationEventID(t, db, admin, project, row, "work_item.updated")
@@ -360,7 +360,7 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: reviewKind, Title: "后续评审"},
 	})
 	must(t, err)
-	source, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: reviewKind, Title: "需凭证验证的评审"}, "")
+	source, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: reviewKind, Title: "需凭证验证的评审"}, "")
 	must(t, err)
 	plan, err := repo.RecordPlan(ctx, admin, project.ID, source.ID)
 	must(t, err)

@@ -43,7 +43,7 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 
 	createReview := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {admin.MemberID}},
 		}, "")
 		must(t, err)
@@ -62,7 +62,7 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 		id := bindingID(sourceID, key)
 		record, err := readWorkItemRecord(repo, ctx, admin, project.ID, id)
 		must(t, err)
-		_, err = repo.UpdateRecord(ctx, admin, project.ID, id, store.UpdateRecordInput{
+		_, err = updateRecordForTest(repo, ctx, admin, project.ID, id, store.UpdateRecordInput{
 			Revision: record.Revision, RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
 		})
 		must(t, err)

@@ -20,7 +20,7 @@ func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *t
 
 	createPeer := func(t *testing.T, title, visibility string) store.Record {
 		t.Helper()
-		return authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, project.ID, store.CreateRecordInput{
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, store.CreateRecordInput{
 			TypeID: "artifact", Title: title, Values: map[string]json.RawMessage{"private-artifact": json.RawMessage(visibility)},
 		}, "")).require(t)
 	}
@@ -31,7 +31,7 @@ func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *t
 
 	for _, port := range definition.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Relations {
 		t.Run(port.Direction, func(t *testing.T) {
-			root := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, project.ID, store.CreateRecordInput{
+			root := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, store.CreateRecordInput{
 				TypeID: "delivery", Title: "Delivery plan",
 				RoleAssignments: map[string][]string{"planner": {world.editor.MemberID}},
 			}, "")).require(t)

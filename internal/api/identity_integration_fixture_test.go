@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 
@@ -79,4 +80,114 @@ func workItemActorForAPITest(t *testing.T, principal store.Principal) workitemki
 	}
 	bearer, _ := principal.InstallationBearer()
 	return workitemkit.Actor{Subject: subject, Bearer: bearer, RequestID: principal.RequestID}
+}
+
+func apiTestScheduleToWorkItem(in *store.Schedule) *domainworkitem.Schedule {
+	if in == nil {
+		return nil
+	}
+	copied := domainworkitem.Schedule{
+		StartDate:       in.StartDate,
+		DueDate:         in.DueDate,
+		EstimateMinutes: in.EstimateMinutes,
+	}
+	return &copied
+}
+
+func apiTestRecordFromWorkItem(in domainworkitem.Record) store.Record {
+	var schedule *store.Schedule
+	if in.Schedule != nil {
+		copied := store.Schedule{
+			StartDate:       in.Schedule.StartDate,
+			DueDate:         in.Schedule.DueDate,
+			EstimateMinutes: in.Schedule.EstimateMinutes,
+		}
+		schedule = &copied
+	}
+	var taskTemplateApp *store.CreatedTaskTemplateApplication
+	if in.TaskTemplateApplication != nil {
+		copied := store.CreatedTaskTemplateApplication{
+			TemplateID: in.TaskTemplateApplication.TemplateID,
+			TaskIDs:    in.TaskTemplateApplication.TaskIDs,
+		}
+		taskTemplateApp = &copied
+	}
+	return store.Record{
+		ID:                      in.ID,
+		Parent:                  in.Parent,
+		ChildCount:              in.ChildCount,
+		DisplayCode:             in.DisplayCode,
+		TypeID:                  in.TypeID,
+		BusinessLineID:          in.BusinessLineID,
+		Title:                   in.Title,
+		Status:                  in.Status,
+		Values:                  in.Values,
+		WorkItemRevision:        store.WorkItemRevision(in.WorkItemRevision),
+		Revision:                in.Revision,
+		OwnerID:                 in.OwnerID,
+		AssigneeIDs:             in.AssigneeIDs,
+		PredecessorIDs:          in.PredecessorIDs,
+		Workflow:                in.Workflow,
+		Schedule:                schedule,
+		ArchivedAt:              in.ArchivedAt,
+		WorkflowID:              in.WorkflowID,
+		RoleAssignments:         in.RoleAssignments,
+		FlowTransitions:         in.FlowTransitions,
+		RoleDefinitions:         in.RoleDefinitions,
+		HasNodeFlow:             in.HasNodeFlow,
+		HasNewWorkflowVersion:   in.HasNewWorkflowVersion,
+		TaskTemplateApplication: taskTemplateApp,
+	}
+}
+
+func createAPITestRecord(t *testing.T, workItems *domainworkitem.Service, ctx context.Context, actor store.Principal, projectID string, input store.CreateRecordInput, key string) (store.Record, error) {
+	t.Helper()
+	rec, err := workItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), projectID, domainworkitem.CreateWorkItemInput{
+		ExpectedConfigRevision:                  input.ExpectedConfigRevision,
+		ExpectedWorkflowID:                      input.ExpectedWorkflowID,
+		ExpectedRoleDefaultsRevision:            input.ExpectedRoleDefaultsRevision,
+		ExpectedCrossSpaceFieldBindingsRevision: input.ExpectedCrossSpaceFieldBindingsRevision,
+		ExpectedBusinessLineDirectoryRevision:   input.ExpectedBusinessLineDirectoryRevision,
+		TypeID:                                  input.TypeID,
+		BusinessLineID:                          input.BusinessLineID,
+		SkipBusinessLineDefault:                 input.SkipBusinessLineDefault,
+		Title:                                   input.Title,
+		Values:                                  input.Values,
+		OwnerID:                                 input.OwnerID,
+		OwnerNodeID:                             input.OwnerNodeID,
+		AssigneeIDs:                             input.AssigneeIDs,
+		Schedule:                                apiTestScheduleToWorkItem(input.Schedule),
+		WorkflowID:                              input.WorkflowID,
+		RoleAssignments:                         input.RoleAssignments,
+		RoleAppearanceOverrides:                 input.RoleAppearanceOverrides,
+		TaskTemplate:                            input.TaskTemplate,
+		InitialLinks:                            input.InitialLinks,
+		CrossSpaceFieldValues:                   input.CrossSpaceFieldValues,
+		CrossSpaceRelatedView:                   input.CrossSpaceRelatedView,
+	}, key)
+	if err != nil {
+		return store.Record{}, err
+	}
+	return apiTestRecordFromWorkItem(rec), nil
+}
+
+func updateAPITestRecord(t *testing.T, workItems *domainworkitem.Service, ctx context.Context, actor store.Principal, projectID, recordID string, input store.UpdateRecordInput) (store.Record, error) {
+	t.Helper()
+	rec, err := workItems.UpdateRecord(ctx, workItemActorForAPITest(t, actor), projectID, recordID, workitemkit.UpdateRecordTxInput{
+		ExpectedConfigRevision:  input.ExpectedConfigRevision,
+		Revision:                input.Revision,
+		Title:                   input.Title,
+		BusinessLineID:          input.BusinessLineID,
+		Values:                  input.Values,
+		Status:                  input.Status,
+		AssigneeIDs:             input.AssigneeIDs,
+		Schedule:                apiTestScheduleToWorkItem(input.Schedule),
+		RoleAssignments:         input.RoleAssignments,
+		RoleAppearanceOverrides: input.RoleAppearanceOverrides,
+		TransitionValues:        input.TransitionValues,
+	})
+	if err != nil {
+		return store.Record{}, err
+	}
+	return apiTestRecordFromWorkItem(rec), nil
 }

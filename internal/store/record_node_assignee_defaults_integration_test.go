@@ -83,10 +83,10 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	createInput := store.CreateRecordInput{TypeID: "delivery", Title: "按规则分配", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)}, BusinessLineID: "shipping-id"}
 	staleRevision := bindings.Revision - 1
 	createInput.ExpectedRoleDefaultsRevision = &staleRevision
-	_, err = repo.CreateRecord(ctx, owner, project.ID, createInput, "")
+	_, err = createRecordForTest(repo, ctx, owner, project.ID, createInput, "")
 	requireDomainError(t, err, http.StatusConflict, "stale_role_defaults_revision")
 	createInput.ExpectedRoleDefaultsRevision = &bindings.Revision
-	item, err := repo.CreateRecord(ctx, owner, project.ID, createInput, "defaults-once")
+	item, err := createRecordForTest(repo, ctx, owner, project.ID, createInput, "defaults-once")
 	must(t, err)
 	assertRoster := func(recordID, nodeID string, want ...string) {
 		t.Helper()
@@ -110,7 +110,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	if item.Revision != 1 {
 		t.Fatalf("initial owner roster changed record revision: %d", item.Revision)
 	}
-	replay, err := repo.CreateRecord(ctx, owner, project.ID, createInput, "defaults-once")
+	replay, err := createRecordForTest(repo, ctx, owner, project.ID, createInput, "defaults-once")
 	must(t, err)
 	if replay.ID != item.ID {
 		t.Fatalf("idempotent creation derived a second roster: %s != %s", replay.ID, item.ID)
@@ -133,14 +133,14 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	}
 	cleared, err := setWorkItemNodeAssignees(repo, ctx, owner, project.ID, item.ID, "intake", store.SetRecordNodeAssigneesInput{Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, item.ID, "intake", ""), MemberIDs: []string{}})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: cleared.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}})
+	_, err = updateRecordForTest(repo, ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: cleared.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}})
 	must(t, err)
 	assertRoster(item.ID, "intake", "chen", "zhou")
 	assertRoster(item.ID, "build", "chen", "zhou")
 	privateInput := createInput
 	privateInput.Title = "不可见的候选人"
 	privateInput.Values = map[string]json.RawMessage{"extended": json.RawMessage(`true`), "evidence": json.RawMessage(`"private"`)}
-	private, err := repo.CreateRecord(ctx, owner, project.ID, privateInput, "")
+	private, err := createRecordForTest(repo, ctx, owner, project.ID, privateInput, "")
 	must(t, err)
 	assertRoster(private.ID, "intake")
 	assertRoster(private.ID, "build", "zhou")
@@ -162,7 +162,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动生成交付"},
 	})
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "自动化来源"}, "")
+	_, err = createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "自动化来源"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, repo)
 	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(owner), project.ID, "spawn-delivery", automationkit.RecordPageQuery{})

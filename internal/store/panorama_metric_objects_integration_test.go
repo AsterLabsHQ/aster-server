@@ -46,7 +46,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 		t.Helper()
 		flag, err := json.Marshal(extended)
 		must(t, err)
-		parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
+		parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {assignee.MemberID}, "qa": {assignee.MemberID}},
 			Values:          map[string]json.RawMessage{"extended": flag, "evidence": json.RawMessage(`"原始字段不进入对象投影"`)},
 		}, "")
@@ -76,7 +76,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	createTask := func(project store.Project, parent store.Record, kind, title, node string, schedule *store.Schedule) store.Record {
 		t.Helper()
 		input := store.CreateRecordInput{TypeID: kind, Title: title, OwnerID: parent.ID, OwnerNodeID: node, Schedule: schedule}
-		task, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return task
 	}

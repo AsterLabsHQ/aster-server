@@ -54,7 +54,7 @@ func TestProjectNodeReviewIssueTypeReuseOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("issue targets and relationship endpoints were not remapped: %+v", local)
 	}
-	parent, err := repo.CreateRecord(ctx, admin, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "Imported review",
+	parent, err := createRecordForTest(repo, ctx, admin, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "Imported review",
 		RoleAssignments: map[string][]string{local.Roles[0].ID: {admin.MemberID}}}, "")
 	must(t, err)
 	issue, err := store.ReviewForTest(repo).RaiseRecordReviewIssue(ctx, admin, target.ID, parent.ID, "review", reviewfixture.RaiseRecordReviewIssueInput{

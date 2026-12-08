@@ -42,7 +42,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	must(t, err)
 	createIssue := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title}, "")
 		must(t, err)
 		return record
 	}

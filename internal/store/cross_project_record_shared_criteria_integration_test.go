@@ -67,7 +67,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 		if readable {
 			input.RoleAssignments = map[string][]string{analyst: {member.MemberID}}
 		}
-		row, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		row, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return row
 	}

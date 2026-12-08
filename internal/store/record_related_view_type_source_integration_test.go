@@ -64,14 +64,14 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	must(t, err)
 	otherProject, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "同空间其他项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	_, err = repo.CreateRecord(ctx, admin, otherProject.ID, store.CreateRecordInput{TypeID: kind, Title: "其他项目缺陷",
+	_, err = createRecordForTest(repo, ctx, admin, otherProject.ID, store.CreateRecordInput{TypeID: kind, Title: "其他项目缺陷",
 		Values: map[string]json.RawMessage{"include": json.RawMessage(`true`)}}, "")
 	must(t, err)
 	create := func(actor store.Principal, title, flow, at, values string) store.Record {
 		t.Helper()
 		var fields map[string]json.RawMessage
 		must(t, json.Unmarshal([]byte(values), &fields))
-		record, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, Values: fields, WorkflowID: flow}, "")
+		record, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, Values: fields, WorkflowID: flow}, "")
 		must(t, err)
 		_, err = db.ExecContext(ctx, `UPDATE records SET created_at = $1::timestamptz WHERE (tenant_id,project_id,id) = ($2,$3,$4)`,
 			at, admin.TenantID, project.ID, record.ID)
@@ -88,7 +88,7 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	archived := create(editor, "已归档", ordinary, "2025-01-08", `{"include":true,"rank-value":100}`)
 	deleted := create(editor, "已删除", ordinary, "2025-01-09", `{"include":true,"rank-value":100}`)
 	for _, item := range []store.Record{linked, privateMatch} {
-		_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+		_, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 			Values: map[string]json.RawMessage{"internal": json.RawMessage(`true`)}})
 		must(t, err)
 	}
@@ -145,7 +145,7 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{unlinked.ID})
 	requireDomainError(t, err, http.StatusNotFound, "record_link_view_not_found")
 	const deniedTitle = "不得通过查询来源创建"
-	_, err = repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: kind, Title: deniedTitle,
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: kind, Title: deniedTitle,
 		ExpectedConfigRevision: &guard.ExpectedConfigRevision, InitialLinks: []store.CreateRecordInitialLink{{
 			RelationID: relationID, RecordID: anchor.ID, Direction: "reverse", ViewID: viewID, SourceID: direct,
 			ExpectedFormID: guard.ExpectedFormID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision,

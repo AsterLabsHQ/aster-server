@@ -74,7 +74,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	bind(nil)
 	create := func(project store.Project, kind, name string, values map[string]json.RawMessage) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: name, Values: values}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: name, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -152,7 +152,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	plan, err = preview(guard, targets...)
 	must(t, err)
 	title := "第二组更新结果"
-	_, err = repo.UpdateRecord(ctx, editor, left.ID, b.ID, store.UpdateRecordInput{Revision: b.Revision, Title: &title})
+	_, err = updateRecordForTest(repo, ctx, editor, left.ID, b.ID, store.UpdateRecordInput{Revision: b.Revision, Title: &title})
 	must(t, err)
 	_, err = confirm(plan.PreviewHash, targets...)
 	requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")

@@ -36,7 +36,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 	const nextDay = "2026-12-08"
 	create := func(project store.Project, title, ownerID string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "topology-task", Title: title, OwnerID: ownerID,
 			Schedule: &store.Schedule{StartDate: day, DueDate: day},
 		}, "")

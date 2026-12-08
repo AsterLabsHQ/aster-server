@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type RelatedViewAttachPreview = crossspacekit.RelatedViewAttachPreview
@@ -272,14 +273,29 @@ func writeRelatedViewFieldAdjustments(ctx context.Context, access recordAccess, 
 	if len(item.Changes) == 0 {
 		return nil
 	}
+	pipeline, err := recordPipelineFrom(ctx)
+	if err != nil {
+		return err
+	}
+	accessCtx, err := workItemAccessFromRecordAccess(access)
+	if err != nil {
+		return err
+	}
 	values := make(map[string]json.RawMessage, len(item.Changes))
 	for _, change := range item.Changes {
 		values[change.FieldID] = change.After
 	}
-	update, err := normalizeRecordUpdate(access.actor, UpdateRecordInput{Revision: item.Revision, Values: values, ExpectedConfigRevision: &item.ConfigRevision})
-	if err != nil {
-		return err
-	}
-	_, err = updateRecordInTransaction(ctx, access, item.ConfigRevision, item.RecordID, update, dryRun)
+	configRev := item.ConfigRevision
+	_, err = pipeline.UpdateRecordTx(ctx, access.tx, workitemkit.UpdateRecordTxRequest{
+		Access:         accessCtx,
+		ConfigRevision: item.ConfigRevision,
+		RecordID:       item.RecordID,
+		Input: workitemkit.UpdateRecordTxInput{
+			Revision:               item.Revision,
+			Values:                 values,
+			ExpectedConfigRevision: &configRev,
+		},
+		DryRun: dryRun,
+	})
 	return err
 }

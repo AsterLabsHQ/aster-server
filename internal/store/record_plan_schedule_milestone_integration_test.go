@@ -33,12 +33,12 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "版本交付", TypeID: "delivery",
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: "版本交付", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}, "developer": {admin.MemberID}}}, "")
 	must(t, err)
 	create := func(title, ownerNodeID string, schedule *store.Schedule) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "joint-task", Title: title, OwnerID: root.ID, OwnerNodeID: ownerNodeID, Schedule: schedule,
 		}, "")
 		must(t, err)
@@ -204,7 +204,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 
 	assignPrepare := func(memberID string) {
 		t.Helper()
-		_, err := repo.UpdateRecord(ctx, admin, project.ID, root.ID, store.UpdateRecordInput{
+		_, err := updateRecordForTest(repo, ctx, admin, project.ID, root.ID, store.UpdateRecordInput{
 			Revision: read().RecordRevision, RoleAssignments: map[string][]string{"developer": {memberID}},
 		})
 		must(t, err)

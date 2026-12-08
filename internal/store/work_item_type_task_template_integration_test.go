@@ -46,7 +46,7 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(input store.CreateRecordInput) (store.Record, error) {
 		input.TypeID = "parent"
-		return repo.CreateRecord(ctx, admin, project.ID, input, "")
+		return createRecordForTest(repo, ctx, admin, project.ID, input, "")
 	}
 	prior, err := create(store.CreateRecordInput{Title: "存量父事项", TaskTemplate: &store.CreateRecordTaskTemplateInput{Skip: true}})
 	must(t, err)

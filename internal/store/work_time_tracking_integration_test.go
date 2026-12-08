@@ -30,7 +30,7 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	createDelivery := func(projectID, name string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, projectID, store.CreateRecordInput{TypeID: "delivery", Title: name,
+		item, err := createRecordForTest(repo, ctx, admin, projectID, store.CreateRecordInput{TypeID: "delivery", Title: name,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
 		must(t, err)
@@ -49,9 +49,9 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	assertScope(project.ID, "task", store.WorkTimeTrackingWorkItem)
 	assertScope(project.ID, "notes", store.WorkTimeTrackingDisabled)
 	item := createDelivery(project.ID, "旧流程版本")
-	child, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "task", Title: "任务", OwnerID: item.ID}, "")
+	child, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "task", Title: "任务", OwnerID: item.ID}, "")
 	must(t, err)
-	notes, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "notes", Title: "资料"}, "")
+	notes, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "notes", Title: "资料"}, "")
 	must(t, err)
 	logTime := func(projectID, recordID, node, key string) (planningfixture.WorkTimeEntry, error) {
 		t.Helper()

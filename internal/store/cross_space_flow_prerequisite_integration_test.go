@@ -60,7 +60,7 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(projectID, workflowID, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, projectID, store.CreateRecordInput{TypeID: "bug", WorkflowID: workflowID, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, owner, projectID, store.CreateRecordInput{TypeID: "bug", WorkflowID: workflowID, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -73,7 +73,7 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	transition := func(projectID, recordID, status string) error {
 		t.Helper()
 		item := read(projectID, recordID)
-		_, err := repo.UpdateRecord(ctx, owner, projectID, recordID, store.UpdateRecordInput{Revision: item.Revision, Status: &status})
+		_, err := updateRecordForTest(repo, ctx, owner, projectID, recordID, store.UpdateRecordInput{Revision: item.Revision, Status: &status})
 		return err
 	}
 	receiver := create(target.ID, "regular", "接收项")
@@ -116,7 +116,7 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	setPrivacy := func(value string) {
 		t.Helper()
 		item := read(source.ID, first.ID)
-		_, err := repo.UpdateRecord(ctx, owner, source.ID, first.ID, store.UpdateRecordInput{Revision: item.Revision,
+		_, err := updateRecordForTest(repo, ctx, owner, source.ID, first.ID, store.UpdateRecordInput{Revision: item.Revision,
 			Values: map[string]json.RawMessage{"evidence": json.RawMessage(value)}})
 		must(t, err)
 	}

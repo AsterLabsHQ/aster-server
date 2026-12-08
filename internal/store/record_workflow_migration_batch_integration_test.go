@@ -25,7 +25,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	nodeRecord, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	nodeRecord, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		Title: "正在会签的交付", TypeID: "delivery",
 		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"之前已提交的验证记录"`)},
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {owner.MemberID, editor.MemberID}},
@@ -43,16 +43,16 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 		t.Fatalf("source workflow did not reach a partially signed node: %+v", oldFlow)
 	}
 
-	statusRecord, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{Title: "状态流缺陷", TypeID: "issue"}, "")
+	statusRecord, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{Title: "状态流缺陷", TypeID: "issue"}, "")
 	must(t, err)
 	reviewing := "reviewing"
-	statusRecord, err = repo.UpdateRecord(ctx, owner, project.ID, statusRecord.ID, store.UpdateRecordInput{
+	statusRecord, err = updateRecordForTest(repo, ctx, owner, project.ID, statusRecord.ID, store.UpdateRecordInput{
 		Revision: statusRecord.Revision, Status: &reviewing,
 	})
 	must(t, err)
-	statusPeer, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{Title: "同组状态流缺陷", TypeID: "issue"}, "")
+	statusPeer, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{Title: "同组状态流缺陷", TypeID: "issue"}, "")
 	must(t, err)
-	statusPeer, err = repo.UpdateRecord(ctx, owner, project.ID, statusPeer.ID, store.UpdateRecordInput{
+	statusPeer, err = updateRecordForTest(repo, ctx, owner, project.ID, statusPeer.ID, store.UpdateRecordInput{
 		Revision: statusPeer.Revision, Status: &reviewing,
 	})
 	must(t, err)
@@ -118,7 +118,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	staleInput, staleHash := input, preview.PreviewHash
 	staleInput.Records = slices.Clone(input.Records)
 	updatedTitle := "手动更新过的状态流缺陷"
-	edited, err := repo.UpdateRecord(ctx, owner, project.ID, statusRecord.ID, store.UpdateRecordInput{
+	edited, err := updateRecordForTest(repo, ctx, owner, project.ID, statusRecord.ID, store.UpdateRecordInput{
 		Revision: statusRecord.Revision, Title: &updatedTitle,
 	})
 	must(t, err)
@@ -195,7 +195,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	}
 	verifyWorkflowBatchNodeHistory(t, repo, owner, editor, project.ID, nodeRecord.ID, v2.Revision)
 	closed := "closed"
-	end, err := repo.UpdateRecord(ctx, owner, project.ID, statusRecord.ID, store.UpdateRecordInput{
+	end, err := updateRecordForTest(repo, ctx, owner, project.ID, statusRecord.ID, store.UpdateRecordInput{
 		Revision: result.Items[0].Revision, Status: &closed,
 	})
 	must(t, err)
@@ -254,7 +254,7 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 
 	var records []store.RecordWorkflowMigrationRecordInput
 	for _, title := range []string{"可以直接完成一", "可以直接完成二", "目标流程仍有评审", "显式选择已完成事项"} {
-		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			Title: title, TypeID: "delivery", RoleAssignments: map[string][]string{
 				"lead": {owner.MemberID}, "qa": {owner.MemberID},
 			},

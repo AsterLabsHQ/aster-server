@@ -9,7 +9,7 @@ import (
 )
 
 func importExportServiceForTest(db *sql.DB, repo *store.Store) *importexportfixture.Service {
-	return importexportfixture.New(db, store.ImportExportProjectCollaborators(), repo.ImportExportExecutionCollaborators())
+	return importexportfixture.New(db, store.ImportExportProjectCollaborators(workItemServiceForTest(repo).Pipeline()), repo.ImportExportExecutionCollaborators())
 }
 
 func importExportActorForTest(t *testing.T, principal store.Principal) importexportfixture.Actor {

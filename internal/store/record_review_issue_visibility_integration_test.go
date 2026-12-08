@@ -45,7 +45,7 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 
 	raise := func(title string, attach bool) (string, string) {
 		t.Helper()
-		source, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		source, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {admin.MemberID}},
 		}, "")
 		must(t, err)

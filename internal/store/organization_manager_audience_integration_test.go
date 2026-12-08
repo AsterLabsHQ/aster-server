@@ -12,6 +12,7 @@ import (
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/identityfixture"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
@@ -114,7 +115,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	}
 	create := func(kind string, assigned []string, roles map[string][]string, values map[string]json.RawMessage) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: kind, AssigneeIDs: assigned, RoleAssignments: roles, Values: values,
 		}, "")
 		must(t, err)
@@ -126,7 +127,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	reviewed, restricted := create("reviewed", []string{lead.MemberID}, roles, nil), create("gated", nil, roles, nil)
 	either := create("either", []string{worker.MemberID}, nil, nil)
 	participantOnly := create("participant-only", []string{worker.MemberID}, nil, nil)
-	followUp, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	followUp, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "follow-up", Title: "关联主管权限评审", InitialLinks: []store.CreateRecordInitialLink{
 			{RelationID: "review-follow-up", Direction: "reverse", RecordID: reviewed.ID},
 		},
@@ -172,7 +173,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	if len(initialFeed.Items) != 1 || initialFeed.Items[0].Resource.ID != public.ID {
 		t.Fatalf("unrestricted creation was not visible to its subscriber: %+v", initialFeed)
 	}
-	_, err = repo.UpdateRecord(ctx, owner, project.ID, public.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, owner, project.ID, public.ID, store.UpdateRecordInput{
 		Revision: public.Revision, Values: map[string]json.RawMessage{"confidential": json.RawMessage("true")},
 	})
 	must(t, err)
@@ -192,7 +193,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
-	creatorPreview, err := previewWorkItemBatchUpdate(repo, ctx, head, project.ID, store.RecordBatchUpdateInput{
+	creatorPreview, err := previewWorkItemBatchUpdate(repo, ctx, head, project.ID, workitemfixture.RecordBatchUpdateInput{
 		ExpectedConfigRevision: config.Revision, AssigneeIDs: []string{head.MemberID, lead.MemberID},
 		Items: []store.WorkItemBatchItem{{ID: created.ID, Revision: currentWorkItemRevision(t, repo, head, project.ID, created.ID)}},
 	})
@@ -200,7 +201,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	if !creatorPreview.CanApply || creatorPreview.PreviewHash == "" {
 		t.Fatalf("batch preview lost the actual creator when the manager is also assigned: %+v", creatorPreview)
 	}
-	preview, err := previewWorkItemBatchUpdate(repo, ctx, lead, project.ID, store.RecordBatchUpdateInput{
+	preview, err := previewWorkItemBatchUpdate(repo, ctx, lead, project.ID, workitemfixture.RecordBatchUpdateInput{
 		ExpectedConfigRevision: config.Revision, AssigneeIDs: []string{head.MemberID},
 		Items: []store.WorkItemBatchItem{{ID: assigned.ID, Revision: currentWorkItemRevision(t, repo, lead, project.ID, assigned.ID)}},
 	})
@@ -208,7 +209,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	if preview.CanApply || len(preview.Items) != 1 || preview.Items[0].Code != "record_visibility_rule_forbidden" {
 		t.Fatalf("batch preview did not evaluate the proposed assignee change: %+v", preview)
 	}
-	_, err = repo.UpdateRecord(ctx, lead, project.ID, assigned.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, lead, project.ID, assigned.ID, store.UpdateRecordInput{
 		Revision: assigned.Revision, AssigneeIDs: []string{head.MemberID},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")

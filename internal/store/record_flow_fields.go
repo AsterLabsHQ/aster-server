@@ -5,8 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
+	"strings"
 )
 
 func configuredProjectType(config ProjectDefinition, typeID string) (ProjectWorkItemType, error) {
@@ -240,4 +242,83 @@ func changedRecordFields(before, after map[string]json.RawMessage) []string {
 	}
 	slices.Sort(changed)
 	return changed
+}
+
+func validateFields(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, values, previous map[string]json.RawMessage) error {
+	var missingRequired bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM field_defs WHERE
+		tenant_id = $1 AND project_id = $2 AND type_id = $3 AND required
+		AND NOT (id = ANY($4::text[])))`, tenantID, projectID, typeID, slices.AppendSeq([]string{}, maps.Keys(values))).Scan(&missingRequired); err != nil {
+		return err
+	}
+	if missingRequired {
+		return invalid("required_field", "请填写所有必填字段")
+	}
+	members := make(map[string]struct{})
+	for fieldID, raw := range values {
+		field, err := recordFieldKind(ctx, tx, tenantID, projectID, typeID, fieldID)
+		if err != nil {
+			return err
+		}
+		if _, err := validateFieldValue(field, raw); err != nil {
+			return err
+		}
+		if options := choiceFieldOptions(field, raw); len(options) > 0 {
+			var count int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM field_options
+				WHERE (tenant_id, project_id, type_id, field_id) = ($1, $2, $3, $4) AND id = ANY($5::text[])`,
+				tenantID, projectID, typeID, fieldID, options).Scan(&count); err != nil {
+				return err
+			}
+			if count != len(options) {
+				return invalid("invalid_field_option", "字段选项无效")
+			}
+		}
+		collectNewFieldMembers(members, field, previous[fieldID], raw)
+	}
+	return validateNewFieldMembers(ctx, tx, tenantID, projectID, members)
+}
+
+func recordFieldKind(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID, fieldID string) (Field, error) {
+	if strings.ContainsRune(fieldID, 0) {
+		return Field{}, invalid("invalid_field", "无效的字段标识")
+	}
+	var field Field
+	var children []byte
+	err := tx.QueryRowContext(ctx, `SELECT kind, required, compound_children, COALESCE(compound_layout, '') FROM field_defs
+		WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3 AND id = $4`,
+		tenantID, projectID, typeID, fieldID).Scan(&field.Kind, &field.Required, &children, &field.CompoundLayout)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Field{}, invalid("unknown_field", "字段不属于当前工作项类型")
+	}
+	if err == nil && field.Kind == compoundFieldKind {
+		err = json.Unmarshal(children, &field.Children)
+	}
+	return field, err
+}
+
+func validateIncomingLinkFilters(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, values map[string]json.RawMessage, ignored []Link) error {
+	body, err := json.Marshal(values)
+	if err != nil {
+		return err
+	}
+	removed, err := json.Marshal(ignored)
+	if err != nil {
+		return err
+	}
+	var hasConflict bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM record_links l JOIN relation_defs d
+			ON (d.tenant_id, d.project_id, d.id) = (l.tenant_id, l.project_id, l.relation_id)
+		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.target_id = $3
+			AND d.target_field_id IS NOT NULL
+			AND ($4::jsonb ->> d.target_field_id) IS DISTINCT FROM d.target_option_id
+			AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(COALESCE(NULLIF($5::jsonb, 'null'::jsonb), '[]'::jsonb))
+				AS removed("relationId" text, "sourceId" uuid, "targetId" uuid)
+				WHERE (removed."relationId", removed."sourceId", removed."targetId") = (l.relation_id, l.source_id, l.target_id))
+	)`, tenantID, projectID, recordID, string(body), string(removed)).Scan(&hasConflict)
+	if err == nil && hasConflict {
+		return conflict("relation_filter_conflict", "字段修改会使已有的关联失效，请先调整关联")
+	}
+	return err
 }

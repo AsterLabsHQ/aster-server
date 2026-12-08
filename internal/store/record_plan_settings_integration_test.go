@@ -27,7 +27,7 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "排期中的交付", TypeID: "delivery"}, "")
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: "排期中的交付", TypeID: "delivery"}, "")
 	must(t, err)
 
 	input := store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID)}

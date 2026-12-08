@@ -32,7 +32,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(projectID, kind, title string, assignees ...string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, projectID, store.CreateRecordInput{TypeID: kind, Title: title, AssigneeIDs: assignees}, "")
+		record, err := createRecordForTest(repo, ctx, admin, projectID, store.CreateRecordInput{TypeID: kind, Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return record
 	}

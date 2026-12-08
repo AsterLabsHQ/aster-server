@@ -44,7 +44,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	config.Modules[1].VisibleGroupIDs = []string{group.ID}
 	config, err = publishRuntimeTypeFixture(ctx, repo, admin, project.ID, config)
 	must(t, err)
-	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: "数据权限独立"}, "")
+	item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: "数据权限独立"}, "")
 	must(t, err)
 	checkWorkspace := func(actor store.Principal, want int) {
 		t.Helper()

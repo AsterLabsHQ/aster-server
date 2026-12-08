@@ -23,7 +23,7 @@ func DefinitionServiceForTest(repo *Store) *definitionfixture.Service {
 		definitionfixture.WithPlanningWriter(definitionfixture.NewPlanningWriter(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx))),
 		definitionfixture.WithCrossSpaceHooks(CrossSpaceServiceForTest(repo).Hooks()),
 		definitionfixture.WithRecordNumberSeriesWriter(workitemfixture.PersistRecordNumberSeriesTx),
-		definitionfixture.WithTemplateSampleSeeder(DefinitionTemplateSampleSeeder(repo)),
+		definitionfixture.WithTemplateSampleSeeder(WorkItemServiceForTest(repo).TemplateSampleSeeder()),
 		definitionfixture.WithProjectRoleDefaultCollaborator(workitemfixture.ProjectRoleDefaultCollaborator()),
 		definitionfixture.WithWorkflowUpgradeBatchExecutor(DefinitionWorkflowUpgradeExecutor(repo)),
 		definitionfixture.WithConfigRuntime(DefinitionConfigRuntime()),
@@ -104,7 +104,14 @@ func (c definitionProjectMemberCleanupForTest) ClearMemberRecordRoles(ctx contex
 	if err != nil {
 		return err
 	}
-	return ClearMemberRecordRolesTx(ctx, tx, c.repo, principal, projectID, memberID)
+	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
+		return AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
+	})
+	return workitemfixture.ClearMemberRecordRolesTx(ctx, tx, events, workitemkit.Actor{
+		Subject:   actor.Subject,
+		Bearer:    actor.Bearer,
+		RequestID: actor.RequestID,
+	}, projectID, memberID)
 }
 
 func (c definitionProjectMemberCleanupForTest) InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor definitionfixture.Actor, projectID, memberID string) error {

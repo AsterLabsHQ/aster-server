@@ -47,7 +47,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 
 	notifyFollower := func(typeID, title string) store.Record {
 		t.Helper()
-		record := createAuthzEventRecord(t, repo, admin, project.ID, typeID, title)
+		record := createAuthzEventRecord(t, workItems, admin, project.ID, typeID, title)
 		requireAuthzEventSuccess(t, workItems.SetRecordFollower(ctx, workItemActorForAPITest(t, viewer), project.ID, record.ID, "", true))
 		_, err := workItems.CreateRecordComment(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID,
 			domainworkitem.CreateRecordCommentInput{Body: "Follower notification fixture"}, "")
@@ -207,8 +207,9 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 		}
 		return pages
 	}
+	workItems := newWorkItemTestService(db, repo)
 	empty := observeEmpty()
-	hiddenOnly := createAuthzEventRecord(t, repo, admin, project.ID, authzEventRestrictedType, "Only unavailable event")
+	hiddenOnly := createAuthzEventRecord(t, workItems, admin, project.ID, authzEventRestrictedType, "Only unavailable event")
 	var hiddenPosition int64
 	err = db.QueryRowContext(ctx, `SELECT position FROM event_outbox WHERE tenant_id=$1 AND project_id=$2
 		AND event_type=$3 AND payload #>> '{resource,id}'=$4 AND NOT customer_visible`,
@@ -235,11 +236,11 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventRows(t, removed, 1)
 	requireAuthzEventSuccess(t, testworld.Equal(beforeRemoval, observeHiddenPoll()))
 
-	first := createAuthzEventRecord(t, repo, admin, project.ID, authzEventVisibleType, "First visible event")
-	interleaved := createAuthzEventRecord(t, repo, admin, project.ID, authzEventRestrictedType, "Expired unavailable event")
-	second := createAuthzEventRecord(t, repo, admin, project.ID, authzEventVisibleType, "Second visible event")
-	third := createAuthzEventRecord(t, repo, admin, project.ID, authzEventVisibleType, "Third visible event")
-	trailing := createAuthzEventRecord(t, repo, admin, project.ID, authzEventRestrictedType, "Trailing unavailable event")
+	first := createAuthzEventRecord(t, workItems, admin, project.ID, authzEventVisibleType, "First visible event")
+	interleaved := createAuthzEventRecord(t, workItems, admin, project.ID, authzEventRestrictedType, "Expired unavailable event")
+	second := createAuthzEventRecord(t, workItems, admin, project.ID, authzEventVisibleType, "Second visible event")
+	third := createAuthzEventRecord(t, workItems, admin, project.ID, authzEventVisibleType, "Third visible event")
+	trailing := createAuthzEventRecord(t, workItems, admin, project.ID, authzEventRestrictedType, "Trailing unavailable event")
 	// Expiry handling must consider only the reader's event projection. The
 	// trailing invisible event must not move the final opaque cursor's anchor.
 	expiredResult, err := db.ExecContext(ctx, `UPDATE event_outbox SET occurred_at=occurred_at-interval '8 days'
@@ -303,9 +304,9 @@ func newAuthzEventProject(t *testing.T, repo *store.Store, spaces *definition.Se
 	return admin, project
 }
 
-func createAuthzEventRecord(t *testing.T, repo *store.Store, actor store.Principal, projectID, typeID, title string) store.Record {
+func createAuthzEventRecord(t *testing.T, workItems *domainworkitem.Service, actor store.Principal, projectID, typeID, title string) store.Record {
 	t.Helper()
-	item, err := repo.CreateRecord(t.Context(), actor, projectID, store.CreateRecordInput{TypeID: typeID, Title: title}, "")
+	item, err := createAPITestRecord(t, workItems, t.Context(), actor, projectID, store.CreateRecordInput{TypeID: typeID, Title: title}, "")
 	requireAuthzEventSuccess(t, err)
 	return item
 }

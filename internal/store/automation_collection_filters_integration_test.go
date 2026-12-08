@@ -123,11 +123,11 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 			must(t, err)
 			input.Values = map[string]json.RawMessage{"launch": value}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		if reviewing {
 			next := "reviewing"
-			record, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &next})
+			record, err = updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &next})
 			must(t, err)
 		}
 		return record
@@ -150,7 +150,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		if planned != "" {
 			input.Schedule = &store.Schedule{StartDate: planned, DueDate: planned}
 		}
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}

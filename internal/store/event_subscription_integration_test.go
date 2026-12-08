@@ -124,7 +124,7 @@ func exerciseEventSubscriptions(t *testing.T, db *sql.DB, repo *store.Store, own
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), first.project.ID, "chen", "viewer")
 	must(t, err)
 	changedTitle := "private-subscription-update-title"
-	_, err = repo.UpdateRecord(ctx, owner, first.project.ID, created.ID, store.UpdateRecordInput{Revision: created.Revision, Title: &changedTitle,
+	_, err = updateRecordForTest(repo, ctx, owner, first.project.ID, created.ID, store.UpdateRecordInput{Revision: created.Revision, Title: &changedTitle,
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"private-subscription-update-evidence"`)}})
 	must(t, err)
 	pull, err := openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(readOnlyApp), subscription.ID, openplatformfixture.EventFeedQuery{Cursor: initial.NextCursor, Limit: 1})
@@ -447,7 +447,7 @@ func issueEventTestPrincipal(t *testing.T, repo *store.Store, credential openpla
 
 func createEventTestRecord(t *testing.T, repo *store.Store, installation eventTestInstallation, title string) store.Record {
 	t.Helper()
-	record, err := repo.CreateRecord(t.Context(), installation.owner, installation.project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, t.Context(), installation.owner, installation.project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: title, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"private-subscription-evidence"`)},
 		AssigneeIDs: []string{installation.owner.MemberID},
 	}, "")

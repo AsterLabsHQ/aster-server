@@ -42,11 +42,11 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需要发布权限的计划",
+	anchor, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "需要发布权限的计划",
 		RoleAssignments: map[string][]string{"developer": {editor.MemberID}, "lead": {publisher.MemberID}},
 	}, "")
 	must(t, err)
-	existing, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "artifact", Title: "编辑者可独立创建的交付物"}, "")
+	existing, err := createRecordForTest(repo, ctx, editor, project.ID, store.CreateRecordInput{TypeID: "artifact", Title: "编辑者可独立创建的交付物"}, "")
 	must(t, err)
 	adopted, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
@@ -71,18 +71,18 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 	before := counts()
 	_, err = workItemServiceForTest(repo).CreateRecordLinkFromView(ctx, workItemActorForTest(editor), project.ID, anchor.ID, linkInput)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
-	_, err = repo.CreateRecord(ctx, editor, project.ID, createInput, idempotencyKey)
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, createInput, idempotencyKey)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	withoutView := createInput
 	withoutView.InitialLinks = []store.CreateRecordInitialLink{{RecordID: anchor.ID, RelationID: relationID, Direction: "reverse"}}
-	_, err = repo.CreateRecord(ctx, editor, project.ID, withoutView, idempotencyKey)
+	_, err = createRecordForTest(repo, ctx, editor, project.ID, withoutView, idempotencyKey)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	if after := counts(); before != after {
 		t.Fatalf("rejected commands changed work items, links, events or receipts: before=%v after=%v", before, after)
 	}
 	withoutRevision := createInput
 	withoutRevision.ExpectedConfigRevision = nil
-	_, err = repo.CreateRecord(ctx, publisher, project.ID, withoutRevision, idempotencyKey)
+	_, err = createRecordForTest(repo, ctx, publisher, project.ID, withoutRevision, idempotencyKey)
 	requireStatus(t, err, http.StatusBadRequest)
 	if after := counts(); before != after {
 		t.Fatalf("guarded create without a revision committed data: before=%v after=%v", before, after)
@@ -92,9 +92,9 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 	createInput.InitialLinks[0].ExpectedAnchorRevision = publisherRevision
 	_, err = workItemServiceForTest(repo).CreateRecordLinkFromView(ctx, workItemActorForTest(publisher), project.ID, anchor.ID, linkInput)
 	must(t, err)
-	created, err := repo.CreateRecord(ctx, publisher, project.ID, createInput, idempotencyKey)
+	created, err := createRecordForTest(repo, ctx, publisher, project.ID, createInput, idempotencyKey)
 	must(t, err)
-	replay, err := repo.CreateRecord(ctx, publisher, project.ID, createInput, idempotencyKey)
+	replay, err := createRecordForTest(repo, ctx, publisher, project.ID, createInput, idempotencyKey)
 	must(t, err)
 	if actual, expected := counts(), [4]int{before[0] + 1, before[1] + 2, before[2] + 3, before[3] + 1}; actual != expected || replay.ID != created.ID {
 		t.Fatalf("authorized commands did not commit exactly one record, two links and three related events: actual=%v expected=%v", actual, expected)

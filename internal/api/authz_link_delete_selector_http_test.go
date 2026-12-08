@@ -44,7 +44,7 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	draft.publish(draft.save(definition))
 
 	source := world.ticket("解除关联来源", "来源说明", "1", false)
-	target := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+	target := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
 		TypeID: kind.ID, Title: "解除关联目标", Values: map[string]json.RawMessage{
 			"state-world": json.RawMessage(`"done-world"`), protectedSelector: json.RawMessage(`"eligible"`),
 		},

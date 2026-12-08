@@ -19,7 +19,7 @@ func TestFixedPanoramaMembershipLimitIgnoresFilteredPinHTTPOnPostgres(t *testing
 	const firstSeed = "019232bc-0880-7000-8009-000000000001"
 	template := world.ticket("固定记录模板", "", "1", false)
 	visibleCandidate := world.ticket("达到上限后新增的可见记录", "", "2", false)
-	filteredCandidate := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+	filteredCandidate := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
 		TypeID: "ticket-world", Title: "读取权限允许但被来源筛选排除",
 		Values: map[string]json.RawMessage{"state-world": json.RawMessage(`"later-world"`)},
 	}, "")).require(t)

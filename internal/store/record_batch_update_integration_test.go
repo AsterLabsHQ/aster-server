@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordBatchUpdateOnPostgres(t *testing.T) {
@@ -51,7 +52,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, title string, values map[string]json.RawMessage, assignees []string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		item, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: title, Values: values, AssigneeIDs: assignees, Schedule: &store.Schedule{DueDate: "2030-01-02"},
 		}, "")
 		must(t, err)
@@ -71,7 +72,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	}
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
-	expectBlocked := func(actor store.Principal, input store.RecordBatchUpdateInput, code string) {
+	expectBlocked := func(actor store.Principal, input workitemfixture.RecordBatchUpdateInput, code string) {
 		t.Helper()
 		preview, err := previewWorkItemBatchUpdate(repo, ctx, actor, project.ID, input)
 		must(t, err)
@@ -79,21 +80,21 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 			t.Fatalf("expected %s, got %+v", code, preview)
 		}
 	}
-	clear := store.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision,
+	clear := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision,
 		Items: rows(records...), Values: map[string]json.RawMessage{"notes": json.RawMessage(`null`)},
-		AssigneeIDs: []string{}, Schedule: &store.Schedule{}}
+		AssigneeIDs: []string{}, Schedule: &workitemfixture.Schedule{}}
 	restricted := clear
 	restricted.Items = rows(records[0])
 	expectBlocked(ordinary, restricted, "record_action_forbidden")
 	_, err = previewWorkItemBatchUpdate(repo, ctx, viewer, project.ID, restricted)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.UpdateRecord(ctx, ordinary, project.ID, records[0].ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, ordinary, project.ID, records[0].ID, store.UpdateRecordInput{
 		Revision: records[0].Revision, Values: notes,
 	})
 	must(t, err)
 	restricted.Items = rows(sensitive)
 	expectBlocked(ordinary, restricted, "field_write_forbidden")
-	privatePatch := store.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(private), AssigneeIDs: []string{}}
+	privatePatch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(private), AssigneeIDs: []string{}}
 	expectBlocked(ordinary, privatePatch, "record_not_found")
 	expectBlocked(editor, privatePatch, "record_visibility_rule_forbidden")
 	getAudit := func() (result [2]int) {
@@ -111,7 +112,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	}
 	clear.PreviewHash, clear.IdempotencyKey = preview.PreviewHash, "confirmed-batch"
 	changed := "预检后发生编辑"
-	updated, err := repo.UpdateRecord(ctx, owner, project.ID, records[1].ID, store.UpdateRecordInput{Revision: records[1].Revision, Title: &changed})
+	updated, err := updateRecordForTest(repo, ctx, owner, project.ID, records[1].ID, store.UpdateRecordInput{Revision: records[1].Revision, Title: &changed})
 	must(t, err)
 	beforeFailedWrite := getAudit()
 	_, err = applyWorkItemBatchUpdate(repo, ctx, editor, project.ID, clear)
@@ -150,15 +151,15 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 
 	linked := []store.Record{create("linked", "关联项一", nil, []string{editor.MemberID}), create("linked", "关联项二", nil, []string{editor.MemberID})}
 	slices.SortFunc(linked, func(a, b store.Record) int { return strings.Compare(a.ID, b.ID) })
-	dependent, err := repo.UpdateRecord(ctx, owner, project.ID, linked[0].ID, store.UpdateRecordInput{
+	dependent, err := updateRecordForTest(repo, ctx, owner, project.ID, linked[0].ID, store.UpdateRecordInput{
 		Revision: linked[0].Revision, Values: map[string]json.RawMessage{"guarded": json.RawMessage(`true`)},
 	})
 	must(t, err)
 	anchor := linked[1]
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, store.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: anchor.ID})
 	must(t, err)
-	linkedPatch := store.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(dependent, anchor),
-		AssigneeIDs: []string{}, Schedule: &store.Schedule{}}
+	linkedPatch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(dependent, anchor),
+		AssigneeIDs: []string{}, Schedule: &workitemfixture.Schedule{}}
 	linkedPreview, err := previewWorkItemBatchUpdate(repo, ctx, editor, project.ID, linkedPatch)
 	must(t, err)
 	if !linkedPreview.CanApply {
@@ -179,7 +180,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	locked := []store.Record{create("linked", "待重新指派一", nil, []string{ordinary.MemberID}), create("linked", "待重新指派二", nil, []string{ordinary.MemberID})}
 	slices.SortFunc(locked, func(a, b store.Record) int { return strings.Compare(a.ID, b.ID) })
 	anchor, bridge := locked[0], create("linked", "替代权限来源", nil, []string{editor.MemberID})
-	dependent, err = repo.UpdateRecord(ctx, owner, project.ID, locked[1].ID, store.UpdateRecordInput{
+	dependent, err = updateRecordForTest(repo, ctx, owner, project.ID, locked[1].ID, store.UpdateRecordInput{
 		Revision: locked[1].Revision, Values: map[string]json.RawMessage{"guarded": json.RawMessage(`true`)},
 	})
 	must(t, err)
@@ -187,7 +188,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, store.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: target.ID})
 		must(t, err)
 	}
-	grantingPatch := store.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(anchor, dependent), AssigneeIDs: []string{editor.MemberID}}
+	grantingPatch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(anchor, dependent), AssigneeIDs: []string{editor.MemberID}}
 	grantingPreview, err := previewWorkItemBatchUpdate(repo, ctx, editor, project.ID, grantingPatch)
 	must(t, err)
 	if !grantingPreview.CanApply {
@@ -205,7 +206,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	if untouched.Revision != anchor.Revision || !slices.Equal(untouched.AssigneeIDs, anchor.AssigneeIDs) || getAudit() != beforeGrant {
 		t.Fatal("batch wrote a row that could grant access to another initially inaccessible row")
 	}
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision, AssigneeIDs: grantingPatch.AssigneeIDs})
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision, AssigneeIDs: grantingPatch.AssigneeIDs})
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, dependent.ID)
 	must(t, err)

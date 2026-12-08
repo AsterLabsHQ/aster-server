@@ -59,7 +59,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	day := time.Now().UTC().AddDate(0, 0, 5).Truncate(24 * time.Hour)
 	create := func(title string, sourceDate time.Time) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "issue", Title: title, Schedule: &store.Schedule{DueDate: sourceDate.Format(time.DateOnly)},
 		}, "")
 		must(t, err)
@@ -140,7 +140,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Helper()
 		encoded, err := json.Marshal(value)
 		must(t, err)
-		_, err = repo.UpdateRecord(ctx, admin, project.ID, active.ID, store.UpdateRecordInput{
+		_, err = updateRecordForTest(repo, ctx, admin, project.ID, active.ID, store.UpdateRecordInput{
 			Revision: get().Revision, Values: map[string]json.RawMessage{field: encoded},
 		})
 		must(t, err)
@@ -221,17 +221,17 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	assertRun(3, later, "late", "succeeded", "")
 
 	rescheduled := day.AddDate(0, 0, 18)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, active.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, active.ID, store.UpdateRecordInput{
 		Revision: get().Revision, Schedule: &store.Schedule{DueDate: rescheduled.Format(time.DateOnly)},
 	})
 	must(t, err)
 	terminal := create("已完成的工作项不启动循环", rescheduled)
 	reviewing, closed := "reviewing", "closed"
-	terminal, err = repo.UpdateRecord(ctx, admin, project.ID, terminal.ID, store.UpdateRecordInput{
+	terminal, err = updateRecordForTest(repo, ctx, admin, project.ID, terminal.ID, store.UpdateRecordInput{
 		Revision: terminal.Revision, Status: &reviewing, Values: map[string]json.RawMessage{"allow_run": json.RawMessage("true")},
 	})
 	must(t, err)
-	terminal, err = repo.UpdateRecord(ctx, admin, project.ID, terminal.ID, store.UpdateRecordInput{Revision: terminal.Revision, Status: &closed})
+	terminal, err = updateRecordForTest(repo, ctx, admin, project.ID, terminal.ID, store.UpdateRecordInput{Revision: terminal.Revision, Status: &closed})
 	must(t, err)
 	if result := preview(terminal.ID); result.Status != "skipped" || result.ReasonCode != "recurrence_stopped" {
 		t.Fatalf("completed work item remained eligible: %+v", result)
@@ -340,7 +340,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	create := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: "delivery", Title: title, RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
 		must(t, err)

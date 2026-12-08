@@ -12,7 +12,7 @@ func TestProjectRecyclePreservesNodeStartQueueOnPostgres(t *testing.T) {
 	repo := newDefinitionTestStore(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project := createLinkTestProject(t, repo, actor, "项目回收唤醒任务")
-	record, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "旧唤醒任务"}, "")
+	record, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "旧唤醒任务"}, "")
 	must(t, err)
 
 	// A job can remain after its scheduling dependency is removed. Preserve it

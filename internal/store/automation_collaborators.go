@@ -23,12 +23,7 @@ func principalFromAutomationActor(actor automationkit.Actor) Principal {
 func AutomationCollaborators(crossSpace crossspacekit.Hooks, reviewWriter reviewkit.Writer, searchWriter searchkit.Writer, recordFlowWriter definitionkit.ProjectRecordFlowWriter, workItemWriters ...workitemkit.Writer) automationkit.Collaborators {
 	var workItemWriter workitemkit.Writer
 	for _, candidate := range workItemWriters {
-		if candidate.AttachmentClaims != nil {
-			workItemWriter.AttachmentClaims = candidate.AttachmentClaims
-		}
-		if candidate.RoleDefaultBindings != nil {
-			workItemWriter.RoleDefaultBindings = candidate.RoleDefaultBindings
-		}
+		mergeWorkItemWriter(&workItemWriter, candidate)
 	}
 	return automationkit.Collaborators{
 		AuthorizeConfiguration:         authorizeAutomationConfigurationTx,

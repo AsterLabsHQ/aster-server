@@ -24,7 +24,7 @@ func TestCrossProjectPlanDependencyCyclesOnPostgres(t *testing.T) {
 	}
 	create := func(projectID, typ, ownerID, title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, actor, projectID, store.CreateRecordInput{TypeID: typ, OwnerID: ownerID, Title: title}, "")
+		record, err := createRecordForTest(repo, ctx, actor, projectID, store.CreateRecordInput{TypeID: typ, OwnerID: ownerID, Title: title}, "")
 		must(t, err)
 		return record
 	}

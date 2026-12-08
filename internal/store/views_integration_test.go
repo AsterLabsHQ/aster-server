@@ -71,7 +71,7 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	requireStatus(t, err, http.StatusBadRequest)
 
 	// A work item retains every status in the workflow it was created with.
-	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "旧版待规划需求"}, "")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "旧版待规划需求"}, "")
 	must(t, err)
 	requirementType := func(definition *store.ProjectDefinition) *store.ProjectWorkItemType {
 		return &definition.Types[slices.IndexFunc(definition.Types, func(kind store.ProjectWorkItemType) bool { return kind.ID == "requirement" })]

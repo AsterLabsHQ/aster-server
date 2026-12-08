@@ -68,7 +68,7 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	first, second := project("研发一组"), project("研发二组")
 	create := func(projectID, kind, title string, assignees ...string) store.Record {
 		t.Helper()
-		value, err := repo.CreateRecord(ctx, admin, projectID, store.CreateRecordInput{TypeID: kind, Title: title, AssigneeIDs: assignees}, "")
+		value, err := createRecordForTest(repo, ctx, admin, projectID, store.CreateRecordInput{TypeID: kind, Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return value
 	}
@@ -99,7 +99,7 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	voided := log(author, first.ID, firstItem, monday, 800, "voided")
 	_, err = store.PlanningForTest(repo).VoidWorkTimeEntry(ctx, author, first.ID, firstItem.ID, voided.ID, voided.Revision)
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, first.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{}})
+	_, err = updateRecordForTest(repo, ctx, admin, first.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{}})
 	must(t, err)
 	_, err = setWorkItemArchived(repo, ctx, admin, second.ID, secondItem.ID, lifecycleFixtureRevision(t, repo, admin, second.ID, secondItem.ID), true)
 	must(t, err)

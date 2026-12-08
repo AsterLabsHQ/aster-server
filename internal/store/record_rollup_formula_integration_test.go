@@ -58,7 +58,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -96,7 +96,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	finished := "finished"
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, Status: &finished})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, Status: &finished})
 	must(t, err)
 	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
@@ -193,7 +193,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	assertValues(read(member, root.ID).Values, wantMember)
 	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, twoPaths[1]))
 	assertValues(read(member, root.ID).Values, map[string]string{"related-count": `"2"`, "related-done": `"1"`, "adjusted": wantMember["adjusted"]})
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, small.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, small.ID, store.UpdateRecordInput{
 		Revision: small.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("1.2")},
 	})
 	must(t, err)

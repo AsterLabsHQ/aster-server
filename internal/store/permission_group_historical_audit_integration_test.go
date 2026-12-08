@@ -59,7 +59,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	value := json.RawMessage(`"` + privateValue + `"`)
 	create := func(values map[string]json.RawMessage) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 			TypeID: "issue", Title: privateTitle, WorkflowID: "hotfix", Values: values,
 			RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 		}, "")
@@ -95,7 +95,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	approved := "approved"
 	finish := func(record store.Record, answers map[string]json.RawMessage) store.Record {
 		t.Helper()
-		result, err := repo.UpdateRecord(ctx, reviewer, project.ID, record.ID, store.UpdateRecordInput{
+		result, err := updateRecordForTest(repo, ctx, reviewer, project.ID, record.ID, store.UpdateRecordInput{
 			Revision: record.Revision, Status: &approved, TransitionValues: answers,
 		})
 		must(t, err)
@@ -103,7 +103,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	}
 	finishOld := func(record store.Record) store.Record {
 		t.Helper()
-		cleared, err := repo.UpdateRecord(ctx, reviewer, project.ID, record.ID, store.UpdateRecordInput{
+		cleared, err := updateRecordForTest(repo, ctx, reviewer, project.ID, record.ID, store.UpdateRecordInput{
 			Revision: record.Revision, Values: map[string]json.RawMessage{
 				"phase": json.RawMessage("null"), "phase_two": json.RawMessage("null"), "handoff": json.RawMessage("12"),
 			},
@@ -306,7 +306,7 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "旧验证节点", RoleAssignments: map[string][]string{"lead": {owner.MemberID}},
 	}, "")
 	must(t, err)

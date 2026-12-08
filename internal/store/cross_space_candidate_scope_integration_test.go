@@ -71,14 +71,14 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 
 	newRecord := func(project store.Project, title, line string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, BusinessLineID: line}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, BusinessLineID: line}, "")
 		must(t, err)
 		return record
 	}
 	closeRecord := func(project store.Project, record store.Record) store.Record {
 		t.Helper()
 		status := "closed"
-		updated, err := repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		updated, err := updateRecordForTest(repo, ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 		must(t, err)
 		return updated
 	}
@@ -147,12 +147,12 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 		_, err = link(actor, source, notReady, target, ios, nil)
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-		_, err = repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{
+		_, err = createRecordForTest(repo, ctx, actor, source.ID, store.CreateRecordInput{
 			TypeID: "bug", Title: "Ready rollback", BusinessLineID: "ios",
 			CrossSpaceFieldValues: map[string][]store.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: android.ID}}},
 		}, "")
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-		_, err = repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{
+		_, err = createRecordForTest(repo, ctx, actor, source.ID, store.CreateRecordInput{
 			TypeID: "bug", Title: "Draft rollback", BusinessLineID: "ios",
 			CrossSpaceFieldValues: map[string][]store.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
 		}, "")
@@ -164,7 +164,7 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	if rolledBack != 0 {
 		t.Fatal("out-of-scope field input committed work item creation")
 	}
-	submitted, err := repo.CreateRecord(ctx, editor, source.ID, store.CreateRecordInput{
+	submitted, err := createRecordForTest(repo, ctx, editor, source.ID, store.CreateRecordInput{
 		TypeID: "bug", Title: "Ready for delivery", BusinessLineID: "ios",
 		CrossSpaceFieldValues: map[string][]store.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
 	}, "")

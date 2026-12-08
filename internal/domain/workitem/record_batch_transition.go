@@ -1,4 +1,4 @@
-package store
+package workitem
 
 import (
 	"context"
@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 const recordBatchTransitionOperation = "batch_transition_records"
 
-func prepareRecordBatchTransition(actor Principal, projectID string, input RecordBatchTransitionInput) (recordBatchUpdatePlan, error) {
+func prepareRecordBatchTransition(actor Actor, projectID string, input RecordBatchTransitionInput) (recordBatchUpdatePlan, error) {
 	if input.ExpectedConfigRevision < 1 || len(input.Items) == 0 || len(input.Items) > maxRecordBatchUpdateItems {
 		return recordBatchUpdatePlan{}, invalid("invalid_record_batch_transition", "须提供有效的配置修订号和 1 至 50 条工作项")
 	}
@@ -36,7 +38,7 @@ func prepareRecordBatchTransition(actor Principal, projectID string, input Recor
 		if len(item.TransitionValues) == 0 {
 			item.TransitionValues = nil
 		}
-		update, err := normalizeRecordUpdateInput(actor, UpdateRecordInput{
+		update, err := normalizeRecordUpdateInput(actor, workitemkit.UpdateRecordTxInput{
 			ExpectedConfigRevision: &input.ExpectedConfigRevision,
 			Status:                 &item.Status,
 			TransitionValues:       item.TransitionValues,
@@ -52,7 +54,7 @@ func prepareRecordBatchTransition(actor Principal, projectID string, input Recor
 		Operation, TenantID, ProjectID, MemberID string
 		ConfigRevision                           int64
 		Items                                    []RecordBatchTransitionItem
-	}{recordBatchTransitionOperation, actor.TenantID, projectID, actor.MemberID, input.ExpectedConfigRevision, items})
+	}{recordBatchTransitionOperation, actor.TenantID(), projectID, actor.MemberID(), input.ExpectedConfigRevision, items})
 	if err != nil {
 		return recordBatchUpdatePlan{}, invalid("invalid_fields", "字段值不是有效的 JSON")
 	}
@@ -60,7 +62,8 @@ func prepareRecordBatchTransition(actor Principal, projectID string, input Recor
 		operation: recordBatchTransitionOperation, digest: sha256.Sum256(payload)}, nil
 }
 
-func (s *Store) previewRecordBatchTransitionCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchTransitionInput) (RecordBatchUpdatePreview, error) {
+// PreviewRecordBatchTransition dry-runs a batch status transition.
+func (s *Service) PreviewRecordBatchTransition(ctx context.Context, actor Actor, projectID string, input RecordBatchTransitionInput) (RecordBatchUpdatePreview, error) {
 	if actor.IsApplication() {
 		return RecordBatchUpdatePreview{}, applicationOperationForbidden()
 	}
@@ -71,7 +74,8 @@ func (s *Store) previewRecordBatchTransitionCommand(ctx context.Context, actor P
 	return s.previewRecordBatchUpdate(ctx, actor, projectID, plan)
 }
 
-func (s *Store) applyRecordBatchTransitionCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchTransitionInput) (WorkItemBatchResult, error) {
+// ApplyRecordBatchTransition applies a previewed batch status transition.
+func (s *Service) ApplyRecordBatchTransition(ctx context.Context, actor Actor, projectID string, input RecordBatchTransitionInput) (WorkItemBatchResult, error) {
 	if actor.IsApplication() {
 		return WorkItemBatchResult{}, applicationOperationForbidden()
 	}

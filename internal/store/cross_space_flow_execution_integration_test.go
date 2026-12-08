@@ -63,7 +63,7 @@ func TestCrossSpaceFlowExecutionOnPostgres(t *testing.T) {
 	})
 	create := func(projectID, title string) string {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, owner, projectID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
+		record, err := createRecordForTest(repo, ctx, owner, projectID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record.ID
 	}
@@ -81,7 +81,7 @@ func TestCrossSpaceFlowExecutionOnPostgres(t *testing.T) {
 	transition := func(projectID, recordID, status string) int64 {
 		t.Helper()
 		before := read(projectID, recordID)
-		after, err := repo.UpdateRecord(ctx, owner, projectID, recordID, store.UpdateRecordInput{Revision: before.Revision, Status: &status})
+		after, err := updateRecordForTest(repo, ctx, owner, projectID, recordID, store.UpdateRecordInput{Revision: before.Revision, Status: &status})
 		must(t, err)
 		return after.Revision
 	}
@@ -124,7 +124,7 @@ func TestCrossSpaceFlowExecutionOnPostgres(t *testing.T) {
 	// Changes outside status keep both source and receiver status clocks stable.
 	title := "异步期间的接收项标题"
 	before := read(target.ID, to)
-	_, err = repo.UpdateRecord(ctx, owner, target.ID, to, store.UpdateRecordInput{Revision: before.Revision, Title: &title})
+	_, err = updateRecordForTest(repo, ctx, owner, target.ID, to, store.UpdateRecordInput{Revision: before.Revision, Title: &title})
 	must(t, err)
 	consume(true)
 	applied := assertRun(last, "succeeded", "applied")

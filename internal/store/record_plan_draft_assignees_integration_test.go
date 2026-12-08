@@ -31,10 +31,10 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付计划",
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付计划",
 		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
 	must(t, err)
-	child, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "plan-task", OwnerID: root.ID, Title: "交付任务"}, "")
+	child, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "plan-task", OwnerID: root.ID, Title: "交付任务"}, "")
 	must(t, err)
 	intake, build, ship := "node:"+root.ID+":intake", "node:"+root.ID+":build", "node:"+root.ID+":ship"
 	childRow := "record:" + child.ID
@@ -75,7 +75,7 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 		Revision: unrelatedNodeFixtureRevision, MemberIDs: []string{editor.MemberID},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, child.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, child.ID, store.UpdateRecordInput{
 		Revision: child.Revision, AssigneeIDs: []string{editor.MemberID},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
@@ -123,7 +123,7 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 	head = getDraft(editor)
 	_, err = save(editor, head.Revision, store.RecordPlanDraftEdit{RowID: build, Assignees: &[]string{editor.MemberID}})
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, root.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, root.ID, store.UpdateRecordInput{
 		Revision: row(build).RecordRevision,
 		RoleAssignments: map[string][]string{
 			"lead": {publisher.MemberID}, "developer": {publisher.MemberID},

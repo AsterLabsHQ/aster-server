@@ -61,7 +61,7 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	manual, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: reviewType, Title: "成员创建的评审"}, "")
+	manual, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: reviewType, Title: "成员创建的评审"}, "")
 	must(t, err)
 	assertCompletions := func(recordID, originRunID string) string {
 		t.Helper()

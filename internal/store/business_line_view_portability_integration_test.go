@@ -82,7 +82,7 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		t.Fatalf("destination did not adopt the view as its own configurable shared view: %+v", views)
 	}
 	for _, line := range []string{"local-department", "child-department", "source-line", ""} {
-		_, err := repo.CreateRecord(ctx, admin, newProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "目标事项", BusinessLineID: line}, "")
+		_, err := createRecordForTest(repo, ctx, admin, newProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "目标事项", BusinessLineID: line}, "")
 		must(t, err)
 	}
 	hits, err := queryRecords(repo, ctx, admin, newProject.ID, store.RecordQueryInput{ViewID: views[0].ID})

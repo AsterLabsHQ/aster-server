@@ -34,7 +34,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	must(t, err)
 	newRecord := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
+		record, err := createRecordForTest(repo, ctx, admin, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: title,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {owner.MemberID}, "qa": {owner.MemberID}}}, "")
 		must(t, err)
 		return record
@@ -43,7 +43,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	if first.ID > last.ID {
 		first, last = last, first
 	}
-	upstream, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{TypeID: "wbs-task", Title: "前置"}, "")
+	upstream, err := createRecordForTest(repo, ctx, admin, source.ID, store.CreateRecordInput{TypeID: "wbs-task", Title: "前置"}, "")
 	must(t, err)
 	_, err = readWorkItemRecord(repo, ctx, owner, source.ID, upstream.ID)
 	requireStatus(t, err, http.StatusNotFound)
@@ -130,7 +130,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	}
 	replay()
 	for _, status := range []string{"in_progress", "done"} {
-		upstream, err = repo.UpdateRecord(ctx, admin, source.ID, upstream.ID, store.UpdateRecordInput{Revision: upstream.Revision, Status: &status})
+		upstream, err = updateRecordForTest(repo, ctx, admin, source.ID, upstream.ID, store.UpdateRecordInput{Revision: upstream.Revision, Status: &status})
 		must(t, err)
 	}
 

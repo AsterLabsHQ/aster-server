@@ -76,7 +76,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	_, err = publishRuntimeTypeFixture(ctx, repo, owner, fixtureID, config)
 	must(t, err)
 	entryInput := store.CreateRecordInput{TypeID: "type", Title: "既有事项", AssigneeIDs: []string{editor.MemberID}}
-	entry, err := repo.CreateRecord(ctx, owner, fixtureID, entryInput, "fixture-create")
+	entry, err := createRecordForTest(repo, ctx, owner, fixtureID, entryInput, "fixture-create")
 	must(t, err)
 
 	for _, test := range []struct {
@@ -99,7 +99,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	if len(myWork.Items) != 1 || myWork.Items[0].Project.SpaceID != fixtureSpaceID || myWork.Items[0].Record.ID != entry.ID {
 		t.Fatalf("missing project space in my work: %+v", myWork)
 	}
-	replay, err := repo.CreateRecord(ctx, owner, fixtureID, entryInput, "fixture-create")
+	replay, err := createRecordForTest(repo, ctx, owner, fixtureID, entryInput, "fixture-create")
 	must(t, err)
 	if replay.ID != entry.ID || replay.Revision != entry.Revision {
 		t.Fatalf("create replay changed the member idempotency response: %+v", replay)

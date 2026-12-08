@@ -50,7 +50,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	node.PlanDeliverables.Generate = []store.ProjectPlanDeliverableGeneration{{ID: "evidence", Title: "参考要素", TargetTypeID: "element"}}
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "需求评审", RoleAssignments: map[string][]string{"pm": {admin.MemberID}},
 	}, "")
 	must(t, err)
@@ -141,7 +141,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 		t.Fatalf("a node with blockCompletion=none was blocked by open issues: %+v", flow)
 	}
 
-	paired, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	paired, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "Other editor's review", RoleAssignments: map[string][]string{"pm": {other.MemberID}},
 	}, "")
 	must(t, err)

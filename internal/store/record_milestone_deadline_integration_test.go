@@ -31,7 +31,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	must(t, err)
 	newRoot := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			Title: title, TypeID: "delivery",
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {editor.MemberID}},
 		}, "")
@@ -91,7 +91,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 
 	create := func(kind, title, ownerNode, due string) (store.Record, error) {
 		t.Helper()
-		return repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		return createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			Title: title, TypeID: kind, OwnerID: root.ID, OwnerNodeID: ownerNode, Schedule: &store.Schedule{DueDate: due},
 		}, "")
 	}
@@ -118,7 +118,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 		_, err = save(editor, root, schedule)
 		requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	}
-	root, err = repo.UpdateRecord(ctx, admin, project.ID, root.ID, store.UpdateRecordInput{
+	root, err = updateRecordForTest(repo, ctx, admin, project.ID, root.ID, store.UpdateRecordInput{
 		Revision: root.Revision, RoleAssignments: map[string][]string{"lead": {editor.MemberID}},
 	})
 	must(t, err)
@@ -159,7 +159,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	}
 	visible, err := create("public-task", "里程碑同日完成的工序", "ship", storedDue.DueDate)
 	must(t, err)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, visible.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, visible.ID, store.UpdateRecordInput{
 		Revision: visible.Revision, Schedule: &store.Schedule{DueDate: "2026-12-14"},
 	})
 	conflict(err)

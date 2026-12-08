@@ -8,6 +8,7 @@ import (
 
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
@@ -50,7 +51,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	}
 	create := func(actor store.Principal, input store.CreateRecordInput) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, actor, project.ID, input, "")
+		item, err := createRecordForTest(repo, ctx, actor, project.ID, input, "")
 		must(t, err)
 		return item
 	}
@@ -58,19 +59,19 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		t.Helper()
 		must(t, deleteWorkItemRecord(repo, ctx, actor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, item.ID)))
 	}
-	recover := func(actor store.Principal, item store.Record) store.RecordRecycleBinEntry {
+	recover := func(actor store.Principal, item store.Record) workitemfixture.RecordRecycleBinEntry {
 		t.Helper()
 		entry, err := restoreWorkItemFromRecycleBin(repo, ctx, actor, project.ID, item.ID, recycleFixtureRevision(t, repo, actor, project.ID, item.ID))
 		must(t, err)
 		return entry
 	}
-	list := func(actor store.Principal, input store.RecordPageQuery) store.RecordRecycleBinPage {
+	list := func(actor store.Principal, input store.RecordPageQuery) workitemfixture.RecordRecycleBinPage {
 		t.Helper()
 		page, err := readWorkItemRecycleBin(repo, ctx, actor, project.ID, input)
 		must(t, err)
 		return page
 	}
-	assertItems := func(page store.RecordRecycleBinPage, records ...store.Record) {
+	assertItems := func(page workitemfixture.RecordRecycleBinPage, records ...store.Record) {
 		t.Helper()
 		if len(page.Items) != len(records) {
 			t.Fatalf("unexpected recycle entries: %+v", page)

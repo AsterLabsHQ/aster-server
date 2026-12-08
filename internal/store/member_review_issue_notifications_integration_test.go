@@ -26,7 +26,7 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 	must(t, err)
 	createSource := func() store.Record {
 		t.Helper()
-		source, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Review source",
+		source, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Review source",
 			RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 		must(t, err)
 		for _, recipient := range []store.Principal{assignee, follower} {

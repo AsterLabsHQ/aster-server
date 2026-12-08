@@ -64,7 +64,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	}
 	create := func(project store.Project, title, workflowID, priority string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, WorkflowID: workflowID,
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, WorkflowID: workflowID,
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(priority)}}, "")
 		must(t, err)
 		return item
@@ -194,10 +194,10 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 		CrossSpaceRelatedView: &store.CreateRecordCrossSpaceRelatedView{AnchorProjectID: left.ID, AnchorRecordID: anchor.ID, CrossSpaceRelatedViewGuard: *options.Guard},
 		Values:                map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)},
 	}
-	_, err = repo.CreateRecord(ctx, admin, right.ID, createInput, "guarded-routing")
+	_, err = createRecordForTest(repo, ctx, admin, right.ID, createInput, "guarded-routing")
 	requireDomainError(t, err, http.StatusNotFound, unavailable)
 	createInput.Values = nil
-	created, err := repo.CreateRecord(ctx, admin, right.ID, createInput, "guarded-routing")
+	created, err := createRecordForTest(repo, ctx, admin, right.ID, createInput, "guarded-routing")
 	must(t, err)
 	if created.WorkflowID != "regular" {
 		t.Fatalf("guarded creation did not use an allowed workflow: %+v", created)

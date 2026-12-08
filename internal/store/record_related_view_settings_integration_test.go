@@ -61,17 +61,17 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, collaborator.MemberID, "viewer")
 	must(t, err)
-	anchor, err := repo.CreateRecord(ctx, creator, project.ID, store.CreateRecordInput{
+	anchor, err := createRecordForTest(repo, ctx, creator, project.ID, store.CreateRecordInput{
 		TypeID: "anchor", Title: "发布总览", RoleAssignments: map[string][]string{"reviewer": {collaborator.MemberID}},
 	}, "")
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, creator.MemberID, "viewer")
 	must(t, err)
-	first, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "A ready"}, "")
+	first, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "A ready"}, "")
 	must(t, err)
-	second, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "B ready"}, "")
+	second, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "B ready"}, "")
 	must(t, err)
-	pending, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "C pending",
+	pending, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "C pending",
 		Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"` + secretOperand + `"`)},
 	}, "")
 	must(t, err)

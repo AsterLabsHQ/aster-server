@@ -60,3 +60,16 @@ type Writer struct {
 	WriteAutomationInbox        func(context.Context, *sql.Tx, AutomationInboxWrite) error
 	EnqueueMetricDigestInbox    func(context.Context, *sql.Tx, MetricDigestInboxWrite) (int, error)
 }
+
+type writerContextKey struct{}
+
+// WithWriter attaches a notification Writer to ctx for cross-domain callers.
+func WithWriter(ctx context.Context, writer Writer) context.Context {
+	return context.WithValue(ctx, writerContextKey{}, writer)
+}
+
+// WriterFrom returns the notification Writer attached to ctx, if any.
+func WriterFrom(ctx context.Context) (Writer, bool) {
+	writer, ok := ctx.Value(writerContextKey{}).(Writer)
+	return writer, ok
+}

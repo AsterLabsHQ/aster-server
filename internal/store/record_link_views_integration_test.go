@@ -63,7 +63,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "viewer")
 		must(t, err)
 	}
-	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "需求事项"}, "")
+	anchor, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "需求事项"}, "")
 	must(t, err)
 	for _, fixture := range []struct{ title, public, private string }{
 		{"无需跟踪", `"归档"`, ""}, {"复核人跟踪", `"归档"`, `"仅复核人"`},
@@ -73,7 +73,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		if fixture.private != "" {
 			values["private-note"] = json.RawMessage(fixture.private)
 		}
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: fixture.title,
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: fixture.title,
 			RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}},
 			Values:          values,
 		}, "")

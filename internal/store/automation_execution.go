@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"reflect"
 
 	"ones.local/backend/internal/automationkit"
 )
@@ -129,34 +128,4 @@ func requireAutomationAction(ctx context.Context, access recordAccess, source Re
 		return nil, automationAuthorityUnavailable()
 	}
 	return command, nil
-}
-
-func requireAutomationFieldUpdate(ctx context.Context, access recordAccess, source Record, input recordUpdate, dryRun bool) error {
-	command, err := requireAutomationAction(ctx, access, source, "set_fields", dryRun)
-	if err != nil {
-		return err
-	}
-	expected, err := normalizeRecordUpdate(access.actor, UpdateRecordInput{Revision: source.Revision, Values: command.Action.Values})
-	if err != nil || !reflect.DeepEqual(expected, input) {
-		return automationAuthorityUnavailable()
-	}
-	return nil
-}
-
-func requireAutomationRecordCreation(ctx context.Context, access recordAccess, tx *sql.Tx, actor Principal,
-	projectID string, revision int64, input CreateRecordInput,
-) error {
-	command := automationActionFrom(ctx, actor)
-	if command == nil || !automationCommandMatchesProject(command, tx, actor, projectID) || command.DryRun ||
-		command.Action.Kind != "create_record" || command.Execution.ProjectRevision != revision ||
-		access.tx != tx || access.projectID != projectID || automationActionFrom(ctx, access.actor) != command ||
-		access.admin || access.projectEditor {
-		return automationAuthorityUnavailable()
-	}
-	action := command.Action
-	title, err := normalizeTitle(action.Title)
-	if err != nil || !reflect.DeepEqual(CreateRecordInput{TypeID: action.TypeID, Title: title, Values: action.Values}, input) {
-		return automationAuthorityUnavailable()
-	}
-	return nil
 }

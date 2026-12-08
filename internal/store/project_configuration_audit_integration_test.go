@@ -36,7 +36,7 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+	record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "不进入配置日志的业务事项",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {owner.MemberID}, "qa": {owner.MemberID}},
 	}, "")

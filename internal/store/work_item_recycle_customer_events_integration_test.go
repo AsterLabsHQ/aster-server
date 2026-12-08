@@ -11,6 +11,7 @@ import (
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/openplatformfixture"
+	"ones.local/backend/internal/testworld/workitemfixture"
 )
 
 func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
@@ -82,7 +83,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 			}
 			input.Values = map[string]json.RawMessage{"restricted": flag, "note": json.RawMessage(`"` + secret + `"`)}
 		}
-		record, err := repo.CreateRecord(ctx, admin, projectID, input, "")
+		record, err := createRecordForTest(repo, ctx, admin, projectID, input, "")
 		must(t, err)
 		return record
 	}
@@ -182,7 +183,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	bin, err := readWorkItemRecycleBin(repo, ctx, admin, project.ID, store.RecordPageQuery{})
 	must(t, err)
-	deletion := slices.IndexFunc(bin.Items, func(item store.RecordRecycleBinEntry) bool { return item.ID == public.ID })
+	deletion := slices.IndexFunc(bin.Items, func(item workitemfixture.RecordRecycleBinEntry) bool { return item.ID == public.ID })
 	if deletion < 0 {
 		t.Fatalf("fixture did not create a tombstone: %+v", bin)
 	}

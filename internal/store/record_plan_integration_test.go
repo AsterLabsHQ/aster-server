@@ -46,7 +46,7 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 			input.Schedule = &store.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-04"}
 			input.AssigneeIDs = []string{viewer.MemberID}
 		}
-		result, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		result, err := createRecordForTest(repo, ctx, admin, project.ID, input, "")
 		must(t, err)
 		return result
 	}

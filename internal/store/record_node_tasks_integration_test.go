@@ -40,12 +40,12 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, role)
 		must(t, err)
 	}
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "带节点的交付",
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "带节点的交付",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {owner.MemberID}}}, "")
 	must(t, err)
 	makeTask := func(actor store.Principal, typ, title, node string, assigneeIDs []string) store.Record {
 		t.Helper()
-		out, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: typ, Title: title,
+		out, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: typ, Title: title,
 			OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: assigneeIDs}, "")
 		must(t, err)
 		return out
@@ -70,9 +70,9 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		return repo.SetRecordTaskNode(ctx, actor, project.ID, parent.ID, taskID,
 			store.SetRecordTaskNodeInput{BindingRevision: revision, NodeID: node})
 	}
-	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "open-task", Title: "缺失所属工作项", OwnerNodeID: "intake"}, "")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "open-task", Title: "缺失所属工作项", OwnerNodeID: "intake"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_owner_node")
-	_, err = repo.CreateRecord(ctx, worker, project.ID, store.CreateRecordInput{TypeID: "open-task", Title: "不可见源节点", OwnerID: parent.ID, OwnerNodeID: "build"}, "")
+	_, err = createRecordForTest(repo, ctx, worker, project.ID, store.CreateRecordInput{TypeID: "open-task", Title: "不可见源节点", OwnerID: parent.ID, OwnerNodeID: "build"}, "")
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
 	_, err = repo.ListRecordNodeTasks(ctx, viewer, project.ID, parent.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
@@ -99,7 +99,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_task_node_binding_revision")
 	_, err = move(worker, task.ID, "verify", original.BindingRevision)
 	requireDomainError(t, err, http.StatusConflict, "stale_task_node_binding_revision")
-	hiddenWrite, err := repo.UpdateRecord(ctx, admin, project.ID, parent.ID, store.UpdateRecordInput{
+	hiddenWrite, err := updateRecordForTest(repo, ctx, admin, project.ID, parent.ID, store.UpdateRecordInput{
 		Revision: parent.Revision, Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"private mutation"`)},
 	})
 	must(t, err)

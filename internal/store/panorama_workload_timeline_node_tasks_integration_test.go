@@ -55,7 +55,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, role)
 		must(t, err)
 	}
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "需要节点任务明细的交付",
 		RoleAssignments: map[string][]string{"lead": {subject.MemberID, coworker.MemberID}, "developer": {subject.MemberID}},
 	}, "")
@@ -73,7 +73,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, node, title string, plan *store.Schedule, assignees ...string) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 			TypeID: kind, Title: title, OwnerID: parent.ID, OwnerNodeID: node, AssigneeIDs: assignees, Schedule: plan,
 		}, "")
 		must(t, err)
@@ -223,7 +223,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	rename := func(task store.Record, title string) store.Record {
 		t.Helper()
-		updated, err := repo.UpdateRecord(ctx, admin, project.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Title: &title})
+		updated, err := updateRecordForTest(repo, ctx, admin, project.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Title: &title})
 		must(t, err)
 		return updated
 	}
@@ -232,7 +232,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	must(t, err)
 	beforeOwnerEdit, err := readWorkItemRecord(repo, ctx, admin, project.ID, shared.ID)
 	must(t, err)
-	shared, err = repo.UpdateRecord(ctx, admin, project.ID, shared.ID, store.UpdateRecordInput{
+	shared, err = updateRecordForTest(repo, ctx, admin, project.ID, shared.ID, store.UpdateRecordInput{
 		Revision: shared.Revision, Values: map[string]json.RawMessage{privateField: json.RawMessage(`"only administrators see this"`)},
 	})
 	must(t, err)
@@ -259,14 +259,14 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	}
 	assertSharedEstimate(taskDetail(nodeItem(query(viewer, detailed), "intake"), shared.ID), shared, 81, share, window)
 
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, shared.ID, store.UpdateRecordInput{
+	updated, err := updateRecordForTest(repo, ctx, admin, project.ID, shared.ID, store.UpdateRecordInput{
 		Revision: shared.Revision, Schedule: schedule(tuesday, wednesday, 100),
 	})
 	must(t, err)
 	if updated.Revision != shared.Revision+1 {
 		t.Fatalf("single task reschedule did not advance its revision: before=%d after=%d", shared.Revision, updated.Revision)
 	}
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, shared.ID, store.UpdateRecordInput{
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, shared.ID, store.UpdateRecordInput{
 		Revision: shared.Revision, Schedule: schedule(monday, tuesday, 200),
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")

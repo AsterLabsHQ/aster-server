@@ -30,7 +30,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(owner), project.SpaceID, spaceAdmin.MemberID, "admin")
 	must(t, err)
-	record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "保留版本和工作项"}, "")
+	record, err := createRecordForTest(repo, ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "保留版本和工作项"}, "")
 	must(t, err)
 	original, err := readWorkItemWorkspace(repo, ctx, owner, project.ID)
 	must(t, err)

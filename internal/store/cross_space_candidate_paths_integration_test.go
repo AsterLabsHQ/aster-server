@@ -72,7 +72,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	must(t, err)
 	newRecord := func(project store.Project, title, workflow string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, WorkflowID: workflow}, "")
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, WorkflowID: workflow}, "")
 		must(t, err)
 		return record
 	}
@@ -143,7 +143,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		"roadmap":   {{ProjectID: roadmap.ID, RecordID: roadA.ID}},
 		"iteration": {{ProjectID: iteration.ID, RecordID: other.ID}},
 	}}
-	_, err = repo.CreateRecord(ctx, editor, source.ID, create, "")
+	_, err = createRecordForTest(repo, ctx, editor, source.ID, create, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	var count int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE (tenant_id, project_id, title) = ($1, $2, $3)`,
@@ -152,13 +152,13 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		t.Fatal("failed path did not roll back its new record")
 	}
 	create.CrossSpaceFieldValues["iteration"][0].RecordID = first.ID
-	anchor, err := repo.CreateRecord(ctx, editor, source.ID, create, "")
+	anchor, err := createRecordForTest(repo, ctx, editor, source.ID, create, "")
 	must(t, err)
 	create.Title = "到达上限后的路径校验"
-	_, err = repo.CreateRecord(ctx, editor, source.ID, create, "")
+	_, err = createRecordForTest(repo, ctx, editor, source.ID, create, "")
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	create.CrossSpaceFieldValues["roadmap"][0].RecordID = roadB.ID
-	_, err = repo.CreateRecord(ctx, editor, source.ID, create, "")
+	_, err = createRecordForTest(repo, ctx, editor, source.ID, create, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	create.CrossSpaceFieldValues["roadmap"][0].RecordID = roadA.ID
 	badAnchor := newRecord(source, "没有路径的需求", "regular")
@@ -202,7 +202,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	must(t, err)
 	preview(editor, "roadmap", roadA)
 	create.Title = "不能通过同批次循环自证"
-	_, err = repo.CreateRecord(ctx, editor, source.ID, create, "")
+	_, err = createRecordForTest(repo, ctx, editor, source.ID, create, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, store.CrossSpaceActorForTest(admin), source.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
 		ExpectedRevision: cycleBindings.Revision,

@@ -58,7 +58,7 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	create := store.CreateRecordInput{TypeID: "deliverable", Title: "自动指派的交付项", RoleAssignments: initialRoles,
 		TaskTemplate: &store.CreateRecordTaskTemplateInput{AssigneeIDs: sharedAssignees, ItemAssignments: itemAssignments},
 	}
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, create, "inherit-with-parent")
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, create, "inherit-with-parent")
 	must(t, err)
 	childIDs := requireCreatedTaskPack(t, parent, "inherited", 4)
 	readChildren := func(projectID string, ids []string) []store.Record {
@@ -74,18 +74,18 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	children := readChildren(project.ID, childIDs)
 	assertRoleWorkflowChildren(t, children, parent.ID, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
 	progress := "verified"
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, children[1].ID, store.UpdateRecordInput{Revision: children[1].Revision, Status: &progress})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, children[1].ID, store.UpdateRecordInput{Revision: children[1].Revision, Status: &progress})
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete")
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, parent.ID, store.UpdateRecordInput{Revision: parent.Revision, RoleAssignments: reassignedRoles})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, parent.ID, store.UpdateRecordInput{Revision: parent.Revision, RoleAssignments: reassignedRoles})
 	must(t, err)
-	replayedParent, err := repo.CreateRecord(ctx, admin, project.ID, create, "inherit-with-parent")
+	replayedParent, err := createRecordForTest(repo, ctx, admin, project.ID, create, "inherit-with-parent")
 	must(t, err)
 	if replayedParent.ID != parent.ID || !slices.Equal(requireCreatedTaskPack(t, replayedParent, "inherited", 4), childIDs) {
 		t.Fatalf("parent role reassignment changed replayed creation receipt: %+v", replayedParent)
 	}
 	assertRoleWorkflowChildren(t, readChildren(project.ID, childIDs), parent.ID, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
 
-	manualParent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "稍后套用模板", RoleAssignments: initialRoles,
+	manualParent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "稍后套用模板", RoleAssignments: initialRoles,
 		TaskTemplate: &store.CreateRecordTaskTemplateInput{Skip: true},
 	}, "")
 	must(t, err)
@@ -93,7 +93,7 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	manual, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, "inherited", manualInput)
 	must(t, err)
 	assertRoleWorkflowChildren(t, manual.Items, manualParent.ID, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, manualParent.ID, store.UpdateRecordInput{Revision: manualParent.Revision, RoleAssignments: reassignedRoles})
+	_, err = updateRecordForTest(repo, ctx, admin, project.ID, manualParent.ID, store.UpdateRecordInput{Revision: manualParent.Revision, RoleAssignments: reassignedRoles})
 	must(t, err)
 	manualReplay, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, "inherited", manualInput)
 	must(t, err)
@@ -189,7 +189,7 @@ func exerciseInheritedTaskTemplateCopy(t *testing.T, repo *store.Store, admin st
 	// A role binding in the template is resolved against new local instances only.
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), clone.ID, "fang", "editor")
 	must(t, err)
-	parent, err := repo.CreateRecord(ctx, admin, clone.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "克隆项目的交付项",
+	parent, err := createRecordForTest(repo, ctx, admin, clone.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "克隆项目的交付项",
 		RoleAssignments: map[string][]string{"reviewer": {"fang"}},
 	}, "")
 	must(t, err)
@@ -215,13 +215,13 @@ func exerciseInheritedTaskTemplateApplicationACL(t *testing.T, repo *store.Store
 		t.Fatalf("application catalog should offer only the template without inherited assignees: %+v", catalog)
 	}
 	create := store.CreateRecordInput{TypeID: "deliverable", Title: "应用创建无人员绑定的交付项"}
-	_, err = repo.CreateRecord(ctx, app, project.ID, create, "app-safe-alternate")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, create, "app-safe-alternate")
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
 	create.TaskTemplate = &store.CreateRecordTaskTemplateInput{ID: "inherited"}
-	_, err = repo.CreateRecord(ctx, app, project.ID, create, "app-safe-alternate")
+	_, err = createRecordForTest(repo, ctx, app, project.ID, create, "app-safe-alternate")
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
 	create.TaskTemplate = &store.CreateRecordTaskTemplateInput{ID: "public"}
-	public, err := repo.CreateRecord(ctx, app, project.ID, create, "app-safe-alternate")
+	public, err := createRecordForTest(repo, ctx, app, project.ID, create, "app-safe-alternate")
 	must(t, err)
 	childIDs := requireCreatedTaskPack(t, public, "public", 1)
 	child, err := readWorkItemRecord(repo, ctx, app, project.ID, childIDs[0])
@@ -230,7 +230,7 @@ func exerciseInheritedTaskTemplateApplicationACL(t *testing.T, repo *store.Store
 		t.Fatalf("safe application override failed to use the selected flow without assigning people: %+v", child)
 	}
 	create.TaskTemplate = &store.CreateRecordTaskTemplateInput{Skip: true}
-	skipped, err := repo.CreateRecord(ctx, app, project.ID, create, "app-skip-inherited")
+	skipped, err := createRecordForTest(repo, ctx, app, project.ID, create, "app-skip-inherited")
 	must(t, err)
 	if skipped.TaskTemplateApplication != nil {
 		t.Fatalf("application skip instantiated an inherited template: %+v", skipped)
@@ -247,7 +247,7 @@ func exerciseInheritedTaskTemplateApplicationACL(t *testing.T, repo *store.Store
 func exerciseInheritedTaskTemplateInactiveMembers(t *testing.T, repo *store.Store, admin store.Principal, project store.Project, roles map[string][]string) {
 	t.Helper()
 	ctx := t.Context()
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "角色成员停用后的指派",
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "角色成员停用后的指派",
 		RoleAssignments: roles, TaskTemplate: &store.CreateRecordTaskTemplateInput{Skip: true},
 	}, "")
 	must(t, err)
@@ -327,7 +327,7 @@ func exerciseInheritedTaskTemplateAdoption(t *testing.T, repo *store.Store, admi
 		oldChild.Workflow.InitialStatusID != "review-ready" {
 		t.Fatalf("existing generated task switched to the newly adopted flow: %+v", oldChild)
 	}
-	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "采用新版流程的交付项", RoleAssignments: currentRoles}, "")
+	parent, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "采用新版流程的交付项", RoleAssignments: currentRoles}, "")
 	must(t, err)
 	ids := requireCreatedTaskPack(t, parent, "inherited", 4)
 	defaultChild, err := readWorkItemRecord(repo, ctx, admin, project.ID, ids[0])

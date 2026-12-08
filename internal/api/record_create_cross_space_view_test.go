@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/crossspacekit"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
@@ -23,9 +24,9 @@ type crossSpaceViewCreateTestStore struct {
 }
 
 func (s *crossSpaceViewCreateTestStore) ListCrossSpaceRelatedViewCreateOptions(_ context.Context, _ authz.Subject, _ string, _, _ string,
-	input store.CrossSpaceLinkQueryInput) (store.CrossSpaceRelatedViewCreateOptions, error) {
+	input store.CrossSpaceLinkQueryInput) (crossspacekit.CrossSpaceRelatedViewCreateOptions, error) {
 	s.query = input
-	return store.CrossSpaceRelatedViewCreateOptions{Items: []store.CrossSpaceRelatedViewCreateOption{{ProjectID: "peer", TypeID: "test-type", ConfigRevision: 5}},
+	return crossspacekit.CrossSpaceRelatedViewCreateOptions{Items: []crossspacekit.CrossSpaceRelatedViewCreateOption{{ProjectID: "peer", TypeID: "test-type", ConfigRevision: 5}},
 		Guard: &store.CrossSpaceRelatedViewGuard{ViewID: input.ViewID, SourceID: input.SourceID, Snapshot: strings.Repeat("A", 43), ExpectedConfigRevision: 2,
 			ExpectedCrossSpaceFieldBindingsRevision: 1, ExpectedRelationRevision: 3}}, nil
 }

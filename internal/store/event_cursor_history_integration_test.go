@@ -30,7 +30,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 	}
 	createRecord := func(t *testing.T, install eventTestInstallation, title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(t.Context(), owner, install.project.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
+		record, err := createRecordForTest(repo, t.Context(), owner, install.project.ID, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record
 	}

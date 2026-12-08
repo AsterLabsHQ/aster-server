@@ -59,7 +59,7 @@ func TestAuthorizationExportHeadersIgnoreUnreadableTypesOnPostgres(t *testing.T)
 	})
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
-		return authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, world.project.ID, input, "")).require(t)
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, input, "")).require(t)
 	}
 	anchor := create(store.CreateRecordInput{TypeID: publicType, Title: "公开导出条目",
 		Values: map[string]json.RawMessage{publicField: json.RawMessage(`"导出字段值"`)}})

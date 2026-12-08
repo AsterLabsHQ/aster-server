@@ -6,7 +6,7 @@
 |---|---|---|
 | `identity` | 全局账户、租户成员、组织目录、权限组、平台/租户管理资格、会话与 OIDC 绑定 | 提供主体与实时目录事实。组织成员关系的读取不授予项目或记录访问。 [主体](../../internal/authz/subject.go) · [目录](../../internal/domain/identity/tenant_directory.go) |
 | `definition` | 空间/项目、发布配置和模板生命周期、类型及不可变流程快照 | 向工作项提供发布版本、类型和固定工作流，向所有查询提供范围和可用配置坐标。 [空间治理](../../internal/domain/definition/spaces.go) · [项目定义](../../internal/domain/definition/project_definition.go) |
-| `workitem` | 工作项、任务、普通关联、角色与指派、节点执行台账、附件绑定、工作项生命周期 | 给计划/评审提供窄工作项与节点命令，公开按主体投影的节点和工作项数据。 [写路径](../../internal/store/records.go) · [节点](../../internal/store/record_node_runtime.go) |
+| `workitem` | 工作项、任务、普通关联、角色与指派、节点执行台账、附件绑定、工作项生命周期 | 给计划/评审提供窄工作项与节点命令，公开按主体投影的节点和工作项数据。 [写路径](../../internal/domain/workitem/records.go) · [节点](../../internal/store/record_node_runtime.go) |
 | `planning` | 排期、依赖、草稿/发布、基线、区域节假日、计划团队和生成交付物关系 | 提供可用时段、节点计划门禁和图依赖事实。变更工作项或节点运行态经用例协调。 [排期](../../internal/store/record_plan_schedule.go) · [交付物](../../internal/store/record_plan_deliverable_generation.go) |
 | `review` | 评审要素与问题关系、轮次结论、问题闭合门禁 | 提供可阻断节点完成的计划与评审事实。新问题的工作项和评审绑定在同一用例事务。 [问题写入](../../internal/domain/review/issues.go) · [问题门禁](../../internal/domain/review/gates.go) |
 | `crossspace` | 空间关系、双端方向授权、字段/流转/节点同步规则、同步任务和收据 | 以双端授权与当前版本证明调用目标域命令。收据可供当前端授权查看。 成员或安装凭据经 HTTP 授权后进入域服务。 [HTTP 适配器](../../internal/api/crossspace/handler.go) · [事务协作者](../../internal/api/crossspace_composition.go#L15) · [同步领取](../../internal/domain/crossspace/worker.go#L31) |
@@ -37,8 +37,8 @@
 
 ## Wave B · 核心域单一写入归属（M4）
 
-拆分 `workitem` 与 `planning` 时，将 `tasks` 的单一写入归属收口到 `workitem`。工作项创建与节点绑定修订走领域命令，规划域保有依赖和排期表。需要原子跨域变更时，由用例在同一事务调用窄命令。切片内同步修改当前归属登记，并验证创建、节点绑定、排期与事件一起提交或回滚。 [工作项创建](../../internal/store/records.go#L675) · [节点绑定修订](../../internal/store/record_node_task_binding_revision.go#L76)
+拆分 `workitem` 与 `planning` 时，将 `tasks` 的单一写入归属收口到 `workitem`。工作项创建与节点绑定修订走领域命令，规划域保有依赖和排期表。需要原子跨域变更时，由用例在同一事务调用窄命令。切片内同步修改当前归属登记，并验证创建、节点绑定、排期与事件一起提交或回滚。 [工作项创建](../../internal/domain/workitem/records.go#L631) · [节点绑定修订](../../internal/store/record_node_task_binding_revision.go#L76)
 
-`idempotency_keys` 先统一为事务内共享的幂等收据操作，再更新表归属。共享接口保留操作、成员或应用安装、项目与适用的工作项范围，收据与业务结果同事务提交。验收覆盖重复键、不同操作和主体的隔离，以及事务失败时收据回滚。 [工作项收据](../../internal/store/records.go#L218) · [工时收据](../../internal/domain/planning/work_time_entries.go#L417) · [收据约束](../../internal/store/migrations/0001_baseline.sql#L2574)
+`idempotency_keys` 先统一为事务内共享的幂等收据操作，再更新表归属。共享接口保留操作、成员或应用安装、项目与适用的工作项范围，收据与业务结果同事务提交。验收覆盖重复键、不同操作和主体的隔离，以及事务失败时收据回滚。 [工作项收据](../../internal/domain/workitem/records.go#L248) · [工时收据](../../internal/domain/planning/work_time_entries.go#L417) · [收据约束](../../internal/store/migrations/0001_baseline.sql#L2574)
 
 Wave B 的查询层和 `platform/db` 接入按 [架构门禁的 SQL 契约](architecture-guard.md#wave-b--sql-与平台依赖契约m5) 验收。

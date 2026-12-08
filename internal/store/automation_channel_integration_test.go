@@ -96,7 +96,7 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 		t.Fatal("a space-local destination became part of a portable template")
 	}
 
-	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "演示交付"}, "")
+	record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "演示交付"}, "")
 	must(t, err)
 	eventID := statusAutomationEventID(t, db, admin, project, record, "work_item.created")
 	preview, err := store.AutomationServiceForTest(repo).PreviewAutomationRule(ctx, store.AutomationActorForTest(admin), project.ID, ruleID, automationkit.AutomationPreviewInput{EventID: eventID})

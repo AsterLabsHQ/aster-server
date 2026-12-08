@@ -27,12 +27,12 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 		_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付",
+	root, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付",
 		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
 	must(t, err)
 	makeTask := func(owner, title string) store.Record {
 		t.Helper()
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "task", OwnerID: owner, Title: title}, "")
+		task, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "task", OwnerID: owner, Title: title}, "")
 		must(t, err)
 		return task
 	}
@@ -59,7 +59,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	_, err = repo.UpdateRecordPlanDateRules(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{RecordRevision: editOnly.WorkItemRevision,
 		Revision: planSettingsRevisionValueFixture(editOnly), Rules: &[]store.RecordPlanDateRule{}})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
-	_, err = repo.UpdateRecord(ctx, editor, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Schedule: &schedule})
+	_, err = updateRecordForTest(repo, ctx, editor, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Schedule: &schedule})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	workdays := 3
 	duration := store.RecordPlanScheduleInput{Direction: "forward", Change: &store.RecordPlanScheduleChange{RowID: "record:" + child.ID,
@@ -70,7 +70,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 		RecordPlanScheduleInput: duration, PreviewHash: strings.Repeat("0", 64)})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	title := "普通详情改名"
-	child, err = repo.UpdateRecord(ctx, editor, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Title: &title})
+	child, err = updateRecordForTest(repo, ctx, editor, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Title: &title})
 	must(t, err)
 	pred := makeTask(parent.ID, "同层前置任务")
 	dependency := store.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, editor, project.ID, parent.ID, "record:"+child.ID),

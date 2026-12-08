@@ -64,7 +64,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(project store.Project, title, priority string) store.RelatedViewAttachTarget {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: title, TypeID: "bug",
+		record, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{Title: title, TypeID: "bug",
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(priority)}}, "")
 		must(t, err)
 		return store.RelatedViewAttachTarget{ProjectID: project.ID, RecordID: record.ID}

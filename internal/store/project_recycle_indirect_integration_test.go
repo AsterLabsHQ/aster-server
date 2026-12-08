@@ -30,11 +30,11 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 			NotificationTemplate: &store.NotificationTemplate{Title: "Review peer work"}},
 	})
 	must(t, err)
-	anchor, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{
+	anchor, err := createRecordForTest(repo, ctx, admin, source.ID, store.CreateRecordInput{
 		Title: "Anchor", TypeID: "bug", WorkflowID: "regular",
 	}, "")
 	must(t, err)
-	peer, err := repo.CreateRecord(ctx, editor, target.ID, store.CreateRecordInput{
+	peer, err := createRecordForTest(repo, ctx, editor, target.ID, store.CreateRecordInput{
 		Title: "Peer", TypeID: "bug", WorkflowID: "regular", AssigneeIDs: []string{admin.MemberID},
 	}, "")
 	must(t, err)

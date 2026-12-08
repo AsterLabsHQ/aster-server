@@ -28,12 +28,12 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 
 	createStatusTask := func(title string) store.Record {
 		t.Helper()
-		record, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title}, "")
+		record, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title}, "")
 		must(t, err)
 		return record
 	}
 	updateStatus := func(record store.Record, status string) (store.Record, error) {
-		return repo.UpdateRecord(ctx, actor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		return updateRecordForTest(repo, ctx, actor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 	}
 	addFinishDependency := func(task, predecessor store.Record) {
 		t.Helper()
@@ -61,7 +61,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 		t.Fatalf("blocked completion changed the record: %+v", unchanged)
 	}
 
-	nodeDependent, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+	nodeDependent, err := createRecordForTest(repo, ctx, actor, project.ID, store.CreateRecordInput{
 		Title: "节点完成依赖任务", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "qa": {actor.MemberID}},
 	}, "")

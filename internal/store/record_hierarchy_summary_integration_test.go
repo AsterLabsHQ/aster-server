@@ -36,7 +36,7 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 
 	create := func(typeID, title string) store.Record {
 		t.Helper()
-		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title}, "")
+		item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -122,9 +122,9 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), other.ID, viewer.MemberID, "admin")
 	must(t, err)
-	otherRoot, err := repo.CreateRecord(ctx, admin, other.ID, store.CreateRecordInput{TypeID: "bug", Title: "另一公开父项"}, "")
+	otherRoot, err := createRecordForTest(repo, ctx, admin, other.ID, store.CreateRecordInput{TypeID: "bug", Title: "另一公开父项"}, "")
 	must(t, err)
-	otherHidden, err := repo.CreateRecord(ctx, admin, other.ID, store.CreateRecordInput{TypeID: "requirement", Title: "另一内部子项"}, "")
+	otherHidden, err := createRecordForTest(repo, ctx, admin, other.ID, store.CreateRecordInput{TypeID: "requirement", Title: "另一内部子项"}, "")
 	must(t, err)
 	storeReplacementTestLink(t, repo, admin, other.ID, "private_children", otherRoot.ID, otherHidden.ID)
 	filter := workitemqueryfixture.RecordQueryInput{TypeIDs: []string{"bug"}, Search: "公开父项"}

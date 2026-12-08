@@ -82,7 +82,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 		requireDomainError(t, err, http.StatusForbidden, "automation_authority_unavailable")
 	}
 
-	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "启用前的缺陷"}, "")
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "启用前的缺陷"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, repo)
 	rules, err := store.AutomationServiceForTest(repo).ListAutomationRules(ctx, store.AutomationActorForTest(admin), project.ID)
@@ -121,7 +121,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 		t.Fatalf("expected one private activation event, got %d", activationEvents)
 	}
 
-	newBug, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "启用后的缺陷"}, "")
+	newBug, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "启用后的缺陷"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, repo)
 	runs, err := store.AutomationServiceForTest(repo).ListAutomationRuns(ctx, store.AutomationActorForTest(admin), project.ID, first.rule.ID, automationkit.RecordPageQuery{})

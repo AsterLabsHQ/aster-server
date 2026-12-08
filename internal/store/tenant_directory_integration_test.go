@@ -75,7 +75,7 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, member.MemberID, "admin")
 	must(t, err)
-	item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
+	item, err = updateRecordForTest(repo, ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: item.Revision, AssigneeIDs: []string{member.MemberID},
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID, member.MemberID}},
 	})
@@ -154,11 +154,11 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	requireDomainError(t, err, http.StatusConflict, "last_project_admin")
 	_, err = definitionServiceForTest(repo).SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, admin.MemberID, "member")
 	requireDomainError(t, err, http.StatusConflict, "last_space_admin")
-	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "禁用成员不能接收新指派", AssigneeIDs: []string{member.MemberID},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_assignee")
-	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+	_, err = createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "禁用成员不能接收流程角色", RoleAssignments: map[string][]string{"lead": {member.MemberID}},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_member")
