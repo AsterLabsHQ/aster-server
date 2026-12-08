@@ -5,7 +5,7 @@ Go backend engine, PostgreSQL baseline schema, OpenAPI contract (`api/openapi.ya
 ## Quick Commands
 
 ```bash
-make fmt-check        # Verify gofmt with active Go 1.25 toolchain
+make fmt-check        # Verify gofmt with active Go toolchain
 make vet              # Run go vet
 make lint             # Run pinned staticcheck (U1000 via tools.mod)
 make docs-check       # Verify docs hygiene & live relative links
