@@ -47,7 +47,7 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	item := makeRecord(project, "delivery", "交付事项", editor.MemberID)
 	private := makeRecord(project, "private", "受限事项")
 	archived := makeRecord(otherProject, "delivery", "归档事项")
-	archived, err = repo.SetRecordArchived(ctx, admin, otherProject.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, otherProject.ID, archived.ID), true)
+	archived, err = setWorkItemArchived(repo, ctx, admin, otherProject.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, otherProject.ID, archived.ID), true)
 	must(t, err)
 
 	workitems := workItemServiceForTest(repo)
@@ -180,7 +180,7 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	if dormantCount != 0 || adminUnfollowAudit != 1 {
 		t.Fatalf("admin removal did not clear or attribute the dormant follow: remaining=%d audit=%d", dormantCount, adminUnfollowAudit)
 	}
-	must(t, repo.DeleteRecord(ctx, admin, otherProject.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, otherProject.ID, archived.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, otherProject.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, otherProject.ID, archived.ID)))
 	requireDomainError(t, workitems.SetRecordFollower(ctx, workItemActorForTest(viewer), otherProject.ID, archived.ID, "", true),
 		http.StatusNotFound, "record_not_found")
 	remaining, err := workitems.FollowedRecords(ctx, workItemActorForTest(viewer), workitemfixture.FollowedRecordQuery{})

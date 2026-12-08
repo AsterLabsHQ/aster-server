@@ -157,10 +157,10 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		t.Fatal("editing an unrelated field restarted the status clock")
 	}
 	next(firstAt.Add(duration-time.Microsecond), false)
-	record, err = repo.SetRecordArchived(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), true)
+	record, err = setWorkItemArchived(repo, ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), true)
 	must(t, err)
 	next(firstAt.Add(duration), false)
-	record, err = repo.SetRecordArchived(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), false)
+	record, err = setWorkItemArchived(repo, ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), false)
 	must(t, err)
 	if unchanged := assertPreview(preview("status-dwell", record.ID, "")); !unchanged.Equal(firstAt) {
 		t.Fatal("restoring the work item restarted the status clock")
@@ -249,9 +249,9 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		ExpectedConfigRevision: adopted.Revision,
 		Records:                []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID)}},
 	}
-	proposed, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
+	proposed, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration)
 	must(t, err)
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, proposed.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration, proposed.PreviewHash)
 	must(t, err)
 	migratedAt := assertPreview(preview("status-dwell", record.ID, ""))
 	if !migratedAt.After(secondAt) {

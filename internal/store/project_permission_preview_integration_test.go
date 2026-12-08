@@ -164,16 +164,16 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	_, err = definitionServiceForTest(repo).PreviewProjectPermissions(ctx, definitionActorForTest(owner), project.ID, definitionfixture.ProjectPermissionPreviewInput{MemberID: "zhou", TypeID: "requirement", RecordID: item.ID})
 	requireDomainError(t, err, http.StatusBadRequest, "permission_preview_type_mismatch")
 
-	_, err = repo.SetRecordArchived(ctx, member("zhou"), project.ID, item.ID, lifecycleFixtureRevision(t, repo, member("zhou"), project.ID, item.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, member("zhou"), project.ID, item.ID, lifecycleFixtureRevision(t, repo, member("zhou"), project.ID, item.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
-	item, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID), true)
+	item, err = setWorkItemArchived(repo, ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID), true)
 	must(t, err)
 	archived := preview("zhou")
 	check(archived.Record.Read, "")
 	check(archived.Record.Update, "record_archived")
 	check(archived.Record.Archive, "record_archived")
 	check(archived.Record.Restore, "")
-	item, err = repo.SetRecordArchived(ctx, member("zhou"), project.ID, item.ID, lifecycleFixtureRevision(t, repo, member("zhou"), project.ID, item.ID), false)
+	item, err = setWorkItemArchived(repo, ctx, member("zhou"), project.ID, item.ID, lifecycleFixtureRevision(t, repo, member("zhou"), project.ID, item.ID), false)
 	must(t, err)
 	_, err = identityServiceForTest(repo).UpdateTenantPermissionGroup(ctx, identitySubjectForTest(owner), owner.RequestID, team.ID, store.UpdateTenantPermissionGroupInput{
 		Name: team.Name, Revision: team.Revision, Active: true, MemberIDs: []string{"zhou", viewer.ID},

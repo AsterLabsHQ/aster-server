@@ -68,7 +68,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	title := "新版配置发布后修改的标题"
 	currentTask, err := readWorkItemRecord(repo, ctx, admin, project.ID, oldTask.ID)
 	must(t, err)
-	updated, err := repo.UpdateWorkItem(ctx, admin, project.ID, oldTask.ID, store.UpdateWorkItemInput{
+	updated, err := updateWorkItemRecord(repo, ctx, admin, project.ID, oldTask.ID, store.UpdateWorkItemInput{
 		Revision: currentTask.WorkItemRevision, UpdateRecordInput: store.UpdateRecordInput{Title: &title},
 	})
 	must(t, err)
@@ -237,7 +237,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 
 	archived, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "已归档计划"}, "")
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	_, err = repo.PreviewTaskTemplateSchedule(ctx, admin, project.ID, archived.ID, templateID,
 		store.TaskTemplateScheduleInput{AnchorDate: applyInput.AnchorDate, ScheduleDirection: applyInput.ScheduleDirection})

@@ -15,25 +15,6 @@ const (
 	workflowMigrationRoleGroup   = "role"
 )
 
-type RecordWorkflowMigrationGroupMapping struct {
-	GroupID  string `json:"groupId"`
-	TargetID string `json:"targetId,omitempty"`
-	Complete bool   `json:"complete,omitempty"`
-}
-
-type RecordWorkflowMigrationGroup struct {
-	ID               string                          `json:"id"`
-	Kind             string                          `json:"kind"`
-	TypeID           string                          `json:"typeId"`
-	SourceWorkflowID string                          `json:"sourceWorkflowId,omitempty"`
-	TargetWorkflowID string                          `json:"targetWorkflowId,omitempty"`
-	SourceID         string                          `json:"sourceId"`
-	SourceName       string                          `json:"sourceName"`
-	RecordIDs        []string                        `json:"recordIds"`
-	Targets          []RecordWorkflowMigrationOption `json:"targets"`
-	CanComplete      bool                            `json:"canComplete,omitempty"`
-}
-
 type recordWorkflowMigrationGroups struct {
 	items    map[string]*RecordWorkflowMigrationGroup
 	mappings map[string]RecordWorkflowMigrationGroupMapping

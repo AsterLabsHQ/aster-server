@@ -175,7 +175,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 			RoleMappings: []store.RecordWorkflowMigrationRoleMapping{{SourceRoleID: "developer", TargetRoleID: roleID}},
 		}},
 	}
-	migration, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, upgrade)
+	migration, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, upgrade)
 	must(t, err)
 	if migration.CanApply || !slices.ContainsFunc(migration.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "invalid_workflow_migration_role_mapping"
@@ -183,12 +183,12 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 		t.Fatalf("workflow upgrade accepted a mapping into an inactive role: %+v", migration)
 	}
 	upgrade.Records[0].RoleMappings = nil
-	migration, err = repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, upgrade)
+	migration, err = previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, upgrade)
 	must(t, err)
 	if !migration.CanApply {
 		t.Fatalf("workflow upgrade blocked the existing active roles: %+v", migration)
 	}
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, upgrade, migration.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, upgrade, migration.PreviewHash)
 	must(t, err)
 	migrated, err := readWorkItemRecord(repo, ctx, admin, project.ID, manual.ID)
 	must(t, err)

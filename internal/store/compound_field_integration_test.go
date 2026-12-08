@@ -81,7 +81,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	newChoiceImplicit := create("使用新选项的旧版审批", `[{"vendor":"第四供应方","phase":"open"}]`)
 	newChoiceExplicit := create("使用新选项并补充旧版审批", `[{"vendor":"第五供应方","phase":"open"}]`)
 	archived := create("保存历史选项", `[{"vendor":"已归档供应商","phase":"hold"}]`)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	empty := create("报价未填", `[]`)
 

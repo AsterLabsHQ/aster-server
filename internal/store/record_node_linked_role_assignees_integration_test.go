@@ -60,7 +60,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	}
 	set := func(actor store.Principal, nodeID, roleID string, revision store.RecordNodeRevision, ids ...string) (store.RecordNodeFlow, error) {
 		t.Helper()
-		return repo.SetRecordNodeAssignees(ctx, actor, project.ID, item.ID, nodeID, store.SetRecordNodeAssigneesInput{
+		return setWorkItemNodeAssignees(repo, ctx, actor, project.ID, item.ID, nodeID, store.SetRecordNodeAssigneesInput{
 			Revision: revision, RoleID: roleID, MemberIDs: append([]string{}, ids...),
 		})
 	}
@@ -243,7 +243,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"private"`)},
 	}, "")
 	must(t, err)
-	_, err = repo.SetRecordNodeAssignees(ctx, admin, project.ID, private.ID, "intake", store.SetRecordNodeAssigneesInput{
+	_, err = setWorkItemNodeAssignees(repo, ctx, admin, project.ID, private.ID, "intake", store.SetRecordNodeAssigneesInput{
 		Revision: nodeAssigneeFixtureRevision(t, repo, admin, project.ID, private.ID, "intake", "qa"), RoleID: "qa", MemberIDs: []string{lead.MemberID},
 	})
 	must(t, err)

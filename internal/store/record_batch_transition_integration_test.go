@@ -98,7 +98,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	old := validBug("旧定义下完成")
 	oldIntent := store.RecordBatchTransitionInput{ExpectedConfigRevision: oldConfig.Revision,
 		Items: []store.RecordBatchTransitionItem{item(old, target, privateOld)}}
-	oldPreview, err := repo.PreviewRecordBatchTransition(ctx, editor, project.ID, oldIntent)
+	oldPreview, err := previewWorkItemBatchTransition(repo, ctx, editor, project.ID, oldIntent)
 	must(t, err)
 	if !oldPreview.CanApply || len(oldPreview.PreviewHash) != 64 {
 		t.Fatalf("could not create a valid preview before configuration changed: %+v", oldPreview)
@@ -214,9 +214,9 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, installStatusAutomationApp(t, repo, owner, project), nil)
-	_, err = repo.PreviewRecordBatchTransition(ctx, app, project.ID, input)
+	_, err = previewWorkItemBatchTransition(repo, ctx, app, project.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.ApplyRecordBatchTransition(ctx, app, project.ID, input)
+	_, err = applyWorkItemBatchTransition(repo, ctx, app, project.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	// A different actor cannot reuse the confirmation, even when the same rows are visible.
 	assertHTTPError(ownerServer, "apply", input, key, http.StatusConflict, "invalid_record_batch_preview")

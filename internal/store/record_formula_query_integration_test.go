@@ -92,7 +92,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	withheld := portfolio("关联金额不可读", map[string]json.RawMessage{"marker": json.RawMessage(`"chosen"`)})
 	hidden := portfolio("受限根记录", map[string]json.RawMessage{"sealed": json.RawMessage("true")})
 	archived := portfolio("已归档根记录", nil)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	lowAmount := linkAmount(low, "9007199254740993.11", true)
 	linkAmount(high, "9007199254740993.12", true)

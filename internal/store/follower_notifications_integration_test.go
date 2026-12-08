@@ -99,19 +99,19 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 		t.Fatalf("deleted comment retained an active link: %+v", commentNotice)
 	}
 
-	item, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID), true)
+	item, err = setWorkItemArchived(repo, ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID), true)
 	must(t, err)
 	archived := findNotice(inbox(viewer), "work_item.archived")
 	if archived.Content.Link == nil || !archived.Content.Link.Archived || archived.Content.Link.RecycleBin {
 		t.Fatalf("archive notice lacks archive navigation: %+v", archived)
 	}
-	item, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID), false)
+	item, err = setWorkItemArchived(repo, ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID), false)
 	must(t, err)
 	restored := findNotice(inbox(viewer), "work_item.restored")
 	if restored.Content.Link == nil || restored.Content.Link.Archived {
 		t.Fatalf("restored notice lacks active navigation: %+v", restored)
 	}
-	must(t, repo.DeleteRecord(ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID)))
 	page = inbox(viewer)
 	deleted := findNotice(page, "work_item.deleted")
 	if len(page.Items) != 1 || page.UnreadCount != 1 || deleted.RecordID != "" || deleted.Content.Link != nil ||
@@ -128,7 +128,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 		adminDeletion.RecordID != item.ID || !strings.Contains(adminDeletion.Content.Title, title) {
 		t.Fatalf("recycle-capable follower lost its target: %+v", adminDeletion)
 	}
-	restoredRecord, err := repo.RestoreRecordFromRecycleBin(ctx, owner, project.ID, item.ID, recycleFixtureRevision(t, repo, owner, project.ID, item.ID))
+	restoredRecord, err := restoreWorkItemFromRecycleBin(repo, ctx, owner, project.ID, item.ID, recycleFixtureRevision(t, repo, owner, project.ID, item.ID))
 	must(t, err)
 	findNotice(inbox(viewer), "work_item.recovered")
 	if page := inbox(owner); len(page.Items) != 0 {
@@ -152,7 +152,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	}
 	current, err := readWorkItemRecord(repo, ctx, owner, project.ID, item.ID)
 	must(t, err)
-	_, err = repo.UpdateWorkItem(ctx, owner, project.ID, item.ID, store.UpdateWorkItemInput{Revision: current.WorkItemRevision,
+	_, err = updateWorkItemRecord(repo, ctx, owner, project.ID, item.ID, store.UpdateWorkItemInput{Revision: current.WorkItemRevision,
 		UpdateRecordInput: store.UpdateRecordInput{Status: &status},
 	})
 	must(t, err)
@@ -218,7 +218,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 			t.Fatalf("node metadata violated recipient authorization: %+v", notices)
 		}
 	}
-	flow, err = repo.SetRecordNodeAssignees(ctx, owner, project.ID, item.ID, "review", store.SetRecordNodeAssigneesInput{
+	flow, err = setWorkItemNodeAssignees(repo, ctx, owner, project.ID, item.ID, "review", store.SetRecordNodeAssigneesInput{
 		Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, item.ID, "review", ""), MemberIDs: []string{reviewer.MemberID},
 	})
 	must(t, err)
@@ -270,7 +270,7 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 	flow, err := repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "intake",
 		store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
 	must(t, err)
-	flow, err = repo.SetRecordNodeAssignees(ctx, owner, project.ID, item.ID, "review",
+	flow, err = setWorkItemNodeAssignees(repo, ctx, owner, project.ID, item.ID, "review",
 		store.SetRecordNodeAssigneesInput{Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, item.ID, "review", ""), MemberIDs: []string{removed.MemberID}})
 	must(t, err)
 	if !slices.ContainsFunc(flow.Nodes, func(node store.RecordNode) bool {

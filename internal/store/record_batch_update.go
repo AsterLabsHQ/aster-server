@@ -28,31 +28,6 @@ type RecordBatchUpdateInput struct {
 	IdempotencyKey         string                     `json:"-"`
 }
 
-type WorkItemBatchItem struct {
-	ID       string           `json:"id"`
-	Revision WorkItemRevision `json:"revision,omitempty"`
-}
-
-type WorkItemBatchResult struct {
-	ConfigRevision int64               `json:"configRevision"`
-	Items          []WorkItemBatchItem `json:"items"`
-}
-
-type RecordBatchUpdatePreviewItem struct {
-	ID          string `json:"id"`
-	Allowed     bool   `json:"allowed"`
-	WillArchive bool   `json:"willArchive,omitempty"`
-	Code        string `json:"code,omitempty"`
-	Message     string `json:"message,omitempty"`
-}
-
-type RecordBatchUpdatePreview struct {
-	ConfigRevision int64                          `json:"configRevision"`
-	CanApply       bool                           `json:"canApply"`
-	Items          []RecordBatchUpdatePreviewItem `json:"items"`
-	PreviewHash    string                         `json:"previewHash,omitempty"`
-}
-
 type recordBatchUpdatePlan struct {
 	items          []recordBatchUpdateEntry
 	configRevision int64
@@ -127,7 +102,7 @@ func prepareRecordBatchUpdate(actor Principal, projectID string, input RecordBat
 		operation: recordBatchUpdateOperation, digest: sha256.Sum256(payload)}, nil
 }
 
-func (s *Store) PreviewRecordBatchUpdate(ctx context.Context, actor Principal, projectID string, input RecordBatchUpdateInput) (RecordBatchUpdatePreview, error) {
+func (s *Store) previewRecordBatchUpdateCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchUpdateInput) (RecordBatchUpdatePreview, error) {
 	plan, err := prepareRecordBatchUpdate(actor, projectID, input)
 	if err != nil {
 		return RecordBatchUpdatePreview{}, err
@@ -182,7 +157,7 @@ func (s *Store) previewRecordBatchUpdate(ctx context.Context, actor Principal, p
 	return preview, tx.Commit()
 }
 
-func (s *Store) ApplyRecordBatchUpdate(ctx context.Context, actor Principal, projectID string, input RecordBatchUpdateInput) (WorkItemBatchResult, error) {
+func (s *Store) applyRecordBatchUpdateCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchUpdateInput) (WorkItemBatchResult, error) {
 	plan, err := prepareRecordBatchUpdate(actor, projectID, input)
 	if err != nil {
 		return WorkItemBatchResult{}, err

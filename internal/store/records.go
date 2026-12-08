@@ -87,10 +87,6 @@ func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID
 	return s.createRecordCommand(ctx, principal, projectID, input, key, false)
 }
 
-func (s *Store) CreateWorkItem(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string) (Record, error) {
-	return s.createRecordCommand(ctx, principal, projectID, input, key, true)
-}
-
 func (s *Store) createRecordCommand(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string, public bool) (Record, error) {
 	ctx = s.withNotificationWriter(ctx)
 	if len(key) > 128 {
@@ -780,7 +776,7 @@ func (s *Store) UpdateRecord(ctx context.Context, principal Principal, projectID
 	return s.updateRecordCommand(ctx, principal, projectID, recordID, update)
 }
 
-func (s *Store) UpdateWorkItem(ctx context.Context, principal Principal, projectID, recordID string, input UpdateWorkItemInput) (Record, error) {
+func (s *Store) updateWorkItemCommand(ctx context.Context, principal Principal, projectID, recordID string, input UpdateWorkItemInput) (Record, error) {
 	update, err := normalizeRecordUpdateInput(principal, input.UpdateRecordInput, input.Revision.Valid())
 	if err != nil {
 		return Record{}, err

@@ -43,7 +43,7 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	const authorityRequired = "record_lifecycle_topology_authority_required"
 	preview := func(actor store.Principal, action string, revision store.WorkItemRevision) store.RecordBatchLifecyclePreview {
 		t.Helper()
-		plan, err := repo.PreviewRecordBatchLifecycle(ctx, actor, project.ID, store.RecordBatchLifecycleInput{
+		plan, err := previewWorkItemBatchLifecycle(repo, ctx, actor, project.ID, store.RecordBatchLifecycleInput{
 			Action: action, ExpectedConfigRevision: config.Revision, Items: []store.WorkItemBatchItem{{ID: item.ID, Revision: revision}},
 		})
 		must(t, err)
@@ -55,11 +55,11 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	}
 	checkEditor := func(revision store.WorkItemRevision) []store.RecordBatchLifecyclePreview {
 		t.Helper()
-		_, err := repo.SetRecordArchived(ctx, editor, project.ID, item.ID, revision, true)
+		_, err := setWorkItemArchived(repo, ctx, editor, project.ID, item.ID, revision, true)
 		requireDomainError(t, err, http.StatusForbidden, authorityRequired)
-		requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, item.ID, revision), http.StatusForbidden, authorityRequired)
+		requireDomainError(t, deleteWorkItemRecord(repo, ctx, editor, project.ID, item.ID, revision), http.StatusForbidden, authorityRequired)
 		closed := "closed"
-		_, err = repo.UpdateWorkItem(ctx, editor, project.ID, item.ID, store.UpdateWorkItemInput{
+		_, err = updateWorkItemRecord(repo, ctx, editor, project.ID, item.ID, store.UpdateWorkItemInput{
 			Revision: revision, UpdateRecordInput: store.UpdateRecordInput{Status: &closed},
 		})
 		requireDomainError(t, err, http.StatusForbidden, authorityRequired)
@@ -71,14 +71,14 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 				len(plan.Items) != 1 || plan.Items[0].Code != authorityRequired || plan.Items[0].Allowed || plan.Items[0].WillChange {
 				t.Fatalf("%s preview exposes a changing operation without authority: %+v", action, plan)
 			}
-			_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, store.RecordBatchLifecycleInput{
+			_, err = applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, store.RecordBatchLifecycleInput{
 				Action: action, ExpectedConfigRevision: config.Revision, PreviewHash: strings.Repeat("0", 64),
 				Items: []store.WorkItemBatchItem{{ID: item.ID, Revision: revision}},
 			})
 			requireDomainError(t, err, http.StatusForbidden, authorityRequired)
 			results = append(results, plan)
 		}
-		transition, err := repo.PreviewRecordBatchTransition(ctx, editor, project.ID, statusInput(revision))
+		transition, err := previewWorkItemBatchTransition(repo, ctx, editor, project.ID, statusInput(revision))
 		must(t, err)
 		if transition.CanApply || transition.PreviewHash != "" || len(transition.Items) != 1 ||
 			transition.Items[0].Allowed || transition.Items[0].WillArchive || transition.Items[0].Code != authorityRequired {
@@ -102,37 +102,37 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	if after := checkEditor(editorRevision); !reflect.DeepEqual(before, after) {
 		t.Fatalf("unreadable child changed lifecycle previews: before %#v, after %#v", before, after)
 	}
-	_, err = repo.SetRecordArchived(ctx, projectAdmin, project.ID, item.ID,
+	_, err = setWorkItemArchived(repo, ctx, projectAdmin, project.ID, item.ID,
 		lifecycleFixtureRevision(t, repo, projectAdmin, project.ID, item.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, authorityRequired)
 	ownerRevision := lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID)
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, ownerRevision, true)
+	_, err = setWorkItemArchived(repo, ctx, owner, project.ID, item.ID, ownerRevision, true)
 	requireDomainError(t, err, http.StatusConflict, "record_has_active_children")
-	requireDomainError(t, repo.DeleteRecord(ctx, owner, project.ID, item.ID, ownerRevision), http.StatusConflict, "record_delete_blocked")
+	requireDomainError(t, deleteWorkItemRecord(repo, ctx, owner, project.ID, item.ID, ownerRevision), http.StatusConflict, "record_delete_blocked")
 
-	must(t, repo.DeleteRecord(ctx, owner, project.ID, child.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, child.ID)))
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, ownerRevision, true)
+	must(t, deleteWorkItemRecord(repo, ctx, owner, project.ID, child.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, child.ID)))
+	_, err = setWorkItemArchived(repo, ctx, owner, project.ID, item.ID, ownerRevision, true)
 	must(t, err)
-	restored, err := repo.SetRecordArchived(ctx, editor, project.ID, item.ID,
+	restored, err := setWorkItemArchived(repo, ctx, editor, project.ID, item.ID,
 		lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), false)
 	must(t, err)
 	if restored.ArchivedAt != nil {
 		t.Fatalf("permitted non-task restore did not reactivate the item: %+v", restored)
 	}
-	must(t, repo.DeleteRecord(ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID)))
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, item.ID,
+	must(t, deleteWorkItemRecord(repo, ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID)))
+	_, err = restoreWorkItemFromRecycleBin(repo, ctx, editor, project.ID, item.ID,
 		recycleFixtureRevision(t, repo, editor, project.ID, item.ID))
 	must(t, err)
 
 	transition := statusInput(lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID))
-	prepared, err := repo.PreviewRecordBatchTransition(ctx, owner, project.ID, transition)
+	prepared, err := previewWorkItemBatchTransition(repo, ctx, owner, project.ID, transition)
 	must(t, err)
 	if !prepared.CanApply || len(prepared.Items) != 1 || !prepared.Items[0].WillArchive {
 		t.Fatalf("complete owner authority did not preview the automatic archive: %+v", prepared)
 	}
 	transition.PreviewHash = prepared.PreviewHash
 	transition.IdempotencyKey = "topology-status-archive"
-	outcome, err := repo.ApplyRecordBatchTransition(ctx, owner, project.ID, transition)
+	outcome, err := applyWorkItemBatchTransition(repo, ctx, owner, project.ID, transition)
 	must(t, err)
 	archive, err := readWorkItemArchivedRecords(repo, ctx, owner, project.ID, store.RecordPageQuery{})
 	must(t, err)

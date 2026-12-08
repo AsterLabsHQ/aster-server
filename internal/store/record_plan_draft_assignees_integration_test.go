@@ -71,7 +71,7 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	_, err = save(editor, empty.Revision, store.RecordPlanDraftEdit{RowID: "node:" + root.ID + ":quick", Assignees: &[]string{editor.MemberID}})
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.SetRecordNodeAssignees(ctx, editor, project.ID, root.ID, "intake", store.SetRecordNodeAssigneesInput{
+	_, err = setWorkItemNodeAssignees(repo, ctx, editor, project.ID, root.ID, "intake", store.SetRecordNodeAssigneesInput{
 		Revision: unrelatedNodeFixtureRevision, MemberIDs: []string{editor.MemberID},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")

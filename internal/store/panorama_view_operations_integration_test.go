@@ -160,7 +160,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	changed.SortDirection = "asc"
 	_, err = queryPanoramaView(repo, ctx, reader, view.ID, changed)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.SetRecordArchived(ctx, owner, first.ID, high.ID, lifecycleFixtureRevision(t, repo, owner, first.ID, high.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, owner, first.ID, high.ID, lifecycleFixtureRevision(t, repo, owner, first.ID, high.ID), true)
 	must(t, err)
 	_, err = queryPanoramaView(repo, ctx, reader, view.ID, ordered)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

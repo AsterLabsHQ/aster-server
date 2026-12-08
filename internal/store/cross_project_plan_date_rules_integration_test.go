@@ -231,14 +231,14 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 		t.Fatalf("repeat removal changed revision: %+v %v", retry, err)
 	}
 	assertStart(preview(), b, "2026-12-09")
-	_, err = repo.SetRecordArchived(ctx, admin, source.ID, upstream.ID, lifecycleFixtureRevision(t, repo, admin, source.ID, upstream.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, source.ID, upstream.ID, lifecycleFixtureRevision(t, repo, admin, source.ID, upstream.ID), true)
 	must(t, err)
 	input.Plans, input.Durations = plans[1:], nil
 	assertStart(preview(), b, "2026-12-07")
 	if len(list(admin, b, store.CrossProjectPlanDateRuleQuery{}).Items) != 1 {
 		t.Fatal("archived peer activity leaked into the rule listing")
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, source.ID, upstream.ID, lifecycleFixtureRevision(t, repo, admin, source.ID, upstream.ID), false)
+	_, err = setWorkItemArchived(repo, ctx, admin, source.ID, upstream.ID, lifecycleFixtureRevision(t, repo, admin, source.ID, upstream.ID), false)
 	must(t, err)
 	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, admin, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")

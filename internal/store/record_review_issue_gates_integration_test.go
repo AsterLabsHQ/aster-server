@@ -141,10 +141,10 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 			case "status":
 				transition(t, issue.RecordID, "resolved")
 			case "archive":
-				_, err = repo.SetRecordArchived(ctx, admin, project.ID, issue.RecordID, lifecycleFixtureRevision(t, repo, admin, project.ID, issue.RecordID), true)
+				_, err = setWorkItemArchived(repo, ctx, admin, project.ID, issue.RecordID, lifecycleFixtureRevision(t, repo, admin, project.ID, issue.RecordID), true)
 				must(t, err)
 			case "recycle":
-				must(t, repo.DeleteRecord(ctx, admin, project.ID, issue.RecordID, lifecycleFixtureRevision(t, repo, admin, project.ID, issue.RecordID)))
+				must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, issue.RecordID, lifecycleFixtureRevision(t, repo, admin, project.ID, issue.RecordID)))
 			}
 			requireNodeState(t, flow(t, record.ID), "review", "completed")
 		})
@@ -193,7 +193,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		carry := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: upgrade.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: wasCompleted.ID,
 				ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, wasCompleted.ID), TargetWorkflowID: "manual-flow"}}}
-		carryPreview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, carry)
+		carryPreview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, carry)
 		must(t, err)
 		if len(carryPreview.Items) != 1 || !slices.ContainsFunc(carryPreview.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 			return issue.Code == "review_issues_open"
@@ -206,9 +206,9 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 				input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: upgrade.Revision,
 					Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID),
 						TargetWorkflowID: scenario.workflowID, NodeMappings: scenario.mappings}}}
-				preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
+				preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input)
 				must(t, err)
-				migrated, err := repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, preview.PreviewHash)
+				migrated, err := applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, input, preview.PreviewHash)
 				must(t, err)
 				if len(migrated.Items) != 1 {
 					t.Fatalf("workflow did not migrate: %+v", migrated)

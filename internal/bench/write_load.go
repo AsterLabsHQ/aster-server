@@ -492,6 +492,8 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	var workerWG sync.WaitGroup
 
 	// 2 automation worker goroutines
+	txManager := platformdb.NewTxManager(db)
+	workItems := api.NewWorkItemService(txManager, repo)
 	for w := 0; w < 2; w++ {
 		workerWG.Add(1)
 		go func() {
@@ -503,7 +505,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					continue
 				}
 				advancedJob, _ := repo.RunNextCrossProjectNodeStart(workerCtx)
-				advancedIntent, _ := repo.RunNextRecordNodeIntent(workerCtx)
+				advancedIntent, _ := workItems.RunNextRecordNodeIntent(workerCtx)
 				if !advanced && !advancedJob && !advancedIntent {
 					select {
 					case <-workerCtx.Done():
@@ -515,8 +517,6 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	}
 
 	// Notification & webhook delivery worker goroutine
-	txManager := platformdb.NewTxManager(db)
-	workItems := api.NewWorkItemService(txManager, repo)
 	channels := api.NewNotificationService(txManager, notification.ChannelConfig{}, benchRegionalHolidayReader)
 	channelSender := notification.NewNotificationChannelSender()
 	platform := openplatform.NewService(txManager)
@@ -683,7 +683,13 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					}
 					// The precondition belongs to the acting member, so resolve
 					// the current round for that member outside the write timer.
-					nodeFlow, err := repo.RecordNodeSubmissionFlow(ctx, nodeActor, pid, rec.id)
+					nodeSubject, sErr := nodeActor.AuthorizationSubject()
+					if sErr != nil {
+						buckets["node_submission"].recordError(sErr)
+						continue
+					}
+					nodeWorkItemActor := domainworkitem.Actor{Subject: nodeSubject, RequestID: nodeActor.RequestID}
+					nodeFlow, err := workItems.RecordNodeSubmissionFlow(ctx, nodeWorkItemActor, pid, rec.id)
 					if err != nil {
 						buckets["node_submission"].recordError(err)
 						continue
@@ -705,7 +711,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					// This bucket measures admission. The workflow worker runs
 					// independently, so the receipt supplies no record revision.
 					t0 := time.Now()
-					_, err = repo.EnqueueRecordNodeIntent(ctx, nodeActor, pid, rec.id, rec.nodeID,
+					_, err = workItems.EnqueueRecordNodeIntent(ctx, nodeWorkItemActor, pid, rec.id, rec.nodeID,
 						rec.id+"."+string(nodeInput.Revision), nodeInput)
 					duration := time.Since(t0)
 					if err != nil {

@@ -45,7 +45,7 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	}
 	active := createRecord(target, "delivery", "进行中的交付记录")
 	archived := createRecord(target, "delivery", "已归档交付记录")
-	archived, err = repo.SetRecordArchived(ctx, owner, target.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, archived.ID), true)
+	archived, err = setWorkItemArchived(repo, ctx, owner, target.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, archived.ID), true)
 	must(t, err)
 	createRecord(sibling, "delivery", "同空间其他项目的交付记录")
 	draft, err := definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID)
@@ -150,7 +150,7 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 		t.Fatalf("record-only change did not update the preview digest: %+v", preview)
 	}
 	publication.PreviewHash = preview.PreviewHash
-	extra, err = repo.SetRecordArchived(ctx, owner, target.ID, extra.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, extra.ID), true)
+	extra, err = setWorkItemArchived(repo, ctx, owner, target.ID, extra.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, extra.ID), true)
 	must(t, err)
 	_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, publication)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")
@@ -169,7 +169,7 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 		{record: archived, wantActive: 0, wantArchived: 0},
 	} {
 		publication.PreviewHash = preview.PreviewHash
-		must(t, repo.DeleteRecord(ctx, owner, target.ID, deletion.record.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, deletion.record.ID)))
+		must(t, deleteWorkItemRecord(repo, ctx, owner, target.ID, deletion.record.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, deletion.record.ID)))
 		before = snapshot()
 		_, err = definitionServiceForTest(repo).PublishProjectDefinitionDraft(ctx, definitionActorForTest(owner), target.ID, publication)
 		requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")

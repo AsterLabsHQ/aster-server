@@ -72,7 +72,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	issue(hidden, "bug", "没有来源项目权限", "urgent", false)
 	issue(first, "requirement", "没有实例参与资格", "urgent", false)
 	archived := issue(second, "bug", "已有归档缺陷", "urgent", false)
-	_, err := repo.SetRecordArchived(ctx, owner, second.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, second.ID, archived.ID), true)
+	_, err := setWorkItemArchived(repo, ctx, owner, second.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, second.ID, archived.ID), true)
 	must(t, err)
 
 	filter := &store.RecordQueryFilter{All: []store.RecordQueryFilter{

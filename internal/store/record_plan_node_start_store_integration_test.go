@@ -135,13 +135,13 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 		{RecordID: migrationRoot.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, migrationRoot.ID)},
 		{RecordID: migrationTask.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, migrationTask.ID), TargetWorkflowID: "alternate-issue", TargetStatusID: "closed"},
 	}}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input)
 	must(t, err)
 	if !preview.CanApply || len(preview.Items) != 2 || preview.Items[0].Action != "unchanged" || preview.Items[1].Action != "migrate" {
 		t.Fatalf("expected a linked no-change node owner and a task migration: %+v", preview)
 	}
 	assertReview(flow(migrationRoot.ID), "waiting", 0, held.Revision)
-	result, err := repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+	result, err := applyWorkItemWorkflowMigration(repo, ctx, owner, project.ID, input, preview.PreviewHash)
 	must(t, err)
 	if len(result.Items) != 2 || result.Items[0].ID != migrationRoot.ID || result.Items[0].Revision != held.Revision+1 || result.Items[1].Status != "closed" {
 		t.Fatalf("batch returned stale owner revision or did not complete its predecessor: %+v", result)

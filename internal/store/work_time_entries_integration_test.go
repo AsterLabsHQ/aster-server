@@ -140,9 +140,9 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: alternate.ID}}}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
+	preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration)
 	must(t, err)
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, preview.PreviewHash)
+	_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration, preview.PreviewHash)
 	must(t, err)
 	currentEntry, err := store.PlanningForTest(repo).CreateWorkTimeEntry(ctx, peer, project.ID, item.ID, input, "new-workflow")
 	must(t, err)
@@ -223,7 +223,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	for _, about := range []store.Record{child, item} {
 		_, err = readWorkItemRecord(repo, ctx, admin, project.ID, about.ID)
 		must(t, err)
-		_, err = repo.SetRecordArchived(ctx, admin, project.ID, about.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, about.ID), true)
+		_, err = setWorkItemArchived(repo, ctx, admin, project.ID, about.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, about.ID), true)
 		must(t, err)
 	}
 	if got := list(author, item.ID, planningfixture.WorkTimeEntryListInput{}).Items; len(got) != 1 || got[0].ID != plain.ID {

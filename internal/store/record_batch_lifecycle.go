@@ -13,37 +13,6 @@ import (
 
 const recordBatchLifecycleOperation = "batch_record_lifecycle"
 
-type RecordBatchLifecycleInput struct {
-	Action                 string              `json:"action"`
-	ExpectedConfigRevision int64               `json:"expectedConfigRevision"`
-	Items                  []WorkItemBatchItem `json:"items"`
-	PreviewHash            string              `json:"previewHash,omitempty"`
-	IdempotencyKey         string              `json:"-"`
-}
-
-type RecordBatchLifecyclePreviewItem struct {
-	ID         string `json:"id"`
-	Allowed    bool   `json:"allowed"`
-	WillChange bool   `json:"willChange,omitempty"`
-	Code       string `json:"code,omitempty"`
-	Message    string `json:"message,omitempty"`
-}
-
-type RecordBatchLifecyclePreview struct {
-	Action         string                            `json:"action"`
-	ConfigRevision int64                             `json:"configRevision"`
-	CanApply       bool                              `json:"canApply"`
-	Items          []RecordBatchLifecyclePreviewItem `json:"items"`
-	ExecutionOrder []string                          `json:"executionOrder,omitempty"`
-	PreviewHash    string                            `json:"previewHash,omitempty"`
-}
-
-type RecordBatchLifecycleResult struct {
-	Action         string              `json:"action"`
-	ConfigRevision int64               `json:"configRevision"`
-	Items          []WorkItemBatchItem `json:"items"`
-}
-
 func normalizeRecordBatchLifecycle(input RecordBatchLifecycleInput) (RecordBatchLifecycleInput, error) {
 	if (input.Action != "archive" && input.Action != "restore" && !isRecordRecycleAction(input.Action)) || input.ExpectedConfigRevision < 1 ||
 		len(input.Items) == 0 || len(input.Items) > maxRecordBatchUpdateItems {
@@ -77,7 +46,7 @@ func invalidRecordBatchLifecyclePreview() error {
 	return conflict("invalid_record_batch_lifecycle_preview", "批量操作的工作项、修订号或执行顺序已变化，请重新预检")
 }
 
-func (s *Store) PreviewRecordBatchLifecycle(ctx context.Context, actor Principal, projectID string, input RecordBatchLifecycleInput) (RecordBatchLifecyclePreview, error) {
+func (s *Store) previewRecordBatchLifecycleCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchLifecycleInput) (RecordBatchLifecyclePreview, error) {
 	if actor.IsApplication() {
 		return RecordBatchLifecyclePreview{}, applicationOperationForbidden()
 	}
@@ -113,7 +82,7 @@ func (s *Store) PreviewRecordBatchLifecycle(ctx context.Context, actor Principal
 	return plan.preview, tx.Commit()
 }
 
-func (s *Store) ApplyRecordBatchLifecycle(ctx context.Context, actor Principal, projectID string, input RecordBatchLifecycleInput) (RecordBatchLifecycleResult, error) {
+func (s *Store) applyRecordBatchLifecycleCommand(ctx context.Context, actor Principal, projectID string, input RecordBatchLifecycleInput) (RecordBatchLifecycleResult, error) {
 	ctx = s.withNotificationWriter(ctx)
 	if actor.IsApplication() {
 		return RecordBatchLifecycleResult{}, applicationOperationForbidden()

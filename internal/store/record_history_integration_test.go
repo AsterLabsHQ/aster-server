@@ -77,7 +77,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	must(t, err)
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, link)
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 	must(t, err)
 	archivePage, err := readWorkItemRecordHistory(repo, ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1})
 	must(t, err)
@@ -91,7 +91,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	absent := link
 	absent.TargetID = missingTarget.String()
 	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, absent))
-	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
+	restored, err := setWorkItemArchived(repo, ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
 	must(t, err)
 	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, link))
 	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(admin), project.ID, link))

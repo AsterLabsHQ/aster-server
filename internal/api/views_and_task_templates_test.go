@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/platform/errs"
 	queryviews "ones.local/backend/internal/query/views"
 	"ones.local/backend/internal/store"
@@ -21,6 +22,7 @@ const savedViewSettingsRevisionFixture = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 type viewsAndTemplatesTestStore struct {
 	Store
 	viewsWriteTestService
+	workItemTestService
 	view             store.ViewInput
 	settingsRevision store.ProjectViewSettingsRevision
 	viewID           string
@@ -30,7 +32,7 @@ type viewsAndTemplatesTestStore struct {
 	parent           string
 	template         string
 	application      store.ApplyTaskTemplateInput
-	creation         store.CreateRecordInput
+	creation         domainworkitem.CreateWorkItemInput
 	membership       *store.FixedViewMembershipInput
 }
 
@@ -205,9 +207,9 @@ func (s *viewsAndTemplatesTestStore) ResolveApplicationToken(ctx context.Context
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *viewsAndTemplatesTestStore) CreateWorkItem(_ context.Context, actor store.Principal, project string, input store.CreateRecordInput, _ string) (store.Record, error) {
-	s.actor, s.project, s.creation = actor, project, input
-	return store.Record{ID: httpTestRecordID, TaskTemplateApplication: &store.CreatedTaskTemplateApplication{
+func (s *viewsAndTemplatesTestStore) CreateWorkItem(_ context.Context, actor domainworkitem.Actor, project string, input domainworkitem.CreateWorkItemInput, _ string) (domainworkitem.Record, error) {
+	s.actor, s.project, s.creation = workItemActorPrincipal(actor), project, input
+	return domainworkitem.Record{ID: httpTestRecordID, TaskTemplateApplication: &domainworkitem.CreatedTaskTemplateApplication{
 		TemplateID: "pack-a", TaskIDs: []string{"child-a"},
 	}}, nil
 }
@@ -392,7 +394,7 @@ func TestCreateRecordTaskTemplateExpectedSelection(t *testing.T) {
 		{`""`, http.StatusCreated, ""},
 		{`"pack-a"`, http.StatusCreated, "pack-a"},
 	} {
-		data.creation = store.CreateRecordInput{}
+		data.creation = domainworkitem.CreateWorkItemInput{}
 		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(
 			`{"title":"Parent","typeId":"request","taskTemplate":{"expectedTemplateId":`+tc.value+`}}`))
 		request.Header.Set("Content-Type", "application/json")

@@ -18,12 +18,6 @@ func eligibleRecordNodeEditorSQL() string {
 	return activeRecordNodeEditorSQL + ` AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted)
 }
 
-type SetRecordNodeAssigneesInput struct {
-	Revision  RecordNodeRevision `json:"revision"`
-	MemberIDs []string           `json:"memberIds"`
-	RoleID    string             `json:"roleId,omitempty"`
-}
-
 const currentRecordNodeAssignees = `FROM record_node_assignees owner JOIN records r
 	ON (r.tenant_id,r.project_id,r.id,r.type_id,r.flow_config_revision,r.flow_key)
 	 = (owner.tenant_id,owner.project_id,owner.record_id,owner.type_id,owner.flow_config_revision,owner.flow_key)
@@ -309,7 +303,7 @@ func projectRecordNodeAssignees(ctx context.Context, access recordAccess, record
 	return nil
 }
 
-func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, projectID, recordID, nodeID string,
+func (s *Store) setRecordNodeAssigneesCommand(ctx context.Context, actor Principal, projectID, recordID, nodeID string,
 	input SetRecordNodeAssigneesInput) (RecordNodeFlow, error) {
 	ctx = s.withNotificationWriter(ctx)
 	if actor.IsApplication() {

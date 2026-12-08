@@ -196,10 +196,10 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	}
 	assertTaskBlocked()
 	taskArtifact = transition(taskArtifact, "accepted")
-	taskArtifact, err = repo.SetRecordArchived(ctx, admin, project.ID, taskArtifact.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, taskArtifact.ID), true)
+	taskArtifact, err = setWorkItemArchived(repo, ctx, admin, project.ID, taskArtifact.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, taskArtifact.ID), true)
 	must(t, err)
 	assertTaskBlocked()
-	taskArtifact, err = repo.SetRecordArchived(ctx, admin, project.ID, taskArtifact.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, taskArtifact.ID), false)
+	taskArtifact, err = setWorkItemArchived(repo, ctx, admin, project.ID, taskArtifact.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, taskArtifact.ID), false)
 	must(t, err)
 	task = transition(task, "accepted")
 	if artifact(optionalTask).Status != "pending" {

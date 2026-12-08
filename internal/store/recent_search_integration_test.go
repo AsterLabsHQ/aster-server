@@ -164,10 +164,10 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	assertRecentSearchIDs(t, recent(member), record.ID, board.ID, private.ID)
 	requireStatus(t, recordRecentSearchItem(repo, ctx, member, restrictedRef), http.StatusNotFound)
 
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID)))
 	assertRecentSearchIDs(t, recent(member), board.ID, private.ID)
 	requireStatus(t, recordRecentSearchItem(repo, ctx, member, recordRef), http.StatusNotFound)
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, record.ID, recycleFixtureRevision(t, repo, admin, project.ID, record.ID))
+	_, err = restoreWorkItemFromRecycleBin(repo, ctx, admin, project.ID, record.ID, recycleFixtureRevision(t, repo, admin, project.ID, record.ID))
 	must(t, err)
 	mark(recordRef)
 	assertRecentSearchIDs(t, recent(member), record.ID, board.ID, private.ID)

@@ -141,7 +141,7 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	if newItem.FlowTransitions[0].To != "accepted-v2" || newItem.FlowTransitions[0].Form.Fields[0].Kind != "number" {
 		t.Fatalf("new record did not pin to the adopted v2 graph: %+v", newItem)
 	}
-	archived, err := repo.SetRecordArchived(ctx, actor, project.ID, first.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, first.ID), true)
+	archived, err := setWorkItemArchived(repo, ctx, actor, project.ID, first.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, first.ID), true)
 	must(t, err)
 	if archived.WorkflowID != "hotfix" || archived.FlowTransitions[0].Form.Fields[0].ID != "proof" {
 		t.Fatalf("archive changed pinned flow metadata: %+v", archived)

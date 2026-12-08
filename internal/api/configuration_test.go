@@ -22,7 +22,7 @@ type configurationTestStore struct {
 	preview     store.CreateProjectInput
 	newTemplate store.CreateTemplateInput
 	deleted     store.Link
-	updated     store.UpdateWorkItemInput
+	updated     domainworkitem.UpdateWorkItemInput
 }
 
 func (s *configurationTestStore) Config(_ context.Context, _ definition.Actor, projectID string) (definition.ProjectConfig, error) {
@@ -160,9 +160,9 @@ func (s *configurationTestStore) DeleteLink(_ context.Context, _ domainworkitem.
 	return nil
 }
 
-func (s *configurationTestStore) UpdateWorkItem(_ context.Context, _ store.Principal, _ string, recordID string, input store.UpdateWorkItemInput) (store.Record, error) {
+func (s *configurationTestStore) UpdateWorkItem(_ context.Context, _ domainworkitem.Actor, _ string, recordID string, input domainworkitem.UpdateWorkItemInput) (domainworkitem.Record, error) {
 	s.updated = input
-	return store.Record{ID: recordID, Status: *input.Status, WorkItemRevision: input.Revision}, nil
+	return domainworkitem.Record{ID: recordID, Status: *input.Status, WorkItemRevision: input.Revision}, nil
 }
 
 func TestConfigurationAndTemplateRoutes(t *testing.T) {

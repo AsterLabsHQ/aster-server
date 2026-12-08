@@ -8,14 +8,16 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type crossSpaceViewCreateTestStore struct {
 	Store
 	crossSpaceTestService
+	workItemTestService
 	query    store.CrossSpaceLinkQueryInput
-	created  store.CreateRecordInput
+	created  domainworkitem.CreateWorkItemInput
 	project  string
 	retryKey string
 }
@@ -28,9 +30,9 @@ func (s *crossSpaceViewCreateTestStore) ListCrossSpaceRelatedViewCreateOptions(_
 			ExpectedCrossSpaceFieldBindingsRevision: 1, ExpectedRelationRevision: 3}}, nil
 }
 
-func (s *crossSpaceViewCreateTestStore) CreateWorkItem(_ context.Context, _ store.Principal, project string, input store.CreateRecordInput, key string) (store.Record, error) {
+func (s *crossSpaceViewCreateTestStore) CreateWorkItem(_ context.Context, _ domainworkitem.Actor, project string, input domainworkitem.CreateWorkItemInput, key string) (domainworkitem.Record, error) {
 	s.created, s.project, s.retryKey = input, project, key
-	return store.Record{ID: httpTestRecordID}, nil
+	return domainworkitem.Record{ID: httpTestRecordID}, nil
 }
 
 func TestCreateRecordFromCrossSpaceRelatedViewTransport(t *testing.T) {

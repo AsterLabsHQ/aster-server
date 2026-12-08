@@ -81,7 +81,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	createTask("build", "private-task", newSchedule(thursday, friday, 400), second.MemberID)
 	createTask("ship", "open-task", newSchedule(tuesday, tuesday, 250), participant.MemberID)
 	archived := createTask("build", "open-task", newSchedule(tuesday, tuesday, 999), first.MemberID)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	createTask("", "open-task", newSchedule(tuesday, tuesday, 999), first.MemberID)
 	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{

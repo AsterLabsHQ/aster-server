@@ -21,13 +21,15 @@ import (
 )
 
 // NewWorkItemService connects the workitem domain directly to domain/search
-// comment indexing and narrow transaction-bound project event and link collaborators.
+// comment indexing and narrow transaction-bound project event, link, and
+// command collaborators.
 func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...domainworkitem.Option) *domainworkitem.Service {
-	all := make([]domainworkitem.Option, 0, len(opts)+3)
+	all := make([]domainworkitem.Option, 0, len(opts)+4)
 	all = append(all,
 		domainworkitem.WithSearchWriter(domainsearch.Writer()),
 		domainworkitem.WithProjectEvents(workitemkit.ProjectEventWriterFunc(workItemProjectEventAppender(repo))),
 		domainworkitem.WithLinkCollaborators(store.WorkItemLinkCollaborators(repo)),
+		domainworkitem.WithRecordCommandEngine(store.WorkItemCommandEngine(repo)),
 	)
 	all = append(all, opts...)
 	return domainworkitem.NewService(tx, all...)
@@ -96,10 +98,15 @@ func (svc service) workItemHandler() *workitemapi.Handler {
 		ValidateObject:                      validateObject,
 		ValidateObjectMembers:               validateObjectMembers,
 		ValidateObjectProperties:            validateObjectProperties,
+		ValidateCreateRecordJSON:            validateCreateRecordJSON,
+		ValidateUpdateRecordJSON:            validateUpdateRecordJSON,
+		ValidateFieldAssignmentsJSON:        validateFieldAssignmentsJSON,
+		ValidateConfigurationJSON:           validateConfigurationJSON,
 		ValidateMappedViewOperationProperty: viewsValidationOnlyHooks().ValidateMappedViewOperationProperty,
 		ValidateRecordTreeQueryProperty:     validateRecordTreeQueryProperty,
 		ValidIdentifier:                     validIdentifier,
 		ValidIdentifiers:                    validIdentifiers,
+		ValidRoleAssignments:                validRoleAssignments,
 		ValidRecordPlanPreviewHash:          validRecordPlanPreviewHash,
 		LimitRequestBody:                    limitRequestBody,
 		RequestHasBody:                      requestHasBody,
@@ -110,6 +117,10 @@ func (svc service) workItemHandler() *workitemapi.Handler {
 		},
 		ReadRecordPageValues: func(ctx kratoshttp.Context, values url.Values, cursorLimit int) (domainworkitem.RecordPageQuery, bool) {
 			page, ok := readRecordPageValues(ctx, values, cursorLimit)
+			return domainworkitem.RecordPageQuery(page), ok
+		},
+		ReadRecycleBinPage: func(ctx kratoshttp.Context) (domainworkitem.RecordPageQuery, bool) {
+			page, ok := readRecycleBinPage(ctx)
 			return domainworkitem.RecordPageQuery(page), ok
 		},
 		CrossSpaceAttach: crossSpaceAttach,

@@ -168,3 +168,255 @@ func readWorkItemRecordHistory(repo *store.Store, ctx context.Context, actor sto
 	}
 	return page, nil
 }
+
+func toWorkItemSchedule(in *store.Schedule) *workitemfixture.Schedule {
+	if in == nil {
+		return nil
+	}
+	copied := workitemfixture.Schedule{
+		StartDate:       in.StartDate,
+		DueDate:         in.DueDate,
+		EstimateMinutes: in.EstimateMinutes,
+	}
+	return &copied
+}
+
+func toWorkItemCreateInput(in store.CreateRecordInput) workitemfixture.CreateWorkItemInput {
+	return workitemfixture.CreateWorkItemInput{
+		ExpectedConfigRevision:                  in.ExpectedConfigRevision,
+		ExpectedWorkflowID:                      in.ExpectedWorkflowID,
+		ExpectedRoleDefaultsRevision:            in.ExpectedRoleDefaultsRevision,
+		ExpectedCrossSpaceFieldBindingsRevision: in.ExpectedCrossSpaceFieldBindingsRevision,
+		ExpectedBusinessLineDirectoryRevision:   in.ExpectedBusinessLineDirectoryRevision,
+		TypeID:                                  in.TypeID,
+		BusinessLineID:                          in.BusinessLineID,
+		SkipBusinessLineDefault:                 in.SkipBusinessLineDefault,
+		Title:                                   in.Title,
+		Values:                                  in.Values,
+		OwnerID:                                 in.OwnerID,
+		OwnerNodeID:                             in.OwnerNodeID,
+		AssigneeIDs:                             in.AssigneeIDs,
+		Schedule:                                toWorkItemSchedule(in.Schedule),
+		WorkflowID:                              in.WorkflowID,
+		RoleAssignments:                         in.RoleAssignments,
+		RoleAppearanceOverrides:                 in.RoleAppearanceOverrides,
+		TaskTemplate:                            in.TaskTemplate,
+		InitialLinks:                            in.InitialLinks,
+		CrossSpaceFieldValues:                   in.CrossSpaceFieldValues,
+		CrossSpaceRelatedView:                   in.CrossSpaceRelatedView,
+	}
+}
+
+func toWorkItemUpdateInput(in store.UpdateWorkItemInput) workitemfixture.UpdateWorkItemInput {
+	return workitemfixture.UpdateWorkItemInput{
+		ExpectedConfigRevision:  in.ExpectedConfigRevision,
+		Title:                   in.Title,
+		BusinessLineID:          in.BusinessLineID,
+		Values:                  in.Values,
+		Status:                  in.Status,
+		AssigneeIDs:             in.AssigneeIDs,
+		Schedule:                toWorkItemSchedule(in.Schedule),
+		RoleAssignments:         in.RoleAssignments,
+		RoleAppearanceOverrides: in.RoleAppearanceOverrides,
+		TransitionValues:        in.TransitionValues,
+		Revision:                in.Revision,
+	}
+}
+
+func toWorkItemBatchUpdateInput(in store.RecordBatchUpdateInput) workitemfixture.RecordBatchUpdateInput {
+	return workitemfixture.RecordBatchUpdateInput{
+		ExpectedConfigRevision: in.ExpectedConfigRevision,
+		Items:                  in.Items,
+		Values:                 in.Values,
+		AssigneeIDs:            in.AssigneeIDs,
+		Schedule:               toWorkItemSchedule(in.Schedule),
+		PreviewHash:            in.PreviewHash,
+		IdempotencyKey:         in.IdempotencyKey,
+	}
+}
+
+func fromWorkItemRecycleBinEntry(in workitemfixture.RecordRecycleBinEntry) store.RecordRecycleBinEntry {
+	return store.RecordRecycleBinEntry{
+		ID:                in.ID,
+		TypeID:            in.TypeID,
+		Title:             in.Title,
+		DisplayCode:       in.DisplayCode,
+		Revision:          in.Revision,
+		DeletedAt:         in.DeletedAt,
+		DeletedByMemberID: in.DeletedByMemberID,
+		ArchivedAt:        in.ArchivedAt,
+	}
+}
+
+func createWorkItemRecord(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.CreateRecordInput, key string) (store.Record, error) {
+	record, err := workItemServiceForTest(repo).CreateWorkItem(ctx, workItemActorForTest(actor), projectID, toWorkItemCreateInput(input), key)
+	if err != nil {
+		return store.Record{}, workItemQueryTestError(err)
+	}
+	return fromWorkItemRecord(record), nil
+}
+
+func updateWorkItemRecord(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID string, input store.UpdateWorkItemInput) (store.Record, error) {
+	record, err := workItemServiceForTest(repo).UpdateWorkItem(ctx, workItemActorForTest(actor), projectID, recordID, toWorkItemUpdateInput(input))
+	if err != nil {
+		return store.Record{}, workItemQueryTestError(err)
+	}
+	return fromWorkItemRecord(record), nil
+}
+
+func setWorkItemArchived(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID string, revision store.WorkItemRevision, archived bool) (store.Record, error) {
+	record, err := workItemServiceForTest(repo).SetRecordArchived(ctx, workItemActorForTest(actor), projectID, recordID, revision, archived)
+	if err != nil {
+		return store.Record{}, workItemQueryTestError(err)
+	}
+	return fromWorkItemRecord(record), nil
+}
+
+func deleteWorkItemRecord(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID string, revision store.WorkItemRevision) error {
+	return workItemQueryTestError(workItemServiceForTest(repo).DeleteRecord(ctx, workItemActorForTest(actor), projectID, recordID, revision))
+}
+
+func readWorkItemRecycleBin(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordPageQuery) (store.RecordRecycleBinPage, error) {
+	page, err := workItemServiceForTest(repo).RecordRecycleBin(ctx, workItemActorForTest(actor), projectID, input)
+	if err != nil {
+		return store.RecordRecycleBinPage{}, workItemQueryTestError(err)
+	}
+	items := make([]store.RecordRecycleBinEntry, len(page.Items))
+	for i, item := range page.Items {
+		items[i] = fromWorkItemRecycleBinEntry(item)
+	}
+	return store.RecordRecycleBinPage{Items: items, NextCursor: page.NextCursor}, nil
+}
+
+func restoreWorkItemFromRecycleBin(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID string, revision store.WorkItemRevision) (store.RecordRecycleBinEntry, error) {
+	entry, err := workItemServiceForTest(repo).RestoreRecordFromRecycleBin(ctx, workItemActorForTest(actor), projectID, recordID, revision)
+	if err != nil {
+		return store.RecordRecycleBinEntry{}, workItemQueryTestError(err)
+	}
+	return fromWorkItemRecycleBinEntry(entry), nil
+}
+
+func previewWorkItemBatchUpdate(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error) {
+	res, err := workItemServiceForTest(repo).PreviewRecordBatchUpdate(ctx, workItemActorForTest(actor), projectID, toWorkItemBatchUpdateInput(input))
+	if err != nil {
+		return store.RecordBatchUpdatePreview{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func applyWorkItemBatchUpdate(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error) {
+	res, err := workItemServiceForTest(repo).ApplyRecordBatchUpdate(ctx, workItemActorForTest(actor), projectID, toWorkItemBatchUpdateInput(input))
+	if err != nil {
+		return store.WorkItemBatchResult{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func previewWorkItemBatchTransition(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error) {
+	res, err := workItemServiceForTest(repo).PreviewRecordBatchTransition(ctx, workItemActorForTest(actor), projectID, input)
+	if err != nil {
+		return store.RecordBatchUpdatePreview{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func applyWorkItemBatchTransition(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordBatchTransitionInput) (store.WorkItemBatchResult, error) {
+	res, err := workItemServiceForTest(repo).ApplyRecordBatchTransition(ctx, workItemActorForTest(actor), projectID, input)
+	if err != nil {
+		return store.WorkItemBatchResult{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func previewWorkItemBatchLifecycle(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error) {
+	res, err := workItemServiceForTest(repo).PreviewRecordBatchLifecycle(ctx, workItemActorForTest(actor), projectID, input)
+	if err != nil {
+		return store.RecordBatchLifecyclePreview{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func applyWorkItemBatchLifecycle(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error) {
+	res, err := workItemServiceForTest(repo).ApplyRecordBatchLifecycle(ctx, workItemActorForTest(actor), projectID, input)
+	if err != nil {
+		return store.RecordBatchLifecycleResult{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func previewWorkItemNodeIntentBatch(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordBatchNodeActionInput) (store.RecordBatchUpdatePreview, error) {
+	res, err := workItemServiceForTest(repo).PreviewRecordNodeIntentBatch(ctx, workItemActorForTest(actor), projectID, input)
+	if err != nil {
+		return store.RecordBatchUpdatePreview{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func enqueueWorkItemNodeIntentBatch(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordBatchNodeActionInput) (store.RecordNodeIntentReceipt, error) {
+	res, err := workItemServiceForTest(repo).EnqueueRecordNodeIntentBatch(ctx, workItemActorForTest(actor), projectID, input)
+	if err != nil {
+		return store.RecordNodeIntentReceipt{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func readWorkItemNodeSubmissionFlow(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID string) (store.RecordNodeFlow, error) {
+	res, err := workItemServiceForTest(repo).RecordNodeSubmissionFlow(ctx, workItemActorForTest(actor), projectID, recordID)
+	if err != nil {
+		return store.RecordNodeFlow{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func enqueueWorkItemNodeIntent(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID, nodeID, key string, input store.RecordNodeActionInput) (store.RecordNodeIntentReceipt, error) {
+	res, err := workItemServiceForTest(repo).EnqueueRecordNodeIntent(ctx, workItemActorForTest(actor), projectID, recordID, nodeID, key, input)
+	if err != nil {
+		return store.RecordNodeIntentReceipt{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func enqueueWorkItemNodeNotificationIntent(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID, nodeID, key, token string, input store.RecordNodeActionInput) (store.RecordNodeIntentReceipt, error) {
+	res, err := workItemServiceForTest(repo).EnqueueRecordNodeNotificationIntent(ctx, workItemActorForTest(actor), projectID, recordID, nodeID, key, token, input)
+	if err != nil {
+		return store.RecordNodeIntentReceipt{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func withdrawWorkItemNodeIntent(repo *store.Store, ctx context.Context, actor store.Principal, projectID, id string) (store.RecordNodeIntentReceipt, error) {
+	res, err := workItemServiceForTest(repo).WithdrawRecordNodeIntent(ctx, workItemActorForTest(actor), projectID, id)
+	if err != nil {
+		return store.RecordNodeIntentReceipt{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func setWorkItemNodeAssignees(repo *store.Store, ctx context.Context, actor store.Principal, projectID, recordID, nodeID string, input store.SetRecordNodeAssigneesInput) (store.RecordNodeFlow, error) {
+	res, err := workItemServiceForTest(repo).SetRecordNodeAssignees(ctx, workItemActorForTest(actor), projectID, recordID, nodeID, input)
+	if err != nil {
+		return store.RecordNodeFlow{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func runNextWorkItemNodeIntent(repo *store.Store, ctx context.Context) (bool, error) {
+	ok, err := workItemServiceForTest(repo).RunNextRecordNodeIntent(ctx)
+	return ok, workItemQueryTestError(err)
+}
+
+func previewWorkItemWorkflowMigration(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordWorkflowMigrationInput) (store.RecordWorkflowMigrationPreview, error) {
+	res, err := workItemServiceForTest(repo).PreviewRecordWorkflowMigration(ctx, workItemActorForTest(actor), projectID, input)
+	if err != nil {
+		return store.RecordWorkflowMigrationPreview{}, workItemQueryTestError(err)
+	}
+	return res, nil
+}
+
+func applyWorkItemWorkflowMigration(repo *store.Store, ctx context.Context, actor store.Principal, projectID string, input store.RecordWorkflowMigrationInput, previewHash string) (store.RecordWorkflowMigrationResult, error) {
+	res, err := workItemServiceForTest(repo).ApplyRecordWorkflowMigration(ctx, workItemActorForTest(actor), projectID, input, previewHash)
+	if err != nil {
+		return store.RecordWorkflowMigrationResult{}, workItemQueryTestError(err)
+	}
+	return store.RecordWorkflowMigrationResult{Items: fromWorkItemRecords(res.Items), Outcomes: res.Outcomes}, nil
+}

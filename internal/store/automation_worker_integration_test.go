@@ -157,8 +157,8 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 		t.Fatalf("failed command changed record state: %+v", still)
 	}
 	queued := makeBug("恢复前排队的自动化", `"urgent"`)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, queued.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, queued.ID)))
-	recovered, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, queued.ID, recycleFixtureRevision(t, repo, admin, project.ID, queued.ID))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, queued.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, queued.ID)))
+	recovered, err := restoreWorkItemFromRecycleBin(repo, ctx, admin, project.ID, queued.ID, recycleFixtureRevision(t, repo, admin, project.ID, queued.ID))
 	must(t, err)
 	drainAutomation(t, ctx, repo)
 	still, err = readWorkItemRecord(repo, ctx, admin, project.ID, queued.ID)

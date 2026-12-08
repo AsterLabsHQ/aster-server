@@ -145,7 +145,7 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 		Remove:   []string{tSecret.ID},
 	})
 	must(t, err)
-	must(t, repo.DeleteRecord(ctx, admin, projectA.ID, tSecret.ID, lifecycleFixtureRevision(t, repo, admin, projectA.ID, tSecret.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, projectA.ID, tSecret.ID, lifecycleFixtureRevision(t, repo, admin, projectA.ID, tSecret.ID)))
 
 	// Editor still cannot access projectB -> peer ignored, partial=true, t4 still has float=2.
 	editorNoPeer, err := repo.RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})

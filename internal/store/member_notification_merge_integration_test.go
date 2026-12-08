@@ -140,7 +140,7 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 
 	assignNode := func(node string, members ...string) store.RecordNodeFlow {
 		t.Helper()
-		result, err := repo.SetRecordNodeAssignees(ctx, admin, project.ID, item.ID, node, store.SetRecordNodeAssigneesInput{
+		result, err := setWorkItemNodeAssignees(repo, ctx, admin, project.ID, item.ID, node, store.SetRecordNodeAssigneesInput{
 			Revision: nodeAssigneeFixtureRevision(t, repo, admin, project.ID, item.ID, node, ""), MemberIDs: members,
 		})
 		must(t, err)

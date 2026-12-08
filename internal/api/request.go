@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
@@ -318,4 +319,45 @@ func readLifecycleDeleteRevision(ctx kratoshttp.Context, resource string) (int64
 
 func readPermissionGroupJSON(ctx kratoshttp.Context, target any) bool {
 	return readJSONInto(ctx, maxRecordValueJSONBody, validateConfigurationJSON, target)
+}
+
+func readRecordPage(ctx kratoshttp.Context) (store.RecordPageQuery, bool) {
+	values, queryErr := url.ParseQuery(ctx.Request().URL.RawQuery)
+	if queryErr != nil {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
+		return store.RecordPageQuery{}, false
+	}
+	return readRecordPageValues(ctx, values, 512)
+}
+
+func readRecordPageValues(ctx kratoshttp.Context, values url.Values, cursorLimit int) (store.RecordPageQuery, bool) {
+	input := store.RecordPageQuery{Limit: 50, Cursor: values.Get("cursor")}
+	if len(values["limit"]) > 1 || len(values["cursor"]) > 1 || len(input.Cursor) > cursorLimit {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "supply a single limit and cursor")
+		return input, false
+	}
+	if values.Has("limit") {
+		limit, err := strconv.Atoi(values.Get("limit"))
+		if err != nil || limit < 1 || limit > 100 {
+			_ = writeError(ctx, http.StatusBadRequest, "invalid_limit", "limit must be between 1 and 100")
+			return input, false
+		}
+		input.Limit = limit
+	}
+	return input, true
+}
+
+func writeExportAttachment(ctx kratoshttp.Context, content []byte, contentType, filename, countHeader string, count int) error {
+	headers := ctx.Response().Header()
+	headers.Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	headers.Set("Cache-Control", "no-store")
+	headers.Set("X-Content-Type-Options", "nosniff")
+	if countHeader != "" {
+		headers.Set(countHeader, strconv.Itoa(count))
+	}
+	return ctx.Blob(http.StatusOK, contentType, content)
+}
+
+func validNodeConclusionComment(comment string) bool {
+	return !strings.ContainsRune(comment, 0) && utf8.RuneCountInString(comment) <= 1000
 }

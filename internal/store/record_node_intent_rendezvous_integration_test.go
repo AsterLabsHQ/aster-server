@@ -63,13 +63,13 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	}
 	enqueue := func(member store.Principal, key string, input store.RecordNodeActionInput) store.RecordNodeIntentReceipt {
 		t.Helper()
-		receipt, err := repo.EnqueueRecordNodeIntent(ctx, member, project.ID, record.ID, "intake", key, input)
+		receipt, err := enqueueWorkItemNodeIntent(repo, ctx, member, project.ID, record.ID, "intake", key, input)
 		must(t, err)
 		return receipt
 	}
 	run := func() {
 		t.Helper()
-		worked, err := repo.RunNextRecordNodeIntent(ctx)
+		worked, err := runNextWorkItemNodeIntent(repo, ctx)
 		must(t, err)
 		if !worked {
 			t.Fatal("expected a due intent")
@@ -120,7 +120,7 @@ func TestRecordNodeIntentPrivateReviewRendezvousOnPostgres(t *testing.T) {
 	private()
 	state(firstConsent, "pending", "node_intent_waiting_for_countersignatures")
 
-	_, err = repo.EnqueueRecordNodeIntent(ctx, second, project.ID, record.ID, "intake", "forbidden-form", command(second, "go", form))
+	_, err = enqueueWorkItemNodeIntent(repo, ctx, second, project.ID, record.ID, "intake", "forbidden-form", command(second, "go", form))
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	failedInput := command(second, "nogo", nil)
 	failed := enqueue(second, "second-veto", failedInput)
@@ -222,7 +222,7 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 				RoleAssignments: map[string][]string{"lead": {member.MemberID}, "developer": {member.MemberID}, "qa": {member.MemberID}},
 			}, "")
 			must(t, err)
-			view, err := repo.RecordNodeSubmissionFlow(ctx, member, project.ID, record.ID)
+			view, err := readWorkItemNodeSubmissionFlow(repo, ctx, member, project.ID, record.ID)
 			must(t, err)
 			active := requireNodeState(t, view, "intake", "active")
 			if view.SubmissionProfile != "direct_project_administrator" || active.CanSubmit || active.SubmissionRevision.Valid() {
@@ -230,7 +230,7 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 			}
 			input := store.RecordNodeActionInput{Revision: store.RecordNodeRevision("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
 				Attempt: active.Attempt, Action: "confirm"}
-			_, err = repo.EnqueueRecordNodeIntent(ctx, member, project.ID, record.ID, "intake", "safe-admission", input)
+			_, err = enqueueWorkItemNodeIntent(repo, ctx, member, project.ID, record.ID, "intake", "safe-admission", input)
 			requireDomainError(t, err, http.StatusForbidden, "node_intent_profile_requires_project_admin")
 			var count int
 			must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM record_node_intents WHERE (tenant_id,project_id)=($1,$2)`,
@@ -245,21 +245,21 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 				RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}},
 			}, "")
 			must(t, err)
-			view, err = repo.RecordNodeSubmissionFlow(ctx, admin, project.ID, privileged.ID)
+			view, err = readWorkItemNodeSubmissionFlow(repo, ctx, admin, project.ID, privileged.ID)
 			must(t, err)
 			current := requireNodeState(t, view, "intake", "active")
 			if view.SubmissionProfile != "direct_project_administrator" || !current.CanSubmit || !current.SubmissionRevision.Valid() {
 				t.Fatal("the direct project administrator did not retain ordinary authority")
 			}
 			input.Revision, input.Attempt = current.SubmissionRevision, current.Attempt
-			_, err = repo.EnqueueRecordNodeIntent(ctx, admin, project.ID, privileged.ID, "intake", "complete-authority", input)
+			_, err = enqueueWorkItemNodeIntent(repo, ctx, admin, project.ID, privileged.ID, "intake", "complete-authority", input)
 			must(t, err)
-			worked, err := repo.RunNextRecordNodeIntent(ctx)
+			worked, err := runNextWorkItemNodeIntent(repo, ctx)
 			must(t, err)
 			if !worked {
 				t.Fatal("direct administrator intent was not due")
 			}
-			view, err = repo.RecordNodeSubmissionFlow(ctx, admin, project.ID, privileged.ID)
+			view, err = readWorkItemNodeSubmissionFlow(repo, ctx, admin, project.ID, privileged.ID)
 			must(t, err)
 			requireNodeState(t, view, "intake", "completed")
 		})
@@ -308,19 +308,19 @@ func TestRecordNodeIntentRendezvousDoesNotSplitBatchesOnPostgres(t *testing.T) {
 		t.Helper()
 		input := store.RecordBatchNodeActionInput{ExpectedConfigRevision: definition.Revision, IdempotencyKey: key,
 			Items: []store.RecordBatchNodeActionItem{item(actor, targets[0]), item(actor, targets[1])}}
-		preview, err := repo.PreviewRecordNodeIntentBatch(ctx, actor, project.ID, input)
+		preview, err := previewWorkItemNodeIntentBatch(repo, ctx, actor, project.ID, input)
 		must(t, err)
 		if !preview.CanApply {
 			t.Fatalf("batch did not pass visible admission: %+v", preview)
 		}
 		input.PreviewHash = preview.PreviewHash
-		receipt, err := repo.EnqueueRecordNodeIntentBatch(ctx, actor, project.ID, input)
+		receipt, err := enqueueWorkItemNodeIntentBatch(repo, ctx, actor, project.ID, input)
 		must(t, err)
 		return receipt
 	}
 	run := func() {
 		t.Helper()
-		worked, err := repo.RunNextRecordNodeIntent(ctx)
+		worked, err := runNextWorkItemNodeIntent(repo, ctx)
 		must(t, err)
 		if !worked {
 			t.Fatal("expected a due intent")
@@ -342,11 +342,11 @@ func TestRecordNodeIntentRendezvousDoesNotSplitBatchesOnPostgres(t *testing.T) {
 	run()
 	run()
 	assertRound("active", 0)
-	_, err = repo.WithdrawRecordNodeIntent(ctx, peer, project.ID, peerBatch.ID)
+	_, err = withdrawWorkItemNodeIntent(repo, ctx, peer, project.ID, peerBatch.ID)
 	must(t, err)
 	for index, record := range targets {
 		command := item(peer, record)
-		_, err := repo.EnqueueRecordNodeIntent(ctx, peer, project.ID, record.ID, command.NodeID,
+		_, err := enqueueWorkItemNodeIntent(repo, ctx, peer, project.ID, record.ID, command.NodeID,
 			[]string{"standalone-first", "standalone-second"}[index], command.RecordNodeActionInput)
 		must(t, err)
 		run()

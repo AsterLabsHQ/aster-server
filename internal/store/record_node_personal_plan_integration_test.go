@@ -211,9 +211,9 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentRecord.WorkItemRevision, TargetWorkflowID: workflowID}},
 		}
-		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
+		preview, err := previewWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration)
 		must(t, err)
-		_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, preview.PreviewHash)
+		_, err = applyWorkItemWorkflowMigration(repo, ctx, admin, project.ID, migration, preview.PreviewHash)
 		must(t, err)
 		if migrated := read(first); migrated.Revision == beforeMigration.Revision || migrated.ContributorCount != 0 || migrated.OwnSchedule != nil {
 			t.Fatalf("workflow migration revived a previous node visit: %+v", migrated)

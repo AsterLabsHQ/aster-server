@@ -62,7 +62,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	preview := func(input store.RecordBatchLifecycleInput, ordered ...string) store.RecordBatchLifecyclePreview {
 		t.Helper()
 		before := counts()
-		result, err := repo.PreviewRecordBatchLifecycle(ctx, editor, project.ID, input)
+		result, err := previewWorkItemBatchLifecycle(repo, ctx, editor, project.ID, input)
 		must(t, err)
 		if !result.CanApply || len(result.PreviewHash) != 64 || result.Action != input.Action || result.ConfigRevision != input.ExpectedConfigRevision ||
 			len(result.Items) != len(input.Items) || !slices.Equal(result.ExecutionOrder, ordered) || before != counts() {
@@ -80,44 +80,44 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	confirmation := preview(archive, archivalOrder...)
 	archive.PreviewHash = confirmation.PreviewHash
 	archive.IdempotencyKey = "archive-plan"
-	_, err = repo.PreviewRecordBatchLifecycle(ctx, application, project.ID, archive)
+	_, err = previewWorkItemBatchLifecycle(repo, ctx, application, project.ID, archive)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, application, project.ID, archive)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, application, project.ID, archive)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, owner, project.ID, archive)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, owner, project.ID, archive)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	ownerArchive := archive
 	ownerArchive.Items = slices.Clone(archive.Items)
 	for index, item := range ownerArchive.Items {
 		ownerArchive.Items[index].Revision = lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID)
 	}
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, owner, project.ID, ownerArchive)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, owner, project.ID, ownerArchive)
 	requireDomainError(t, err, http.StatusConflict, "invalid_record_batch_lifecycle_preview")
 	wrong := archive
 	wrong.PreviewHash = strings.Repeat("0", 64)
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, wrong)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, wrong)
 	requireDomainError(t, err, http.StatusConflict, "invalid_record_batch_lifecycle_preview")
 
 	config.Modules = append(config.Modules, store.Module{ID: "archive-test", TypeID: "task", Name: "归档测试"})
 	config, err = definitionServiceForTest(repo).PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 	must(t, err)
-	_, err = repo.PreviewRecordBatchLifecycle(ctx, editor, project.ID, archive)
+	_, err = previewWorkItemBatchLifecycle(repo, ctx, editor, project.ID, archive)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, archive)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, archive)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 	archive = conditions("archive", parent, predecessor, successor)
 	archive.PreviewHash = preview(archive, archivalOrder...).PreviewHash
 	title := "预检后的变更"
 	successor, err = repo.UpdateRecord(ctx, owner, project.ID, successor.ID, store.UpdateRecordInput{Revision: successor.Revision, Title: &title})
 	must(t, err)
-	stale, err := repo.PreviewRecordBatchLifecycle(ctx, editor, project.ID, archive)
+	stale, err := previewWorkItemBatchLifecycle(repo, ctx, editor, project.ID, archive)
 	must(t, err)
 	if stale.CanApply || stale.PreviewHash != "" || !slices.ContainsFunc(stale.Items, func(item store.RecordBatchLifecyclePreviewItem) bool {
 		return item.ID == successor.ID && !item.Allowed && item.Code == "stale_revision"
 	}) {
 		t.Fatalf("stale selected row was not identified by preview: %+v", stale)
 	}
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, archive)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, archive)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	archive = conditions("archive", parent, predecessor, successor)
 	archive.PreviewHash = preview(archive, archivalOrder...).PreviewHash
@@ -128,7 +128,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE event_outbox ADD CONSTRAINT test_fail_batch_archive_second
 		CHECK (event_type <> 'work_item.archived' OR (payload #>> '{resource,id}') <> '%s') NOT VALID`, predecessor.ID))
 	must(t, err)
-	_, fault := repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, archive)
+	_, fault := applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, archive)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_fail_batch_archive_second`)
 	must(t, err)
 	if fault == nil || counts() != beforeFailure {
@@ -141,7 +141,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 			t.Fatalf("one of the failed batch rows was partially committed: %+v", actual)
 		}
 	}
-	archived, err := repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, archive)
+	archived, err := applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, archive)
 	must(t, err)
 	if archived.Action != "archive" || archived.ConfigRevision != config.Revision {
 		t.Fatalf("archive receipt missing project definition guard: %+v", archived)
@@ -162,18 +162,18 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	}
 	assertEvents("work_item.archived", archivalOrder...)
 	beforeReplay := counts()
-	replayed, err := repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, archive)
+	replayed, err := applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, archive)
 	must(t, err)
 	if !reflect.DeepEqual(archived, replayed) || beforeReplay != counts() {
 		t.Fatalf("archive replay modified history: first=%+v replay=%+v", archived, replayed)
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, archive)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, archive)
 	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, archive)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, archive)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "admin")
 	must(t, err)
@@ -193,7 +193,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	noOp := conditions("archive", page.Items...)
 	noOp.PreviewHash = preview(noOp).PreviewHash
 	beforeNoOp := counts()
-	unchanged, err := repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, noOp)
+	unchanged, err := applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, noOp)
 	must(t, err)
 	if beforeNoOp != counts() || !sameBatchLifecycleItems(unchanged.Items, noOp.Items) {
 		t.Fatalf("no-op archive changed events or revisions: %+v", unchanged)
@@ -202,10 +202,10 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	restoreOrder := []string{parent.ID, predecessor.ID, successor.ID}
 	restore.PreviewHash = preview(restore, restoreOrder...).PreviewHash
 	restore.IdempotencyKey = archive.IdempotencyKey
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, restore)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, restore)
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 	restore.IdempotencyKey = "restore-plan"
-	restored, err := repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, restore)
+	restored, err := applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, restore)
 	must(t, err)
 	assertBatchLifecycleRevisions(t, restored.Items, page.Items...)
 	assertEvents("work_item.restored", restoreOrder...)
@@ -280,7 +280,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	}
 	assertBlocked := func(batch store.RecordBatchLifecycleInput, want map[string]string) {
 		t.Helper()
-		preview, err := repo.PreviewRecordBatchLifecycle(ctx, editor, project.ID, batch)
+		preview, err := previewWorkItemBatchLifecycle(repo, ctx, editor, project.ID, batch)
 		must(t, err)
 		if preview.CanApply || preview.PreviewHash != "" || len(preview.ExecutionOrder) != 0 || len(preview.Items) != len(want) {
 			t.Fatalf("unauthorized or blocked rows produced an executable plan: %+v", preview)
@@ -312,33 +312,33 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 
 	row := create("restricted-restore", "可归档但不可恢复", "")
 	assertBlocked(input("archive", row), map[string]string{row.ID: topologyRequired})
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, row.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, row.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, owner, project.ID, row.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, row.ID), true)
 	must(t, err)
 	assertBlocked(input("restore", row), map[string]string{row.ID: "record_action_forbidden"})
 
 	single := create("single-only", "批量规则独立于单条归档", "")
 	assertBlocked(input("archive", single), map[string]string{single.ID: "record_action_forbidden"})
-	_, err = repo.SetRecordArchived(ctx, editor, project.ID, single.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, single.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, editor, project.ID, single.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, single.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, topologyRequired)
 
 	groupRow := create("group-restore", "使用当前权限组恢复", "")
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, groupRow.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, groupRow.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, owner, project.ID, groupRow.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, groupRow.ID), true)
 	must(t, err)
 	groupBatch := input("restore", groupRow)
-	groupPreview, err := repo.PreviewRecordBatchLifecycle(ctx, editor, project.ID, groupBatch)
+	groupPreview, err := previewWorkItemBatchLifecycle(repo, ctx, editor, project.ID, groupBatch)
 	must(t, err)
 	if !groupPreview.CanApply || !slices.Equal(groupPreview.ExecutionOrder, []string{groupRow.ID}) {
 		t.Fatalf("read-only preview could not evaluate group-based restore permissions: %+v", groupPreview)
 	}
 	groupBatch.PreviewHash = groupPreview.PreviewHash
 	groupBatch.IdempotencyKey = "restore-by-group"
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, groupBatch)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, groupBatch)
 	must(t, err)
 	_, err = definitionServiceForTest(repo).UpdateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
 	})
 	must(t, err)
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, groupBatch)
+	_, err = applyWorkItemBatchLifecycle(repo, ctx, editor, project.ID, groupBatch)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 
 	anchor, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
@@ -359,13 +359,13 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 			ID: row.ID, Revision: lifecycleFixtureRevision(t, repo, owner, project.ID, row.ID),
 		})
 	}
-	audiencePreview, err := repo.PreviewRecordBatchLifecycle(ctx, owner, project.ID, audienceBatch)
+	audiencePreview, err := previewWorkItemBatchLifecycle(repo, ctx, owner, project.ID, audienceBatch)
 	must(t, err)
 	if !audiencePreview.CanApply || len(audiencePreview.ExecutionOrder) != 2 {
 		t.Fatalf("complete project authority should admit both items: %+v", audiencePreview)
 	}
 	audienceBatch.PreviewHash = audiencePreview.PreviewHash
-	audienceResult, err := repo.ApplyRecordBatchLifecycle(ctx, owner, project.ID, audienceBatch)
+	audienceResult, err := applyWorkItemBatchLifecycle(repo, ctx, owner, project.ID, audienceBatch)
 	must(t, err)
 	assertBatchLifecycleRevisions(t, audienceResult.Items, anchor, related)
 	archiveIDs := func(actor store.Principal) map[string]bool {
@@ -382,7 +382,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	if !editorArchive[anchor.ID] || editorArchive[related.ID] || !ownerArchive[anchor.ID] || !ownerArchive[related.ID] {
 		t.Fatalf("archive did not contract the former related audience: editor=%v owner=%v", editorArchive, ownerArchive)
 	}
-	_, err = repo.SetRecordArchived(ctx, editor, project.ID, related.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, related.ID), false)
+	_, err = setWorkItemArchived(repo, ctx, editor, project.ID, related.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, related.ID), false)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 }
 

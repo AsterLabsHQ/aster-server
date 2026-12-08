@@ -88,7 +88,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	disjoint := create("timeline-task", "intake", "已确定结束在窗口前", schedule("", monday, 20), subject.MemberID)
 	blank := create("timeline-task", "intake", "无排期的节点任务", nil, subject.MemberID)
 	archived := create("timeline-task", "intake", "已归档的节点任务", schedule(tuesday, tuesday, 70), subject.MemberID)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	ordinary := create("timeline-task", "", "普通子任务", schedule(tuesday, tuesday, 23), subject.MemberID)
 	view, err := viewsServiceForTest(repo).CreatePanoramaView(ctx, viewsActorForTest(admin), store.PanoramaViewInput{

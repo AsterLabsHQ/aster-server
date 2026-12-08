@@ -268,7 +268,7 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	must(t, err)
 
 	// Archive the referenced parent AFTER apply, BEFORE worker executes!
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archivedAfterPreview.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archivedAfterPreview.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archivedAfterPreview.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archivedAfterPreview.ID), true)
 	must(t, err)
 
 	drainRecordImports(t, ctx, importer, 10)
@@ -304,7 +304,7 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	// All-rows-fail -> session status must be "failed".
 	allFailCSV := "__title,__parent\n标题,父工作项\n单独失败行," + archivedAfterPreview.ID + "\n"
 	// Restore temporarily for preview, then archive again before execution.
-	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, archivedAfterPreview.ID,
+	restored, err := setWorkItemArchived(repo, ctx, admin, project.ID, archivedAfterPreview.ID,
 		lifecycleFixtureRevision(t, repo, admin, project.ID, archivedAfterPreview.ID), false)
 	must(t, err)
 	failSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
@@ -320,7 +320,7 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 		IdempotencyKey: "apply-all-fail-1",
 	})
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, restored.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, restored.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, restored.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, restored.ID), true)
 	must(t, err)
 	drainRecordImports(t, ctx, importer, 5)
 	failDone, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, failSess.ID)

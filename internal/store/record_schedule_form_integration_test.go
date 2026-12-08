@@ -72,7 +72,7 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 		t.Fatal("task detail did not issue the same scoped revision as the work item")
 	}
 	editedTitle := "同步修改任务"
-	changed, err := repo.UpdateWorkItem(ctx, editor, project.ID, child.ID, store.UpdateWorkItemInput{
+	changed, err := updateWorkItemRecord(repo, ctx, editor, project.ID, child.ID, store.UpdateWorkItemInput{
 		Revision: stale.RecordRevision, UpdateRecordInput: store.UpdateRecordInput{Title: &editedTitle},
 	})
 	must(t, err)

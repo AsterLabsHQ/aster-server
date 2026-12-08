@@ -12,70 +12,6 @@ import (
 
 const maxRecordWorkflowMigrationBatch = 50
 
-type RecordWorkflowMigrationInput struct {
-	ExpectedConfigRevision int64                                 `json:"expectedConfigRevision"`
-	Records                []RecordWorkflowMigrationRecordInput  `json:"records"`
-	GroupMappings          []RecordWorkflowMigrationGroupMapping `json:"groupMappings,omitempty"`
-}
-
-type RecordWorkflowMigrationRecordInput struct {
-	RecordID         string                               `json:"recordId"`
-	ExpectedRevision WorkItemRevision                     `json:"expectedRevision,omitempty"`
-	TargetWorkflowID string                               `json:"targetWorkflowId,omitempty"`
-	TargetStatusID   string                               `json:"targetStatusId,omitempty"`
-	NodeMappings     []RecordWorkflowMigrationNodeMapping `json:"nodeMappings,omitempty"`
-	CompleteNodeIDs  []string                             `json:"completeNodeIds,omitempty"`
-	RoleMappings     []RecordWorkflowMigrationRoleMapping `json:"roleMappings,omitempty"`
-}
-
-type RecordWorkflowMigrationOption struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Automatic bool   `json:"automatic,omitempty"`
-}
-
-type RecordWorkflowMigrationRoleMapping struct {
-	SourceRoleID string `json:"sourceRoleId"`
-	TargetRoleID string `json:"targetRoleId"`
-}
-
-type RecordWorkflowMigrationRoleChange struct {
-	SourceRoleID string `json:"sourceRoleId"`
-	SourceName   string `json:"sourceName"`
-	TargetRoleID string `json:"targetRoleId,omitempty"`
-	TargetName   string `json:"targetName,omitempty"`
-	MemberCount  int    `json:"memberCount"`
-}
-
-type RecordWorkflowMigrationItem struct {
-	RecordID         string           `json:"recordId"`
-	Title            string           `json:"title"`
-	RecordRevision   WorkItemRevision `json:"recordRevision,omitempty"`
-	SourceWorkflowID string           `json:"sourceWorkflowId,omitempty"`
-	TargetWorkflowID string           `json:"targetWorkflowId,omitempty"`
-	// SourceConfigRevision is the project configuration revision whose flow the item runs on.
-	SourceConfigRevision int64                               `json:"sourceConfigRevision,omitempty"`
-	SourceStatusID       string                              `json:"sourceStatusId"`
-	TargetStatusID       string                              `json:"targetStatusId,omitempty"`
-	AvailableWorkflows   []RecordWorkflowMigrationOption     `json:"availableWorkflows"`
-	AvailableStatuses    []WorkflowStatus                    `json:"availableStatuses"`
-	AvailableRoles       []RecordWorkflowMigrationOption     `json:"availableRoles"`
-	SourceNodes          []RecordWorkflowMigrationOption     `json:"sourceNodes"`
-	TargetNodes          []RecordWorkflowMigrationOption     `json:"targetNodes"`
-	NodeChanges          []RecordWorkflowMigrationNodeChange `json:"nodeChanges"`
-	RoleChanges          []RecordWorkflowMigrationRoleChange `json:"roleChanges"`
-	Issues               []ConfigurationIssue                `json:"issues"`
-	Action               string                              `json:"action"`
-}
-
-type RecordWorkflowMigrationPreview struct {
-	ProjectConfigRevision int64                          `json:"projectConfigRevision"`
-	Items                 []RecordWorkflowMigrationItem  `json:"items"`
-	Groups                []RecordWorkflowMigrationGroup `json:"groups"`
-	CanApply              bool                           `json:"canApply"`
-	PreviewHash           string                         `json:"previewHash,omitempty"`
-}
-
 type RecordWorkflowMigrationResult struct {
 	Items    []Record                         `json:"items"`
 	Outcomes []RecordWorkflowMigrationOutcome `json:"outcomes"`
@@ -99,7 +35,7 @@ type recordWorkflowMigrationEntry struct {
 	reviewIssueGateMoves []recordReviewIssueGateMove
 }
 
-func (s *Store) PreviewRecordWorkflowMigration(ctx context.Context, actor Principal, projectID string, input RecordWorkflowMigrationInput) (RecordWorkflowMigrationPreview, error) {
+func (s *Store) previewRecordWorkflowMigrationCommand(ctx context.Context, actor Principal, projectID string, input RecordWorkflowMigrationInput) (RecordWorkflowMigrationPreview, error) {
 	ctx = s.withReviewWriter(ctx)
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -117,7 +53,7 @@ func (s *Store) PreviewRecordWorkflowMigration(ctx context.Context, actor Princi
 	return preview, tx.Commit()
 }
 
-func (s *Store) ApplyRecordWorkflowMigration(ctx context.Context, actor Principal, projectID string, input RecordWorkflowMigrationInput, previewHash string) (RecordWorkflowMigrationResult, error) {
+func (s *Store) applyRecordWorkflowMigrationCommand(ctx context.Context, actor Principal, projectID string, input RecordWorkflowMigrationInput, previewHash string) (RecordWorkflowMigrationResult, error) {
 	ctx = s.withNotificationWriter(ctx)
 	if err := validateRecordWorkflowMigrationInput(input, true); err != nil {
 		return RecordWorkflowMigrationResult{}, err

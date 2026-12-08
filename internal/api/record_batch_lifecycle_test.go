@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
@@ -27,8 +28,8 @@ const (
 	recordBatchLifecycleHash        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 )
 
-func (s *recordBatchLifecycleTestStore) PreviewRecordBatchLifecycle(_ context.Context, actor store.Principal, projectID string, input store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error) {
-	s.actor, s.project, s.input = actor, projectID, input
+func (s *recordBatchLifecycleTestStore) PreviewRecordBatchLifecycle(_ context.Context, actor domainworkitem.Actor, projectID string, input store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error) {
+	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.calls++
 	if s.missing {
 		return store.RecordBatchLifecyclePreview{
@@ -44,8 +45,8 @@ func (s *recordBatchLifecycleTestStore) PreviewRecordBatchLifecycle(_ context.Co
 	}, nil
 }
 
-func (s *recordBatchLifecycleTestStore) ApplyRecordBatchLifecycle(_ context.Context, actor store.Principal, projectID string, input store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error) {
-	s.actor, s.project, s.input = actor, projectID, input
+func (s *recordBatchLifecycleTestStore) ApplyRecordBatchLifecycle(_ context.Context, actor domainworkitem.Actor, projectID string, input store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error) {
+	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.calls++
 	if s.missing {
 		return store.RecordBatchLifecycleResult{}, &store.Error{Code: "record_not_found", Status: http.StatusNotFound}

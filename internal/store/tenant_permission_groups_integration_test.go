@@ -261,7 +261,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
 	_, err = repo.ActOnRecordNode(ctx, editor, project.ID, node.ID, "intake", nodeAction)
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
-	_, err = repo.SetRecordArchived(ctx, editor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, editor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
 	form, err := readWorkItemRecordDetailForm(repo, ctx, editor, project.ID, item.ID)
 	must(t, err)
@@ -277,15 +277,15 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	if flow.Status != "building" || flow.Revision != node.Revision+1 {
 		t.Fatalf("restored group membership did not restore the original node action: %+v", flow)
 	}
-	_, err = repo.SetRecordArchived(ctx, editor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, editor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
-	item, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
+	item, err = setWorkItemArchived(repo, ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 	must(t, err)
 	updateGroup(false, editor.MemberID, observer.MemberID)
 	before = actionPolicyCounts(t, db, admin.TenantID, project.ID)
 	_, err = repo.CreateRecord(ctx, editor, project.ID, create, "inactive-group-does-not-grant")
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
-	_, err = repo.SetRecordArchived(ctx, editor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), false)
+	_, err = setWorkItemArchived(repo, ctx, editor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), false)
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
 	if after := actionPolicyCounts(t, db, admin.TenantID, project.ID); after != before {
 		t.Fatalf("inactive group mutated project events or records: %v -> %v", before, after)
@@ -300,7 +300,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 		t.Fatalf("changing members or group activity unexpectedly adopted a project configuration: %+v", config)
 	}
 	updateGroup(true, editor.MemberID, observer.MemberID)
-	item, err = repo.SetRecordArchived(ctx, editor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), false)
+	item, err = setWorkItemArchived(repo, ctx, editor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), false)
 	must(t, err)
 	if item.ArchivedAt != nil {
 		t.Fatalf("reactivation did not restore permissions against the current project config: %+v", item)

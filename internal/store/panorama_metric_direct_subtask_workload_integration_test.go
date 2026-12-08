@@ -89,7 +89,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	newTask(project, parent, "assignee-task", "", "规则未授权给查看者", tuesday, tuesday, 90, first.MemberID)
 	newTask(project, parent, "visible-task", "intake", "计入节点的任务", tuesday, tuesday, 999, first.MemberID)
 	archived := newTask(project, parent, "visible-task", "", "已归档任务", tuesday, tuesday, 999, first.MemberID)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	newTask(project, expanded, "visible-task", "", "孙级任务", tuesday, tuesday, 801, first.MemberID)
 	newTask(project, filtered, "visible-task", "", "过滤根项的子任务", tuesday, tuesday, 802, first.MemberID)

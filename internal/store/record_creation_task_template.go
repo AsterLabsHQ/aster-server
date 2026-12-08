@@ -26,7 +26,7 @@ func normalizeCreateRecordTaskTemplate(actor Principal, selection *CreateRecordT
 		(selection.ID != "" || (*expected != "" && !configIdentifier.MatchString(*expected))) {
 		return nil, invalid("invalid_record_task_template", "预期任务模板只适用于自动选择，且须为有效标识或空字符串")
 	}
-	input, err := normalizeTaskTemplateInput(actor, selection.applyInput())
+	input, err := normalizeTaskTemplateInput(actor, createRecordTaskTemplateApplyInput(selection))
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +42,7 @@ func normalizeCreateRecordTaskTemplate(actor Principal, selection *CreateRecordT
 	}, nil
 }
 
-func (input *CreateRecordTaskTemplateInput) applyInput() ApplyTaskTemplateInput {
+func createRecordTaskTemplateApplyInput(input *CreateRecordTaskTemplateInput) ApplyTaskTemplateInput {
 	if input == nil {
 		return ApplyTaskTemplateInput{}
 	}
@@ -195,7 +195,7 @@ func (access recordAccess) canReadTaskTemplateSelector(ctx context.Context, pare
 }
 
 func (s *Store) applyCreateRecordTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAccess, actor Principal, projectID string, configRevision int64, parent Record, template TaskTemplate, options *CreateRecordTaskTemplateInput) (*CreatedTaskTemplateApplication, error) {
-	input := options.applyInput()
+	input := createRecordTaskTemplateApplyInput(options)
 	digest, err := taskTemplateRequestDigest(input)
 	if err != nil {
 		return nil, err

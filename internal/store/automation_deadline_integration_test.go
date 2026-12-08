@@ -116,7 +116,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	normal := newRecord("不满足规则条件", date.Format(time.DateOnly), "", "\"normal\"")
 	historical := newRecord("启用前已到期", date.AddDate(0, 0, -14).Format(time.DateOnly), "", "\"urgent\"")
 	archived := newRecord("已归档工作项", date.Format(time.DateOnly), "", "\"urgent\"")
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	deleted := newRecord("已删除工作项", date.Format(time.DateOnly), date.Format(time.DateOnly), "\"urgent\"")
 	assertDateProjection := func(want int) {
@@ -314,10 +314,10 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	projectedDate(customRecord.ID, date.Format(time.DateOnly))
 	cleared := newRecord("删除了日期", "", date.Format(time.DateOnly), "\"urgent\"")
-	cleared, err = repo.SetRecordArchived(ctx, admin, project.ID, cleared.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, cleared.ID), true)
+	cleared, err = setWorkItemArchived(repo, ctx, admin, project.ID, cleared.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, cleared.ID), true)
 	must(t, err)
 	projectedDate(cleared.ID, "")
-	cleared, err = repo.SetRecordArchived(ctx, admin, project.ID, cleared.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, cleared.ID), false)
+	cleared, err = setWorkItemArchived(repo, ctx, admin, project.ID, cleared.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, cleared.ID), false)
 	must(t, err)
 	projectedDate(cleared.ID, date.Format(time.DateOnly))
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, cleared.ID, store.UpdateRecordInput{

@@ -41,7 +41,7 @@ func scanRecordRecycleBinEntry(row scanner) (RecordRecycleBinEntry, error) {
 	return entry, err
 }
 
-func (s *Store) RecordRecycleBin(ctx context.Context, actor Principal, projectID string, input RecordPageQuery) (RecordRecycleBinPage, error) {
+func (s *Store) recordRecycleBinQuery(ctx context.Context, actor Principal, projectID string, input RecordPageQuery) (RecordRecycleBinPage, error) {
 	if actor.IsApplication() {
 		return RecordRecycleBinPage{}, applicationOperationForbidden()
 	}
@@ -93,7 +93,7 @@ func (s *Store) RecordRecycleBin(ctx context.Context, actor Principal, projectID
 	return page, tx.Commit()
 }
 
-func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) error {
+func (s *Store) deleteRecordCommand(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) error {
 	ctx = s.withNotificationWriter(ctx)
 	return s.writeRecordRecycleBin(ctx, actor, projectID, recordID, revision, func(access recordAccess) error {
 		record, err := access.loadRecordRecycleTarget(ctx, recordID, false)
@@ -119,7 +119,7 @@ func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, re
 	})
 }
 
-func (s *Store) RestoreRecordFromRecycleBin(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) (RecordRecycleBinEntry, error) {
+func (s *Store) restoreRecordFromRecycleBinCommand(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) (RecordRecycleBinEntry, error) {
 	ctx = s.withNotificationWriter(ctx)
 	var entry RecordRecycleBinEntry
 	err := s.writeRecordRecycleBin(ctx, actor, projectID, recordID, revision, func(access recordAccess) error {

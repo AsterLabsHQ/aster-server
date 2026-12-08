@@ -47,7 +47,7 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	for _, record := range []store.Record{archivedControl, deletedArchived} {
-		_, err = repo.SetRecordArchived(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), true)
+		_, err = setWorkItemArchived(repo, ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), true)
 		must(t, err)
 	}
 	before, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(editor), project.ID, liveSource.ID, workitemfixture.RecordLinkQueryInput{})

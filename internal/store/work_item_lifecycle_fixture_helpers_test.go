@@ -51,7 +51,7 @@ func recycleFixtureRevision(t *testing.T, repo *store.Store, principal store.Pri
 	t.Helper()
 	cursor := ""
 	for {
-		page, err := repo.RecordRecycleBin(t.Context(), principal, projectID, store.RecordPageQuery{Cursor: cursor})
+		page, err := readWorkItemRecycleBin(repo, t.Context(), principal, projectID, store.RecordPageQuery{Cursor: cursor})
 		if err != nil {
 			requireLifecycleFixtureDomainError(t, err)
 			return unmatchedWorkItemRevision

@@ -49,7 +49,7 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	empty := create("bug", "Echo", nil, true)
 	private := create("requirement", "Delta%", nil, false)
 	archived := create("bug", "Delta%", nil, false)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	query := func(actor store.Principal, input store.RecordQueryInput) store.RecordQueryPage {
 		t.Helper()

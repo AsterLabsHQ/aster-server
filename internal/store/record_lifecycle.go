@@ -28,7 +28,7 @@ func recordPageLimit(limit int) (int, error) {
 	return limit, nil
 }
 
-func (s *Store) SetRecordArchived(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision, archived bool) (Record, error) {
+func (s *Store) setRecordArchivedCommand(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision, archived bool) (Record, error) {
 	ctx = s.withNotificationWriter(ctx)
 	if actor.IsApplication() {
 		return Record{}, applicationOperationForbidden()

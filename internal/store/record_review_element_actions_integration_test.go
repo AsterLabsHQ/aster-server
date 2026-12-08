@@ -91,13 +91,13 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	}
 	restore := func(id string) {
 		t.Helper()
-		page, err := repo.RecordRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{})
+		page, err := readWorkItemRecycleBin(repo, ctx, admin, project.ID, store.RecordPageQuery{})
 		must(t, err)
 		index := slices.IndexFunc(page.Items, func(item store.RecordRecycleBinEntry) bool { return item.ID == id })
 		if index < 0 {
 			t.Fatalf("element %s was not in the recycle bin: %+v", id, page)
 		}
-		_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, id, page.Items[index].Revision)
+		_, err = restoreWorkItemFromRecycleBin(repo, ctx, admin, project.ID, id, page.Items[index].Revision)
 		must(t, err)
 	}
 	confirm := func(attempt int) error {
@@ -109,7 +109,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	}
 
 	requiredID := readBinding("required", "attached")
-	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, requiredID, lifecycleFixtureRevision(t, repo, admin, project.ID, requiredID)),
+	requireDomainError(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, requiredID, lifecycleFixtureRevision(t, repo, admin, project.ID, requiredID)),
 		http.StatusConflict, "record_delete_blocked")
 	requireDomainError(t, trim(other, requiredID), http.StatusForbidden, "record_lifecycle_topology_authority_required")
 	requireDomainError(t, trim(admin, readBinding("fixed", "attached")), http.StatusConflict, "review_element_not_trimmable")

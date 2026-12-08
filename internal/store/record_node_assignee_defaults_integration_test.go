@@ -131,7 +131,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	if !(created < firstDefault && lastDefault < activated && defaults == 4 && redacted == defaults) {
 		t.Fatalf("default event sequencing or visibility invalid: %d, %d, %d, %d, %d, %d", created, firstDefault, lastDefault, activated, defaults, redacted)
 	}
-	cleared, err := repo.SetRecordNodeAssignees(ctx, owner, project.ID, item.ID, "intake", store.SetRecordNodeAssigneesInput{Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, item.ID, "intake", ""), MemberIDs: []string{}})
+	cleared, err := setWorkItemNodeAssignees(repo, ctx, owner, project.ID, item.ID, "intake", store.SetRecordNodeAssigneesInput{Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, item.ID, "intake", ""), MemberIDs: []string{}})
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: cleared.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}})
 	must(t, err)

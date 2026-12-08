@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"ones.local/backend/internal/workitemkit"
 )
@@ -19,12 +18,6 @@ const (
 	maxNodeIntentBytes = 1 << 18
 )
 
-type RecordNodeIntentReceipt struct {
-	ID         string    `json:"id"`
-	AcceptedAt time.Time `json:"acceptedAt"`
-	ExpiresAt  time.Time `json:"expiresAt"`
-}
-
 type nodeIntentPlan struct {
 	operation        string
 	idempotencyKey   string
@@ -33,7 +26,7 @@ type nodeIntentPlan struct {
 	notification     *notificationNodeIntentProof
 }
 
-func (s *Store) EnqueueRecordNodeIntent(ctx context.Context, actor Principal, projectID, recordID, nodeID,
+func (s *Store) enqueueRecordNodeIntentCommand(ctx context.Context, actor Principal, projectID, recordID, nodeID,
 	key string, input RecordNodeActionInput,
 ) (RecordNodeIntentReceipt, error) {
 	if !ValidWorkItemID(recordID) || !configIdentifier.MatchString(nodeID) {
@@ -49,7 +42,7 @@ func (s *Store) EnqueueRecordNodeIntent(ctx context.Context, actor Principal, pr
 	})
 }
 
-func (s *Store) EnqueueRecordNodeIntentBatch(ctx context.Context, actor Principal, projectID string,
+func (s *Store) enqueueRecordNodeIntentBatchCommand(ctx context.Context, actor Principal, projectID string,
 	input RecordBatchNodeActionInput,
 ) (RecordNodeIntentReceipt, error) {
 	plan, err := prepareRecordBatchNodeActions(actor, projectID, input)
@@ -64,7 +57,7 @@ func (s *Store) EnqueueRecordNodeIntentBatch(ctx context.Context, actor Principa
 	})
 }
 
-func (s *Store) PreviewRecordNodeIntentBatch(ctx context.Context, actor Principal, projectID string,
+func (s *Store) previewRecordNodeIntentBatchCommand(ctx context.Context, actor Principal, projectID string,
 	input RecordBatchNodeActionInput,
 ) (RecordBatchUpdatePreview, error) {
 	if actor.IsApplication() {
@@ -299,56 +292,16 @@ func authorizeNodeIntentWrite(ctx context.Context, tx *sql.Tx, actor Principal, 
 	return loadNodeActionMemberAccess(ctx, tx, actor, projectID)
 }
 
-func (s *Store) WithdrawRecordNodeIntent(ctx context.Context, actor Principal, projectID, id string) (RecordNodeIntentReceipt, error) {
-	ctx = s.withNotificationWriter(ctx)
-	if !ValidWorkItemID(id) {
-		return RecordNodeIntentReceipt{}, invalid("invalid_identifier", "节点提交标识无效")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return RecordNodeIntentReceipt{}, err
-	}
-	defer tx.Rollback()
+// authorizeNodeIntentWithdrawal checks, inside the workitem domain's
+// withdrawal transaction, that actor may withdraw its own pending intents.
+func authorizeNodeIntentWithdrawal(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) error {
 	if _, err := recordAuthorizationContext(tx, actor, projectID, "node_attempt.withdraw_intent"); err != nil {
-		return RecordNodeIntentReceipt{}, err
+		return err
 	}
 	access, _, err := authorizeNodeIntentWrite(ctx, tx, actor, projectID)
 	if err != nil {
-		return RecordNodeIntentReceipt{}, err
-	}
-	if _, err := access.nodeIntentMemberFence(ctx); err != nil {
-		return RecordNodeIntentReceipt{}, err
-	}
-	var receipt RecordNodeIntentReceipt
-	err = tx.QueryRowContext(ctx, `SELECT id::text,accepted_at,expires_at FROM record_node_intents
-        WHERE (tenant_id,project_id,id,actor_member_id)=($1,$2,$3,$4) FOR UPDATE`, actor.TenantID, projectID, id, actor.MemberID).
-		Scan(&receipt.ID, &receipt.AcceptedAt, &receipt.ExpiresAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return RecordNodeIntentReceipt{}, missing("node_intent_not_found", "节点提交不存在或无法访问")
-	}
-	if err != nil {
-		return RecordNodeIntentReceipt{}, err
-	}
-	intentWriter, err := recordNodeIntentWriterFrom(ctx)
-	if err != nil {
-		return RecordNodeIntentReceipt{}, err
-	}
-	affected, err := intentWriter.WithdrawNodeIntentTx(ctx, tx, actor.TenantID, projectID, id)
-	if err != nil {
-		return RecordNodeIntentReceipt{}, err
-	}
-	if affected != 0 {
-		if err := clearNodeIntentPayload(ctx, tx, nodeIntentCoordinate{tenantID: actor.TenantID, projectID: projectID, id: id}); err != nil {
-			return RecordNodeIntentReceipt{}, err
-		}
-	}
-	return receipt, tx.Commit()
-}
-
-func clearNodeIntentPayload(ctx context.Context, tx *sql.Tx, coordinate nodeIntentCoordinate) error {
-	intentWriter, err := recordNodeIntentWriterFrom(ctx)
-	if err != nil {
 		return err
 	}
-	return intentWriter.ClearNodeIntentPayloadTx(ctx, tx, coordinate.tenantID, coordinate.projectID, coordinate.id)
+	_, err = access.nodeIntentMemberFence(ctx)
+	return err
 }

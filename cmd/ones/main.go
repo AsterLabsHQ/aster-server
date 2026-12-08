@@ -246,7 +246,8 @@ func run(args []string) (runErr error) {
 			definition.WithCrossSpaceHooks(crossSpace.Hooks()),
 		)
 		imports := api.NewImportExportService(txManager, repo)
-		stopWorkers := startWorkflowJobs(processContext, repo, crossSpace, definitions, imports)
+		workItems := api.NewWorkItemService(txManager, repo)
+		stopWorkers := startWorkflowJobs(processContext, repo, crossSpace, definitions, imports, workItems)
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -415,12 +416,13 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	imports := api.NewImportExportService(txManager, repo)
 	apiConfig.ImportExport = imports
 	apiConfig.Review = api.NewReviewService(txManager, repo)
-	apiConfig.WorkItem = api.NewWorkItemService(txManager, repo)
+	workItems := api.NewWorkItemService(txManager, repo)
+	apiConfig.WorkItem = workItems
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopWorkers := startWorkflowJobs(context.Background(), repo, crossSpace, definitions, imports)
+		stopWorkers := startWorkflowJobs(context.Background(), repo, crossSpace, definitions, imports, workItems)
 		defer stopWorkers()
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "process configured", cfg.LogAttrs()...)

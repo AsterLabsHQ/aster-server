@@ -122,7 +122,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	withdrawn := create("打开批次后不再符合条件", "true", "false")
 	create("执行应用无权查看", "true", "true")
 	archived := create("归档的工作项", "true", "false")
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	day := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour)
 	schedule := map[string]any{"frequency": "day", "every": 1, "startDate": day.Format(time.DateOnly), "localTime": "08:00", "timeZone": "UTC"}

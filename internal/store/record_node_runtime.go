@@ -19,7 +19,7 @@ const (
 	nodeReviewOpinionHistoryField       = "node_review_opinion"
 )
 
-func (s *Store) RecordNodeSubmissionFlow(ctx context.Context, actor Principal, projectID, recordID string) (RecordNodeFlow, error) {
+func (s *Store) recordNodeSubmissionFlowQuery(ctx context.Context, actor Principal, projectID, recordID string) (RecordNodeFlow, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return RecordNodeFlow{}, err

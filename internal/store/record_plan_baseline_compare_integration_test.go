@@ -67,7 +67,7 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 		AssigneeIDs: []string{"zhou", "chen"},
 	})
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, tRemove.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, tRemove.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, tRemove.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, tRemove.ID), true)
 	must(t, err)
 	tNew, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "新增任务",
@@ -169,8 +169,8 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Delete both the visible task and the restricted secret task into recycle bin.
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, tDelVisible.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, tDelVisible.ID)))
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, tSecret.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, tSecret.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, tDelVisible.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, tDelVisible.ID)))
+	must(t, deleteWorkItemRecord(repo, ctx, admin, project.ID, tSecret.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, tSecret.ID)))
 
 	viewerAfterDel, err := repo.CompareRecordPlanBaselines(ctx, viewer, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
 		BaselineID: b3.ID,

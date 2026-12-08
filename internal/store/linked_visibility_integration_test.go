@@ -144,10 +144,10 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 			t.Fatalf("linked work items leaked through relationships or rollup: %+v %+v", links, rollups)
 		}
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, first.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, first.ID), true)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, first.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, first.ID), true)
 	must(t, err)
 	assertRead(zhou, task.ID, false)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, first.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, first.ID), false)
+	_, err = setWorkItemArchived(repo, ctx, admin, project.ID, first.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, first.ID), false)
 	must(t, err)
 	assertRead(zhou, task.ID, true)
 	configuration, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), project.ID)

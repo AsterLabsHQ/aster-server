@@ -66,7 +66,7 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 	create(second, "bug", "ignore search", nil)
 	create(first, "requirement", "keep hidden", nil)
 	archived := create(first, "bug", "keep archived", nil)
-	_, err := repo.SetRecordArchived(ctx, admin, first.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, first.ID, archived.ID), true)
+	_, err := setWorkItemArchived(repo, ctx, admin, first.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, first.ID, archived.ID), true)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `UPDATE records SET created_at='2026-01-01T01:00:00Z' WHERE id IN ($1,$2)`, firstKeep.ID, secondKeep.ID)
 	must(t, err)

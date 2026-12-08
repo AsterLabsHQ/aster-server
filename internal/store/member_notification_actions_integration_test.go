@@ -91,7 +91,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	for _, member := range []store.Principal{owner, other} {
 		must(t, workItemServiceForTest(repo).SetRecordFollower(ctx, workItemActorForTest(member), project.ID, item.ID, "", true))
 	}
-	_, err = repo.SetRecordNodeAssignees(ctx, admin, project.ID, item.ID, "review",
+	_, err = setWorkItemNodeAssignees(repo, ctx, admin, project.ID, item.ID, "review",
 		store.SetRecordNodeAssigneesInput{Revision: requireNodeState(t, flow, "review", "active").AssigneeRevision, MemberIDs: []string{owner.MemberID}})
 	must(t, err)
 	ownerRevision := func() store.RecordNodeRevision {
@@ -298,7 +298,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	command := store.RecordNodeActionInput{Revision: action.Revision, Attempt: action.Attempt, Action: action.Action,
 		TargetNodeID: action.TargetNodeID, Reason: "返工"}
 	enqueueFrom := func(actor store.Principal, key, token string, input store.RecordNodeActionInput) (store.RecordNodeIntentReceipt, error) {
-		return repo.EnqueueRecordNodeNotificationIntent(ctx, actor, project.ID, item.ID, action.NodeID, key, token, input)
+		return enqueueWorkItemNodeNotificationIntent(repo, ctx, actor, project.ID, item.ID, action.NodeID, key, token, input)
 	}
 	_, err = enqueueFrom(other, "from-notification", action.Token, command)
 	requireStatus(t, err, http.StatusNotFound)
@@ -315,10 +315,10 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	requireStatus(t, err, http.StatusNotFound)
 	receipt, err := enqueueFrom(owner, "from-notification", action.Token, command)
 	must(t, err)
-	beforeWorker, err := repo.RecordNodeSubmissionFlow(ctx, owner, project.ID, item.ID)
+	beforeWorker, err := readWorkItemNodeSubmissionFlow(repo, ctx, owner, project.ID, item.ID)
 	must(t, err)
 	requireNodeState(t, beforeWorker, "review", "active")
-	worked, err := repo.RunNextRecordNodeIntent(ctx)
+	worked, err := runNextWorkItemNodeIntent(repo, ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("notification submission was not due")
