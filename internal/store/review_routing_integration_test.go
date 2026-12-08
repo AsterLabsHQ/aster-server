@@ -124,7 +124,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 				if element.BindingID != "api" {
 					continue
 				}
-				record, err := repo.Record(ctx, admin, project.ID, element.RecordID)
+				record, err := readWorkItemRecord(repo, ctx, admin, project.ID, element.RecordID)
 				must(t, err)
 				_, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision,
 					RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})

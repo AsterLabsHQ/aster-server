@@ -75,7 +75,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	if applyErr == nil {
 		t.Fatal("expected second task creation to fail")
 	}
-	workspace, err := repo.Workspace(ctx, actor, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, actor, project.ID)
 	must(t, err)
 	if len(workspace.Records) != 1 || workspace.Records[0].ID != parent.ID {
 		t.Fatalf("failed application left partially generated tasks: %+v", workspace.Records)
@@ -130,7 +130,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		first.Schedule.EstimateMinutes == nil || *first.Schedule.EstimateMinutes != estimate {
 		t.Fatalf("wrong dependency or estimate: %+v", result)
 	}
-	workspace, err = repo.Workspace(ctx, actor, project.ID)
+	workspace, err = readWorkItemWorkspace(repo, ctx, actor, project.ID)
 	must(t, err)
 	for _, item := range workspace.Records {
 		if item.ID == second.ID && !reflect.DeepEqual(item.PredecessorIDs, second.PredecessorIDs) {
@@ -160,7 +160,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	must(t, err)
 	clonedTemplates, err := repo.TaskTemplates(ctx, actor, clone.ID)
 	must(t, err)
-	cloneWorkspace, err := repo.Workspace(ctx, actor, clone.ID)
+	cloneWorkspace, err := readWorkItemWorkspace(repo, ctx, actor, clone.ID)
 	must(t, err)
 	if !reflect.DeepEqual(clonedTemplates, config.TaskTemplates) || len(cloneWorkspace.Records) != 0 {
 		t.Fatalf("project template copy should inherit task rules: %+v", clonedTemplates)

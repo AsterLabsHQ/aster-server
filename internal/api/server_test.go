@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -33,6 +34,10 @@ import (
 )
 
 const testToken = domainidentity.MemberAccessTokenPrefix + "test-only-key-not-for-deployment"
+
+type itemList[T any] struct {
+	Items []T `json:"items"`
+}
 
 type testStore struct {
 	Store
@@ -93,6 +98,31 @@ func TestProjectCredentialSelectsIdentity(t *testing.T) {
 	}
 	if len(data.projectPrincipal.RequestID) != 32 {
 		t.Fatal("missing request ID")
+	}
+}
+
+func TestHealthCheckUsesInjectedProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		probe  func(context.Context) error
+		status int
+		body   string
+	}{
+		{"nil probe unavailable", nil, http.StatusServiceUnavailable, `"status":"unavailable"`},
+		{"failing probe unavailable", func(context.Context) error { return errors.New("db down") }, http.StatusServiceUnavailable, `"status":"unavailable"`},
+		{"healthy probe ok", func(context.Context) error { return nil }, http.StatusOK, `"status":"ok"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := kratoshttp.NewServer()
+			if err := Register(server, &testStore{}, Config{HealthCheck: tc.probe}); err != nil {
+				t.Fatal(err)
+			}
+			res := httptest.NewRecorder()
+			server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+			if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.body) {
+				t.Fatalf("GET /healthz got %d %s, want %d %s", res.Code, res.Body.String(), tc.status, tc.body)
+			}
+		})
 	}
 }
 
@@ -287,6 +317,8 @@ type crossSpaceTestService = crossspaceapi.Service
 type definitionTestService = definitionapi.Service
 
 type viewsWriteTestService = viewsapi.WriteService
+
+type workItemTestService = workitemapi.Service
 
 func viewsActorPrincipal(actor viewskit.Actor) store.Principal {
 	return store.PrincipalFromViewsActor(actor)

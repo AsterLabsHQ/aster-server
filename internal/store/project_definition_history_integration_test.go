@@ -276,7 +276,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 		revision   int64
 		definition store.ProjectDefinition
 	}{{firstRecord, first, oldDefinition.Configuration}, {secondRecord, second, newDefinition.Configuration}} {
-		item, err := repo.Record(ctx, owner, project.ID, previous.item.ID)
+		item, err := readWorkItemRecord(repo, ctx, owner, project.ID, previous.item.ID)
 		must(t, err)
 		version, err := definitionServiceForTest(repo).ProjectDefinitionRelease(ctx, definitionActorForTest(owner), project.ID, previous.revision)
 		must(t, err)

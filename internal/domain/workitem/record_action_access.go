@@ -1,0 +1,276 @@
+package workitem
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+
+	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit/configmodel"
+)
+
+type recordActionAccess struct {
+	policy          configmodel.WorkItemActionPolicy
+	creatorMemberID string
+}
+
+type recordRoleDefaultsSnapshot struct {
+	revision int64
+	bindings map[string][]string
+}
+
+func (access recordAccess) loadRecordRoleDefaults(ctx context.Context) (*recordRoleDefaultsSnapshot, error) {
+	snapshot := access.roleDefaults
+	if snapshot == nil {
+		snapshot = &recordRoleDefaultsSnapshot{}
+	}
+	if snapshot.bindings == nil {
+		bindings, err := loadProjectRoleDefaultBindings(ctx, access.tx, access.actor.TenantID(), access.projectID)
+		if err != nil {
+			return nil, err
+		}
+		snapshot.revision = bindings.Revision
+		snapshot.bindings = make(map[string][]string, len(bindings.Bindings))
+		for _, binding := range bindings.Bindings {
+			snapshot.bindings[binding.Key] = binding.MemberIDs
+		}
+	}
+	return snapshot, nil
+}
+
+func fieldDefinitionAccess(field configmodel.Field) recordFieldAccess {
+	return recordFieldAccess{
+		id:    field.ID,
+		read:  recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs},
+		write: recordFieldGrant{roles: field.WriteRoleIDs, groups: field.WriteGroupIDs},
+	}
+}
+
+func (access recordAccess) allowsRecordField(ctx context.Context, record Record, grant recordFieldGrant, lock bool) (bool, error) {
+	if access.admin || (len(grant.roles) == 0 && len(grant.groups) == 0) {
+		return true, nil
+	}
+	memberID := access.memberID()
+	if memberID != "" && slices.ContainsFunc(grant.roles, func(id string) bool {
+		return slices.Contains(record.RoleAssignments[id], memberID)
+	}) {
+		return true, nil
+	}
+	return access.matchesGroups(ctx, grant.groups, lock)
+}
+
+func (access recordAccess) readableRecordFieldIDs(ctx context.Context, record Record) (map[string]bool, error) {
+	if access.admin {
+		return nil, nil
+	}
+	fields, err := access.fieldPolicies(ctx, record.TypeID)
+	if err != nil {
+		return nil, err
+	}
+	readable := make(map[string]bool, len(fields))
+	for id, field := range fields {
+		allowed, err := access.allowsRecordField(ctx, record, field.read, false)
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			readable[id] = true
+		}
+	}
+	return readable, nil
+}
+
+func (access recordAccess) projectRecordFieldValues(ctx context.Context, record Record, values map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	if access.admin || len(values) == 0 {
+		return values, nil
+	}
+	readable, err := access.readableRecordFieldIDs(ctx, record)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]json.RawMessage, len(values))
+	for id, value := range values {
+		if readable[id] {
+			result[id] = value
+		}
+	}
+	return result, nil
+}
+
+func (access recordAccess) projectFieldForm(ctx context.Context, record Record, form *configmodel.RecordTransitionForm) (*configmodel.RecordTransitionForm, error) {
+	if access.admin || form == nil {
+		return form, nil
+	}
+	readable, err := access.readableRecordFieldIDs(ctx, record)
+	if err != nil {
+		return nil, err
+	}
+	projected := *form
+	projected.Fields = make([]configmodel.Field, 0, len(form.Fields))
+	for _, field := range form.Fields {
+		if !readable[field.ID] {
+			continue
+		}
+		allowed, err := access.allowsRecordField(ctx, record, fieldDefinitionAccess(field).read, false)
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			projected.Fields = append(projected.Fields, field)
+		}
+	}
+	return &projected, nil
+}
+
+func (access recordAccess) projectRecord(ctx context.Context, record Record) (Record, error) {
+	records := []Record{record}
+	if err := access.projectRecords(ctx, records); err != nil {
+		return Record{}, err
+	}
+	return records[0], nil
+}
+
+func (access recordAccess) projectRecords(ctx context.Context, records []Record) error {
+	if err := access.projectRecordsFormulaValues(ctx, records); err != nil {
+		return err
+	}
+	for i, record := range records {
+		projected, err := access.projectRecordAfterValues(ctx, record)
+		if err != nil {
+			return err
+		}
+		records[i] = projected
+	}
+	return nil
+}
+
+func (access recordAccess) projectRecordAfterValues(ctx context.Context, record Record) (Record, error) {
+	record.SetInactiveRoleIDs(nil)
+	if access.admin {
+		return record, nil
+	}
+	record.FlowTransitions = slices.Clone(record.FlowTransitions)
+	for index := range record.FlowTransitions {
+		transition := &record.FlowTransitions[index]
+		form, err := access.projectFieldForm(ctx, record, transition.Form)
+		if err != nil {
+			return Record{}, err
+		}
+		transition.Form = form
+	}
+	return access.projectRecordReferences(ctx, record)
+}
+
+func (access recordAccess) projectRecordReferences(ctx context.Context, record Record) (Record, error) {
+	if record.OwnerID == "" && len(record.PredecessorIDs) == 0 {
+		return record, nil
+	}
+	references := record.PredecessorIDs
+	if record.OwnerID != "" {
+		references = append(slices.Clone(references), record.OwnerID)
+	}
+	rows, err := access.tx.QueryContext(ctx, `SELECT r.id FROM records r WHERE r.tenant_id = $1 AND r.project_id = $2 AND `+
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Ref("false"), authzsql.NotDeleted)+` AND r.id = ANY($4::uuid[])`,
+		access.actor.TenantID(), access.projectID, access.memberID(), references)
+	visible, err := scanRows(rows, err, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+	if err != nil {
+		return Record{}, err
+	}
+	if !slices.Contains(visible, record.OwnerID) {
+		record.OwnerID = ""
+	}
+	record.PredecessorIDs = slices.DeleteFunc(slices.Clone(record.PredecessorIDs), func(id string) bool {
+		return !slices.Contains(visible, id)
+	})
+	return record, nil
+}
+
+func (access recordAccess) loadWorkItemRevisions(ctx context.Context, recordIDs []string, lifecycle authzsql.Lifecycle) (map[string]WorkItemRevision, error) {
+	if len(recordIDs) == 0 {
+		return map[string]WorkItemRevision{}, nil
+	}
+	targets := make([]workItemRevisionTarget, 0, len(recordIDs))
+	for _, id := range recordIDs {
+		targets = append(targets, workItemRevisionTarget{
+			workItemRevisionKey: workItemRevisionKey{projectID: access.projectID, recordID: id},
+			admin:               access.admin,
+		})
+	}
+	scoped, err := loadWorkItemRevisionScope(ctx, access.tx, access.actor, targets, lifecycle)
+	if err != nil {
+		return nil, err
+	}
+	revisions := make(map[string]WorkItemRevision, len(scoped))
+	for key, revision := range scoped {
+		revisions[key.recordID] = revision
+	}
+	return revisions, nil
+}
+
+// The current project policy applies even to records that retain an older workflow.
+func (access recordAccess) loadRecordActionAccess(ctx context.Context, recordID string) (recordActionAccess, error) {
+	if access.admin {
+		return recordActionAccess{}, nil
+	}
+	return access.loadCurrentRecordActionAccess(ctx, recordID)
+}
+
+func (access recordAccess) loadCurrentRecordActionAccess(ctx context.Context, recordID string) (recordActionAccess, error) {
+	var action recordActionAccess
+	var raw []byte
+	err := access.tx.QueryRowContext(ctx, `SELECT kind.action_policy, COALESCE(r.created_by_member_id, '')
+		FROM records r JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
+		WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.id=$3`, access.actor.TenantID(), access.projectID, recordID).
+		Scan(&raw, &action.creatorMemberID)
+	if err == nil && len(raw) != 0 {
+		err = json.Unmarshal(raw, &action.policy)
+	}
+	return action, err
+}
+
+func (action recordActionAccess) require(ctx context.Context, access recordAccess, record Record, rule *configmodel.WorkItemActionRule, lockGroups bool) error {
+	allowed, err := action.allows(ctx, access, record, rule, lockGroups)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return recordActionForbidden()
+	}
+	return nil
+}
+
+func (action recordActionAccess) allows(ctx context.Context, access recordAccess, record Record, rule *configmodel.WorkItemActionRule, lockGroups bool) (bool, error) {
+	return action.allowsAction(ctx, access, record, rule, lockGroups, false)
+}
+
+func (action recordActionAccess) allowsAction(ctx context.Context, access recordAccess, record Record, rule *configmodel.WorkItemActionRule, lockGroups, viewerGroups bool) (bool, error) {
+	return action.allowsActionWithGroups(access, record, rule, viewerGroups, func(groups []string) (bool, error) {
+		return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", groups, lockGroups)
+	})
+}
+
+func (action recordActionAccess) allowsActionWithGroups(access recordAccess, record Record, rule *configmodel.WorkItemActionRule, viewerGroups bool, matchGroups func([]string) (bool, error)) (bool, error) {
+	if access.admin || rule == nil {
+		return true, nil
+	}
+	if access.actor.IsApplication() {
+		return rule.Applications, nil
+	}
+	memberID := access.actor.MemberID()
+	if memberID == "" {
+		return false, nil
+	}
+	if (rule.ProjectEditors && access.projectEditor) || (rule.Creator && action.creatorMemberID == memberID) ||
+		(rule.Assignees && slices.Contains(record.AssigneeIDs, memberID)) ||
+		slices.ContainsFunc(rule.RoleIDs, func(roleID string) bool { return slices.Contains(record.RoleAssignments[roleID], memberID) }) {
+		return true, nil
+	}
+	if !access.projectEditor && !viewerGroups {
+		return false, nil
+	}
+	return matchGroups(rule.GroupIDs)
+}

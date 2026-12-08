@@ -65,7 +65,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}
 	myWorkContains := func(actor store.Principal) bool {
 		t.Helper()
-		page, err := repo.MyWork(ctx, actor, store.MyWorkQuery{})
+		page, err := readWorkItemMyWork(repo, ctx, actor, store.MyWorkQuery{})
 		must(t, err)
 		return slices.ContainsFunc(page.Items, func(work store.MyWorkItem) bool { return work.Record.ID == item.ID && work.Project.ID == project.ID })
 	}
@@ -135,7 +135,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	if audit != 1 || projected != 1 {
 		t.Fatalf("expected one internal audit and one redacted event for changed assignment; got %d and %d", audit, projected)
 	}
-	history, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
 	must(t, err)
 	if !slices.ContainsFunc(history.Items, func(entry store.RecordHistoryEntry) bool {
 		return entry.Type == "work_item.node_assignees_changed" && string(entry.Data) == `{"nodeId":"intake","workflowId":"delivery-flow"}`

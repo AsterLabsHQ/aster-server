@@ -207,7 +207,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		for _, row := range plan.Rows {
 			for _, generated := range row.GeneratedDeliverables {
 				if generated.BindingID == bindingID {
-					artifact, err := repo.Record(ctx, admin, project.ID, generated.RecordID)
+					artifact, err := readWorkItemRecord(repo, ctx, admin, project.ID, generated.RecordID)
 					must(t, err)
 					return artifact
 				}
@@ -217,7 +217,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		return store.Record{}
 	}
 	closeArtifact(project.ID, artifactFor("required"))
-	current, err := repo.Record(ctx, admin, project.ID, item.ID)
+	current, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)
 	current, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: current.Revision, Values: map[string]json.RawMessage{"evidence": json.RawMessage("null")},
@@ -246,7 +246,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	closeArtifact(project.ID, artifactFor("required-task"))
 	upstream, err := repo.CreateRecord(ctx, admin, originProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "工作项结束前置"}, "")
 	must(t, err)
-	current, err = repo.Record(ctx, admin, project.ID, item.ID)
+	current, err = readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)
 	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, project.ID, item.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: "record:" + item.ID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, item.ID, "record:"+item.ID), Kind: "finish_to_finish",
@@ -257,7 +257,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "review", confirm)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
 	submissionActions(read(owner, blocked.ID))
-	_, err = repo.Record(ctx, owner, originProject.ID, upstream.ID)
+	_, err = readWorkItemRecord(repo, ctx, owner, originProject.ID, upstream.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	beforeFinish := submissionActions(read(owner, blocked.ID))
 	must(t, admit(owner, beforeFinish, nil, false))

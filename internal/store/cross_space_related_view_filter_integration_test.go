@@ -189,7 +189,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	if len(raw.Items) != 5 {
 		t.Fatalf("direct relation list incorrectly inherited view filters: %+v", raw)
 	}
-	detail, err := repo.RecordDetailForm(ctx, member, source.ID, anchor.ID)
+	detail, err := readWorkItemRecordDetailForm(repo, ctx, member, source.ID, anchor.ID)
 	must(t, err)
 	runtime, err := json.Marshal(detail.DetailLayout)
 	must(t, err)

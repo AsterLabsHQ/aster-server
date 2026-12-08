@@ -44,21 +44,21 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	hidden, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "hidden-domain", Title: "schema-secret-record",
 		RoleAssignments: map[string][]string{"qa": {member.MemberID}}}, "")
 	must(t, err)
-	_, err = repo.Record(ctx, member, project.ID, hidden.ID)
+	_, err = readWorkItemRecord(repo, ctx, member, project.ID, hidden.ID)
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "schema-secret-field-record",
 		RoleAssignments: map[string][]string{"qa": {member.MemberID}}}, "")
 	must(t, err)
 	otherProject, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "目录授权范围外"})
 	must(t, err)
-	blank, err := repo.ProjectRecordSchema(ctx, admin, otherProject.ID)
+	blank, err := readWorkItemProjectRecordSchema(repo, ctx, admin, otherProject.ID)
 	must(t, err)
 	if blank.ConfigRevision != 1 || blank.Types == nil || len(blank.Types) != 0 || blank.Relations == nil || len(blank.Relations) != 0 {
 		t.Fatalf("blank schema must have a published revision and empty arrays: %+v", blank)
 	}
-	_, err = repo.ProjectRecordSchema(ctx, foreign, project.ID)
+	_, err = readWorkItemProjectRecordSchema(repo, ctx, foreign, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.ProjectRecordSchema(ctx, member, otherProject.ID)
+	_, err = readWorkItemProjectRecordSchema(repo, ctx, member, otherProject.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -71,18 +71,18 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	eventsOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeEventsRead})
-	_, err = repo.ProjectRecordSchema(ctx, eventsOnly, project.ID)
+	_, err = readWorkItemProjectRecordSchema(repo, ctx, eventsOnly, project.ID)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
-	_, err = repo.ProjectRecordSchema(ctx, app, otherProject.ID)
+	_, err = readWorkItemProjectRecordSchema(repo, ctx, app, otherProject.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
 	assertCatalog := func(revision int64, next bool) {
 		t.Helper()
-		public, err := repo.ProjectRecordSchema(ctx, member, project.ID)
+		public, err := readWorkItemProjectRecordSchema(repo, ctx, member, project.ID)
 		must(t, err)
-		byApp, err := repo.ProjectRecordSchema(ctx, app, project.ID)
+		byApp, err := readWorkItemProjectRecordSchema(repo, ctx, app, project.ID)
 		must(t, err)
-		full, err := repo.ProjectRecordSchema(ctx, admin, project.ID)
+		full, err := readWorkItemProjectRecordSchema(repo, ctx, admin, project.ID)
 		must(t, err)
 		if public.ConfigRevision != revision || full.ConfigRevision != revision || !reflect.DeepEqual(public, byApp) ||
 			len(public.Types) != 2 || len(full.Types) != 3 || len(public.Relations) != 1 || public.Relations[0].ID != "issue_requirement" ||
@@ -242,7 +242,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 		t.Fatalf("expected a pending config delivery before revocation: %+v", job)
 	}
 	must(t, openPlatformTestService(repo).RemoveApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, err = repo.ProjectRecordSchema(ctx, app, project.ID)
+	_, err = readWorkItemProjectRecordSchema(repo, ctx, app, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(eventsOnly), pull.ID, openplatformfixture.EventFeedQuery{Cursor: page.NextCursor})
 	requireDomainError(t, err, http.StatusGone, "event_subscription_revoked")
@@ -254,7 +254,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	must(t, openPlatformTestService(repo).FinishWebhookDelivery(ctx, *job, openplatformfixture.WebhookDeliveryResult{StatusCode: 204}))
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
 	must(t, err)
-	_, err = repo.ProjectRecordSchema(ctx, app, project.ID)
+	_, err = readWorkItemProjectRecordSchema(repo, ctx, app, project.ID)
 	must(t, err)
 	_, err = openPlatformTestService(repo).EventSubscriptionEvents(ctx, openPlatformEventActor(eventsOnly), pull.ID, openplatformfixture.EventFeedQuery{})
 	requireDomainError(t, err, http.StatusGone, "event_subscription_revoked")
@@ -264,7 +264,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'requirement','priority')`, admin.TenantID, project.ID)
 	must(t, err)
 	for _, reader := range []store.Principal{member, app, admin} {
-		schema, err := repo.ProjectRecordSchema(ctx, reader, project.ID)
+		schema, err := readWorkItemProjectRecordSchema(repo, ctx, reader, project.ID)
 		must(t, err)
 		exposed := slices.ContainsFunc(schema.Relations, func(relation store.Relation) bool { return relation.ID == "issue_requirement" })
 		if exposed != (reader == admin) {

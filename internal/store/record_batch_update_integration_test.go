@@ -116,7 +116,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	beforeFailedWrite := getAudit()
 	_, err = repo.ApplyRecordBatchUpdate(ctx, editor, project.ID, clear)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	first, err := repo.Record(ctx, owner, project.ID, records[0].ID)
+	first, err := readWorkItemRecord(repo, ctx, owner, project.ID, records[0].ID)
 	must(t, err)
 	if first.Revision != records[0].Revision || string(first.Values["notes"]) != `"原值"` || getAudit() != beforeFailedWrite {
 		t.Fatal("a stale later row left partial writes or events")
@@ -131,7 +131,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected receipt: %+v", result)
 	}
 	for i, item := range result.Items {
-		record, err := repo.Record(ctx, editor, project.ID, item.ID)
+		record, err := readWorkItemRecord(repo, ctx, editor, project.ID, item.ID)
 		must(t, err)
 		if item.Revision == clear.Items[i].Revision || record.WorkItemRevision != item.Revision || record.Values["notes"] != nil ||
 			len(record.AssigneeIDs) != 0 || record.Schedule != nil {
@@ -169,7 +169,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	_, err = repo.ApplyRecordBatchUpdate(ctx, editor, project.ID, linkedPatch)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	for _, item := range []store.Record{dependent, anchor} {
-		record, err := repo.Record(ctx, editor, project.ID, item.ID)
+		record, err := readWorkItemRecord(repo, ctx, editor, project.ID, item.ID)
 		must(t, err)
 		if record.Revision != item.Revision || len(record.AssigneeIDs) != 1 || record.Schedule == nil || getAudit() != beforeLinked {
 			t.Fatal("a later row revoked an earlier row's access without rolling back the batch")
@@ -195,18 +195,18 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	}
 	grantingPatch.PreviewHash = grantingPreview.PreviewHash
 	must(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(owner), project.ID, store.Link{RelationID: "anchor", SourceID: dependent.ID, TargetID: bridge.ID}))
-	_, err = repo.Record(ctx, editor, project.ID, dependent.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, dependent.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	beforeGrant := getAudit()
 	_, err = repo.ApplyRecordBatchUpdate(ctx, editor, project.ID, grantingPatch)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	untouched, err := repo.Record(ctx, editor, project.ID, anchor.ID)
+	untouched, err := readWorkItemRecord(repo, ctx, editor, project.ID, anchor.ID)
 	must(t, err)
 	if untouched.Revision != anchor.Revision || !slices.Equal(untouched.AssigneeIDs, anchor.AssigneeIDs) || getAudit() != beforeGrant {
 		t.Fatal("batch wrote a row that could grant access to another initially inaccessible row")
 	}
 	_, err = repo.UpdateRecord(ctx, editor, project.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision, AssigneeIDs: grantingPatch.AssigneeIDs})
 	must(t, err)
-	_, err = repo.Record(ctx, editor, project.ID, dependent.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, dependent.ID)
 	must(t, err)
 }

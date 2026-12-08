@@ -74,7 +74,7 @@ func TestCrossSpaceFlowExecutionOnPostgres(t *testing.T) {
 	must(t, err)
 	read := func(projectID, recordID string) store.Record {
 		t.Helper()
-		record, err := repo.Record(ctx, owner, projectID, recordID)
+		record, err := readWorkItemRecord(repo, ctx, owner, projectID, recordID)
 		must(t, err)
 		return record
 	}

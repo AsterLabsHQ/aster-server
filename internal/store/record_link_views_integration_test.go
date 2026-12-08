@@ -81,7 +81,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.CreateLinkInput{RelationID: "fixes", SourceID: anchor.ID, TargetID: item.ID})
 		must(t, err)
 	}
-	form, err := repo.RecordDetailForm(ctx, viewer, project.ID, anchor.ID)
+	form, err := readWorkItemRecordDetailForm(repo, ctx, viewer, project.ID, anchor.ID)
 	must(t, err)
 	runtime, err := json.Marshal(form.DetailLayout)
 	must(t, err)

@@ -108,7 +108,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	if depResult.ChangedCount != 1 {
 		t.Fatalf("administrator did not publish nested dependency: %+v", depResult)
 	}
-	child, err = repo.Record(ctx, publisher, project.ID, child.ID)
+	child, err = readWorkItemRecord(repo, ctx, publisher, project.ID, child.ID)
 	must(t, err)
 	removed, err := repo.UpdateRecordPlanTaskDependencies(ctx, publisher, project.ID, parent.ID, child.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, publisher, project.ID, parent.ID, "record:"+child.ID), Remove: []string{pred.ID},

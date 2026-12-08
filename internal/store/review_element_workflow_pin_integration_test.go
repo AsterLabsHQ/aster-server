@@ -57,7 +57,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected child conclusion pin: node=%s workflow=%s revision=%d epoch=%d", nodeID, workflowID, flowRevision, epoch)
 		}
 	}
-	child, err := repo.Record(ctx, admin, project.ID, generated().RecordID)
+	child, err := readWorkItemRecord(repo, ctx, admin, project.ID, generated().RecordID)
 	must(t, err)
 	assertPin(child.ID, projectConfig.Revision)
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision,
@@ -86,7 +86,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 
 	migrationInput := func(id, workflowID string) store.RecordWorkflowMigrationInput {
 		t.Helper()
-		record, err := repo.Record(ctx, admin, project.ID, id)
+		record, err := readWorkItemRecord(repo, ctx, admin, project.ID, id)
 		must(t, err)
 		return store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: id, ExpectedRevision: record.WorkItemRevision, TargetWorkflowID: workflowID}}}

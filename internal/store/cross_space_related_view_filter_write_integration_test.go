@@ -220,7 +220,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	before = counts()
 	_, err = crossSpace.ConfirmCrossSpaceRelatedViewAttach(ctx, store.CrossSpaceActorForTest(editor), left.ID, anchor.ID, guard, targets, preview.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, savedMismatch)
-	unchanged, err := repo.Record(ctx, admin, right.ID, adjustable.ID)
+	unchanged, err := readWorkItemRecord(repo, ctx, admin, right.ID, adjustable.ID)
 	must(t, err)
 	if actual := counts(); actual != before || unchanged.Revision != adjustable.Revision || string(unchanged.Values["ready-id"]) != "false" {
 		t.Fatalf("saved filter rejection persisted the preview's source adjustment, edge or events: counts=%v want=%v record=%+v", actual, before, unchanged)

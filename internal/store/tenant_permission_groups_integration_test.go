@@ -207,10 +207,10 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	credential := installLinkTestApplication(t, repo, admin, project, "权限组不可代替应用授权测试", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	_, err = repo.CreateRecordForm(ctx, editor, project.ID, "issue")
+	_, err = readWorkItemCreateRecordForm(repo, ctx, editor, project.ID, "issue")
 	must(t, err)
 	before := actionPolicyCounts(t, db, admin.TenantID, project.ID)
-	_, err = repo.CreateRecordForm(ctx, outsider, project.ID, "issue")
+	_, err = readWorkItemCreateRecordForm(repo, ctx, outsider, project.ID, "issue")
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
 	_, err = repo.CreateRecord(ctx, outsider, project.ID, create, "not-in-permission-group")
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
@@ -263,7 +263,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
 	_, err = repo.SetRecordArchived(ctx, editor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, actionPolicyDenied)
-	form, err := repo.RecordDetailForm(ctx, editor, project.ID, item.ID)
+	form, err := readWorkItemRecordDetailForm(repo, ctx, editor, project.ID, item.ID)
 	must(t, err)
 	if len(form.Fields) != 2 || slices.ContainsFunc(form.Fields, func(field store.RecordFormField) bool { return !field.ReadOnly }) {
 		t.Fatalf("member removal did not immediately change editable form capabilities: %+v", form)
@@ -401,7 +401,7 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *sto
 		})
 		return err
 	})
-	after, err := repo.Record(ctx, admin, project.ID, record.ID)
+	after, err := readWorkItemRecord(repo, ctx, admin, project.ID, record.ID)
 	must(t, err)
 	if after.Revision != record.Revision || string(after.Values["amount"]) != "10" {
 		t.Fatalf("field change committed after group revocation: %+v", after)
@@ -415,7 +415,7 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *sto
 		_, err := repo.UpdateRecord(ctx, editor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Title: &newTitle})
 		return err
 	})
-	after, err = repo.Record(ctx, admin, project.ID, record.ID)
+	after, err = readWorkItemRecord(repo, ctx, admin, project.ID, record.ID)
 	must(t, err)
 	if after.Revision != record.Revision || after.Title != record.Title {
 		t.Fatalf("type-restricted record change committed after group revocation: %+v", after)

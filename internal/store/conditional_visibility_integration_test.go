@@ -144,7 +144,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	checkVisibility := func(actor store.Principal, expected int, hidden ...string) {
 		t.Helper()
 		for _, id := range hidden {
-			found, err := repo.Record(ctx, actor, project.ID, id)
+			found, err := readWorkItemRecord(repo, ctx, actor, project.ID, id)
 			if err == nil {
 				t.Fatalf("conditionally denied record %q was visible to %s (application %v)", found.Title, actor.MemberID, actor.IsApplication())
 			}
@@ -154,7 +154,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 		must(t, err)
 		links, err := workItemServiceForTest(repo).ListRecordLinks(ctx, workItemActorForTest(actor), project.ID, shot.ID, workitemfixture.RecordLinkQueryInput{})
 		must(t, err)
-		rollups, err := repo.RecordRollups(ctx, actor, project.ID, shot.ID)
+		rollups, err := readWorkItemRecordRollups(repo, ctx, actor, project.ID, shot.ID)
 		must(t, err)
 		var count int
 		if len(rollups.Items) != 1 {
@@ -175,7 +175,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 		t.Fatalf("permission preview did not diagnose the conditional denial: %+v", visibility.Record)
 	}
 
-	memberWorkspace, err := repo.Workspace(ctx, zhou, project.ID)
+	memberWorkspace, err := readWorkItemWorkspace(repo, ctx, zhou, project.ID)
 	must(t, err)
 	if slices.ContainsFunc(memberWorkspace.Types, func(kind store.Type) bool { return len(kind.VisibilityRules) > 0 }) {
 		t.Fatal("member workspace exposed visibility rule expressions")
@@ -195,7 +195,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
 	var forbiddenRows int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE project_id = $1 AND title = '被条件拒绝的创建'`, project.ID).Scan(&forbiddenRows))
-	reloaded, err := repo.Record(ctx, app, project.ID, public.ID)
+	reloaded, err := readWorkItemRecord(repo, ctx, app, project.ID, public.ID)
 	must(t, err)
 	if forbiddenRows != 0 || reloaded.Revision != public.Revision {
 		t.Fatal("failed conditional write left a persisted change")

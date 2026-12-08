@@ -67,7 +67,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 		"labels": json.RawMessage(`[]`), "review-team": json.RawMessage(`[]`), "due-date": json.RawMessage(`"2026-02-27"`),
 	}}, "")
 	private := create(store.CreateRecordInput{TypeID: "private-record", Title: "权限记录", Values: map[string]json.RawMessage{"contact": json.RawMessage(`"zhou"`)}}, "")
-	_, err = repo.Record(ctx, reader, project.ID, private.ID)
+	_, err = readWorkItemRecord(repo, ctx, reader, project.ID, private.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
 	queryIDs := func(actor store.Principal, filter *store.RecordQueryFilter, viewID string, want ...string) {
@@ -138,13 +138,13 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	if string(updated.Values["contact"]) != `"lin"` || updated.Revision != item.Revision+1 {
 		t.Fatalf("historical reference did not survive applicable updates: %+v", updated)
 	}
-	historyBefore, err := repo.RecordHistory(ctx, admin, project.ID, empty.ID, store.RecordPageQuery{})
+	historyBefore, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, empty.ID, store.RecordPageQuery{})
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, empty.ID, store.UpdateRecordInput{Revision: empty.Revision, Values: map[string]json.RawMessage{
 		"review-team": json.RawMessage(`["lin"]`),
 	}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
-	unchanged, err := repo.RecordHistory(ctx, admin, project.ID, empty.ID, store.RecordPageQuery{})
+	unchanged, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, empty.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(unchanged.Items) != len(historyBefore.Items) || len(unchanged.Items) == 0 || unchanged.Items[0].ID != historyBefore.Items[0].ID {
 		t.Fatalf("rejected update wrote audit: %+v", unchanged.Items)
@@ -287,12 +287,12 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 			requireDomainError(t, invoke(), http.StatusBadRequest, "invalid_member_reference")
 			values["old-staff"], values["old-text"], values["old-choices"] = json.RawMessage(`"zhou"`), json.RawMessage(`"outside"`), json.RawMessage(`["outside"]`)
 			must(t, invoke())
-			live, err := repo.Record(t.Context(), admin, project.ID, record.ID)
+			live, err := readWorkItemRecord(repo, t.Context(), admin, project.ID, record.ID)
 			must(t, err)
 			if live.Revision != record.Revision+1 || string(live.Values["old-staff"]) != `"outside"` || live.Values["old-text"] != nil || live.Values["old-choices"] != nil {
 				t.Fatalf("a cross-kind form wrote live attributes: %+v", live.Values)
 			}
-			history, err := repo.RecordHistory(t.Context(), admin, project.ID, record.ID, store.RecordPageQuery{})
+			history, err := readWorkItemRecordHistory(repo, t.Context(), admin, project.ID, record.ID, store.RecordPageQuery{})
 			must(t, err)
 			for _, field := range []string{"old-staff", "old-text", "old-choices"} {
 				if !slices.ContainsFunc(history.Items, func(event store.RecordHistoryEntry) bool {

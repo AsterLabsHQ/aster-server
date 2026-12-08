@@ -60,7 +60,7 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 	decide := func(sourceID, key, outcome string) {
 		t.Helper()
 		id := bindingID(sourceID, key)
-		record, err := repo.Record(ctx, admin, project.ID, id)
+		record, err := readWorkItemRecord(repo, ctx, admin, project.ID, id)
 		must(t, err)
 		_, err = repo.UpdateRecord(ctx, admin, project.ID, id, store.UpdateRecordInput{
 			Revision: record.Revision, RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
@@ -128,7 +128,7 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 	// An archived element that still gates the node stays visible to a reader who can
 	// read it, as an unmet requirement.
 	lifecycle := createReview("归档要素")
-	archived, err := repo.Record(ctx, admin, project.ID, bindingID(lifecycle.ID, "pending"))
+	archived, err := readWorkItemRecord(repo, ctx, admin, project.ID, bindingID(lifecycle.ID, "pending"))
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)

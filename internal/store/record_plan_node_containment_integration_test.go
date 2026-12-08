@@ -101,7 +101,7 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 		t.Fatalf("apply changed unrelated plan settings: %+v", after.Settings)
 	}
 	for _, child := range []store.Record{first, second} {
-		current, err := repo.Record(ctx, editor, project.ID, child.ID)
+		current, err := readWorkItemRecord(repo, ctx, editor, project.ID, child.ID)
 		must(t, err)
 		if current.Revision != child.Revision || !reflect.DeepEqual(current.Schedule, child.Schedule) {
 			t.Fatalf("coverage touched a fixed child: %+v", current)

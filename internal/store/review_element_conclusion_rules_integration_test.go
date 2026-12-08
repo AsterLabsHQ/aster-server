@@ -69,7 +69,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	}
 	decide := func(id, option string) store.RecordNodeFlow {
 		t.Helper()
-		record, err := repo.Record(ctx, admin, project.ID, id)
+		record, err := readWorkItemRecord(repo, ctx, admin, project.ID, id)
 		must(t, err)
 		if !slices.Contains(record.RoleAssignments["owner"], admin.MemberID) {
 			_, err = repo.UpdateRecord(ctx, admin, project.ID, id, store.UpdateRecordInput{

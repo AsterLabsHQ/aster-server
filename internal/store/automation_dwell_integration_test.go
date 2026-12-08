@@ -84,7 +84,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	}
 	get := func(id string) store.Record {
 		t.Helper()
-		item, err := repo.Record(ctx, admin, project.ID, id)
+		item, err := readWorkItemRecord(repo, ctx, admin, project.ID, id)
 		must(t, err)
 		return item
 	}

@@ -235,7 +235,7 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 	must(t, err)
 	owner, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "隐去的计划", TypeID: "private-owner"}, "")
 	must(t, err)
-	_, err = repo.Record(ctx, viewer, project.ID, owner.ID)
+	_, err = readWorkItemRecord(repo, ctx, viewer, project.ID, owner.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 		Title: "有日期的任务", TypeID: "step", Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},

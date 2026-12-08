@@ -97,7 +97,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"hidden correction"`)},
 	})
 	must(t, err)
-	firstRecord, err := repo.Record(ctx, first, project.ID, item.ID)
+	firstRecord, err := readWorkItemRecord(repo, ctx, first, project.ID, item.ID)
 	must(t, err)
 	if _, visible := firstRecord.Values["private-note"]; visible || hidden.Revision == item.Revision ||
 		string(hidden.Values["private-note"]) != `"hidden correction"` || !reflect.DeepEqual(read(first), initial) {
@@ -177,7 +177,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		t.Fatal("saving identical data advanced the personal plan revision")
 	}
 	secondBeforeRoleChange := read(second)
-	currentRecord, err := repo.Record(ctx, admin, project.ID, item.ID)
+	currentRecord, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)
 	updated, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: currentRecord.Revision,
 		RoleAssignments: map[string][]string{"lead": {second.MemberID}, "developer": {first.MemberID}},
@@ -206,7 +206,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	must(t, err)
 	for _, workflowID := range []string{alternate.ID, config.Workflows[0].ID} {
 		beforeMigration := read(first)
-		currentRecord, err := repo.Record(ctx, admin, project.ID, item.ID)
+		currentRecord, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 		must(t, err)
 		migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentRecord.WorkItemRevision, TargetWorkflowID: workflowID}},

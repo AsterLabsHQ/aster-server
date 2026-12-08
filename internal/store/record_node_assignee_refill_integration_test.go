@@ -209,7 +209,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	private := create("受限候选人", "private", "", false)
 	private = setLine(private, shipmentLine)
 	assertRoster(private, "build", "inactive")
-	_, err = repo.Record(ctx, store.Principal{TenantID: owner.TenantID, MemberID: matched}, project.ID, private.ID)
+	_, err = readWorkItemRecord(repo, ctx, store.Principal{TenantID: owner.TenantID, MemberID: matched}, project.ID, private.ID)
 	requireStatus(t, err, http.StatusNotFound)
 
 	historic := create("已结束的节点", "routine", shipmentLine, false)
@@ -326,7 +326,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	}
 	_, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: batch.Values})
 	requireDomainError(t, err, http.StatusBadRequest, "node_assignee_default_limit")
-	current, err := repo.Record(ctx, owner, project.ID, item.ID)
+	current, err := readWorkItemRecord(repo, ctx, owner, project.ID, item.ID)
 	must(t, err)
 	if current.Revision != item.Revision || len(current.Values["extended"]) != 0 {
 		t.Fatalf("the rejected operations persisted part of the update: %+v", current)
@@ -347,7 +347,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	flow, err := repo.RecordNodeFlow(ctx, owner, project.ID, item.ID)
 	must(t, err)
 	assignees := requireNodeState(t, flow, "intake", "active").AssigneeIDs
-	current, err = repo.Record(ctx, owner, project.ID, item.ID)
+	current, err = readWorkItemRecord(repo, ctx, owner, project.ID, item.ID)
 	must(t, err)
 	if current.Revision != item.Revision+1 || len(result.Items) != 1 || result.Items[0].Revision != current.WorkItemRevision || len(assignees) != 50 {
 		t.Fatalf("batch apply did not commit an exact-limit roster in one revision: %+v, %d assignees", result, len(assignees))
@@ -415,7 +415,7 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 		Revision: item.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	must(t, err)
-	current, err := repo.Record(ctx, editor, retained.ID, item.ID)
+	current, err := readWorkItemRecord(repo, ctx, editor, retained.ID, item.ID)
 	must(t, err)
 	nodeFlow, err := repo.RecordNodeFlow(ctx, editor, retained.ID, item.ID)
 	must(t, err)

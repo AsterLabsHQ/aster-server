@@ -74,7 +74,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	}
 	inMyWork := func(actor store.Principal) bool {
 		t.Helper()
-		page, err := repo.MyWork(ctx, actor, store.MyWorkQuery{})
+		page, err := readWorkItemMyWork(repo, ctx, actor, store.MyWorkQuery{})
 		must(t, err)
 		return slices.ContainsFunc(page.Items, func(work store.MyWorkItem) bool {
 			return work.Record.ID == item.ID && work.Project.ID == project.ID
@@ -204,7 +204,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	cleared, err := set(admin, "intake", "lead", nodeAssigneeFixtureRevision(t, repo, admin, project.ID, item.ID, "intake", "lead"))
 	must(t, err)
 	assertIntake(cleared, admin.MemberID)
-	latest, err := repo.Record(ctx, admin, project.ID, item.ID)
+	latest, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)
 	if len(latest.RoleAssignments["lead"]) != 0 || !slices.Equal(latest.RoleAssignments["developer"], []string{admin.MemberID}) {
 		t.Fatalf("clearing one role altered another role on the old pin: %+v", latest.RoleAssignments)

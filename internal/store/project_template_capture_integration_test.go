@@ -276,7 +276,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		TemplateID: created.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
-	workspace, err := repo.Workspace(ctx, owner, clone.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, owner, clone.ID)
 	must(t, err)
 	if len(workspace.Records) != 0 || len(workspace.Members) != 1 {
 		t.Fatalf("instantiation copied source records, members, or unpublished definitions: %+v", workspace)

@@ -75,7 +75,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	}
 	archivePage := func() store.ArchivedRecordPage {
 		t.Helper()
-		page, err := repo.ArchivedRecords(ctx, viewer, project.ID, store.RecordPageQuery{})
+		page, err := readWorkItemArchivedRecords(repo, ctx, viewer, project.ID, store.RecordPageQuery{})
 		must(t, err)
 		return page
 	}
@@ -139,7 +139,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 		t.Fatalf("transition did not archive in the same revision using the pinned definition: %+v", archived)
 	}
 	assertArchiveTransitionEvents(t, db, owner, project.ID, archived, open, owner.MemberID)
-	_, err = repo.Record(ctx, owner, project.ID, archived.ID)
+	_, err = readWorkItemRecord(repo, ctx, owner, project.ID, archived.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	page := archivePage()
 	if !slices.ContainsFunc(page.Items, func(item store.Record) bool {
@@ -232,7 +232,7 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 		t.Fatalf("automation dry-run did not predict archive permissions: allowed=%+v restricted=%+v", allowTrial, denyTrial)
 	}
 	for _, item := range []store.Record{allowed, restricted, ordinary} {
-		current, err := repo.Record(ctx, owner, project.ID, item.ID)
+		current, err := readWorkItemRecord(repo, ctx, owner, project.ID, item.ID)
 		must(t, err)
 		if current.Status != review || current.Revision != item.Revision || current.ArchivedAt != nil {
 			t.Fatalf("automation preview changed a real record: %+v", current)
@@ -249,7 +249,7 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected automation receipts for archive permissions: allowed=%+v restricted=%+v", allowRuns, denyRuns)
 	}
 	for _, original := range []store.Record{allowed, restricted} {
-		current, err := repo.Record(ctx, owner, project.ID, original.ID)
+		current, err := readWorkItemRecord(repo, ctx, owner, project.ID, original.ID)
 		must(t, err)
 		if current.Status != review || current.Revision != original.Revision || current.ArchivedAt != nil {
 			t.Fatalf("denied archive committed part of the automation: %+v", current)
@@ -261,7 +261,7 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 		runs.Items[0].ResultRecordID != ordinary.ID || runs.Items[0].ID == "" {
 		t.Fatalf("ordinary automation did not run: %+v", runs)
 	}
-	current, err := repo.Record(ctx, owner, project.ID, ordinary.ID)
+	current, err := readWorkItemRecord(repo, ctx, owner, project.ID, ordinary.ID)
 	must(t, err)
 	if current.Status != accepted || current.Revision != ordinary.Revision+1 || current.ArchivedAt != nil {
 		t.Fatalf("ordinary automated transition did not remain active: %+v", current)

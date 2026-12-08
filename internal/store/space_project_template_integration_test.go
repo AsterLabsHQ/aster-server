@@ -157,7 +157,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 		views[0].StatusID != portable.StatusID || !reflect.DeepEqual(views[0].Columns, &columns) || views[0].Stale || views[0].AssigneeID != "" {
 		t.Fatalf("clone lost or copied nonportable views: %+v", views)
 	}
-	workspace, err := repo.Workspace(ctx, cloner, clone.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, cloner, clone.ID)
 	must(t, err)
 	if len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Members) != 1 || workspace.Members[0].ID != cloner.MemberID {
 		t.Fatalf("clone copied source project data or members: %+v", workspace)

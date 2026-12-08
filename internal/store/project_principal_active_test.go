@@ -67,7 +67,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 
 	assertReadableProject := func(actor store.Principal) {
 		t.Helper()
-		detail, err := repo.Record(ctx, actor, first.ID, target.ID)
+		detail, err := readWorkItemRecord(repo, ctx, actor, first.ID, target.ID)
 		must(t, err)
 		if detail.ID != target.ID {
 			t.Fatalf("incorrect record detail: %q", detail.ID)
@@ -92,12 +92,12 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(member), second.ID)
 	must(t, err)
-	history, err := repo.RecordHistory(ctx, member, first.ID, target.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, member, first.ID, target.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) == 0 {
 		t.Fatal("active project member cannot read record history")
 	}
-	work, err := repo.MyWork(ctx, member, store.MyWorkQuery{})
+	work, err := readWorkItemMyWork(repo, ctx, member, store.MyWorkQuery{})
 	must(t, err)
 	if len(work.Items) != 1 || work.Items[0].Record.ID != target.ID {
 		t.Fatalf("active member cannot read assigned work: %+v", work)
@@ -130,11 +130,11 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = definitionServiceForTest(repo).ProjectDefinitionDraft(ctx, definitionActorForTest(member), second.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.Record(ctx, member, first.ID, target.ID)
+	_, err = readWorkItemRecord(repo, ctx, member, first.ID, target.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = queryRecords(repo, ctx, member, first.ID, store.RecordQueryInput{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.RecordHistory(ctx, member, first.ID, target.ID, store.RecordPageQuery{})
+	_, err = readWorkItemRecordHistory(repo, ctx, member, first.ID, target.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.CreateRecord(ctx, member, first.ID, store.CreateRecordInput{TypeID: "bug", Title: "Denied write"}, "")
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
@@ -145,7 +145,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	if len(projects) != 0 {
 		t.Fatalf("suspended account can still enumerate projects: %+v", projects)
 	}
-	work, err = repo.MyWork(ctx, member, store.MyWorkQuery{})
+	work, err = readWorkItemMyWork(repo, ctx, member, store.MyWorkQuery{})
 	must(t, err)
 	if len(work.Items) != 0 {
 		t.Fatalf("suspended account can still enumerate assigned work: %+v", work)

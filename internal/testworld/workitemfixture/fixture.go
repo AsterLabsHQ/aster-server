@@ -78,6 +78,35 @@ type (
 	RecordValuesUpdateInput                = domainworkitem.RecordValuesUpdateInput
 	DetailTreeQueryInput                   = domainworkitem.DetailTreeQueryInput
 	LinkCollaborators                      = domainworkitem.LinkCollaborators
+	Schedule                               = domainworkitem.Schedule
+	RecordHierarchyParent                  = domainworkitem.RecordHierarchyParent
+	CreatedTaskTemplateApplication         = domainworkitem.CreatedTaskTemplateApplication
+	Record                                 = domainworkitem.Record
+	WorkItemSnapshot                       = domainworkitem.WorkItemSnapshot
+	Workspace                              = domainworkitem.Workspace
+	MyWorkQuery                            = domainworkitem.MyWorkQuery
+	MyWorkItem                             = domainworkitem.MyWorkItem
+	MyWorkPage                             = domainworkitem.MyWorkPage
+	ProjectRecordSchema                    = domainworkitem.ProjectRecordSchema
+	RecordSchemaType                       = domainworkitem.RecordSchemaType
+	RecordSchemaWorkflow                   = domainworkitem.RecordSchemaWorkflow
+	RecordForm                             = domainworkitem.RecordForm
+	RecordBusinessLineCreateForm           = domainworkitem.RecordBusinessLineCreateForm
+	RecordFormField                        = domainworkitem.RecordFormField
+	RecordFormCrossSpaceField              = domainworkitem.RecordFormCrossSpaceField
+	RecordRoleAppearanceOption             = domainworkitem.RecordRoleAppearanceOption
+	RecordDetailLayout                     = domainworkitem.RecordDetailLayout
+	RecordDetailTab                        = domainworkitem.RecordDetailTab
+	RecordDetailRelatedView                = domainworkitem.RecordDetailRelatedView
+	RecordDetailRelatedViewSource          = domainworkitem.RecordDetailRelatedViewSource
+	RecordDetailRelatedViewColumn          = domainworkitem.RecordDetailRelatedViewColumn
+	RecordRollups                          = domainworkitem.RecordRollups
+	RecordRollupItem                       = domainworkitem.RecordRollupItem
+	ArchivedRecordPage                     = domainworkitem.ArchivedRecordPage
+	RecordHistoryChange                    = domainworkitem.RecordHistoryChange
+	RecordHistoryActor                     = domainworkitem.RecordHistoryActor
+	RecordHistoryEntry                     = domainworkitem.RecordHistoryEntry
+	RecordHistoryPage                      = domainworkitem.RecordHistoryPage
 	Writer                                 = workitemkit.Writer
 )
 

@@ -150,7 +150,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	if !restoredRecord.Revision.Valid() {
 		t.Fatalf("recovery omitted its scoped work item revision: %+v", restoredRecord)
 	}
-	current, err := repo.Record(ctx, owner, project.ID, item.ID)
+	current, err := readWorkItemRecord(repo, ctx, owner, project.ID, item.ID)
 	must(t, err)
 	_, err = repo.UpdateWorkItem(ctx, owner, project.ID, item.ID, store.UpdateWorkItemInput{Revision: current.WorkItemRevision,
 		UpdateRecordInput: store.UpdateRecordInput{Status: &status},
@@ -285,7 +285,7 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {follower.MemberID}},
 	})
 	must(t, err)
-	_, err = repo.Record(ctx, removed, project.ID, item.ID)
+	_, err = readWorkItemRecord(repo, ctx, removed, project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	page, err := notifications.MemberNotifications(ctx, openPlatformSubject(follower), notificationfixture.MemberNotificationQuery{})
 	must(t, err)

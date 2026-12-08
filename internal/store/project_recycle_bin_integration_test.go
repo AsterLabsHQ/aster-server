@@ -32,12 +32,12 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "保留版本和工作项"}, "")
 	must(t, err)
-	original, err := repo.Workspace(ctx, owner, project.ID)
+	original, err := readWorkItemWorkspace(repo, ctx, owner, project.ID)
 	must(t, err)
 	if project.LifecycleRevision != 1 || original.Project.LifecycleRevision != 1 {
 		t.Fatalf("new project did not publish the active lifecycle revision: %+v / %+v", project, original.Project)
 	}
-	_, err = repo.Workspace(ctx, spaceAdmin, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, spaceAdmin, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	metadata, err := definitionServiceForTest(repo).ProjectLifecycle(ctx, definitionActorForTest(spaceAdmin), project.ID)
 	must(t, err)
@@ -65,7 +65,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	if _, err := definitionServiceForTest(repo).DeleteProject(ctx, definitionActorForTest(projectAdmin), project.ID, 1); err == nil {
 		t.Fatal("failed space outbox unexpectedly committed the project deletion")
 	}
-	workspace, err := repo.Workspace(ctx, owner, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, owner, project.ID)
 	must(t, err)
 	if workspace.Project.LifecycleRevision != 1 {
 		t.Fatalf("failed deletion changed project lifecycle: %+v", workspace.Project)
@@ -86,7 +86,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	if deleted.ID != project.ID || deleted.SpaceID != project.SpaceID || deleted.Revision != 2 || deleted.DeletedAt == nil || deleted.DeletedByMemberID != projectAdmin.MemberID {
 		t.Fatalf("invalid project tombstone: %+v", deleted)
 	}
-	_, err = repo.Workspace(ctx, owner, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, owner, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	metadata, err = definitionServiceForTest(repo).ProjectLifecycle(ctx, definitionActorForTest(spaceAdmin), project.ID)
 	must(t, err)
@@ -129,7 +129,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	if restored.Revision != 3 || restored.DeletedAt != nil || restored.DeletedByMemberID != "" {
 		t.Fatalf("invalid restored metadata: %+v", restored)
 	}
-	workspace, err = repo.Workspace(ctx, owner, project.ID)
+	workspace, err = readWorkItemWorkspace(repo, ctx, owner, project.ID)
 	must(t, err)
 	if workspace.Project.LifecycleRevision != 3 || workspace.ConfigRevision != original.ConfigRevision || len(workspace.Records) != 1 || workspace.Records[0].ID != record.ID {
 		t.Fatalf("restoration changed project data or configuration pin: %+v", workspace)

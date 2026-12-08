@@ -290,7 +290,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	if len(wantContributors) != 0 {
 		t.Fatalf("missing contributor from the same node: %+v", wantContributors)
 	}
-	activePrimary, err := repo.Record(ctx, admin, first.ID, primary.ID)
+	activePrimary, err := readWorkItemRecord(repo, ctx, admin, first.ID, primary.ID)
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, admin, first.ID, primary.ID, store.UpdateRecordInput{Revision: activePrimary.Revision,
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}}})
@@ -299,7 +299,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 
 	config, err := definitionServiceForTest(repo).Config(ctx, definitionActorForTest(admin), first.ID)
 	must(t, err)
-	current, err := repo.Record(ctx, admin, first.ID, additional.ID)
+	current, err := readWorkItemRecord(repo, ctx, admin, first.ID, additional.ID)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: additional.ID, ExpectedRevision: current.WorkItemRevision, TargetWorkflowID: alternateFlow}}}

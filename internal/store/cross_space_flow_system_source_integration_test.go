@@ -86,7 +86,7 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 	}
 	read := func(project store.Project, item store.Record) store.Record {
 		t.Helper()
-		result, err := repo.Record(ctx, owner, project.ID, item.ID)
+		result, err := readWorkItemRecord(repo, ctx, owner, project.ID, item.ID)
 		must(t, err)
 		return result
 	}

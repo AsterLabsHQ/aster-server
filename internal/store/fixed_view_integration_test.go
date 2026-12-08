@@ -182,7 +182,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 		t.Fatalf("expected one metadata-only view update event, found %d", emitted)
 	}
 	must(t, viewsServiceForTest(repo).DeleteView(ctx, viewsActorForTest(admin), project.ID, view.ID, updated.LifecycleRevision))
-	_, err = repo.Record(ctx, reader, project.ID, createdLater.ID)
+	_, err = readWorkItemRecord(repo, ctx, reader, project.ID, createdLater.ID)
 	must(t, err)
 	var remaining int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM project_view_records WHERE (tenant_id,project_id,view_id)=($1,$2,$3)`,

@@ -126,7 +126,7 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, installation, nil)
 	assertPage(query(app, mixedView, workitemfixture.RecordRelatedViewQuery{}), true, high.ID, low.ID)
 	assertPage(query(app, hiddenView, workitemfixture.RecordRelatedViewQuery{}), true)
-	form, err := repo.RecordDetailForm(ctx, member, project.ID, anchor.ID)
+	form, err := readWorkItemRecordDetailForm(repo, ctx, member, project.ID, anchor.ID)
 	must(t, err)
 	payload, err := json.Marshal([]any{form, head, tail})
 	must(t, err)

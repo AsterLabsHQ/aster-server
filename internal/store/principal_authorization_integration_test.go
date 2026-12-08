@@ -22,13 +22,13 @@ func TestRecordAuthorizationRejectsMixedAndUnverifiedSubjectsOnPostgres(t *testi
 	credential := installLinkTestApplication(t, repo, member, project, "Record reader", "viewer", scopes)
 	installation := issueEventTestPrincipal(t, repo, credential, scopes)
 	for _, actor := range []store.Principal{member, installation} {
-		actual, err := repo.Record(ctx, actor, project.ID, record.ID)
+		actual, err := readWorkItemRecord(repo, ctx, actor, project.ID, record.ID)
 		must(t, err)
 		if actual.ID != record.ID {
 			t.Fatalf("unexpected record: %s", actual.ID)
 		}
 		for _, projectID := range []string{"", " " + project.ID} {
-			_, err := repo.Record(ctx, actor, projectID, record.ID)
+			_, err := readWorkItemRecord(repo, ctx, actor, projectID, record.ID)
 			requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 		}
 	}
@@ -39,9 +39,9 @@ func TestRecordAuthorizationRejectsMixedAndUnverifiedSubjectsOnPostgres(t *testi
 	incomplete := installation
 	incomplete.InstallationID = ""
 	for _, actor := range []store.Principal{mixed, unverified, incomplete} {
-		_, err := repo.Record(ctx, actor, project.ID, record.ID)
+		_, err := readWorkItemRecord(repo, ctx, actor, project.ID, record.ID)
 		requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	}
-	_, err = repo.Record(ctx, store.Principal{TenantID: member.TenantID}, project.ID, record.ID)
+	_, err = readWorkItemRecord(repo, ctx, store.Principal{TenantID: member.TenantID}, project.ID, record.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 }

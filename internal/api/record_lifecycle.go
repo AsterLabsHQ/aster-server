@@ -35,25 +35,6 @@ func readRecordPageValues(ctx kratoshttp.Context, values url.Values, cursorLimit
 	return input, true
 }
 
-func (s service) archivedRecords(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readRecordPage(ctx)
-	if !ok {
-		return nil
-	}
-	page, err := s.storage.ArchivedRecords(ctx, actor, ctx.Vars().Get("projectId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	items := make([]store.WorkItemSnapshot, 0, len(page.Items))
-	for _, item := range page.Items {
-		items = append(items, store.WorkItemSnapshot{Record: item, Revision: item.WorkItemRevision})
-	}
-	return ctx.JSON(http.StatusOK, struct {
-		Items      []store.WorkItemSnapshot `json:"items"`
-		NextCursor string                   `json:"nextCursor,omitempty"`
-	}{Items: items, NextCursor: page.NextCursor})
-}
-
 func (s service) setRecordArchived(archived bool) func(kratoshttp.Context, store.Principal) error {
 	return func(ctx kratoshttp.Context, actor store.Principal) error {
 		revision, ok := readWorkItemLifecycleRevision(ctx)
@@ -67,22 +48,6 @@ func (s service) setRecordArchived(archived bool) func(kratoshttp.Context, store
 		}
 		return ctx.JSON(http.StatusOK, store.WorkItemSnapshot{Record: record, Revision: record.WorkItemRevision})
 	}
-}
-
-func (s service) recordHistory(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readRecordPage(ctx)
-	if !ok {
-		return nil
-	}
-	vars := ctx.Vars()
-	page, err := s.storage.RecordHistory(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	if page.Items == nil {
-		page.Items = []store.RecordHistoryEntry{}
-	}
-	return ctx.JSON(http.StatusOK, page)
 }
 
 func readWorkItemLifecycleRevision(ctx kratoshttp.Context) (store.WorkItemRevision, bool) {
@@ -99,16 +64,4 @@ func readWorkItemLifecycleRevision(ctx kratoshttp.Context) (store.WorkItemRevisi
 		return "", false
 	}
 	return input.Revision, true
-}
-
-func (s service) recordRollups(ctx kratoshttp.Context, actor store.Principal) error {
-	projectID, recordID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
-	if !validIdentifier(projectID) || !validIdentifier(recordID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or record identifier")
-	}
-	result, err := s.storage.RecordRollups(ctx, actor, projectID, recordID)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, result)
 }

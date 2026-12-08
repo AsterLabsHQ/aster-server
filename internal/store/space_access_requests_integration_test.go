@@ -180,7 +180,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("approval failed to add ordinary space membership: %+v", members)
 	}
-	_, err = repo.Workspace(ctx, applicant, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, applicant, project.ID)
 	requireStatus(t, err, http.StatusNotFound)
 
 	log, err := definitionServiceForTest(repo).SpaceAudit(ctx, definitionActorForTest(owner), space.ID, store.SpaceAuditQuery{})

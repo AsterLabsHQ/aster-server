@@ -116,7 +116,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	read := func(id string) store.Record {
 		t.Helper()
-		row, err := repo.Record(ctx, owner, project.ID, id)
+		row, err := readWorkItemRecord(repo, ctx, owner, project.ID, id)
 		must(t, err)
 		return row
 	}

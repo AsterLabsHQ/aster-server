@@ -47,14 +47,14 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, link)
 	must(t, err)
 
-	_, err = repo.Record(ctx, editor, project.ID, private.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, private.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.RecordHistory(ctx, editor, project.ID, private.ID, store.RecordPageQuery{})
+	_, err = readWorkItemRecordHistory(repo, ctx, editor, project.ID, private.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(editor), project.ID, link)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	requireDomainError(t, workItemServiceForTest(repo).DeleteLink(ctx, workItemActorForTest(editor), project.ID, link), http.StatusNotFound, "record_not_found")
-	workspace, err := repo.Workspace(ctx, editor, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, editor, project.ID)
 	must(t, err)
 	if len(workspace.Records) != 1 || workspace.Records[0].ID != public.ID || len(workspace.Links) != 0 {
 		t.Fatalf("workspace exposed a restricted item or link: %#v", workspace)
@@ -69,7 +69,7 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 
 	private, err = repo.SetRecordArchived(ctx, admin, project.ID, private.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, private.ID), true)
 	must(t, err)
-	archived, err := repo.ArchivedRecords(ctx, editor, project.ID, store.RecordPageQuery{Limit: 1})
+	archived, err := readWorkItemArchivedRecords(repo, ctx, editor, project.ID, store.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(archived.Items) != 0 || archived.NextCursor != "" {
 		t.Fatalf("archive pagination exposed a restricted item: %#v", archived)
@@ -80,23 +80,23 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	must(t, err)
 	private, err = repo.UpdateRecord(ctx, admin, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{editor.MemberID}})
 	must(t, err)
-	_, err = repo.Record(ctx, editor, project.ID, private.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, private.ID)
 	must(t, err)
-	privateHistory, err := repo.RecordHistory(ctx, editor, project.ID, private.ID, store.RecordPageQuery{Limit: 1})
+	privateHistory, err := readWorkItemRecordHistory(repo, ctx, editor, project.ID, private.ID, store.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(privateHistory.Items) != 1 || privateHistory.NextCursor == "" {
 		t.Fatalf("assigned member could not page through work item history: %+v", privateHistory)
 	}
 	_, err = repo.UpdateRecord(ctx, editor, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{}})
 	must(t, err)
-	_, err = repo.Record(ctx, editor, project.ID, private.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, private.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.RecordHistory(ctx, editor, project.ID, private.ID, store.RecordPageQuery{Limit: 1, Cursor: privateHistory.NextCursor})
+	_, err = readWorkItemRecordHistory(repo, ctx, editor, project.ID, private.ID, store.RecordPageQuery{Limit: 1, Cursor: privateHistory.NextCursor})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	creatorInput := store.CreateRecordInput{TypeID: "requirement", Title: "创建人可见"}
 	created, err := repo.CreateRecord(ctx, editor, project.ID, creatorInput, "")
 	must(t, err)
-	_, err = repo.Record(ctx, editor, project.ID, created.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, created.ID)
 	must(t, err)
 
 	secret := map[string]json.RawMessage{"evidence": json.RawMessage(`"internal edit"`)}
@@ -108,7 +108,7 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	must(t, err)
 	public, err = repo.UpdateRecord(ctx, editor, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: secret})
 	must(t, err)
-	history, err := repo.RecordHistory(ctx, editor, project.ID, public.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, editor, project.ID, public.ID, store.RecordPageQuery{})
 	must(t, err)
 	if !slices.ContainsFunc(history.Items, func(entry store.RecordHistoryEntry) bool {
 		return slices.ContainsFunc(entry.Changes, func(change store.RecordHistoryChange) bool {
@@ -121,21 +121,21 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 		Revision: public.Revision, RoleAssignments: map[string][]string{},
 	})
 	must(t, err)
-	result, err := repo.Record(ctx, editor, project.ID, public.ID)
+	result, err := readWorkItemRecord(repo, ctx, editor, project.ID, public.ID)
 	must(t, err)
 	retry, err := repo.CreateRecord(ctx, editor, project.ID, publicInput, "access-receipt")
 	must(t, err)
 	if result.Values["evidence"] != nil || retry.Values["evidence"] != nil || retry.ID != public.ID || retry.Revision != 1 {
 		t.Fatalf("field projection or creation receipt diverged: record=%#v retry=%#v", result, retry)
 	}
-	items, err := repo.MyWork(ctx, editor, store.MyWorkQuery{Limit: 100})
+	items, err := readWorkItemMyWork(repo, ctx, editor, store.MyWorkQuery{Limit: 100})
 	must(t, err)
 	if !slices.ContainsFunc(items.Items, func(item store.MyWorkItem) bool {
 		return item.Record.ID == public.ID && item.Record.Values["evidence"] == nil
 	}) {
 		t.Fatalf("my work did not project the public item: %#v", items)
 	}
-	history, err = repo.RecordHistory(ctx, editor, project.ID, public.ID, store.RecordPageQuery{})
+	history, err = readWorkItemRecordHistory(repo, ctx, editor, project.ID, public.ID, store.RecordPageQuery{})
 	must(t, err)
 	raw, err := json.Marshal(history)
 	must(t, err)
@@ -207,7 +207,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 		t.Fatalf("pinned answer entered the active field: %#v", record.Values)
 	}
 	for _, actor := range []store.Principal{editor, other} {
-		history, err := repo.RecordHistory(ctx, actor, project.ID, record.ID, store.RecordPageQuery{})
+		history, err := readWorkItemRecordHistory(repo, ctx, actor, project.ID, record.ID, store.RecordPageQuery{})
 		must(t, err)
 		found := slices.ContainsFunc(history.Items, func(entry store.RecordHistoryEntry) bool {
 			return slices.ContainsFunc(entry.Changes, func(change store.RecordHistoryChange) bool {
@@ -258,7 +258,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 		Revision: reopened.Revision, Status: &closed, TransitionValues: map[string]json.RawMessage{"evidence": json.RawMessage(`42`)},
 	})
 	must(t, err)
-	history, err := repo.RecordHistory(ctx, other, project.ID, record.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, other, project.ID, record.ID, store.RecordPageQuery{})
 	must(t, err)
 	var visibleCurrent bool
 	for _, item := range history.Items {

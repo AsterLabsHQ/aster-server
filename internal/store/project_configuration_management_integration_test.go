@@ -50,7 +50,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 				_, err := definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(projectAdmin), project.ID, spaceAdmin.MemberID, membership)
 				must(t, err)
 			}
-			_, err := repo.Record(ctx, spaceAdmin, project.ID, private.ID)
+			_, err := readWorkItemRecord(repo, ctx, spaceAdmin, project.ID, private.ID)
 			requireStatus(t, err, http.StatusNotFound)
 			public, err := repo.CreateRecord(ctx, projectAdmin, project.ID, store.CreateRecordInput{
 				Title: "可升级的缺陷", TypeID: "bug",
@@ -72,7 +72,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 			}
 			input.Records[0].ExpectedRevision = discovery.Items[0].RecordRevision
 			if membership != "none" {
-				current, err := repo.Record(ctx, spaceAdmin, project.ID, public.ID)
+				current, err := readWorkItemRecord(repo, ctx, spaceAdmin, project.ID, public.ID)
 				must(t, err)
 				if current.WorkItemRevision != input.Records[0].ExpectedRevision || current.Values["evidence"] != nil {
 					t.Fatalf("ordinary detail did not confirm the same scope or hid the wrong field: %+v", current)
@@ -145,7 +145,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 				len(result.Outcomes) != 2 || result.Outcomes[1].Status != "skipped" {
 				t.Fatalf("migration failed to persist and project the current visible record: %+v", result)
 			}
-			migratedOwner, err := repo.Record(ctx, projectAdmin, project.ID, public.ID)
+			migratedOwner, err := readWorkItemRecord(repo, ctx, projectAdmin, project.ID, public.ID)
 			must(t, err)
 			if string(migratedOwner.Values["evidence"]) != `"修改后仍隐藏"` {
 				t.Fatalf("migration overwrote the hidden concurrent edit: %+v", migratedOwner.Values)

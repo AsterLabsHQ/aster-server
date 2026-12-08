@@ -187,7 +187,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 
 	get := func(id string) store.Record {
 		t.Helper()
-		record, err := repo.Record(ctx, admin, project.ID, id)
+		record, err := readWorkItemRecord(repo, ctx, admin, project.ID, id)
 		must(t, err)
 		return record
 	}
@@ -248,7 +248,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	if len(runs.Items) != 2 || got[active.ID].Status != "succeeded" || got[normal.ID].ReasonCode != "conditions_not_met" {
 		t.Fatalf("incorrect deadline receipts: %+v", runs)
 	}
-	history, err := repo.RecordHistory(ctx, admin, project.ID, active.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, active.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 2 || history.Items[0].Actor.AutomationRunID != got[active.ID].ID {
 		t.Fatalf("deadline action lost its installation provenance: %+v", history)

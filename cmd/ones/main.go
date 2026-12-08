@@ -383,6 +383,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader)
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
+		HealthCheck:       txManager.Ping,
 		WebhookSigningKey: webhookSigningKey,
 		MemberOIDC:        memberLogin,
 		Identity:          identities,

@@ -131,7 +131,7 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	if got := bindings(elements(highload)); !slices.Equal(got, []string{"api", "perf", "ux"}) {
 		t.Fatalf("high-load requirement generated %v", got)
 	}
-	api, err := repo.Record(ctx, admin, project.ID, ordinaryElements[0].RecordID)
+	api, err := readWorkItemRecord(repo, ctx, admin, project.ID, ordinaryElements[0].RecordID)
 	must(t, err)
 	if string(api.Values["checklist"]) != `"契约、错误码、兼容性"` || api.Title != "接口设计" {
 		t.Fatalf("generated element lost its prefilled values: %+v", api)

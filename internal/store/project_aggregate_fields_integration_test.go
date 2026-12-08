@@ -136,12 +136,12 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	if len(memberEmpty.Items) != 0 {
 		t.Fatalf("hidden mapped field matched empty: %+v", memberEmpty)
 	}
-	form, err := repo.RecordDetailForm(ctx, member, source.ID, anchor.ID)
+	form, err := readWorkItemRecordDetailForm(repo, ctx, member, source.ID, anchor.ID)
 	must(t, err)
 	if columns := form.DetailLayout.Tabs[0].RelatedViews[0].Columns; len(columns) != 1 || columns[0].Kind != "title" {
 		t.Fatalf("detail form exposed an aggregate reference: %+v", columns)
 	}
-	_, err = repo.Workspace(ctx, member, source.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, member, source.ID)
 	must(t, err)
 
 	updated := firstRelease.Configuration
@@ -196,6 +196,6 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("independent project did not resolve the template aggregate with row-specific ACL: %+v", templateResult)
 	}
-	_, err = repo.Workspace(ctx, member, templateProject.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, member, templateProject.ID)
 	must(t, err)
 }

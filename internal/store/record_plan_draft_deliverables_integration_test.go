@@ -105,7 +105,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	if len(draft.Changes) != 1 || len(draft.Changes[0].Deliverables.Fields) != 2 {
 		t.Fatalf("draft did not merge independent fields: %+v", draft)
 	}
-	before, err := repo.Record(ctx, admin, project.ID, root.ID)
+	before, err := readWorkItemRecord(repo, ctx, admin, project.ID, root.ID)
 	must(t, err)
 	if string(before.Values["evidence"]) != `"旧版本"` || len(before.Values["review-note"]) != 0 {
 		t.Fatalf("staging touched online fields: %+v", before.Values)
@@ -115,7 +115,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: preview.PreviewHash})
 	must(t, err)
-	after, err := repo.Record(ctx, admin, project.ID, root.ID)
+	after, err := readWorkItemRecord(repo, ctx, admin, project.ID, root.ID)
 	must(t, err)
 	if len(after.Values["evidence"]) != 0 || string(after.Values["review-note"]) != `"可交付"` {
 		t.Fatalf("publish did not apply the authored changes: %+v", after.Values)
@@ -183,7 +183,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "关联授权的交付项", RoleAssignments: assignments,
 		Values: map[string]json.RawMessage{fieldID: json.RawMessage(`"draft"`)}}, "")
 	must(t, err)
-	_, err = repo.Record(ctx, publisher, project.ID, root.ID)
+	_, err = readWorkItemRecord(repo, ctx, publisher, project.ID, root.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	storeReplacementTestLink(t, repo, admin, project.ID, relationID, first.ID, root.ID)
 	getDraft := func(actor store.Principal) store.RecordPlanDraft {
@@ -213,7 +213,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 		Links: []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: port, TargetIDs: []string{next.ID}}},
 	})
 	assertReplacementLinks(t, repo, publisher, project.ID, root.ID, "inbound", store.Link{RelationID: relationID, SourceID: next.ID, TargetID: root.ID})
-	before, err := repo.Record(ctx, publisher, project.ID, root.ID)
+	before, err := readWorkItemRecord(repo, ctx, publisher, project.ID, root.ID)
 	must(t, err)
 	ready := map[string]json.RawMessage{fieldID: json.RawMessage(`"ready"`)}
 	_, err = repo.UpdateRecord(ctx, publisher, project.ID, root.ID, store.UpdateRecordInput{Revision: before.Revision, Values: ready})
@@ -222,7 +222,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 		{ProjectPlanDeliverableRelation: port, TargetIDs: []string{}},
 		{ProjectPlanDeliverableRelation: readyPort, TargetIDs: []string{first.ID}},
 	}})
-	after, err := repo.Record(ctx, publisher, project.ID, root.ID)
+	after, err := readWorkItemRecord(repo, ctx, publisher, project.ID, root.ID)
 	must(t, err)
 	if string(after.Values[fieldID]) != `"ready"` {
 		t.Fatalf("published selector field = %s, want ready", after.Values[fieldID])
@@ -250,7 +250,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 		t.Fatalf("publication did not reach the rollback fixture: %v", err)
 	}
 	assertReplacementLinks(t, repo, publisher, project.ID, root.ID, "inbound", readyLink)
-	rolledBack, err := repo.Record(ctx, publisher, project.ID, root.ID)
+	rolledBack, err := readWorkItemRecord(repo, ctx, publisher, project.ID, root.ID)
 	must(t, err)
 	if len(rolledBack.Values["evidence"]) != 0 {
 		t.Fatalf("failed publish persisted a field: %+v", rolledBack.Values)

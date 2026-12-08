@@ -97,7 +97,7 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *store.
 		if public == nil || public.CreateCondition == nil || protected == nil || (protected.CreateCondition != nil) != allowed {
 			t.Fatalf("wrong readable selector metadata: %+v", catalog.Items)
 		}
-		form, err := repo.CreateRecordForm(ctx, actor, project.ID, "asset")
+		form, err := readWorkItemCreateRecordForm(repo, ctx, actor, project.ID, "asset")
 		must(t, err)
 		if len(form.Fields) != 1 || form.Fields[0].ID != "note" || string(form.ConditionValues["category"]) != `"character"` ||
 			(form.ConditionValues["clearance"] != nil) != allowed || (form.ConditionValues["direction"] != nil) != allowed {

@@ -82,9 +82,9 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	must(t, repo.DeleteRecord(ctx, admin, project.ID, asset.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, asset.ID)))
 	must(t, repo.DeleteRecord(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID)))
 	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, asset.ID, unmatchedWorkItemRevision), http.StatusNotFound, "record_not_found")
-	_, err = repo.Record(ctx, admin, project.ID, asset.ID)
+	_, err = readWorkItemRecord(repo, ctx, admin, project.ID, asset.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	archivePage, err := repo.ArchivedRecords(ctx, admin, project.ID, store.RecordPageQuery{})
+	archivePage, err := readWorkItemArchivedRecords(repo, ctx, admin, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(archivePage.Items) != 0 {
 		t.Fatalf("an archived tombstone was in the ordinary archive: %+v", archivePage.Items)
@@ -144,7 +144,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	if len(links.Items) != 1 || links.Items[0].Record.ID != asset.ID {
 		t.Fatalf("recovery lost the original link: %+v", links.Items)
 	}
-	active, err := repo.Record(ctx, editor, project.ID, asset.ID)
+	active, err := readWorkItemRecord(repo, ctx, editor, project.ID, asset.ID)
 	must(t, err)
 	if active.ID != asset.ID || active.DisplayCode != asset.DisplayCode || active.ArchivedAt != nil || active.Revision != asset.Revision+2 ||
 		active.Status != asset.Status || active.WorkflowID != asset.WorkflowID || !slices.Equal(active.AssigneeIDs, asset.AssigneeIDs) ||
@@ -155,7 +155,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	backToArchive, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, archived.ID, recycleFixtureRevision(t, repo, admin, project.ID, archived.ID))
 	must(t, err)
 	assertEntry(t, project.ID, backToArchive, archived, archived.Revision+2)
-	archivePage, err = repo.ArchivedRecords(ctx, admin, project.ID, store.RecordPageQuery{})
+	archivePage, err = readWorkItemArchivedRecords(repo, ctx, admin, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(archivePage.Items) != 1 || archivePage.Items[0].ID != archived.ID || archivePage.Items[0].ArchivedAt == nil ||
 		!archivePage.Items[0].ArchivedAt.Equal(*archived.ArchivedAt) {
@@ -234,7 +234,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		tombstone := recycleFixtureRevision(t, repo, admin, project.ID, item.ID)
 		must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID))
 
-		_, err = repo.Record(ctx, admin, project.ID, item.ID)
+		_, err = readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		page, err := repo.RecordRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{})
 		must(t, err)
@@ -247,12 +247,12 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		}
 		recovered, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, item.ID, tombstone)
 		must(t, err)
-		active, err := repo.Record(ctx, otherAdmin, project.ID, item.ID)
+		active, err := readWorkItemRecord(repo, ctx, otherAdmin, project.ID, item.ID)
 		must(t, err)
 		if active.Revision != item.Revision+3 || recovered.Revision != lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID) || !slices.Equal(active.AssigneeIDs, []string{otherAdmin.MemberID}) {
 			t.Fatalf("recovery must preserve only the remaining project member's assignment: %+v", active)
 		}
-		_, err = repo.Record(ctx, editor, project.ID, item.ID)
+		_, err = readWorkItemRecord(repo, ctx, editor, project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	})
 }

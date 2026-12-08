@@ -82,7 +82,7 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project := store.DemoProjectID
-	workspace, err := repo.Workspace(ctx, actor, project)
+	workspace, err := readWorkItemWorkspace(repo, ctx, actor, project)
 	must(t, err)
 	if len(workspace.Records) == 0 {
 		t.Fatal("the seed has no root work item")
@@ -103,7 +103,7 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 		query    func() error
 	}{
 		{"detail", "", func() error {
-			_, err := repo.Record(ctx, actor, project, record.ID)
+			_, err := readWorkItemRecord(repo, ctx, actor, project, record.ID)
 			return err
 		}},
 		{"list", "WITH selected AS MATERIALIZED", func() error {

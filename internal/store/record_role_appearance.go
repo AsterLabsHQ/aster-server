@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 func effectiveInactiveRecordRoleIDs(kind ProjectWorkItemType, overrides map[string]bool, businessLineKey string, values map[string]json.RawMessage) ([]string, error) {
@@ -52,11 +54,7 @@ func canOverrideRecordRoleAppearance(policy RoleAppearancePolicy) bool {
 	return policy.Mode == roleAppearanceManual || policy.AllowOverride
 }
 
-type RecordRoleAppearanceOption struct {
-	RoleID string `json:"roleId"`
-	Name   string `json:"name"`
-	Active bool   `json:"active"`
-}
+type RecordRoleAppearanceOption = workitemkit.RecordRoleAppearanceOption
 
 func loadRecordRoleAppearanceDefinition(ctx context.Context, access recordAccess, record Record) ([]ProjectRoleDefinition, map[string]RoleAppearancePolicy, error) {
 	if len(record.RoleDefinitions)+len(record.inactiveRoleIDs) == 0 {
@@ -75,22 +73,6 @@ func loadRecordRoleAppearanceDefinition(ctx context.Context, access recordAccess
 		return nil, nil, err
 	}
 	return flow.Roles, kind.RoleAppearancePolicies, nil
-}
-
-func loadRecordRoleAppearanceOptions(ctx context.Context, access recordAccess, record Record) ([]RecordRoleAppearanceOption, error) {
-	roles, policies, err := loadRecordRoleAppearanceDefinition(ctx, access, record)
-	if err != nil || len(policies) == 0 {
-		return nil, err
-	}
-	var options []RecordRoleAppearanceOption
-	for _, role := range roles {
-		if canOverrideRecordRoleAppearance(policies[role.ID]) {
-			options = append(options, RecordRoleAppearanceOption{
-				RoleID: role.ID, Name: role.Name, Active: !slices.Contains(record.inactiveRoleIDs, role.ID),
-			})
-		}
-	}
-	return options, nil
 }
 
 func applyRecordRoleAppearance(ctx context.Context, access recordAccess, record *Record, overrides map[string]bool) (activated, deactivated []string, err error) {

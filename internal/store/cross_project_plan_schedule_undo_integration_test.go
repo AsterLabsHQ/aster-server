@@ -86,7 +86,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	}
 	readState := func() scheduleState {
 		t.Helper()
-		current, err := repo.Record(ctx, admin, source.ID, upstream.ID)
+		current, err := readWorkItemRecord(repo, ctx, admin, source.ID, upstream.ID)
 		must(t, err)
 		plan, err := repo.RecordPlan(ctx, admin, target.ID, downstream.ID)
 		must(t, err)

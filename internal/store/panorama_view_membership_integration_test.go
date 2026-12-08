@@ -186,7 +186,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	assertQuery(collaborator, base, secondItem, replacement)
 	assertQuery(reader, panoramafixture.ViewQueryInput{Search: "not selected"})
 
-	_, err = repo.Record(ctx, owner, second.ID, secondItem.RecordID)
+	_, err = readWorkItemRecord(repo, ctx, owner, second.ID, secondItem.RecordID)
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, lifecycleFixtureRevision(t, repo, owner, second.ID, secondItem.RecordID), true)
 	must(t, err)

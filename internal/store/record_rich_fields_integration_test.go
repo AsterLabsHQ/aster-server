@@ -47,7 +47,7 @@ func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Princ
 	config.Types[0].Fields[1].Options = nil
 	config, err = publishRuntimeTypeFixture(ctx, repo, admin, project.ID, config)
 	must(t, err)
-	form, err := repo.CreateRecordForm(ctx, admin, project.ID, "entry")
+	form, err := readWorkItemCreateRecordForm(repo, ctx, admin, project.ID, "entry")
 	must(t, err)
 	if len(form.Fields) != 2 || form.Fields[0].Kind != "rich_text" || !form.Fields[0].Required || form.Fields[1].Kind != "tags" || len(form.Fields[1].Options) != 0 {
 		t.Fatalf("legacy create form lacks typed field definitions: %+v", form.Fields)
@@ -97,7 +97,7 @@ func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Princ
 	newMarkdown, newLabels := markdown+"\n> 修改", []string{"café", "镜头 / 场景🎬"}
 	updated, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: makeInput(newMarkdown, newLabels).Values})
 	must(t, err)
-	refetched, err := repo.Record(ctx, admin, project.ID, item.ID)
+	refetched, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)
 	if refetched.Revision != updated.Revision {
 		t.Fatalf("refetch did not see updated revision: got %d, want %d", refetched.Revision, updated.Revision)
@@ -173,7 +173,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 		_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	createForm, err := repo.CreateRecordForm(ctx, writer, project.ID, "entry")
+	createForm, err := readWorkItemCreateRecordForm(repo, ctx, writer, project.ID, "entry")
 	must(t, err)
 	if createForm.ID != "entry-create" || len(createForm.Fields) != 4 || !createForm.Fields[0].Required || !createForm.Fields[1].Required ||
 		createForm.Fields[0].Kind != "rich_text" || createForm.Fields[1].Kind != "tags" {
@@ -284,14 +284,14 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 		canRead  bool
 		wantSize int
 	}{{admin, true, 4}, {reader, true, 4}, {writer, false, 2}} {
-		form, err := repo.RecordDetailForm(ctx, check.actor, project.ID, item.ID)
+		form, err := readWorkItemRecordDetailForm(repo, ctx, check.actor, project.ID, item.ID)
 		must(t, err)
-		current, err := repo.Record(ctx, check.actor, project.ID, item.ID)
+		current, err := readWorkItemRecord(repo, ctx, check.actor, project.ID, item.ID)
 		must(t, err)
 		if form.ID != "entry-detail" || !form.RecordRevision.Valid() || form.RecordRevision != current.WorkItemRevision || len(form.Fields) != check.wantSize {
 			t.Fatalf("detail form ACL for %s did not project fields correctly: %+v", check.actor.MemberID, form)
 		}
-		history, err := repo.RecordHistory(ctx, check.actor, project.ID, item.ID, store.RecordPageQuery{})
+		history, err := readWorkItemRecordHistory(repo, ctx, check.actor, project.ID, item.ID, store.RecordPageQuery{})
 		must(t, err)
 		before := map[string]json.RawMessage{}
 		after := map[string]json.RawMessage{}

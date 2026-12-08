@@ -141,7 +141,7 @@ func exerciseAttachmentClaimAtomicity(t *testing.T, db *sql.DB, repo *store.Stor
 	_, err = workItemServiceForTest(repo).UploadWorkItemAttachment(ctx, workItemActorForTest(admin), project.ID, "oversized.bin", make([]byte, (10<<20)+1))
 	requireDomainError(t, err, http.StatusRequestEntityTooLarge, "attachment_too_large")
 
-	form, err := repo.CreateRecordForm(ctx, editor, project.ID, attachmentTypeID)
+	form, err := readWorkItemCreateRecordForm(repo, ctx, editor, project.ID, attachmentTypeID)
 	must(t, err)
 	fields := map[string]store.RecordFormField{}
 	for _, field := range form.Fields {
@@ -185,7 +185,7 @@ func exerciseAttachmentClaimAtomicity(t *testing.T, db *sql.DB, repo *store.Stor
 	item, err := create(admin, "原有附件按顺序绑定", values, "atomic-claim")
 	must(t, err)
 	assertAttachmentIDs(t, item, requiredAttachmentField, second.ID, first.ID)
-	refetched, err := repo.Record(ctx, editor, project.ID, item.ID)
+	refetched, err := readWorkItemRecord(repo, ctx, editor, project.ID, item.ID)
 	must(t, err)
 	assertAttachmentIDs(t, refetched, requiredAttachmentField, second.ID, first.ID)
 	retry, err := create(admin, "原有附件按顺序绑定", values, "atomic-claim")
@@ -206,7 +206,7 @@ func exerciseAttachmentClaimAtomicity(t *testing.T, db *sql.DB, repo *store.Stor
 		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, valid.ID, first.ID)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
-	refetched, err = repo.Record(ctx, editor, project.ID, item.ID)
+	refetched, err = readWorkItemRecord(repo, ctx, editor, project.ID, item.ID)
 	must(t, err)
 	if refetched.Values[optionalAttachmentField] != nil || refetched.Revision != item.Revision {
 		t.Fatalf("failed update changed attachment state or record revision: %+v", refetched)
@@ -264,7 +264,7 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	assertAttachmentTestDownload(t, repo, admin, project.ID, item.ID, internal, internalBody)
 	assertAttachmentTestDownload(t, repo, reviewer, project.ID, item.ID, internal, internalBody)
 	assertAttachmentTestMissing(t, repo, editor, project.ID, item.ID, internal.ID)
-	projected, err := repo.Record(ctx, editor, project.ID, item.ID)
+	projected, err := readWorkItemRecord(repo, ctx, editor, project.ID, item.ID)
 	must(t, err)
 	if projected.Values[restrictedAttachmentField] != nil {
 		t.Fatalf("nonparticipant received attachment field metadata: %+v", projected.Values)
@@ -519,12 +519,12 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 					restoreAttachmentBinding(adopted.Revision)
 					recovered, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, item.ID, deleted.Revision)
 					must(t, err)
-					item, err = repo.Record(ctx, admin, project.ID, item.ID)
+					item, err = readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 					must(t, err)
 					if recovered.Revision == deleted.Revision || item.WorkItemRevision != recovered.Revision || item.ArchivedAt != nil {
 						t.Fatalf("compatible recovery did not reactivate the original revision lineage: %+v, %+v", recovered, item)
 					}
-					history, err := repo.RecordHistory(ctx, admin, project.ID, item.ID, store.RecordPageQuery{})
+					history, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, item.ID, store.RecordPageQuery{})
 					must(t, err)
 					var recoveredEvents int
 					for _, event := range history.Items {
@@ -574,7 +574,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 					store.UpdateRecordInput{Revision: item.Revision, Status: &next, TransitionValues: values})
 				must(t, err)
 			}
-			final, err := repo.Record(ctx, admin, project.ID, item.ID)
+			final, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 			must(t, err)
 			if final.Status != done {
 				t.Fatalf("pinned form could not complete with a valid uploaded attachment: %+v", final)

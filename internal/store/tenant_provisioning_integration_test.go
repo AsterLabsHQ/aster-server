@@ -141,14 +141,14 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 	if len(projects) != 0 {
 		t.Fatalf("a new organization already has projects: %+v", projects)
 	}
-	_, err = repo.Workspace(ctx, admin, store.DemoProjectID)
+	_, err = readWorkItemWorkspace(repo, ctx, admin, store.DemoProjectID)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = identityServiceForTest(repo).TenantMembers(ctx, identitySubjectForTest(store.Principal{TenantID: admin.TenantID, MemberID: demo.MemberID}))
 	requireStatus(t, err, http.StatusForbidden)
 
 	blank, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "从零配置"})
 	must(t, err)
-	workspace, err := repo.Workspace(ctx, admin, blank.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, admin, blank.ID)
 	must(t, err)
 	views, err := newTestViewsReader(t, db, repo).Views(ctx, admin, blank.ID)
 	must(t, err)
@@ -163,7 +163,7 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 	} {
 		project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: preset.id, TemplateID: preset.id})
 		must(t, err)
-		workspace, err := repo.Workspace(ctx, admin, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, admin, project.ID)
 		must(t, err)
 		found := false
 		for _, kind := range workspace.Types {

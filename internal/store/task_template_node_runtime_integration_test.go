@@ -115,7 +115,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	}
 	move := func(recordID, status string) (store.Record, error) {
 		t.Helper()
-		record, err := repo.Record(ctx, owner, project.ID, recordID)
+		record, err := readWorkItemRecord(repo, ctx, owner, project.ID, recordID)
 		must(t, err)
 		return repo.UpdateRecord(ctx, owner, project.ID, recordID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 	}
@@ -284,7 +284,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if len(restricted.Items) != 1 {
 		t.Fatalf("restricted preset did not create a task: %+v", restricted)
 	}
-	if _, err := repo.Record(ctx, editor, project.ID, restricted.Items[0].ID); err != nil {
+	if _, err := readWorkItemRecord(repo, ctx, editor, project.ID, restricted.Items[0].ID); err != nil {
 		t.Fatalf("fixture needs a normally visible child record: %v", err)
 	}
 	for _, retry := range []store.ApplyTaskTemplateInput{{}, {AnchorDate: "2026-11-26"}} {
@@ -304,7 +304,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if len(dateApplied.Items) != 1 {
 		t.Fatalf("restricted date rule did not create its child: %+v", dateApplied)
 	}
-	_, err = repo.Record(ctx, editor, project.ID, dateApplied.Items[0].ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, dateApplied.Items[0].ID)
 	must(t, err)
 	deniedDateReplay, err := repo.ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "restricted-date-rule", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")

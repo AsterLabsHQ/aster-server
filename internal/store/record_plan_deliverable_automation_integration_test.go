@@ -38,7 +38,7 @@ func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T)
 	must(t, err)
 	source, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "trigger", Title: "开始自动化"}, "")
 	must(t, err)
-	history, err := repo.RecordHistory(ctx, admin, project.ID, source.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, source.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
 		t.Fatalf("unexpected trigger work item history: %+v", history)

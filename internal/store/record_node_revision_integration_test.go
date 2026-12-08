@@ -58,7 +58,7 @@ func TestRecordNodeScopedRevisionABAAndRollbackOnPostgres(t *testing.T) {
 	}
 	changeField := func(fieldID, value string) {
 		t.Helper()
-		current, err := repo.Record(ctx, owner, project.ID, row.ID)
+		current, err := readWorkItemRecord(repo, ctx, owner, project.ID, row.ID)
 		must(t, err)
 		_, err = repo.UpdateRecord(ctx, owner, project.ID, row.ID, store.UpdateRecordInput{
 			Revision: current.Revision, Values: map[string]json.RawMessage{fieldID: json.RawMessage(value)},

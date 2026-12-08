@@ -38,7 +38,7 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	}
 	assertScope := func(projectID, typeID, want string) {
 		t.Helper()
-		schema, err := repo.ProjectRecordSchema(ctx, admin, projectID)
+		schema, err := readWorkItemProjectRecordSchema(repo, ctx, admin, projectID)
 		must(t, err)
 		index := slices.IndexFunc(schema.Types, func(kind store.RecordSchemaType) bool { return kind.ID == typeID })
 		if index < 0 || schema.Types[index].WorkTimeTracking != want {

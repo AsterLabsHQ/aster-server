@@ -105,7 +105,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	confirm := store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, root.ID, "intake"), Attempt: 2, Action: "confirm"}
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, root.ID, "intake", confirm)
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
-	artifact, err := repo.Record(ctx, admin, project.ID, current.RecordID)
+	artifact, err := readWorkItemRecord(repo, ctx, admin, project.ID, current.RecordID)
 	must(t, err)
 	for _, status := range []string{"in_progress", "done"} {
 		artifact, err = repo.UpdateRecord(ctx, admin, project.ID, artifact.ID, store.UpdateRecordInput{Revision: artifact.Revision, Status: &status})

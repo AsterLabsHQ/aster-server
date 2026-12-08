@@ -119,7 +119,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		t.Fatalf("target condition did not apply: ran=%v receipts=%+v", worked, runs.Items)
 	}
 	assertRosters([]string{owner.MemberID})
-	actual, err := repo.Record(ctx, owner, target.ID, to.ID)
+	actual, err := readWorkItemRecord(repo, ctx, owner, target.ID, to.ID)
 	must(t, err)
 	if actual.Revision != to.Revision+1 || string(actual.Values["extended"]) != "true" {
 		t.Fatalf("refill did not share target field revision: %+v", actual)
@@ -228,7 +228,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	assertTarget := func(fields map[string]string) {
 		t.Helper()
-		current, err := repo.Record(ctx, owner, target.ID, to.ID)
+		current, err := readWorkItemRecord(repo, ctx, owner, target.ID, to.ID)
 		must(t, err)
 		for id, raw := range fields {
 			var actual, expected any
@@ -241,7 +241,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	update := func(projectID string, record *store.Record, fields map[string]json.RawMessage) {
 		t.Helper()
-		current, err := repo.Record(ctx, owner, projectID, record.ID)
+		current, err := readWorkItemRecord(repo, ctx, owner, projectID, record.ID)
 		must(t, err)
 		*record, err = repo.UpdateRecord(ctx, owner, projectID, record.ID, store.UpdateRecordInput{Revision: current.Revision, Values: fields})
 		must(t, err)
@@ -401,7 +401,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before deletion"`)})
 	beforeRecovery := latest()
 	must(t, crossSpace.DeleteCrossSpaceRecordLink(ctx, store.CrossSpaceActorForTest(owner), source.ID, from.ID, edge.ID))
-	from, err = repo.Record(ctx, owner, source.ID, from.ID)
+	from, err = readWorkItemRecord(repo, ctx, owner, source.ID, from.ID)
 	must(t, err)
 	must(t, repo.DeleteRecord(ctx, owner, source.ID, from.ID, lifecycleFixtureRevision(t, repo, owner, source.ID, from.ID)))
 	_, err = repo.RestoreRecordFromRecycleBin(ctx, owner, source.ID, from.ID, recycleFixtureRevision(t, repo, owner, source.ID, from.ID))
@@ -496,7 +496,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	assertTarget(map[string]string{"receive-note": `"receiver edit"`})
 	consume(false)
-	history, err := repo.RecordHistory(ctx, owner, target.ID, to.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, owner, target.ID, to.ID, store.RecordPageQuery{})
 	must(t, err)
 	for _, entry := range history.Items {
 		if entry.Actor.Kind == "system" && entry.Type == "work_item.updated" && strings.TrimSpace(entry.Actor.ID) != "" {

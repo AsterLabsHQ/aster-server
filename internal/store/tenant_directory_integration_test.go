@@ -92,7 +92,7 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	if !slices.Equal(current.ConfirmedMemberIDs, []string{member.MemberID}) {
 		t.Fatalf("expected the member's active confirmation: %+v", current)
 	}
-	work, err := repo.MyWork(ctx, member, store.MyWorkQuery{})
+	work, err := readWorkItemMyWork(repo, ctx, member, store.MyWorkQuery{})
 	must(t, err)
 	if len(work.Items) != 1 || work.Items[0].Record.ID != item.ID {
 		t.Fatalf("expected the member's pending assignment before deactivation: %+v", work.Items)
@@ -140,7 +140,7 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	must(t, err)
 	_, err = openPlatformTestService(repo).Applications(ctx, openPlatformSubject(member))
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
-	_, err = repo.Workspace(ctx, member, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, member, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = definitionServiceForTest(repo).SpaceMembers(ctx, definitionActorForTest(member), project.SpaceID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
@@ -166,7 +166,7 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	must(t, err)
 	spaces, err := definitionServiceForTest(repo).Spaces(ctx, definitionActorForTest(member))
 	must(t, err)
-	work, err = repo.MyWork(ctx, member, store.MyWorkQuery{})
+	work, err = readWorkItemMyWork(repo, ctx, member, store.MyWorkQuery{})
 	must(t, err)
 	if len(projects)+len(spaces)+len(work.Items) != 0 {
 		t.Fatal("disabled member still receives project, space or assignment listings")
@@ -181,7 +181,7 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	}) {
 		t.Fatalf("directory lost its disabled member entry: %+v", listed)
 	}
-	record, err := repo.Record(ctx, admin, project.ID, item.ID)
+	record, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.ID)
 	must(t, err)
 	if !slices.Equal(record.AssigneeIDs, []string{member.MemberID}) {
 		t.Fatalf("deactivation lost the existing assignment: %+v", record.AssigneeIDs)
@@ -193,7 +193,7 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	if afterDisable.Revision != flow.Revision+1 || len(stage.ConfirmedMemberIDs) != 0 || len(prior.Votes) != 1 || prior.Votes[0].RevokedAt == nil {
 		t.Fatalf("deactivation did not revoke only the live vote while retaining its history: %+v", prior)
 	}
-	history, err := repo.RecordHistory(ctx, admin, project.ID, item.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, item.ID, store.RecordPageQuery{})
 	must(t, err)
 	if !slices.ContainsFunc(history.Items, func(event store.RecordHistoryEntry) bool {
 		return event.Type == "work_item.node_confirmed" && event.Actor.ID == member.MemberID && event.Actor.Name == created.Name
@@ -215,6 +215,6 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	if newSession.Token == localSession.Token || newSession.MemberID != created.ID {
 		t.Fatal("reactivation did not require a new member session")
 	}
-	_, err = repo.Workspace(ctx, member, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, member, project.ID)
 	must(t, err)
 }

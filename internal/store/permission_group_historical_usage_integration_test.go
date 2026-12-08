@@ -160,7 +160,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	must(t, err)
 	verified := list(inspector, 0, "")
 	assertCounts(verified, 1)
-	visible, err := repo.Record(ctx, editor, project.ID, kept.ID)
+	visible, err := readWorkItemRecord(repo, ctx, editor, project.ID, kept.ID)
 	must(t, err)
 	if len(visible.Values["evidence"]) == 0 {
 		t.Fatal("active group did not grant access to the retained value")
@@ -214,7 +214,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 		Name: group.Name, Revision: group.Revision, MemberIDs: group.MemberIDs, Active: false,
 	})
 	must(t, err)
-	visible, err = repo.Record(ctx, editor, project.ID, kept.ID)
+	visible, err = readWorkItemRecord(repo, ctx, editor, project.ID, kept.ID)
 	must(t, err)
 	if len(visible.Values["evidence"]) != 0 || len(visible.Values["late_public"]) == 0 {
 		t.Fatal("runtime access did not distinguish the retained private and public fields")

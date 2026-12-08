@@ -115,7 +115,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	form, err := repo.CreateRecordForm(ctx, editor, project.ID, "issue")
+	form, err := readWorkItemCreateRecordForm(repo, ctx, editor, project.ID, "issue")
 	must(t, err)
 	if form.CanAssignRoles || len(form.RoleDefinitions) != 2 || form.RoleAppearancePolicies[roleID].Mode != "conditional" ||
 		string(form.ConditionValues[fieldID]) != "true" {
@@ -158,7 +158,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 		t.Fatalf("idempotent replay changed the record ID: %+v", replayed)
 	}
 	assertRoles(replayed, roleID, "developer")
-	ordinary, err = repo.Record(ctx, admin, project.ID, ordinary.ID)
+	ordinary, err = readWorkItemRecord(repo, ctx, admin, project.ID, ordinary.ID)
 	must(t, err)
 	assertRoles(ordinary)
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, ordinary.ID, store.UpdateRecordInput{
@@ -190,7 +190,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	}
 	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, upgrade, migration.PreviewHash)
 	must(t, err)
-	migrated, err := repo.Record(ctx, admin, project.ID, manual.ID)
+	migrated, err := readWorkItemRecord(repo, ctx, admin, project.ID, manual.ID)
 	must(t, err)
 	assertRoles(migrated, "developer")
 	if migrated.WorkflowID != "hotfix" || !slices.Equal(migrated.RoleAssignments["developer"], []string{editor.MemberID}) {
@@ -214,7 +214,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusForbidden)
 	appItem, err := create(app, store.CreateRecordInput{BusinessLineID: "target-line"}, "")
 	must(t, err)
-	appRecord, err := repo.Record(ctx, admin, project.ID, appItem.ID)
+	appRecord, err := readWorkItemRecord(repo, ctx, admin, project.ID, appItem.ID)
 	must(t, err)
 	assertRoles(appRecord, roleID)
 }

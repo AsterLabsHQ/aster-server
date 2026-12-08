@@ -253,7 +253,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	}
 
 	for _, destination := range []string{alternate.ID, workflowID} {
-		parent, err := repo.Record(ctx, admin, project.ID, anchor.ID)
+		parent, err := readWorkItemRecord(repo, ctx, admin, project.ID, anchor.ID)
 		must(t, err)
 		migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: updatedConfig.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: anchor.ID, ExpectedRevision: parent.WorkItemRevision, TargetWorkflowID: destination}}}

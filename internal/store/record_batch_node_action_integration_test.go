@@ -198,7 +198,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	if !slices.Equal(partial.ConfirmedMemberIDs, []string{reviewer.MemberID}) {
 		t.Fatalf("batch ignored individual workflow pins or votes: old=%+v new=%+v", older, newer)
 	}
-	oldRecord, err := repo.Record(ctx, owner, project.ID, older.RecordID)
+	oldRecord, err := readWorkItemRecord(repo, ctx, owner, project.ID, older.RecordID)
 	must(t, err)
 	if string(oldRecord.Values["evidence"]) != string(answers["evidence"]) {
 		t.Fatalf("final node vote did not save its form: %+v", oldRecord.Values)
@@ -208,7 +208,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 
 	changeDeveloper := func(memberID string) {
 		t.Helper()
-		current, err := repo.Record(ctx, owner, project.ID, newer.RecordID)
+		current, err := readWorkItemRecord(repo, ctx, owner, project.ID, newer.RecordID)
 		must(t, err)
 		current.RoleAssignments["developer"] = []string{memberID}
 		_, err = repo.UpdateRecord(ctx, owner, project.ID, current.ID, store.UpdateRecordInput{
@@ -278,7 +278,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	if returned != 2 || exposed != 0 {
 		t.Fatalf("unexpected delivery of node returns or private values: returns=%d exposed=%d", returned, exposed)
 	}
-	selected, err := repo.Record(ctx, owner, project.ID, late.ID)
+	selected, err := readWorkItemRecord(repo, ctx, owner, project.ID, late.ID)
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, owner, project.ID, late.ID, selected.WorkItemRevision, true)
 	must(t, err)
@@ -370,7 +370,7 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 		file   workitemfixture.WorkItemAttachment
 		body   []byte
 	}{{left, leftFile, leftBody}, {right, rightFile, rightBody}} {
-		current, err := repo.Record(ctx, owner, project.ID, row.record.ID)
+		current, err := readWorkItemRecord(repo, ctx, owner, project.ID, row.record.ID)
 		must(t, err)
 		if current.Status != "released" || current.Revision != row.record.Revision+1 {
 			t.Fatalf("unexpected completed work item: %+v", current)

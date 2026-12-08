@@ -103,9 +103,9 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	if !worked {
 		t.Fatal("project-owned source did not enqueue a field sync job")
 	}
-	to, err = repo.Record(ctx, owner, target.ID, to.ID)
+	to, err = readWorkItemRecord(repo, ctx, owner, target.ID, to.ID)
 	must(t, err)
-	hidden, err := repo.Record(ctx, owner, sibling.ID, unrelated.ID)
+	hidden, err := readWorkItemRecord(repo, ctx, owner, sibling.ID, unrelated.ID)
 	must(t, err)
 	if string(to.Values["evidence"]) != evidence || string(hidden.Values["evidence"]) == evidence {
 		t.Fatalf("field sync target evidence %s, sibling evidence %s", to.Values["evidence"], hidden.Values["evidence"])

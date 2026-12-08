@@ -85,26 +85,3 @@ func TestProjectRoleAppearanceImportRewritesAndIsolatesConditions(t *testing.T) 
 		t.Fatalf("import changed source condition value: %s", got)
 	}
 }
-
-func TestCreateFormRoleAppearanceProjectsReadableGroupsAndDefaults(t *testing.T) {
-	roles := []ProjectRoleDefinition{{ID: "qa"}, {ID: "author"}}
-	policies := map[string]RoleAppearancePolicy{
-		"qa": {Mode: roleAppearanceConditional, Groups: []RoleAppearanceGroup{
-			{Conditions: []ProjectFormCondition{{FieldID: "flag", Equals: json.RawMessage("true")}}},
-			{Conditions: []ProjectFormCondition{{FieldID: "secret", Equals: json.RawMessage("false")}}},
-		}},
-	}
-	form := RecordForm{RoleAppearancePolicies: policies, ConditionValues: map[string]json.RawMessage{}}
-	populateCreateFormRoleAppearance(&form, roles, map[string]json.RawMessage{
-		"flag": json.RawMessage("true"), "secret": json.RawMessage("false"),
-	}, map[string]bool{"flag": true})
-	if form.CanAssignRoles || !slices.EqualFunc(form.RoleDefinitions, roles, func(a, b ProjectRoleDefinition) bool { return a.ID == b.ID }) {
-		t.Fatalf("role catalog projection changed assignment access: %+v", form)
-	}
-	if len(form.RoleAppearancePolicies["qa"].Groups) != 1 || len(form.ConditionValues) != 1 || string(form.ConditionValues["flag"]) != "true" {
-		t.Fatalf("expected only the readable group and its default: %+v", form)
-	}
-	if len(policies["qa"].Groups) != 2 {
-		t.Fatal("projection removed groups from the source policy")
-	}
-}

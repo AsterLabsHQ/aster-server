@@ -78,7 +78,7 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 		Name: "Rejected derivation", SpaceID: space.ID, DraftOnly: true, SourceTemplateID: tpl.ID, SourceTemplateRevision: release.Revision,
 	})
 	requireDomainError(t, err, http.StatusNotFound, "template_release_not_found")
-	workspace, err := repo.Workspace(ctx, owner, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, owner, project.ID)
 	must(t, err)
 	if len(workspace.Types) != len(definition.Types) {
 		t.Fatalf("existing project lost its pinned definitions: %+v", workspace.Types)

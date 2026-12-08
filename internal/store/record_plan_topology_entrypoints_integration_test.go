@@ -46,7 +46,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 	root := create(local, "排期根", "")
 	child := create(local, "可编辑的活动", root.ID)
 	upstream := create(hidden, "仅内部可见的前置活动", "")
-	_, err = repo.Record(ctx, limited, hidden.ID, upstream.ID)
+	_, err = readWorkItemRecord(repo, ctx, limited, hidden.ID, upstream.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
 	read := func(actor store.Principal) store.RecordPlanDraft {
@@ -145,7 +145,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 		PreviewRecordPlanDraftInput: adminReview, PreviewHash: positive.PreviewHash,
 	})
 	must(t, err)
-	activity, err := repo.Record(ctx, admin, local.ID, child.ID)
+	activity, err := readWorkItemRecord(repo, ctx, admin, local.ID, child.ID)
 	must(t, err)
 	if published.ChangedCount < 1 || len(read(admin).Changes) != 0 || activity.Schedule == nil || activity.Schedule.DueDate != nextDay {
 		t.Fatalf("complete draft publish did not apply its edit and clear the draft: %+v", published)

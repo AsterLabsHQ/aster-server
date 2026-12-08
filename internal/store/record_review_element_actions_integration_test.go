@@ -116,7 +116,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	requireDomainError(t, confirm(1), http.StatusConflict, "plan_deliverable_incomplete")
 
 	decidedID := readBinding("decided", "attached")
-	decided, err := repo.Record(ctx, admin, project.ID, decidedID)
+	decided, err := readWorkItemRecord(repo, ctx, admin, project.ID, decidedID)
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, decidedID, store.UpdateRecordInput{Revision: decided.Revision,
 		RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
@@ -151,7 +151,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 		t.Fatal("expected the trim receipt failure to roll back the action")
 	}
 	readBinding("required", "attached")
-	_, err = repo.Record(ctx, admin, project.ID, requiredID)
+	_, err = readWorkItemRecord(repo, ctx, admin, project.ID, requiredID)
 	must(t, err)
 	if reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "review").TrimReviewElementRevision != beforeTrim {
 		t.Fatal("failed trim advanced the operation proof")
@@ -194,7 +194,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	requireNodeState(t, readFlow(), "review", "active")
 	restore(requiredID)
 	readBinding("required", "detached")
-	_, err = repo.Record(ctx, admin, project.ID, requiredID)
+	_, err = readWorkItemRecord(repo, ctx, admin, project.ID, requiredID)
 	must(t, err)
 	plan, err := repo.RecordPlan(ctx, admin, project.ID, parent.ID)
 	must(t, err)

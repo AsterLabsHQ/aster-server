@@ -93,7 +93,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	}
 	shotInMyWork := func(member store.Principal, expected bool) {
 		t.Helper()
-		page, err := repo.MyWork(ctx, member, store.MyWorkQuery{})
+		page, err := readWorkItemMyWork(repo, ctx, member, store.MyWorkQuery{})
 		must(t, err)
 		found := slices.ContainsFunc(page.Items, func(item store.MyWorkItem) bool { return item.Record.ID == shot.ID })
 		if found != expected {
@@ -160,10 +160,10 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 			t.Fatalf("historical webhook still permitted after group policy adoption: %+v", job.Event)
 		}
 	}
-	_, err = repo.Record(ctx, zhou, project.ID, shot.ID)
+	_, err = readWorkItemRecord(repo, ctx, zhou, project.ID, shot.ID)
 	must(t, err)
 	for _, member := range []store.Principal{chen, app} {
-		_, err := repo.Record(ctx, member, project.ID, shot.ID)
+		_, err := readWorkItemRecord(repo, ctx, member, project.ID, shot.ID)
 		requireStatus(t, err, http.StatusNotFound)
 	}
 	_, err = repo.CreateRecord(ctx, chen, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "越权创建"}, "")
@@ -178,7 +178,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	shotInMyWork(zhou, true)
 	fieldValue := func(member store.Principal, expected string) {
 		t.Helper()
-		item, err := repo.Record(ctx, member, project.ID, asset.ID)
+		item, err := readWorkItemRecord(repo, ctx, member, project.ID, asset.ID)
 		must(t, err)
 		if got := string(item.Values["budget"]); got != expected {
 			t.Fatalf("budget projection for %s = %q, want %q", member.MemberID, got, expected)
@@ -195,7 +195,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	asset, err = change(zhou, asset, "20")
 	must(t, err)
 	for _, member := range []store.Principal{zhou, lin, chen, app} {
-		catalog, err := repo.ProjectRecordSchema(ctx, member, project.ID)
+		catalog, err := readWorkItemProjectRecordSchema(repo, ctx, member, project.ID)
 		must(t, err)
 		hasShot := slices.ContainsFunc(catalog.Types, func(kind store.RecordSchemaType) bool { return kind.ID == "shot" })
 		hasBudget := slices.ContainsFunc(catalog.Types, func(kind store.RecordSchemaType) bool {
@@ -240,7 +240,7 @@ func exerciseGroupDataAccess(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		Name: shotTeam.Name, Revision: shotTeam.Revision, Active: false, MemberIDs: []string{"zhou", "lin"},
 	})
 	must(t, err)
-	_, err = repo.Record(ctx, zhou, project.ID, shot.ID)
+	_, err = readWorkItemRecord(repo, ctx, zhou, project.ID, shot.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	shotViewVisible(zhou, false)
 	shotInMyWork(zhou, false)

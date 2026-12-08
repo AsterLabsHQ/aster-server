@@ -7,14 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	workitemapi "ones.local/backend/internal/api/workitem"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type recordRelatedViewHTTPTestStore struct {
 	applicationHTTPTestStore
-	workitemapi.Service
 	workItemActor domainworkitem.Actor
 	view          string
 	source        string

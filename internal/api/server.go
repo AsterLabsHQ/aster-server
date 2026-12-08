@@ -43,16 +43,10 @@ import (
 )
 
 type Store interface {
-	Ping(context.Context) error
-	MyWork(context.Context, store.Principal, store.MyWorkQuery) (store.MyWorkPage, error)
-	Workspace(context.Context, store.Principal, string) (store.Workspace, error)
 	TaskTemplateCatalog(context.Context, store.Principal, string) (store.TaskTemplateCatalog, error)
 	PreviewTaskTemplateSchedule(context.Context, store.Principal, string, string, string, store.TaskTemplateScheduleInput) (store.TaskTemplateSchedulePreview, error)
 	ApplyTaskTemplate(context.Context, store.Principal, string, string, string, store.ApplyTaskTemplateInput) (store.ApplyTaskTemplateResult, error)
 	CreateWorkItem(context.Context, store.Principal, string, store.CreateRecordInput, string) (store.Record, error)
-	ProjectRecordSchema(context.Context, store.Principal, string) (store.ProjectRecordSchema, error)
-	CreateRecordForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
-	Record(context.Context, store.Principal, string, string) (store.Record, error)
 	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
 	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error)
 	PreviewRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error)
@@ -61,8 +55,6 @@ type Store interface {
 	EnqueueRecordNodeIntentBatch(context.Context, store.Principal, string, store.RecordBatchNodeActionInput) (store.RecordNodeIntentReceipt, error)
 	PreviewRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error)
 	ApplyRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error)
-	RecordDetailForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
-	RecordRollups(context.Context, store.Principal, string, string) (store.RecordRollups, error)
 	UpdateWorkItem(context.Context, store.Principal, string, string, store.UpdateWorkItemInput) (store.Record, error)
 	RecordNodeSubmissionFlow(context.Context, store.Principal, string, string) (store.RecordNodeFlow, error)
 	RecordPlan(context.Context, store.Principal, string, string) (store.RecordPlan, error)
@@ -106,18 +98,17 @@ type Store interface {
 	SetRecordNodeAssignees(context.Context, store.Principal, string, string, string, store.SetRecordNodeAssigneesInput) (store.RecordNodeFlow, error)
 	PreviewRecordWorkflowMigration(context.Context, store.Principal, string, store.RecordWorkflowMigrationInput) (store.RecordWorkflowMigrationPreview, error)
 	ApplyRecordWorkflowMigration(context.Context, store.Principal, string, store.RecordWorkflowMigrationInput, string) (store.RecordWorkflowMigrationResult, error)
-	ArchivedRecords(context.Context, store.Principal, string, store.RecordPageQuery) (store.ArchivedRecordPage, error)
 	DeleteRecord(context.Context, store.Principal, string, string, store.WorkItemRevision) error
 	RecordRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.RecordRecycleBinPage, error)
 	RestoreRecordFromRecycleBin(context.Context, store.Principal, string, string, store.WorkItemRevision) (store.RecordRecycleBinEntry, error)
 	SetRecordArchived(context.Context, store.Principal, string, string, store.WorkItemRevision, bool) (store.Record, error)
-	RecordHistory(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.RecordHistoryPage, error)
 }
 
 // Config holds deployment-specific dependencies and settings for the HTTP surface.
 type Config struct {
 	// PlainHTTP drops the Secure attribute from cookies, for a loopback listener without TLS.
 	PlainHTTP         bool
+	HealthCheck       func(context.Context) error
 	WebhookSigningKey []byte
 	// MemberOIDC is nil when people sign in with local logins only.
 	MemberOIDC   MemberOIDC
@@ -208,6 +199,7 @@ func NewWorkItemQueryReader(db *sql.DB) workitemqueryapi.Reader {
 
 type service struct {
 	storage          Store
+	healthCheck      func(context.Context) error
 	holidayCalendars planningapi.HolidayCalendarStore
 	workCalendars    planningapi.WorkCalendarStore
 	planningTeams    planningapi.PlanningTeamStore
@@ -244,6 +236,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	}
 	svc := service{
 		storage:          storage,
+		healthCheck:      cfg.HealthCheck,
 		holidayCalendars: cfg.HolidayCalendars,
 		workCalendars:    cfg.WorkCalendars,
 		planningTeams:    cfg.PlanningTeams,
@@ -416,22 +409,29 @@ func (s service) authenticate(ctx context.Context, request *http.Request) (authe
 
 func (s service) health(ctx kratoshttp.Context) error {
 	ctx.Response().Header().Set("Cache-Control", "no-store")
-	if err := s.storage.Ping(ctx); err != nil {
+	if s.healthCheck == nil {
+		return ctx.JSON(http.StatusServiceUnavailable, healthResult{Status: "unavailable"})
+	}
+	if err := s.healthCheck(ctx); err != nil {
 		return ctx.JSON(http.StatusServiceUnavailable, healthResult{Status: "unavailable"})
 	}
 	return ctx.JSON(http.StatusOK, healthResult{Status: "ok"})
 }
 
-func serveOpenAPI(ctx kratoshttp.Context) error {
-	return ctx.Blob(http.StatusOK, "application/yaml; charset=utf-8", contract.OpenAPI())
-}
-
-func (s service) workspace(ctx kratoshttp.Context, actor store.Principal) error {
-	result, err := s.storage.Workspace(ctx, actor, ctx.Vars().Get("projectId"))
+func (s service) applicationIdentity(ctx kratoshttp.Context, actor store.Principal) error {
+	bearer, err := actor.InstallationBearer()
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, result)
+	identity, err := s.openPlatform.ApplicationIdentity(ctx, bearer)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, identity)
+}
+
+func serveOpenAPI(ctx kratoshttp.Context) error {
+	return ctx.Blob(http.StatusOK, "application/yaml; charset=utf-8", contract.OpenAPI())
 }
 
 func (s service) createRecord(ctx kratoshttp.Context, actor store.Principal) error {
@@ -510,15 +510,6 @@ func (s service) updateRecord(ctx kratoshttp.Context, actor store.Principal) err
 	}
 	vars := ctx.Vars()
 	result, err := s.storage.UpdateWorkItem(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, store.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
-}
-
-func (s service) record(ctx kratoshttp.Context, actor store.Principal) error {
-	vars := ctx.Vars()
-	result, err := s.storage.Record(ctx, actor, vars.Get("projectId"), vars.Get("recordId"))
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}

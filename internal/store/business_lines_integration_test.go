@@ -122,7 +122,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, plain.ID, other.ID); err == nil {
 		t.Fatal("database accepted a directory from a different project space")
 	}
-	read, err := repo.Record(ctx, app, project.ID, item.ID)
+	read, err := readWorkItemRecord(repo, ctx, app, project.ID, item.ID)
 	must(t, err)
 	if read.BusinessLineID != item.BusinessLineID {
 		t.Fatalf("record detail did not project the assigned line: %+v", read)

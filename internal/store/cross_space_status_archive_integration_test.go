@@ -67,7 +67,7 @@ func TestCrossSpaceStatusCannotArchiveTargetOnPostgres(t *testing.T) {
 	if len(jobs.Items) != 1 || jobs.Items[0].Kind != "status_transition" || jobs.Items[0].Status != "skipped" || jobs.Items[0].Code != "target_action_denied" {
 		t.Fatalf("worker used complete topology without authority: %+v", jobs.Items)
 	}
-	current, err := repo.Record(ctx, owner, target.ID, to.ID)
+	current, err := readWorkItemRecord(repo, ctx, owner, target.ID, to.ID)
 	must(t, err)
 	if current.Status != to.Status || current.Revision != to.Revision || current.ArchivedAt != nil {
 		t.Fatalf("worker committed part of the rejected transition: %+v", current)

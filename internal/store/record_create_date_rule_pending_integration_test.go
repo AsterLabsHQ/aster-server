@@ -66,7 +66,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), upstreamProject.ID, creator.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.Record(ctx, creator, upstreamProject.ID, upstream.ID)
+	_, err = readWorkItemRecord(repo, ctx, creator, upstreamProject.ID, upstream.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	projectInput.Name = "可读发布窗口"
 	windowProject, err := createProjectInOwnSpace(repo, ctx, admin, projectInput)
@@ -271,7 +271,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	if !reflect.DeepEqual(sameSchedule, schedule) || serialize(withHiddenEdge) != serialize(visible) {
 		t.Fatalf("an unselected hidden dependency affected the pinned calculation: %+v and %+v", schedule, sameSchedule)
 	}
-	history, err := repo.RecordHistory(ctx, creator, upstreamProject.ID, upstream.ID, store.RecordPageQuery{Limit: 5})
+	history, err := readWorkItemRecordHistory(repo, ctx, creator, upstreamProject.ID, upstream.ID, store.RecordPageQuery{Limit: 5})
 	must(t, err)
 	for _, entry := range history.Items {
 		if entry.Type == "work_item.cross_project_plan_date_rule_updated" {

@@ -90,7 +90,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 	if records != 0 || receipts != 0 || links != 0 {
 		t.Fatalf("failed issue creation committed records=%d, receipts=%d, links=%d", records, receipts, links)
 	}
-	current, err := repo.Record(ctx, admin, project.ID, parent.ID)
+	current, err := readWorkItemRecord(repo, ctx, admin, project.ID, parent.ID)
 	must(t, err)
 	if current.Revision != parent.Revision || reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "review").RaiseReviewIssueRevision != input.Revision {
 		t.Fatalf("failed issue creation advanced source revision to %d", current.Revision)
@@ -154,7 +154,7 @@ func TestRecordReviewIssueTransactionAndVisiblePaginationOnPostgres(t *testing.T
 		Attempt:  1, Title: "Administrator-only issue",
 	})
 	must(t, err)
-	_, err = repo.Record(ctx, other, project.ID, private.Issue.RecordID)
+	_, err = readWorkItemRecord(repo, ctx, other, project.ID, private.Issue.RecordID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	currentOther := reviewNodeFixture(t, repo, other, project.ID, paired.ID, "review")
 	if currentOther.RaiseReviewIssueRevision != otherNode.RaiseReviewIssueRevision {

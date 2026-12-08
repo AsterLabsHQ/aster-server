@@ -63,9 +63,9 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 		_, err := workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "parent", SourceID: path[i].ID, TargetID: path[i+1].ID})
 		must(t, err)
 	}
-	_, err = repo.Record(ctx, viewer, project.ID, path[1].ID)
+	_, err = readWorkItemRecord(repo, ctx, viewer, project.ID, path[1].ID)
 	must(t, err)
-	_, err = repo.Record(ctx, viewer, project.ID, path[0].ID)
+	_, err = readWorkItemRecord(repo, ctx, viewer, project.ID, path[0].ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
 	last := path[len(path)-1]
@@ -76,10 +76,10 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "parent", SourceID: last.ID, TargetID: path[3].ID})
 	must(t, err)
 	for _, i := range []int{3, 4, 5} {
-		_, err := repo.Record(ctx, viewer, project.ID, path[i].ID)
+		_, err := readWorkItemRecord(repo, ctx, viewer, project.ID, path[i].ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
-	_, err = repo.Record(ctx, admin, project.ID, path[3].ID)
+	_, err = readWorkItemRecord(repo, ctx, admin, project.ID, path[3].ID)
 	must(t, err)
 	terminal, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "source", Title: "受组保护的来源", AssigneeIDs: []string{viewer.MemberID},
@@ -87,17 +87,17 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(admin), project.ID, store.Link{RelationID: "source-way", SourceID: path[3].ID, TargetID: terminal.ID})
 	must(t, err)
-	_, err = repo.Record(ctx, viewer, project.ID, path[0].ID)
+	_, err = readWorkItemRecord(repo, ctx, viewer, project.ID, path[0].ID)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `UPDATE records SET deleted_at=now(),deleted_by_member_id=$4
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, terminal.ID, admin.MemberID)
 	must(t, err)
-	_, err = repo.Record(ctx, viewer, project.ID, path[0].ID)
+	_, err = readWorkItemRecord(repo, ctx, viewer, project.ID, path[0].ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = db.ExecContext(ctx, `UPDATE records SET deleted_at=NULL,deleted_by_member_id=NULL
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, terminal.ID)
 	must(t, err)
-	_, err = repo.Record(ctx, viewer, project.ID, path[0].ID)
+	_, err = readWorkItemRecord(repo, ctx, viewer, project.ID, path[0].ID)
 	must(t, err)
 	assertPermissionGroupRevocationOverlap(t, db, viewer, project.ID, group.ID, http.StatusNotFound, "record_not_found", func(ctx context.Context) error {
 		title := "撤权后不得提交"

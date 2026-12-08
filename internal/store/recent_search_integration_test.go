@@ -78,7 +78,7 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	panoramaRef := searchfixture.RecentSearchItemRef{Kind: "view", ID: panorama.ID}
 	boardRef := searchfixture.RecentSearchItemRef{Kind: "dashboard", ProjectID: project.ID, ID: board.ID}
 
-	_, err = repo.Record(ctx, member, project.ID, record.ID)
+	_, err = readWorkItemRecord(repo, ctx, member, project.ID, record.ID)
 	must(t, err)
 	_, err = newTestViewsReader(t, db, repo).View(ctx, member, project.ID, private.ID)
 	must(t, err)

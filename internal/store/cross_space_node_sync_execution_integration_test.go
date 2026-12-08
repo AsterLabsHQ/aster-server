@@ -94,7 +94,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 
 	record := func(projectID, id string) store.Record {
 		t.Helper()
-		item, err := repo.Record(ctx, owner, projectID, id)
+		item, err := readWorkItemRecord(repo, ctx, owner, projectID, id)
 		must(t, err)
 		return item
 	}

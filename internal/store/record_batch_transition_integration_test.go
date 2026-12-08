@@ -202,7 +202,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		Revision: fresh.Revision, Values: map[string]json.RawMessage{privateField: json.RawMessage(`"hidden after preview"`)},
 	})
 	must(t, err)
-	visible, err := repo.Record(ctx, editor, project.ID, fresh.ID)
+	visible, err := readWorkItemRecord(repo, ctx, editor, project.ID, fresh.ID)
 	must(t, err)
 	if _, exposed := visible.Values[privateField]; exposed || !reflect.DeepEqual(confirmation, preview(input, true)) {
 		t.Fatal("an unreadable field edit changed the editor's confirmed transition preview")
@@ -254,7 +254,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		t.Fatalf("later outbox failure persisted partial audit, events or receipt: before=%v after=%v", beforeFailure, counts())
 	}
 	for _, original := range []store.Record{old, fresh} {
-		row, err := repo.Record(ctx, owner, project.ID, original.ID)
+		row, err := readWorkItemRecord(repo, ctx, owner, project.ID, original.ID)
 		must(t, err)
 		if row.Revision != original.Revision || row.Status != original.Status || row.ArchivedAt != nil || row.Values["evidence"] != nil {
 			t.Fatalf("batch left a partial transition after later write failed: %+v", row)
@@ -266,9 +266,9 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	if receipt.ConfigRevision != config.Revision || len(receipt.Items) != 2 || receipt.Items[0].ID != orderedIDs[0] || receipt.Items[1].ID != orderedIDs[1] {
 		t.Fatalf("unexpected batch transition receipt: %+v", receipt)
 	}
-	oldCurrent, err := repo.Record(ctx, owner, project.ID, old.ID)
+	oldCurrent, err := readWorkItemRecord(repo, ctx, owner, project.ID, old.ID)
 	must(t, err)
-	current, err := repo.Record(ctx, owner, project.ID, fresh.ID)
+	current, err := readWorkItemRecord(repo, ctx, owner, project.ID, fresh.ID)
 	must(t, err)
 	if oldCurrent.ArchivedAt != nil || current.ArchivedAt != nil ||
 		oldCurrent.Revision != old.Revision+1 || current.Revision != fresh.Revision+1 {

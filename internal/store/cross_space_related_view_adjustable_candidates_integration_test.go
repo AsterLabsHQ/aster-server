@@ -168,7 +168,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 1 || string(preview.Items[0].Changes[0].After) != `"urgent"` {
 		t.Fatalf("adjustable result did not produce the planned field update: %+v", preview)
 	}
-	stored, err := repo.Record(ctx, editor, target.ID, adjustable.ID)
+	stored, err := readWorkItemRecord(repo, ctx, editor, target.ID, adjustable.ID)
 	must(t, err)
 	if stored.Revision != adjustable.Revision || string(stored.Values["priority"]) != `"normal"` {
 		t.Fatalf("candidate search or preview persisted a field update: %+v", stored)

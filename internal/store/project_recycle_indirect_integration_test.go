@@ -71,7 +71,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 
 	assertVisible := func(visible bool) {
 		t.Helper()
-		work, err := repo.MyWork(ctx, admin, store.MyWorkQuery{Limit: 100})
+		work, err := readWorkItemMyWork(repo, ctx, admin, store.MyWorkQuery{Limit: 100})
 		must(t, err)
 		if found := slices.ContainsFunc(work.Items, func(item store.MyWorkItem) bool {
 			return item.Project.ID == target.ID && item.Record.ID == peer.ID

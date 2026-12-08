@@ -84,14 +84,14 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	updatedRelease := publishDefinitionFixture(t, repo, admin, space.ID, updatedConfig)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, updatedRelease.Revision)
 	must(t, err)
-	options, err := repo.RecordDetailForm(ctx, editor, project.ID, item.ID)
+	options, err := readWorkItemRecordDetailForm(repo, ctx, editor, project.ID, item.ID)
 	must(t, err)
 	if !slices.ContainsFunc(options.RoleAppearanceOptions, func(option store.RecordRoleAppearanceOption) bool {
 		return option.RoleID == "qa" && option.Active
 	}) {
 		t.Fatalf("adoption changed an existing item's pinned role permissions: %+v", options)
 	}
-	appForm, err := repo.RecordDetailForm(ctx, app, project.ID, item.ID)
+	appForm, err := readWorkItemRecordDetailForm(repo, ctx, app, project.ID, item.ID)
 	must(t, err)
 	if len(appForm.RoleAppearanceOptions) != 0 {
 		t.Fatalf("application received member-only role options: %+v", appForm.RoleAppearanceOptions)
@@ -151,12 +151,12 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = change(reviewer, private.ID, private.Revision, "qa", false)
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
-	visible, err := repo.Record(ctx, reviewer, project.ID, private.ID)
+	visible, err := readWorkItemRecord(repo, ctx, reviewer, project.ID, private.ID)
 	must(t, err)
 	if visible.Revision != private.Revision || !slices.Equal(visible.RoleAssignments["qa"], []string{reviewer.MemberID}) {
 		t.Fatalf("failed self-removal did not roll back role and revision: %+v", visible)
 	}
-	history, err := repo.RecordHistory(ctx, admin, project.ID, private.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, admin, project.ID, private.ID, store.RecordPageQuery{})
 	must(t, err)
 	if slices.ContainsFunc(history.Items, func(entry store.RecordHistoryEntry) bool {
 		return entry.Type == "work_item.role_appearance_changed"

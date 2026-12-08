@@ -206,7 +206,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	if published != 1 {
 		t.Fatalf("expected one target-scoped system event, got %d", published)
 	}
-	history, err := repo.RecordHistory(ctx, admin, downstream.ID, targetRoot.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, admin, downstream.ID, targetRoot.ID, store.RecordPageQuery{})
 	must(t, err)
 	foundSystem := false
 	for _, entry := range history.Items {

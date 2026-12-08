@@ -135,7 +135,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("second archive outbox failure committed an event or receipt: error=%v before=%v after=%v", fault, beforeFailure, counts())
 	}
 	for _, item := range []store.Record{parent, predecessor, successor} {
-		actual, err := repo.Record(ctx, owner, project.ID, item.ID)
+		actual, err := readWorkItemRecord(repo, ctx, owner, project.ID, item.ID)
 		must(t, err)
 		if actual.Revision != item.Revision || actual.ArchivedAt != nil || actual.Status != item.Status {
 			t.Fatalf("one of the failed batch rows was partially committed: %+v", actual)
@@ -178,7 +178,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "admin")
 	must(t, err)
 
-	page, err := repo.ArchivedRecords(ctx, editor, project.ID, store.RecordPageQuery{})
+	page, err := readWorkItemArchivedRecords(repo, ctx, editor, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(page.Items) != 3 {
 		t.Fatalf("batch archive did not archive all selected rows: %+v", page)
@@ -210,7 +210,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	assertBatchLifecycleRevisions(t, restored.Items, page.Items...)
 	assertEvents("work_item.restored", restoreOrder...)
 	for _, item := range []store.Record{parent, predecessor, successor} {
-		result, err := repo.Record(ctx, owner, project.ID, item.ID)
+		result, err := readWorkItemRecord(repo, ctx, owner, project.ID, item.ID)
 		must(t, err)
 		if result.ArchivedAt != nil || result.Status != item.Status || !slices.Equal(result.PredecessorIDs, item.PredecessorIDs) || result.OwnerID != item.OwnerID {
 			t.Fatalf("batch lifecycle changed work item status, ownership or dependencies: %+v", result)
@@ -298,7 +298,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	assertBlocked(input("archive", parent, hidden), map[string]string{parent.ID: topologyRequired, hidden.ID: "record_not_found"})
 	visibleParent := create("parent", "可见但受权限限制的子任务父项", "")
 	restrictedChild := create("restricted-child", "编辑员可查看但不可归档", visibleParent.ID)
-	_, err = repo.Record(ctx, editor, project.ID, restrictedChild.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, restrictedChild.ID)
 	must(t, err)
 	assertBlocked(input("archive", visibleParent, restrictedChild), map[string]string{
 		visibleParent.ID: topologyRequired, restrictedChild.ID: "record_action_forbidden",
@@ -346,11 +346,11 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	related := create("dependent-audience", "归档后随关联失去可见性的工作项", "")
-	_, err = repo.Record(ctx, editor, project.ID, related.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, related.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = workItemServiceForTest(repo).CreateLink(ctx, workItemActorForTest(owner), project.ID, store.CreateLinkInput{RelationID: "audience", SourceID: anchor.ID, TargetID: related.ID})
 	must(t, err)
-	_, err = repo.Record(ctx, editor, project.ID, related.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, related.ID)
 	must(t, err)
 	assertBlocked(input("archive", anchor, related), map[string]string{anchor.ID: topologyRequired, related.ID: topologyRequired})
 	audienceBatch := store.RecordBatchLifecycleInput{Action: "archive", ExpectedConfigRevision: config.Revision}
@@ -370,7 +370,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	assertBatchLifecycleRevisions(t, audienceResult.Items, anchor, related)
 	archiveIDs := func(actor store.Principal) map[string]bool {
 		t.Helper()
-		page, err := repo.ArchivedRecords(ctx, actor, project.ID, store.RecordPageQuery{})
+		page, err := readWorkItemArchivedRecords(repo, ctx, actor, project.ID, store.RecordPageQuery{})
 		must(t, err)
 		ids := make(map[string]bool, len(page.Items))
 		for _, item := range page.Items {

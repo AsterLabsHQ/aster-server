@@ -157,7 +157,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 				want = globalAllowed
 			}
 			present := slices.ContainsFunc(page.Items, func(item store.RecordQueryItem) bool { return item.ID == row.ID })
-			_, err := repo.Record(ctx, actor, project.ID, row.ID)
+			_, err := readWorkItemRecord(repo, ctx, actor, project.ID, row.ID)
 			if present != want {
 				t.Fatalf("work item %s listed=%t, expected %t", row.TypeID, present, want)
 			}
@@ -167,7 +167,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 				requireStatus(t, err, http.StatusNotFound)
 			}
 		}
-		item, err := repo.Record(ctx, actor, project.ID, fieldRow.ID)
+		item, err := readWorkItemRecord(repo, ctx, actor, project.ID, fieldRow.ID)
 		must(t, err)
 		if _, allowed := item.Values["private"]; allowed != localAllowed {
 			t.Fatalf("field authorization mismatch for %s: %+v", actor.MemberID, item.Values)
@@ -175,7 +175,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	}
 	assertAccess(inherited, true, true)
 	assertAccess(explicit, true, false)
-	_, err = repo.Record(ctx, outside, project.ID, restricted.ID)
+	_, err = readWorkItemRecord(repo, ctx, outside, project.ID, restricted.ID)
 	requireStatus(t, err, http.StatusNotFound)
 
 	values := map[string]json.RawMessage{"private": json.RawMessage(`"继承授权可以写"`)}
@@ -196,7 +196,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 
 	app := issueEventTestPrincipal(t, repo, installLinkTestApplication(t, repo, owner, project, "组织权限事件隔离", "viewer",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead}), nil)
-	_, err = repo.Record(ctx, app, project.ID, restricted.ID)
+	_, err = readWorkItemRecord(repo, ctx, app, project.ID, restricted.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	var customerEvents int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox

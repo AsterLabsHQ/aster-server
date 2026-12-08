@@ -245,7 +245,7 @@ func TestReviewElementTypeReuseRetainsGeneratedRecordsOnPostgres(t *testing.T) {
 	if link.SourceRevision != removed.Revision || len(readDefinition().ReviewElements) != 0 {
 		t.Fatalf("removed library entry did not synchronize: %+v", link)
 	}
-	originalElement, err := repo.Record(ctx, actor, target.ID, generated[0].RecordID)
+	originalElement, err := readWorkItemRecord(repo, ctx, actor, target.ID, generated[0].RecordID)
 	must(t, err)
 	if originalElement.TypeID != targetTypeID || originalElement.Title != "API design" ||
 		string(originalElement.Values[checklistID]) != `"Original checklist"` {

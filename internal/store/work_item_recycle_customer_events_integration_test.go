@@ -178,7 +178,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	if count, err := changed.RowsAffected(); err != nil || count != 2 {
 		t.Fatalf("fixture expected two legacy lifecycle envelopes without a customer snapshot: %d, %v", count, err)
 	}
-	_, err = repo.Record(ctx, admin, project.ID, public.ID)
+	_, err = readWorkItemRecord(repo, ctx, admin, project.ID, public.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	bin, err := repo.RecordRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{})
 	must(t, err)

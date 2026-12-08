@@ -78,7 +78,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	assertModule := func(actor store.Principal, expected bool) {
 		t.Helper()
-		workspace, err := repo.Workspace(ctx, actor, project.ID)
+		workspace, err := readWorkItemWorkspace(repo, ctx, actor, project.ID)
 		must(t, err)
 		present := slices.ContainsFunc(workspace.Modules, func(module store.Module) bool {
 			return module.ID == moduleID || module.DefaultViewID == view.ID

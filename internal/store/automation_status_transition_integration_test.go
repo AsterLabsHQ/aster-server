@@ -63,7 +63,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	}
 	read := func(id string) store.Record {
 		t.Helper()
-		row, err := repo.Record(ctx, admin, project.ID, id)
+		row, err := readWorkItemRecord(repo, ctx, admin, project.ID, id)
 		must(t, err)
 		return row
 	}
@@ -302,7 +302,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	}
 	drainAutomation(t, ctx, repo)
 	for _, check := range checks {
-		row, err := repo.Record(ctx, admin, project.ID, check.record.ID)
+		row, err := readWorkItemRecord(repo, ctx, admin, project.ID, check.record.ID)
 		must(t, err)
 		if row.Status != "open" || row.Revision != check.record.Revision || len(row.Values["note"]) != 0 {
 			t.Fatalf("failed automation modified its source: %+v", row)

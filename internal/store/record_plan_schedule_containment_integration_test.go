@@ -237,7 +237,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 
 	{
 		before := readPlan()
-		current, err := repo.Record(ctx, admin, project.ID, early.ID)
+		current, err := readWorkItemRecord(repo, ctx, admin, project.ID, early.ID)
 		must(t, err)
 		estimate := *current.Schedule
 		minutes := 35

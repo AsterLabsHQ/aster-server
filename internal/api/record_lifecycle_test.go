@@ -7,11 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	workitemapi "ones.local/backend/internal/api/workitem"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type lifecycleTestStore struct {
 	Store
+	workitemapi.Service
 	actor    store.Principal
 	project  string
 	record   string
@@ -20,9 +23,9 @@ type lifecycleTestStore struct {
 	query    store.RecordPageQuery
 }
 
-func (s *lifecycleTestStore) ArchivedRecords(_ context.Context, actor store.Principal, project string, query store.RecordPageQuery) (store.ArchivedRecordPage, error) {
-	s.actor, s.project, s.query = actor, project, query
-	return store.ArchivedRecordPage{NextCursor: "next-page"}, nil
+func (s *lifecycleTestStore) ArchivedRecords(_ context.Context, actor domainworkitem.Actor, project string, query domainworkitem.RecordPageQuery) (domainworkitem.ArchivedRecordPage, error) {
+	s.actor, s.project, s.query = store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID()}, project, query
+	return domainworkitem.ArchivedRecordPage{NextCursor: "next-page"}, nil
 }
 
 func (s *lifecycleTestStore) SetRecordArchived(_ context.Context, actor store.Principal, project, record string, revision store.WorkItemRevision, archived bool) (store.Record, error) {
@@ -31,9 +34,9 @@ func (s *lifecycleTestStore) SetRecordArchived(_ context.Context, actor store.Pr
 	return store.Record{ID: record, WorkItemRevision: "4444444444444444444444444444444444444444444444444444444444444444"}, nil
 }
 
-func (s *lifecycleTestStore) RecordHistory(_ context.Context, actor store.Principal, project, record string, query store.RecordPageQuery) (store.RecordHistoryPage, error) {
-	s.actor, s.project, s.record, s.query = actor, project, record, query
-	return store.RecordHistoryPage{}, nil
+func (s *lifecycleTestStore) RecordHistory(_ context.Context, actor domainworkitem.Actor, project, record string, query domainworkitem.RecordPageQuery) (domainworkitem.RecordHistoryPage, error) {
+	s.actor, s.project, s.record, s.query = store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID()}, project, record, query
+	return domainworkitem.RecordHistoryPage{}, nil
 }
 
 func TestWorkItemArchiveCommands(t *testing.T) {

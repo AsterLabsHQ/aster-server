@@ -133,7 +133,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		must(t, err)
 		return page
 	}
-	form, err := repo.RecordDetailForm(ctx, viewer, source.ID, anchor.ID)
+	form, err := readWorkItemRecordDetailForm(repo, ctx, viewer, source.ID, anchor.ID)
 	must(t, err)
 	projected := form.DetailLayout.Tabs[0].RelatedViews[0]
 	if len(projected.Sources) != 2 || projected.Sources[0].CrossSpaceFieldID != fieldID ||

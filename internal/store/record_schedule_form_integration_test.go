@@ -40,7 +40,7 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	}
 	form := func(actor store.Principal, record store.Record) store.RecordForm {
 		t.Helper()
-		result, err := repo.RecordDetailForm(ctx, actor, project.ID, record.ID)
+		result, err := readWorkItemRecordDetailForm(repo, ctx, actor, project.ID, record.ID)
 		must(t, err)
 		return result
 	}
@@ -66,7 +66,7 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	}
 
 	stale := form(editor, child)
-	staleRecord, err := repo.Record(ctx, editor, project.ID, child.ID)
+	staleRecord, err := readWorkItemRecord(repo, ctx, editor, project.ID, child.ID)
 	must(t, err)
 	if stale.RecordRevision != staleRecord.WorkItemRevision {
 		t.Fatal("task detail did not issue the same scoped revision as the work item")
@@ -93,7 +93,7 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 		RecordPlanScheduleInput: input, PreviewHash: preview.PreviewHash,
 	})
 	must(t, err)
-	saved, err := repo.Record(ctx, editor, project.ID, child.ID)
+	saved, err := readWorkItemRecord(repo, ctx, editor, project.ID, child.ID)
 	must(t, err)
 	if applied.ChangedCount != 1 || applied.ApplicationID == "" || saved.Title != editedTitle || saved.Schedule == nil ||
 		saved.Schedule.StartDate != "2026-12-04" || saved.Schedule.DueDate != "2026-12-08" ||

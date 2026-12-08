@@ -45,7 +45,7 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	}
 	upstream, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{TypeID: "wbs-task", Title: "前置"}, "")
 	must(t, err)
-	_, err = repo.Record(ctx, owner, source.ID, upstream.ID)
+	_, err = readWorkItemRecord(repo, ctx, owner, source.ID, upstream.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, last.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: "node:" + last.ID + ":intake", Revision: planActivityRevisionFixture(t, repo, admin, target.ID, last.ID, "node:"+last.ID+":intake"), Kind: "finish_to_finish",

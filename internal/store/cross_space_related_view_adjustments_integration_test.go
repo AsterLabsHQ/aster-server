@@ -128,7 +128,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	}
 	assertEffects(0, 0)
 	for i, target := range targets {
-		record, err := repo.Record(ctx, editor, target.ProjectID, target.RecordID)
+		record, err := readWorkItemRecord(repo, ctx, editor, target.ProjectID, target.RecordID)
 		must(t, err)
 		field := plan.Items[i].Changes[0].FieldID
 		if string(record.Values[field]) != string(plan.Items[i].Changes[0].Before) || record.Revision != plan.Items[i].Revision {

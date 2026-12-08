@@ -62,7 +62,7 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 			t.Fatalf("preflight or failed apply left attachment claims (%d) or status events (%d)", claims, changes)
 		}
 		for _, original := range []store.Record{left, right} {
-			current, err := repo.Record(ctx, qa, project.ID, original.ID)
+			current, err := readWorkItemRecord(repo, ctx, qa, project.ID, original.ID)
 			must(t, err)
 			if current.Status != original.Status || current.Revision != original.Revision || current.Values[field] != nil {
 				t.Fatalf("preflight or failed apply changed a row: %+v", current)
@@ -113,7 +113,7 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 		file workitemfixture.WorkItemAttachment
 		body []byte
 	}{{left, leftFile, leftBody}, {right, validRight, rightBody}} {
-		current, err := repo.Record(ctx, qa, project.ID, row.item.ID)
+		current, err := readWorkItemRecord(repo, ctx, qa, project.ID, row.item.ID)
 		must(t, err)
 		if current.Status != status || current.Revision != row.item.Revision+1 {
 			t.Fatalf("unexpected work item after attachment transition: %+v", current)

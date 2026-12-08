@@ -135,7 +135,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 			}
 			for _, item := range row.GeneratedDeliverables {
 				if item.BindingID == binding {
-					record, err := repo.Record(ctx, editor, project.ID, item.RecordID)
+					record, err := readWorkItemRecord(repo, ctx, editor, project.ID, item.RecordID)
 					must(t, err)
 					return record
 				}
@@ -201,7 +201,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 	t.Run("active node waits for all required evidence", func(t *testing.T) {
 		source := create(t, "等待两份必需证据", true)
 		first, last := artifact(t, source, proofOne), artifact(t, source, proofTwo)
-		_, err := repo.Record(ctx, editor, project.ID, source.ID)
+		_, err := readWorkItemRecord(repo, ctx, editor, project.ID, source.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		act(t, source, "prepare", "confirm", "")
 		waiting := assertAutomaticNode(t, source, "active", 1)
@@ -437,7 +437,7 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 			if index < 0 || len(plan.Rows[index].GeneratedDeliverables) != 1 {
 				t.Fatalf("expected one generated deliverable at the automatic node: %+v", plan.Rows)
 			}
-			proof, err := repo.Record(ctx, owner, target.ID, plan.Rows[index].GeneratedDeliverables[0].RecordID)
+			proof, err := readWorkItemRecord(repo, ctx, owner, target.ID, plan.Rows[index].GeneratedDeliverables[0].RecordID)
 			must(t, err)
 			closeRecord := func(projectID string, record store.Record) {
 				t.Helper()

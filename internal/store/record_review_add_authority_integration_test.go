@@ -73,7 +73,7 @@ func TestAddReviewElementRequiresCompleteAuthorityBeforeHiddenBindingOnPostgres(
 		WHERE (tenant_id,project_id,source_id,source_node_id,element_key)=($1,$2,$3,'review',$4)`,
 		admin.TenantID, project.ID, occupied.ID, key).Scan(&hiddenID))
 	for _, actor := range []store.Principal{assignee, tenantAdmin} {
-		_, err := repo.Record(ctx, actor, project.ID, hiddenID)
+		_, err := readWorkItemRecord(repo, ctx, actor, project.ID, hiddenID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
 

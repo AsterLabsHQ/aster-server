@@ -141,7 +141,7 @@ func TestPlanDraftScopedDependencyReplacementRechecksGroupRevocationOnPostgres(t
 	if current := readDraft(admin); len(current.Changes) != 0 || current.Revision == staged.Revision {
 		t.Fatalf("authorized replacement did not remove the staged dependency: %+v", current)
 	}
-	_, err = repo.Record(ctx, editor, project.ID, predecessorRecordID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, predecessorRecordID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 }
 

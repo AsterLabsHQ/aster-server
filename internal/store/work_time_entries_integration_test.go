@@ -221,7 +221,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	_, err = store.PlanningForTest(repo).VoidWorkTimeEntry(ctx, author, project.ID, child.ID, taskEntry.ID, taskEntry.Revision)
 	requireStatus(t, err, http.StatusForbidden)
 	for _, about := range []store.Record{child, item} {
-		_, err = repo.Record(ctx, admin, project.ID, about.ID)
+		_, err = readWorkItemRecord(repo, ctx, admin, project.ID, about.ID)
 		must(t, err)
 		_, err = repo.SetRecordArchived(ctx, admin, project.ID, about.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, about.ID), true)
 		must(t, err)

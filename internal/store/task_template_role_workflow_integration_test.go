@@ -65,7 +65,7 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 		t.Helper()
 		children := make([]store.Record, 0, len(ids))
 		for _, id := range ids {
-			record, err := repo.Record(ctx, admin, projectID, id)
+			record, err := readWorkItemRecord(repo, ctx, admin, projectID, id)
 			must(t, err)
 			children = append(children, record)
 		}
@@ -181,7 +181,7 @@ func exerciseInheritedTaskTemplateCopy(t *testing.T, repo *store.Store, admin st
 		config.TaskTemplates[0].Items[1].AssigneeRoleID != "reviewer" || config.TaskTemplates[0].Items[1].WorkflowID != "verification" {
 		t.Fatalf("cloning lost portable role or workflow configuration: %+v", config.TaskTemplates)
 	}
-	workspace, err := repo.Workspace(ctx, admin, clone.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, admin, clone.ID)
 	must(t, err)
 	if len(workspace.Records) != 0 || len(workspace.Members) != 1 || workspace.Members[0].ID != admin.MemberID {
 		t.Fatalf("copied template carried source business records or people: %+v", workspace)
@@ -196,7 +196,7 @@ func exerciseInheritedTaskTemplateCopy(t *testing.T, repo *store.Store, admin st
 	ids := requireCreatedTaskPack(t, parent, "inherited", 4)
 	children := make([]store.Record, 0, len(ids))
 	for _, id := range ids {
-		child, err := repo.Record(ctx, admin, clone.ID, id)
+		child, err := readWorkItemRecord(repo, ctx, admin, clone.ID, id)
 		must(t, err)
 		children = append(children, child)
 	}
@@ -224,7 +224,7 @@ func exerciseInheritedTaskTemplateApplicationACL(t *testing.T, repo *store.Store
 	public, err := repo.CreateRecord(ctx, app, project.ID, create, "app-safe-alternate")
 	must(t, err)
 	childIDs := requireCreatedTaskPack(t, public, "public", 1)
-	child, err := repo.Record(ctx, app, project.ID, childIDs[0])
+	child, err := readWorkItemRecord(repo, ctx, app, project.ID, childIDs[0])
 	must(t, err)
 	if child.WorkflowID != "verification" || child.Status != "review-ready" || len(child.AssigneeIDs) != 0 {
 		t.Fatalf("safe application override failed to use the selected flow without assigning people: %+v", child)
@@ -321,7 +321,7 @@ func exerciseInheritedTaskTemplateAdoption(t *testing.T, repo *store.Store, admi
 	})
 	_, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, newRelease.Revision)
 	must(t, err)
-	oldChild, err := repo.Record(ctx, admin, project.ID, pinnedChild.ID)
+	oldChild, err := readWorkItemRecord(repo, ctx, admin, project.ID, pinnedChild.ID)
 	must(t, err)
 	if oldChild.WorkflowID != "verification" || oldChild.Status != "review-ready" ||
 		oldChild.Workflow.InitialStatusID != "review-ready" {
@@ -330,9 +330,9 @@ func exerciseInheritedTaskTemplateAdoption(t *testing.T, repo *store.Store, admi
 	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "采用新版流程的交付项", RoleAssignments: currentRoles}, "")
 	must(t, err)
 	ids := requireCreatedTaskPack(t, parent, "inherited", 4)
-	defaultChild, err := repo.Record(ctx, admin, project.ID, ids[0])
+	defaultChild, err := readWorkItemRecord(repo, ctx, admin, project.ID, ids[0])
 	must(t, err)
-	newChild, err := repo.Record(ctx, admin, project.ID, ids[1])
+	newChild, err := readWorkItemRecord(repo, ctx, admin, project.ID, ids[1])
 	must(t, err)
 	if defaultChild.WorkflowID != "already-started" || defaultChild.Status != "started" || newChild.WorkflowID != "verification" ||
 		newChild.Status != "review-ready-v2" ||

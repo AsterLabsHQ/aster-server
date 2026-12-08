@@ -98,7 +98,7 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 			t.Fatalf("test fixture did not activate %s", id)
 		}
 	}
-	record, err = repo.Record(ctx, admin, project.ID, record.ID)
+	record, err = readWorkItemRecord(repo, ctx, admin, project.ID, record.ID)
 	must(t, err)
 	day := time.Now().UTC().AddDate(0, 0, 5).Truncate(24 * time.Hour)
 	plan := []store.RecordPlanNodeSchedule{

@@ -11,16 +11,18 @@ import (
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
 	domain "ones.local/backend/internal/domain/definition"
+	domainworkitem "ones.local/backend/internal/domain/workitem"
 	queryworkitem "ones.local/backend/internal/query/workitem"
 	"ones.local/backend/internal/store"
 )
 
 type businessLineHTTPStore struct {
 	Store
+	workItemTestService
 	workitemqueryapi.Reader
 	definitionapi.Service
 	resource                  string
-	actor                     store.Principal
+	actor                     domainworkitem.Actor
 	definitionActor           domain.Actor
 	directory                 domain.ReplaceBusinessLineDirectoryInput
 	assignment                *string
@@ -78,9 +80,9 @@ func (s *businessLineHTTPStore) QueryRecords(_ context.Context, _ queryworkitem.
 	return queryworkitem.RecordQueryPage{Items: []queryworkitem.RecordQueryItem{{ID: "item", BusinessLineID: input.BusinessLineID}}}, nil
 }
 
-func (s *businessLineHTTPStore) CreateRecordForm(_ context.Context, actor store.Principal, projectID, typeID string) (store.RecordForm, error) {
+func (s *businessLineHTTPStore) CreateRecordForm(_ context.Context, actor domainworkitem.Actor, projectID, typeID string) (domainworkitem.RecordForm, error) {
 	s.resource, s.actor = projectID+"/"+typeID, actor
-	return store.RecordForm{TypeID: typeID, Context: "create", BusinessLine: s.createForm}, nil
+	return domainworkitem.RecordForm{TypeID: typeID, Context: "create", BusinessLine: s.createForm}, nil
 }
 
 func serveBusinessLineRequest(server http.Handler, method, path, token, body string) *httptest.ResponseRecorder {

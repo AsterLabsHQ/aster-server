@@ -37,7 +37,7 @@ func TestRecordRecycleAdmissionIgnoresHiddenTypePoliciesOnPostgres(t *testing.T)
 
 	hidden, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: privateType, Title: "受限回收项"}, "")
 	must(t, err)
-	_, err = repo.Record(ctx, editor, project.ID, hidden.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, hidden.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	must(t, repo.DeleteRecord(ctx, admin, project.ID, hidden.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, hidden.ID)))
 	visible, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "可见工作项"}, "")

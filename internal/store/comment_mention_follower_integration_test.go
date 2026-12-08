@@ -86,7 +86,7 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 	if auditCount != 1 || publicCount != 1 {
 		t.Fatalf("mention must emit one private audit and one redacted customer event: %d, %d", auditCount, publicCount)
 	}
-	history, err := repo.RecordHistory(ctx, observer, project.ID, record.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, observer, project.ID, record.ID, store.RecordPageQuery{})
 	must(t, err)
 	if !slices.ContainsFunc(history.Items, func(item store.RecordHistoryEntry) bool {
 		return item.Type == "work_item.comment_mentioned" && bytes.Equal(item.Data, []byte("{}"))

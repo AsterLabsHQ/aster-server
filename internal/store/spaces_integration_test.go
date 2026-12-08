@@ -89,12 +89,12 @@ func TestSpacesOnPostgres(t *testing.T) {
 			t.Fatalf("wrong project space for %s: %+v", test.actor.MemberID, spaces)
 		}
 	}
-	workspace, err := repo.Workspace(ctx, editor, fixtureID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, editor, fixtureID)
 	must(t, err)
 	if workspace.Project.SpaceID != fixtureSpaceID || workspace.Role != "editor" || len(workspace.Records) != 1 || workspace.Records[0].ID != entry.ID {
 		t.Fatalf("workspace lost project role or record: %+v", workspace)
 	}
-	myWork, err := repo.MyWork(ctx, editor, store.MyWorkQuery{})
+	myWork, err := readWorkItemMyWork(repo, ctx, editor, store.MyWorkQuery{})
 	must(t, err)
 	if len(myWork.Items) != 1 || myWork.Items[0].Project.SpaceID != fixtureSpaceID || myWork.Items[0].Record.ID != entry.ID {
 		t.Fatalf("missing project space in my work: %+v", myWork)
@@ -104,7 +104,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	if replay.ID != entry.ID || replay.Revision != entry.Revision {
 		t.Fatalf("create replay changed the member idempotency response: %+v", replay)
 	}
-	history, err := repo.RecordHistory(ctx, owner, fixtureID, replay.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, owner, fixtureID, replay.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(history.Items) != 1 || history.Items[0].Actor != (store.RecordHistoryActor{ID: "owner", Name: "负责人"}) {
 		t.Fatalf("record history did not preserve its member actor: %+v", history)
@@ -161,12 +161,12 @@ func TestSpacesOnPostgres(t *testing.T) {
 	if project.SpaceID != space.ID || project.ID == space.ID {
 		t.Fatalf("wrong explicit project ownership: %+v", project)
 	}
-	_, err = repo.Workspace(ctx, editor, project.ID)
+	_, err = readWorkItemWorkspace(repo, ctx, editor, project.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	must(t, definitionServiceForTest(repo).RemoveSpaceMember(ctx, definitionActorForTest(owner), fixtureSpaceID, editor.MemberID))
 	_, err = definitionServiceForTest(repo).SpaceMembers(ctx, definitionActorForTest(editor), fixtureSpaceID)
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
-	workspace, err = repo.Workspace(ctx, editor, fixtureID)
+	workspace, err = readWorkItemWorkspace(repo, ctx, editor, fixtureID)
 	must(t, err)
 	if workspace.Role != "editor" || workspace.Project.SpaceID != fixtureSpaceID {
 		t.Fatalf("space membership removal changed independent project access: %+v", workspace)

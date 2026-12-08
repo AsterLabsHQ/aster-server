@@ -87,7 +87,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 		}
 		row, err := repo.CreateRecord(ctx, admin, project.ID, recordInput, "")
 		must(t, err)
-		visible, err := repo.Record(ctx, member, project.ID, row.ID)
+		visible, err := readWorkItemRecord(repo, ctx, member, project.ID, row.ID)
 		must(t, err)
 		if _, hasPrivate := visible.Values["private"]; hasPrivate != allowed {
 			t.Fatalf("unexpected field disclosure for %s: %+v", project.Name, visible.Values)

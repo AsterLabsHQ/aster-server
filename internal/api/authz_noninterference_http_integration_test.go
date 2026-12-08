@@ -100,7 +100,8 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	serverOptions := append([]kratoshttp.ServerOption{kratoshttp.Timeout(10 * time.Second)}, options...)
 	handler := kratoshttp.NewServer(serverOptions...)
 	if err := api.Register(handler, repo, api.Config{
-		Identity: identity, Definition: definitions,
+		HealthCheck: db.PingContext,
+		Identity:    identity, Definition: definitions,
 		OpenPlatform: platform, Planning: api.NewPlanningService(platformdb.NewTxManager(db)),
 		Views: api.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
 		Schedule: api.NewScheduleReader(db), Search: api.NewSearchReader(db), SearchWriter: api.NewSearchWriter(db),
@@ -150,7 +151,7 @@ func (world authzWorkItemWorld) ticket(title, note, rank string, hidden bool) st
 
 func (world authzWorkItemWorld) delete(record store.Record) {
 	world.http.t.Helper()
-	current := authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, record.ID)).require(world.http.t)
+	current := authzWorldResult(world.workItems.Record(world.ctx, workItemActorForAPITest(world.http.t, world.admin), world.project.ID, record.ID)).require(world.http.t)
 	if err := world.repo.DeleteRecord(world.ctx, world.admin, world.project.ID, record.ID, current.WorkItemRevision); err != nil {
 		world.http.t.Fatal(err)
 	}

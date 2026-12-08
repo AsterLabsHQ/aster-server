@@ -66,7 +66,7 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	}
 	read := func(projectID, recordID string) store.Record {
 		t.Helper()
-		item, err := repo.Record(ctx, owner, projectID, recordID)
+		item, err := readWorkItemRecord(repo, ctx, owner, projectID, recordID)
 		must(t, err)
 		return item
 	}

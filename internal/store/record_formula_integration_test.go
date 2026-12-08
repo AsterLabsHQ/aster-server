@@ -80,10 +80,10 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 		}
 	}
 	checkValues(item.Values, map[string]string{"subtotal": `"-4503599627370496.555"`, "fallback": `"3"`, "private": `"10"`, "chain": `"-4503599627370486.555"`})
-	visible, err := repo.Record(ctx, lead, project.ID, item.ID)
+	visible, err := readWorkItemRecord(repo, ctx, lead, project.ID, item.ID)
 	must(t, err)
 	checkValues(visible.Values, map[string]string{"private": `"10"`, "chain": `"-4503599627370486.555"`})
-	hidden, err := repo.Record(ctx, other, project.ID, item.ID)
+	hidden, err := readWorkItemRecord(repo, ctx, other, project.ID, item.ID)
 	must(t, err)
 	checkValues(hidden.Values, map[string]string{"secret": "", "private": "", "chain": "", "subtotal": `"-4503599627370496.555"`, "fallback": `"3"`})
 
@@ -120,24 +120,24 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 		t.Fatalf("unreadable formula dependency matched is_empty: %+v", page)
 	}
 
-	form, err := repo.RecordDetailForm(ctx, lead, project.ID, item.ID)
+	form, err := readWorkItemRecordDetailForm(repo, ctx, lead, project.ID, item.ID)
 	must(t, err)
 	if !slices.ContainsFunc(form.Fields, func(field store.RecordFormField) bool {
 		return field.ID == "chain" && field.ReadOnly && field.Formula != nil
 	}) {
 		t.Fatalf("authorized detail formula isn't readonly: %+v", form)
 	}
-	form, err = repo.RecordDetailForm(ctx, other, project.ID, item.ID)
+	form, err = readWorkItemRecordDetailForm(repo, ctx, other, project.ID, item.ID)
 	must(t, err)
 	if slices.ContainsFunc(form.Fields, func(field store.RecordFormField) bool { return field.ID == "chain" || field.ID == "private" }) {
 		t.Fatalf("dependent formula metadata leaked through detail: %+v", form)
 	}
-	form, err = repo.CreateRecordForm(ctx, admin, project.ID, "quote")
+	form, err = readWorkItemCreateRecordForm(repo, ctx, admin, project.ID, "quote")
 	must(t, err)
 	if slices.ContainsFunc(form.Fields, func(field store.RecordFormField) bool { return field.Kind == "formula" }) {
 		t.Fatalf("create form exposes formula inputs: %+v", form)
 	}
-	metadata, err := repo.ProjectRecordSchema(ctx, other, project.ID)
+	metadata, err := readWorkItemProjectRecordSchema(repo, ctx, other, project.ID)
 	must(t, err)
 	if len(metadata.Types) != 1 || slices.ContainsFunc(metadata.Types[0].Fields, func(field store.Field) bool { return field.ID == "chain" || field.ID == "private" }) {
 		t.Fatalf("formula references a restricted field in a schema: %+v", metadata)
@@ -151,7 +151,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	_, err = openPlatformTestService(repo).SetApplicationProjectGrant(ctx, openPlatformSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	appItem, err := repo.Record(ctx, app, project.ID, item.ID)
+	appItem, err := readWorkItemRecord(repo, ctx, app, project.ID, item.ID)
 	must(t, err)
 	checkValues(appItem.Values, map[string]string{"subtotal": `"-4503599627370496.555"`, "chain": "", "private": "", "secret": ""})
 	appPage, err := queryRecords(repo, ctx, app, project.ID, store.RecordQueryInput{FieldIDs: &wanted})
@@ -160,15 +160,15 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 		t.Fatalf("app query widened formula disclosure: %+v", appPage)
 	}
 	foreign := otherTenantAdmin(t, db)
-	_, err = repo.Record(ctx, foreign, project.ID, item.ID)
+	_, err = readWorkItemRecord(repo, ctx, foreign, project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	workspace, err := repo.Workspace(ctx, other, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, other, project.ID)
 	must(t, err)
 	checkValues(workspace.Records[0].Values, map[string]string{"subtotal": `"-4503599627370496.555"`, "chain": ""})
 	if slices.ContainsFunc(workspace.Types[0].Fields, func(field store.Field) bool { return field.Formula != nil }) {
 		t.Fatalf("nonadmin workspace exposed formula expressions: %+v", workspace)
 	}
-	assigned, err := repo.MyWork(ctx, lead, store.MyWorkQuery{Limit: 100})
+	assigned, err := readWorkItemMyWork(repo, ctx, lead, store.MyWorkQuery{Limit: 100})
 	must(t, err)
 	if !slices.ContainsFunc(assigned.Items, func(job store.MyWorkItem) bool {
 		return job.Record.ID == item.ID && string(job.Record.Values["chain"]) == `"-4503599627370486.555"`
@@ -207,7 +207,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, cfg.Revision, second.Revision)
 	must(t, err)
-	archive, err := repo.ArchivedRecords(ctx, other, project.ID, store.RecordPageQuery{})
+	archive, err := readWorkItemArchivedRecords(repo, ctx, other, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(archive.Items) != 1 || archive.Items[0].ID != item.ID {
 		t.Fatalf("archived record not found: %+v", archive)

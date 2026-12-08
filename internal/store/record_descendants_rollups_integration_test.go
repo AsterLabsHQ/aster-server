@@ -83,7 +83,7 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 	}
 	read := func(actor store.Principal, root store.Record, count, sum string) store.RecordRollups {
 		t.Helper()
-		result, err := repo.RecordRollups(ctx, actor, project.ID, root.ID)
+		result, err := readWorkItemRecordRollups(repo, ctx, actor, project.ID, root.ID)
 		must(t, err)
 		assertRollupNumber(t, result, "visible-count", count)
 		if sum == "null" {
@@ -108,9 +108,9 @@ func TestDescendantsRollupsLiveAndPermissionScopedOnPostgres(t *testing.T) {
 
 	visibleResponse := func(actor store.Principal) []byte {
 		t.Helper()
-		raw, err := repo.RecordRollups(ctx, actor, project.ID, root.ID)
+		raw, err := readWorkItemRecordRollups(repo, ctx, actor, project.ID, root.ID)
 		must(t, err)
-		item, err := repo.Record(ctx, actor, project.ID, root.ID)
+		item, err := readWorkItemRecord(repo, ctx, actor, project.ID, root.ID)
 		must(t, err)
 		fields := []string{"desc-count"}
 		page, err := queryRecords(repo, ctx, actor, project.ID, store.RecordQueryInput{
@@ -212,18 +212,18 @@ func TestDescendantsRollupsCapOnlyCountsVisibleUniqueRecordsOnPostgres(t *testin
 	INSERT INTO record_links (tenant_id,project_id,relation_id,source_type_id,target_type_id,source_id,target_id,hierarchy)
 	SELECT tenant_id,project_id,'direct-work','portfolio',type_id,$4,id,true FROM added`, admin.TenantID, project.ID, sample.ID, root.ID)
 	must(t, err)
-	visible, err := repo.RecordRollups(ctx, viewer, project.ID, root.ID)
+	visible, err := readWorkItemRecordRollups(repo, ctx, viewer, project.ID, root.ID)
 	must(t, err)
 	assertRollupNumber(t, visible, "visible-count", "10000")
-	_, err = repo.RecordRollups(ctx, admin, project.ID, root.ID)
+	_, err = readWorkItemRecordRollups(repo, ctx, admin, project.ID, root.ID)
 	requireDomainError(t, err, http.StatusConflict, "rollup_traversal_limit")
-	projected, err := repo.Record(ctx, admin, project.ID, root.ID)
+	projected, err := readWorkItemRecord(repo, ctx, admin, project.ID, root.ID)
 	must(t, err)
 	if _, exists := projected.Values["desc-count"]; exists {
 		t.Fatal("an overflowing aggregate must be omitted from the formula projection")
 	}
 	storeReplacementTestLink(t, repo, admin, project.ID, "direct-work", root.ID, sample.ID)
-	_, err = repo.RecordRollups(ctx, viewer, project.ID, root.ID)
+	_, err = readWorkItemRecordRollups(repo, ctx, viewer, project.ID, root.ID)
 	requireDomainError(t, err, http.StatusConflict, "rollup_traversal_limit")
 }
 
@@ -256,11 +256,11 @@ func TestDescendantsRollupsDeduplicateOverlappingPathsAtMaximumDepthOnPostgres(t
 		}
 	}
 	storeReplacementTestLink(t, repo, admin, project.ID, "unselected", root.ID, chain[0].ID)
-	rollups, err := repo.RecordRollups(ctx, admin, project.ID, root.ID)
+	rollups, err := readWorkItemRecordRollups(repo, ctx, admin, project.ID, root.ID)
 	must(t, err)
 	assertRollupNumber(t, rollups, "visible-count", "10")
 	storeReplacementTestLink(t, repo, admin, project.ID, "unselected", root.ID, chain[1].ID)
-	rollups, err = repo.RecordRollups(ctx, admin, project.ID, root.ID)
+	rollups, err = readWorkItemRecordRollups(repo, ctx, admin, project.ID, root.ID)
 	must(t, err)
 	assertRollupNumber(t, rollups, "visible-count", "10")
 }

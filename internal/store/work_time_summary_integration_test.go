@@ -213,7 +213,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	}
 	register(peer, item, "intake", firstDate, 18, "migrated-node")
 	for _, target := range []store.Record{task, item} {
-		_, err = repo.Record(ctx, admin, project.ID, target.ID)
+		_, err = readWorkItemRecord(repo, ctx, admin, project.ID, target.ID)
 		must(t, err)
 		_, err = repo.SetRecordArchived(ctx, admin, project.ID, target.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, target.ID), true)
 		must(t, err)

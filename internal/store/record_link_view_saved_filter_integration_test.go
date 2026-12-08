@@ -118,7 +118,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	writeMismatch(err)
 	_, err = workItemServiceForTest(repo).ConfirmLocalRelatedViewAttach(ctx, workItemActorForTest(editor), project.ID, anchor.ID, guard, []string{adjustable.ID}, preview.PreviewHash)
 	writeMismatch(err)
-	updated, err := repo.Record(ctx, editor, project.ID, adjustable.ID)
+	updated, err := readWorkItemRecord(repo, ctx, editor, project.ID, adjustable.ID)
 	must(t, err)
 	if updated.Revision != adjustable.Revision || string(updated.Values["review"]) != `"exclude"` {
 		t.Fatalf("rejected confirmation changed existing fields: %+v", updated)
@@ -166,7 +166,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	before = counts()
 	_, err = workItemServiceForTest(repo).BatchCreateRecordLinksFromView(ctx, workItemActorForTest(admin), project.ID, anchor.ID, mergedGuard, []string{conflicting.ID})
 	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
-	adminAnchor, err := repo.Record(ctx, admin, project.ID, anchor.ID)
+	adminAnchor, err := readWorkItemRecord(repo, ctx, admin, project.ID, anchor.ID)
 	must(t, err)
 	adminGuard := mergedGuard
 	adminGuard.ExpectedAnchorRevision = adminAnchor.WorkItemRevision

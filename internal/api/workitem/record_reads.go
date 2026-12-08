@@ -1,0 +1,165 @@
+package workitem
+
+import (
+	"net/http"
+	"strconv"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	domain "ones.local/backend/internal/domain/workitem"
+)
+
+// MyWork handles GET /open/v1/my-work.
+func (h *Handler) MyWork(ctx kratoshttp.Context, actor domain.Actor) error {
+	values := ctx.Request().URL.Query()
+	input := domain.MyWorkQuery{Limit: 50, Cursor: values.Get("cursor")}
+	if len(values["limit"]) > 1 || len(values["cursor"]) > 1 || len(input.Cursor) > 512 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply a single limit and cursor")
+	}
+	if values.Has("limit") {
+		limit, err := strconv.Atoi(values.Get("limit"))
+		if err != nil || limit < 1 || limit > 100 {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_limit", "limit must be between 1 and 100")
+		}
+		input.Limit = limit
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	page, err := h.service.MyWork(ctx, actor, input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	if page.Items == nil {
+		page.Items = []domain.MyWorkItem{}
+	}
+	return ctx.JSON(http.StatusOK, page)
+}
+
+// Workspace handles GET /open/v1/projects/{projectId}/workspace.
+func (h *Handler) Workspace(ctx kratoshttp.Context, actor domain.Actor) error {
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	result, err := h.service.Workspace(ctx, actor, ctx.Vars().Get("projectId"))
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+// Record handles GET /open/v1/projects/{projectId}/records/{recordId}.
+func (h *Handler) Record(ctx kratoshttp.Context, actor domain.Actor) error {
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	result, err := h.service.Record(ctx, actor, vars.Get("projectId"), vars.Get("recordId"))
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, domain.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
+}
+
+// ProjectRecordSchema handles GET /open/v1/projects/{projectId}/record-schema.
+func (h *Handler) ProjectRecordSchema(ctx kratoshttp.Context, actor domain.Actor) error {
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	result, err := h.service.ProjectRecordSchema(ctx, actor, ctx.Vars().Get("projectId"))
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+// CreateRecordForm handles GET /open/v1/projects/{projectId}/record-types/{typeId}/create-form.
+func (h *Handler) CreateRecordForm(ctx kratoshttp.Context, actor domain.Actor) error {
+	projectID, typeID := ctx.Vars().Get("projectId"), ctx.Vars().Get("typeId")
+	if !h.hooks.ValidIdentifier(projectID) || !h.hooks.ValidIdentifier(typeID) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or record type identifier")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	result, err := h.service.CreateRecordForm(ctx, actor, projectID, typeID)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+// RecordDetailForm handles GET /open/v1/projects/{projectId}/records/{recordId}/detail-form.
+func (h *Handler) RecordDetailForm(ctx kratoshttp.Context, actor domain.Actor) error {
+	projectID, recordID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
+	if !h.hooks.ValidIdentifier(projectID) || !h.hooks.ValidIdentifier(recordID) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or record identifier")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	result, err := h.service.RecordDetailForm(ctx, actor, projectID, recordID)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+// RecordRollups handles GET /open/v1/projects/{projectId}/records/{recordId}/rollups.
+func (h *Handler) RecordRollups(ctx kratoshttp.Context, actor domain.Actor) error {
+	projectID, recordID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
+	if !h.hooks.ValidIdentifier(projectID) || !h.hooks.ValidIdentifier(recordID) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or record identifier")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	result, err := h.service.RecordRollups(ctx, actor, projectID, recordID)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+// ArchivedRecords handles GET /open/v1/projects/{projectId}/records/archived.
+func (h *Handler) ArchivedRecords(ctx kratoshttp.Context, actor domain.Actor) error {
+	input, ok := h.hooks.ReadRecordPage(ctx)
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	page, err := h.service.ArchivedRecords(ctx, actor, ctx.Vars().Get("projectId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	items := make([]domain.WorkItemSnapshot, 0, len(page.Items))
+	for _, item := range page.Items {
+		items = append(items, domain.WorkItemSnapshot{Record: item, Revision: item.WorkItemRevision})
+	}
+	return ctx.JSON(http.StatusOK, struct {
+		Items      []domain.WorkItemSnapshot `json:"items"`
+		NextCursor string                    `json:"nextCursor,omitempty"`
+	}{Items: items, NextCursor: page.NextCursor})
+}
+
+// RecordHistory handles GET /open/v1/projects/{projectId}/records/{recordId}/history.
+func (h *Handler) RecordHistory(ctx kratoshttp.Context, actor domain.Actor) error {
+	input, ok := h.hooks.ReadRecordPage(ctx)
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	page, err := h.service.RecordHistory(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	if page.Items == nil {
+		page.Items = []domain.RecordHistoryEntry{}
+	}
+	return ctx.JSON(http.StatusOK, page)
+}

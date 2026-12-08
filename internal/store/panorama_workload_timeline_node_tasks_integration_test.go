@@ -159,7 +159,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	}
 	assertSharedEstimate := func(detail panoramafixture.WorkloadTimelineNodeTask, task store.Record, full, memberMinutes int, allocated string) {
 		t.Helper()
-		workItem, err := repo.Record(ctx, viewer, project.ID, task.ID)
+		workItem, err := readWorkItemRecord(repo, ctx, viewer, project.ID, task.ID)
 		must(t, err)
 		if !detail.Revision.Valid() || string(detail.Revision) != string(workItem.WorkItemRevision) {
 			t.Fatalf("timeline did not return the caller's work item revision: timeline=%s detail=%s", detail.Revision, workItem.WorkItemRevision)
@@ -228,17 +228,17 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 		return updated
 	}
 	rename(hidden, "隐藏标题改动")
-	beforePrivateEdit, err := repo.Record(ctx, viewer, project.ID, shared.ID)
+	beforePrivateEdit, err := readWorkItemRecord(repo, ctx, viewer, project.ID, shared.ID)
 	must(t, err)
-	beforeOwnerEdit, err := repo.Record(ctx, admin, project.ID, shared.ID)
+	beforeOwnerEdit, err := readWorkItemRecord(repo, ctx, admin, project.ID, shared.ID)
 	must(t, err)
 	shared, err = repo.UpdateRecord(ctx, admin, project.ID, shared.ID, store.UpdateRecordInput{
 		Revision: shared.Revision, Values: map[string]json.RawMessage{privateField: json.RawMessage(`"only administrators see this"`)},
 	})
 	must(t, err)
-	afterPrivateEdit, err := repo.Record(ctx, viewer, project.ID, shared.ID)
+	afterPrivateEdit, err := readWorkItemRecord(repo, ctx, viewer, project.ID, shared.ID)
 	must(t, err)
-	afterOwnerEdit, err := repo.Record(ctx, admin, project.ID, shared.ID)
+	afterOwnerEdit, err := readWorkItemRecord(repo, ctx, admin, project.ID, shared.ID)
 	must(t, err)
 	if afterPrivateEdit.Values[privateField] != nil || beforePrivateEdit.WorkItemRevision != afterPrivateEdit.WorkItemRevision ||
 		beforeOwnerEdit.WorkItemRevision == afterOwnerEdit.WorkItemRevision || afterOwnerEdit.Revision == beforeOwnerEdit.Revision {
@@ -272,7 +272,7 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	intake = nodeItem(query(viewer, detailed), "intake")
 	changed := taskDetail(intake, shared.ID)
-	current, err := repo.Record(ctx, viewer, project.ID, shared.ID)
+	current, err := readWorkItemRecord(repo, ctx, viewer, project.ID, shared.ID)
 	must(t, err)
 	if !changed.Revision.Valid() || string(changed.Revision) != string(current.WorkItemRevision) || string(changed.Revision) == string(beforePrivateEdit.WorkItemRevision) || changed.PlannedStartDate != tuesday || changed.PlannedDueDate != wednesday ||
 		changed.DisplayStartDate != tuesday || changed.DisplayDueDate != tuesday ||

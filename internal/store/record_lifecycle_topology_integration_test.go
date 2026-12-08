@@ -94,7 +94,7 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	}
 	child, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "private-step", OwnerID: item.ID, Title: "只有管理员可见的子项"}, "")
 	must(t, err)
-	_, err = repo.Record(ctx, editor, project.ID, child.ID)
+	_, err = readWorkItemRecord(repo, ctx, editor, project.ID, child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	if revision := lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID); revision != editorRevision {
 		t.Fatal("creating an unreadable child changed the editor's visible work item revision")
@@ -134,7 +134,7 @@ func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
 	transition.IdempotencyKey = "topology-status-archive"
 	outcome, err := repo.ApplyRecordBatchTransition(ctx, owner, project.ID, transition)
 	must(t, err)
-	archive, err := repo.ArchivedRecords(ctx, owner, project.ID, store.RecordPageQuery{})
+	archive, err := readWorkItemArchivedRecords(repo, ctx, owner, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(archive.Items) != 1 || archive.Items[0].ID != item.ID || archive.Items[0].Status != "closed" ||
 		len(outcome.Items) != 1 || outcome.Items[0].Revision != archive.Items[0].WorkItemRevision {

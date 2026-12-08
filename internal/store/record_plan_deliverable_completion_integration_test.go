@@ -81,7 +81,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		for _, row := range plan.Rows {
 			for _, item := range row.GeneratedDeliverables {
 				if item.BindingID == bindingID {
-					record, err := repo.Record(ctx, admin, project.ID, item.RecordID)
+					record, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.RecordID)
 					must(t, err)
 					return record
 				}
@@ -127,7 +127,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	}
 
 	nodeArtifact := artifact(requiredNode)
-	_, err = repo.Record(ctx, last, project.ID, nodeArtifact.ID)
+	_, err = readWorkItemRecord(repo, ctx, last, project.ID, nodeArtifact.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	assertHiddenPayload := func(value any) {
 		t.Helper()
@@ -137,7 +137,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 			t.Fatal("member projection disclosed a hidden generated deliverable definition")
 		}
 	}
-	workspace, err := repo.Workspace(ctx, last, project.ID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, last, project.ID)
 	must(t, err)
 	assertHiddenPayload(workspace)
 	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
@@ -180,7 +180,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	}
 
 	taskArtifact := artifact(requiredTask)
-	_, err = repo.Record(ctx, last, project.ID, taskArtifact.ID)
+	_, err = readWorkItemRecord(repo, ctx, last, project.ID, taskArtifact.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	assertTaskBlocked := func() {
 		t.Helper()
@@ -188,7 +188,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		done := "accepted"
 		_, err := repo.UpdateRecord(ctx, last, project.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &done})
 		assertGateError(err, taskArtifact)
-		unchanged, err := repo.Record(ctx, last, project.ID, task.ID)
+		unchanged, err := readWorkItemRecord(repo, ctx, last, project.ID, task.ID)
 		must(t, err)
 		if unchanged.Status != task.Status || unchanged.Revision != task.Revision || eventCount() != events {
 			t.Fatalf("blocked task completion changed the record or its outbox: %+v", unchanged)

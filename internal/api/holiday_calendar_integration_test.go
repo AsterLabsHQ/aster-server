@@ -461,7 +461,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	if _, err := planningSvc.ReplaceHolidayCalendar(ctx, adminSubject, "CN", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{}}); err != nil {
 		t.Fatal(err)
 	}
-	after, err := repo.Record(ctx, admin, project.ID, task.ID)
+	after, err := newWorkItemTestService(db, repo).Record(ctx, workItemActorForAPITest(t, admin), project.ID, task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

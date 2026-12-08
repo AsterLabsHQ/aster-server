@@ -35,10 +35,21 @@ type stubService struct {
 	createOptions domain.RecordLinkViewCreateOptions
 	attachPreview domain.RelatedViewAttachPreview
 	relatedPage   domain.RecordRelatedViewPage
+	myWorkPage    domain.MyWorkPage
+	workspace     domain.Workspace
+	record        domain.Record
+	schema        domain.ProjectRecordSchema
+	form          domain.RecordForm
+	rollups       domain.RecordRollups
+	archivedPage  domain.ArchivedRecordPage
+	historyPage   domain.RecordHistoryPage
 	err           error
 
 	lastProjectID     string
 	lastRecordID      string
+	lastTypeID        string
+	lastMyWorkQuery   domain.MyWorkQuery
+	lastPageQuery     domain.RecordPageQuery
 	lastCommentID     string
 	lastMemberID      string
 	lastFollowing     bool
@@ -198,6 +209,51 @@ func (s *stubService) ReadRecordRelatedView(_ context.Context, _ domain.Actor, p
 func (s *stubService) QueryRecordRelatedView(_ context.Context, _ domain.Actor, projectID, recordID, viewID string, input domain.RecordRelatedViewQuery) (domain.RecordRelatedViewPage, error) {
 	s.lastProjectID, s.lastRecordID, s.lastViewID, s.lastRelatedQuery = projectID, recordID, viewID, input
 	return s.relatedPage, s.err
+}
+
+func (s *stubService) MyWork(_ context.Context, _ domain.Actor, input domain.MyWorkQuery) (domain.MyWorkPage, error) {
+	s.lastMyWorkQuery = input
+	return s.myWorkPage, s.err
+}
+
+func (s *stubService) Workspace(_ context.Context, _ domain.Actor, projectID string) (domain.Workspace, error) {
+	s.lastProjectID = projectID
+	return s.workspace, s.err
+}
+
+func (s *stubService) Record(_ context.Context, _ domain.Actor, projectID, recordID string) (domain.Record, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.record, s.err
+}
+
+func (s *stubService) ProjectRecordSchema(_ context.Context, _ domain.Actor, projectID string) (domain.ProjectRecordSchema, error) {
+	s.lastProjectID = projectID
+	return s.schema, s.err
+}
+
+func (s *stubService) CreateRecordForm(_ context.Context, _ domain.Actor, projectID, typeID string) (domain.RecordForm, error) {
+	s.lastProjectID, s.lastTypeID = projectID, typeID
+	return s.form, s.err
+}
+
+func (s *stubService) RecordDetailForm(_ context.Context, _ domain.Actor, projectID, recordID string) (domain.RecordForm, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.form, s.err
+}
+
+func (s *stubService) RecordRollups(_ context.Context, _ domain.Actor, projectID, recordID string) (domain.RecordRollups, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.rollups, s.err
+}
+
+func (s *stubService) ArchivedRecords(_ context.Context, _ domain.Actor, projectID string, input domain.RecordPageQuery) (domain.ArchivedRecordPage, error) {
+	s.lastProjectID, s.lastPageQuery = projectID, input
+	return s.archivedPage, s.err
+}
+
+func (s *stubService) RecordHistory(_ context.Context, _ domain.Actor, projectID, recordID string, input domain.RecordPageQuery) (domain.RecordHistoryPage, error) {
+	s.lastProjectID, s.lastRecordID, s.lastPageQuery = projectID, recordID, input
+	return s.historyPage, s.err
 }
 
 type stubCrossSpaceAttach struct {
@@ -529,6 +585,82 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		csSrv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK || cs.called != "attach" || !strings.Contains(rec.Body.String(), `"linkId":"cl-1"`) {
 			t.Fatalf("cross-space attach got %d %s called=%q", rec.Code, rec.Body.String(), cs.called)
+		}
+	})
+
+	t.Run("read endpoints validate and serialize responses", func(t *testing.T) {
+		const recID = "01961409-0ed9-720a-902a-100000000010"
+		const rev = domain.WorkItemRevision("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+		readStub := &stubService{
+			workspace:    domain.Workspace{Role: "editor", ConfigRevision: 3},
+			record:       domain.Record{ID: recID, Title: "Spec", WorkItemRevision: rev},
+			schema:       domain.ProjectRecordSchema{ConfigRevision: 5, Types: []domain.RecordSchemaType{}},
+			form:         domain.RecordForm{TypeID: "task", Context: "create", ConfigRevision: 5},
+			rollups:      domain.RecordRollups{RecordID: recID, ConfigRevision: 5, Items: []domain.RecordRollupItem{}},
+			archivedPage: domain.ArchivedRecordPage{Items: []domain.Record{{ID: recID, Title: "Old", WorkItemRevision: rev}}, NextCursor: "next"},
+		}
+		readSrv := kratoshttp.NewServer()
+		h := NewHandler(readStub, testHooks())
+		r := readSrv.Route("/")
+		r.Handle(http.MethodGet, "/open/v1/my-work", func(ctx kratoshttp.Context) error { return h.MyWork(ctx, actor) })
+		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/workspace", func(ctx kratoshttp.Context) error { return h.Workspace(ctx, actor) })
+		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/records/archived", func(ctx kratoshttp.Context) error { return h.ArchivedRecords(ctx, actor) })
+		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.Record(ctx, actor) })
+		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/record-schema", func(ctx kratoshttp.Context) error { return h.ProjectRecordSchema(ctx, actor) })
+		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/record-types/{typeId}/create-form", func(ctx kratoshttp.Context) error { return h.CreateRecordForm(ctx, actor) })
+		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/detail-form", func(ctx kratoshttp.Context) error { return h.RecordDetailForm(ctx, actor) })
+		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/rollups", func(ctx kratoshttp.Context) error { return h.RecordRollups(ctx, actor) })
+		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/history", func(ctx kratoshttp.Context) error { return h.RecordHistory(ctx, actor) })
+
+		rec := httptest.NewRecorder()
+		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?limit=15&cursor=c1", nil))
+		if rec.Code != http.StatusOK || readStub.lastMyWorkQuery.Limit != 15 || readStub.lastMyWorkQuery.Cursor != "c1" || !strings.Contains(rec.Body.String(), `"items":[]`) {
+			t.Fatalf("my-work got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?limit=0", nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("my-work bad limit got %d", rec.Code)
+		}
+		rec = httptest.NewRecorder()
+		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/workspace", nil))
+		if rec.Code != http.StatusOK || readStub.lastProjectID != "p1" || !strings.Contains(rec.Body.String(), `"role":"editor"`) {
+			t.Fatalf("workspace got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/records/"+recID, nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
+			t.Fatalf("record got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/record-schema", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"configRevision":5`) {
+			t.Fatalf("schema got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/record-types/task/create-form", nil))
+		if rec.Code != http.StatusOK || readStub.lastTypeID != "task" {
+			t.Fatalf("create-form got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/records/"+recID+"/detail-form", nil))
+		if rec.Code != http.StatusOK || readStub.lastRecordID != recID {
+			t.Fatalf("detail-form got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/records/"+recID+"/rollups", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"recordId":"`+recID+`"`) {
+			t.Fatalf("rollups got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/records/archived", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) || !strings.Contains(rec.Body.String(), `"nextCursor":"next"`) {
+			t.Fatalf("archived got %d %s", rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/records/"+recID+"/history", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
+			t.Fatalf("history got %d %s", rec.Code, rec.Body.String())
 		}
 	})
 

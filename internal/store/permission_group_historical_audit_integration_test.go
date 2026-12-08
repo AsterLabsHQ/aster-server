@@ -126,7 +126,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 		must(t, err)
 		_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
 		must(t, err)
-		result, err := repo.Record(ctx, owner, project.ID, record.ID)
+		result, err := readWorkItemRecord(repo, ctx, owner, project.ID, record.ID)
 		must(t, err)
 		return result
 	}
@@ -155,7 +155,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, editor} {
-		history, err := repo.RecordHistory(ctx, member, project.ID, active.ID, store.RecordPageQuery{})
+		history, err := readWorkItemRecordHistory(repo, ctx, member, project.ID, active.ID, store.RecordPageQuery{})
 		must(t, err)
 		var seesAnswer bool
 		for _, entry := range history.Items {
@@ -327,7 +327,7 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 		Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(answer)},
 	})
 	must(t, err)
-	history, err := repo.RecordHistory(ctx, owner, project.ID, record.ID, store.RecordPageQuery{})
+	history, err := readWorkItemRecordHistory(repo, ctx, owner, project.ID, record.ID, store.RecordPageQuery{})
 	must(t, err)
 	if !slices.ContainsFunc(history.Items, func(entry store.RecordHistoryEntry) bool {
 		return entry.Type == "work_item.node_completed" && slices.ContainsFunc(entry.Changes, func(change store.RecordHistoryChange) bool {

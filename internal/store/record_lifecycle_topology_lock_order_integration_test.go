@@ -114,7 +114,7 @@ func TestWorkItemArchiveAndTenantSuspensionLockOrderOnPostgres(t *testing.T) {
 			} else {
 				requireDomainError(t, archiveError, http.StatusNotFound, "project_not_found")
 			}
-			page, err := repo.ArchivedRecords(ctx, admin, project.ID, store.RecordPageQuery{})
+			page, err := readWorkItemArchivedRecords(repo, ctx, admin, project.ID, store.RecordPageQuery{})
 			must(t, err)
 			archived := len(page.Items) == 1 && page.Items[0].ID == item.ID && page.Items[0].ArchivedAt != nil
 			if archived != archiveFirst {

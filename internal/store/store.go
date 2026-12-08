@@ -37,8 +37,6 @@ func New(db *sql.DB, options ...StoreOption) *Store {
 	return store
 }
 
-func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
-
 func invalid(code, message string) error  { return &Error{Code: code, Message: message, Status: 400} }
 func conflict(code, message string) error { return &Error{Code: code, Message: message, Status: 409} }
 func missing(code, message string) error  { return &Error{Code: code, Message: message, Status: 404} }
@@ -134,116 +132,6 @@ func queryRows[T any](ctx context.Context, db queryer, fn func(scanner) (T, erro
 		return nil, err
 	}
 	return readRows(rows, fn)
-}
-
-func (s *Store) Workspace(ctx context.Context, principal Principal, projectID string) (Workspace, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return Workspace{}, err
-	}
-	defer tx.Rollback()
-	project, revision, role, err := projectAccessWithRole(ctx, tx, principal, projectID, false)
-	if err != nil {
-		return Workspace{}, err
-	}
-	result := Workspace{Project: project, Role: role, ConfigRevision: revision}
-	scope := []any{principal.TenantID, projectID}
-	result.Types, err = loadProjectTypes(ctx, tx, principal.TenantID, projectID)
-	if err != nil {
-		return Workspace{}, err
-	}
-	if role != "admin" {
-		groups, err := activePermissionGroupIDs(ctx, tx, principal, permissionGroupScope{projectID: projectID})
-		if err != nil {
-			return Workspace{}, err
-		}
-		result.Types = slices.DeleteFunc(result.Types, func(kind Type) bool {
-			return len(kind.ReadGroupIDs) != 0 && !matchesGroupIDs(groups, kind.ReadGroupIDs)
-		})
-		for i := range result.Types {
-			result.Types[i].VisibilityRules = nil
-			result.Types[i].Fields = redactUnscopedFieldMetadata(result.Types[i].Fields)
-		}
-	}
-	definition, err := loadProjectDefinition(ctx, tx, principal.TenantID, projectID, revision)
-	if err != nil {
-		return Workspace{}, err
-	}
-	result.Definition = projectRuntimeDefinition(&definition, result.Types)
-	if role != "admin" {
-		redactRestrictedDefinitionData(result.Definition)
-	}
-	result.Modules, err = visibleProjectModules(ctx, tx, principal, projectID, role == "admin")
-	if err != nil {
-		return Workspace{}, err
-	}
-	availableTypes := indexBy(result.Types, func(kind Type) string { return kind.ID })
-	result.Modules = slices.DeleteFunc(result.Modules, func(module Module) bool {
-		kind := availableTypes[module.TypeID]
-		return kind.ID == "" || kind.Disabled
-	})
-	result.Relations, err = queryRows(ctx, tx, scanRelation, `SELECT `+relationColumns+
-		` FROM relation_defs WHERE tenant_id = $1 AND project_id = $2 ORDER BY id`, scope...)
-	if err != nil {
-		return Workspace{}, err
-	}
-	result.Relations = slices.DeleteFunc(result.Relations, func(relation Relation) bool {
-		return availableTypes[relation.SourceTypeID].ID == "" || availableTypes[relation.TargetTypeID].ID == ""
-	})
-	access, err := loadRecordAccess(ctx, tx, principal, projectID)
-	if err != nil {
-		return Workspace{}, err
-	}
-	result.Records, err = queryRows(ctx, tx, scanRecord, recordQuery+
-		` WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.archived_at IS NULL AND `+
-		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+` ORDER BY r.created_at, r.id`,
-		principal.TenantID, projectID, principal.MemberID, role == "admin")
-	if err != nil {
-		return Workspace{}, err
-	}
-	if err := access.projectRecords(ctx, result.Records); err != nil {
-		return Workspace{}, err
-	}
-	visible := make(map[string]*Record, len(result.Records))
-	for i := range result.Records {
-		record := &result.Records[i]
-		record.ChildCount = new(int64)
-		visible[record.ID] = record
-	}
-	result.Members, err = queryRows(ctx, tx, scanMember, `SELECT pm.member_id, COALESCE(tm.name, u.nickname, u.name)
-		FROM project_members pm JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (pm.tenant_id, pm.member_id)
-		LEFT JOIN users u ON u.id = tm.user_id
-		WHERE pm.tenant_id = $1 AND pm.project_id = $2 ORDER BY COALESCE(tm.name, u.nickname, u.name), pm.member_id`, scope...)
-	if err != nil {
-		return Workspace{}, err
-	}
-	result.Links, err = queryRows(ctx, tx, scanLink, `SELECT l.relation_id, l.source_id, l.target_id
-		FROM record_links l
-		JOIN records a ON (a.tenant_id, a.project_id, a.id) = (l.tenant_id, l.project_id, l.source_id)
-		JOIN records b ON (b.tenant_id, b.project_id, b.id) = (l.tenant_id, l.project_id, l.target_id)
-		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
-		WHERE l.tenant_id = $1 AND l.project_id = $2 AND a.archived_at IS NULL AND b.archived_at IS NULL
-		AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
-			SELECT 1 FROM field_defs selector
-			WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
-				(b.tenant_id, b.project_id, b.type_id, definition.target_field_id)
-			AND `+authzsql.FieldReadable(authzsql.Table("b"), authzsql.Table("selector"), authzsql.Param(3), authzsql.Param(4))+`))
-		ORDER BY l.relation_id, l.source_id, l.target_id`, principal.TenantID, projectID, principal.MemberID, role == "admin")
-	if err != nil {
-		return Workspace{}, err
-	}
-	result.Links = slices.DeleteFunc(result.Links, func(link Link) bool {
-		return visible[link.SourceID] == nil || visible[link.TargetID] == nil
-	})
-	relations := indexBy(result.Relations, func(relation Relation) string { return relation.ID })
-	for _, link := range result.Links {
-		if relations[link.RelationID].Hierarchy {
-			parent, child := visible[link.SourceID], visible[link.TargetID]
-			(*parent.ChildCount)++
-			child.Parent = &RecordHierarchyParent{ID: parent.ID, Title: parent.Title, RelationID: link.RelationID}
-		}
-	}
-	return result, tx.Commit()
 }
 
 // Bulk configuration responses lack a record or form context for evaluating
@@ -371,12 +259,6 @@ func scanRelation(row scanner) (Relation, error) {
 	var item Relation
 	err := row.Scan(&item.ID, &item.Name, &item.ReverseName, &item.SourceTypeID, &item.TargetTypeID,
 		&item.TargetFieldID, &item.TargetOptionID, &item.SourceMax, &item.TargetMax, &item.Hierarchy)
-	return item, err
-}
-
-func scanMember(row scanner) (Member, error) {
-	var item Member
-	err := row.Scan(&item.ID, &item.Name)
 	return item, err
 }
 

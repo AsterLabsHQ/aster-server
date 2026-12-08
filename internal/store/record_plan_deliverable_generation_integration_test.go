@@ -119,7 +119,7 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 			item.Status != "pending" || item.StatusName != "待审批" || item.StatusCategory != "todo" {
 			t.Fatalf("row %s has incorrect generated artifact metadata: %+v", rowID, item)
 		}
-		record, err := repo.Record(ctx, admin, project.ID, item.RecordID)
+		record, err := readWorkItemRecord(repo, ctx, admin, project.ID, item.RecordID)
 		must(t, err)
 		if record.OwnerID != "" || record.WorkflowID != "artifact-review" || string(record.Values["review-kind"]) != `"质检审查"` {
 			t.Fatalf("generated artifact did not get its own workflow and type defaults: %+v", record)
@@ -153,9 +153,9 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 	}
 	// The observer can still read the ordinary artifact. Only the provenance
 	// from the restricted node is excluded from their plan projection.
-	_, err = repo.Record(ctx, observer, project.ID, nodeArtifact.RecordID)
+	_, err = readWorkItemRecord(repo, ctx, observer, project.ID, nodeArtifact.RecordID)
 	must(t, err)
-	artifact, err := repo.Record(ctx, admin, project.ID, taskArtifact.RecordID)
+	artifact, err := readWorkItemRecord(repo, ctx, admin, project.ID, taskArtifact.RecordID)
 	must(t, err)
 	accepted := "accepted"
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, artifact.ID, store.UpdateRecordInput{Revision: artifact.Revision, Status: &accepted})

@@ -654,8 +654,10 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					if err != nil {
 						buckets["update_record"].recordError(err)
 						// Refresh latest revision on stale_revision conflict so pool stays fresh.
-						if latest, rErr := repo.Record(ctx, m.Admin, pid, rec.id); rErr == nil {
-							pool.updateRevision(rec.id, latest.Revision, "", 0)
+						if adminSubject, sErr := m.Admin.AuthorizationSubject(); sErr == nil {
+							if latest, rErr := workItems.Record(ctx, domainworkitem.Actor{Subject: adminSubject, RequestID: m.Admin.RequestID}, pid, rec.id); rErr == nil {
+								pool.updateRevision(rec.id, latest.Revision, "", 0)
+							}
 						}
 					} else {
 						buckets["update_record"].recordSuccess(d)

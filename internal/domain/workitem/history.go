@@ -1,0 +1,772 @@
+package workitem
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/eventkit"
+	"ones.local/backend/internal/platform/errs"
+)
+
+const (
+	crossProjectPlanDateRuleUpdatedEvent = "work_item.cross_project_plan_date_rule_updated"
+	deliverableAutomaticNodeActorID      = "plan-deliverable-auto-complete"
+	crossProjectNodeStartActorID         = "cross-project-node-start"
+	nodeReviewOpinionHistoryField        = "node_review_opinion"
+	nodeConfirmationOverrideReasonField  = "node_confirmation_override_reason"
+	businessLineNodeSuperAdmin           = "super_admin"
+	automaticNodeCompletion              = "automatic"
+	recordRecoverAction                  = "recover"
+)
+
+type recordReviewIssueEventData struct {
+	WorkflowID    string `json:"workflowId"`
+	NodeID        string `json:"nodeId"`
+	IssueRecordID string `json:"issueRecordId"`
+}
+
+// RecordHistory returns one cursor-paginated page of audit history entries
+// visible to actor for one work item, with privacy and field-level redaction.
+func (s *Service) RecordHistory(ctx context.Context, actor Actor, projectID, recordID string, input RecordPageQuery) (RecordHistoryPage, error) {
+	limit, err := recordPageLimit(input.Limit)
+	if err != nil {
+		return RecordHistoryPage{}, err
+	}
+	scopeHash := sha256.Sum256([]byte(actor.TenantID() + "\x00" + projectID + "\x00" + recordID))
+	scope := base64.RawURLEncoding.EncodeToString(scopeHash[:])
+	position, err := decodeRecordHistoryPosition(input.Cursor, scope)
+	if err != nil {
+		return RecordHistoryPage{}, err
+	}
+	var page RecordHistoryPage
+	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item_history.read")
+		if err != nil {
+			return err
+		}
+		if err := access.requireVisible(ctx, recordID); err != nil {
+			return err
+		}
+		record, err := findFullRecordIncludingArchived(ctx, tx, actor.TenantID(), projectID, recordID)
+		if err != nil {
+			return err
+		}
+		readable, err := access.readableRecordFieldIDs(ctx, record)
+		if err != nil {
+			return err
+		}
+		readableIDs := make([]string, 0, len(readable))
+		for id, allowed := range readable {
+			if allowed {
+				readableIDs = append(readableIDs, id)
+			}
+		}
+		selectorReadable := `(definition.target_field_id IS NULL OR false::boolean OR EXISTS (
+			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
+				(target.tenant_id, target.project_id, target.type_id, definition.target_field_id)
+			AND ` + authzsql.FieldReadable(authzsql.Table("target"), authzsql.Table("selector"), authzsql.Param(7), authzsql.Ref("false")) + `))`
+		targetLinkVisible := `EXISTS (
+			SELECT 1 FROM records source
+			JOIN records target ON (target.tenant_id, target.project_id) = (source.tenant_id, source.project_id)
+			WHERE (source.tenant_id, source.project_id) = (audit_events.tenant_id, audit_events.project_id)
+			AND source.id = ` + recordHistorySourceIDSQL + `
+			AND target.id = ` + recordHistoryTargetIDSQL + `
+			AND ` + authzsql.RowVisible(authzsql.Table("target"), authzsql.Param(7), authzsql.Param(8), authzsql.NotDeleted) + `
+			AND ($8::boolean OR EXISTS (
+				SELECT 1 FROM relation_defs definition
+				WHERE (definition.tenant_id, definition.project_id, definition.id) =
+					(source.tenant_id, source.project_id, audit_events.details->>'relationId')
+				AND definition.source_type_id = source.type_id AND definition.target_type_id = target.type_id
+				AND ` + selectorReadable + `
+			))
+		)`
+		sourceLinkVisible := `EXISTS (
+			SELECT 1 FROM records source
+			JOIN records target ON (target.tenant_id, target.project_id) = (source.tenant_id, source.project_id)
+			WHERE (source.tenant_id, source.project_id) = (audit_events.tenant_id, audit_events.project_id)
+			AND source.id = ` + recordHistorySourceIDSQL + `
+			AND target.id = ` + recordHistoryTargetIDSQL + `
+			AND ` + authzsql.RowVisible(authzsql.Table("source"), authzsql.Param(7), authzsql.Param(8), authzsql.NotDeleted) + `
+			AND ($8::boolean OR EXISTS (
+				SELECT 1 FROM relation_defs definition
+				WHERE (definition.tenant_id, definition.project_id, definition.id) =
+					(source.tenant_id, source.project_id, audit_events.details->>'relationId')
+				AND definition.source_type_id = source.type_id AND definition.target_type_id = target.type_id
+				AND ` + selectorReadable + `
+			))
+		)`
+		historyQuery := recordHistoryQueryHead + targetLinkVisible + recordHistoryQueryMiddle + sourceLinkVisible + recordHistoryQueryTail
+		rows, err := tx.QueryContext(ctx, historyQuery,
+			actor.TenantID(), projectID, recordID, position.At, position.ID, limit+1, actor.MemberID(), access.admin, readable == nil, readableIDs)
+		items, err := scanRows(rows, err, scanRecordHistoryEntry)
+		if err != nil {
+			return err
+		}
+		page = RecordHistoryPage{Items: items}
+		if len(items) > limit {
+			page.Items = items[:limit]
+			last := page.Items[limit-1]
+			cursor, err := json.Marshal(recordHistoryPosition{Scope: scope, At: &last.OccurredAt, ID: last.ID})
+			if err != nil {
+				return err
+			}
+			page.NextCursor = base64.RawURLEncoding.EncodeToString(cursor)
+		}
+		var pinnedHiddenFields map[int64]map[string]bool
+		if readable != nil {
+			pinnedHiddenFields, err = recordHistoryPinnedHiddenFields(ctx, access, record, page.Items)
+			if err != nil {
+				return err
+			}
+		}
+		for i := range page.Items {
+			if err := projectRecordHistoryEntry(ctx, access, record, readable, pinnedHiddenFields[page.Items[i].Revision()], &page.Items[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return page, err
+}
+
+const (
+	recordHistorySourceIDSQL = `CASE WHEN (audit_events.details->>'sourceId') COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+		THEN (audit_events.details->>'sourceId')::uuid END`
+	recordHistoryTargetIDSQL = `CASE WHEN (audit_events.details->>'targetId') COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+		THEN (audit_events.details->>'targetId')::uuid END`
+	recordHistoryQueryHead = `WITH candidates AS (
+	(SELECT id, occurred_at FROM audit_events
+	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'work_item' AND resource_id = $3
+	   AND event_type NOT IN ('` + eventkit.RecordFollowedEvent + `', '` + eventkit.RecordUnfollowedEvent + `', '` + crossProjectPlanDateRuleUpdatedEvent + `')
+	   AND (occurred_at, id) < (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5)
+	   AND ($9::boolean OR event_type <> 'work_item.updated' OR details->>'titleChanged' IS DISTINCT FROM 'false'
+	     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(details->'fieldIds') = 'array'
+	         THEN details->'fieldIds' ELSE '[]'::jsonb END) AS fields(id)
+	       WHERE id = ANY($10::text[])))
+	 ORDER BY occurred_at DESC, id DESC LIMIT $6)
+	UNION ALL
+	(SELECT id, occurred_at FROM audit_events
+	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'record_comment' AND details->>'recordId' = $3
+	   AND event_type IN ('work_item.comment_created', 'work_item.comment_updated', 'work_item.comment_deleted')
+	   AND (occurred_at, id) < (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5)
+	 ORDER BY occurred_at DESC, id DESC LIMIT $6)
+	UNION ALL
+	(SELECT id, occurred_at FROM audit_events
+	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'record_link'
+	   AND event_type IN ('work_item.linked', 'work_item.unlinked') AND details->>'sourceId' = $3
+	   AND (occurred_at, id) < (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5)
+	   AND `
+	recordHistoryQueryMiddle = `
+	 ORDER BY occurred_at DESC, id DESC LIMIT $6)
+	UNION ALL
+	(SELECT id, occurred_at FROM audit_events
+	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'record_link'
+	   AND event_type IN ('work_item.linked', 'work_item.unlinked') AND details->>'targetId' = $3
+	   AND (details->>'sourceId') IS DISTINCT FROM $3
+	   AND (occurred_at, id) < (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5)
+	   AND `
+	recordHistoryQueryTail = `
+	 ORDER BY occurred_at DESC, id DESC LIMIT $6)
+), page AS (
+	SELECT id, occurred_at FROM candidates ORDER BY occurred_at DESC, id DESC LIMIT $6
+)
+SELECT event.id, event.event_type, event.occurred_at, COALESCE(event.actor_member_id, event.actor_installation_id,
+	CASE WHEN event.actor_cross_space_sync_job_id IS NOT NULL THEN 'cross-space-sync'
+		WHEN event.request_id = '` + deliverableAutomaticNodeActorID + `' THEN '` + deliverableAutomaticNodeActorID + `' ELSE '' END),
+	COALESCE(member.name, actor.nickname, actor.name, app.name, ''), CASE
+		WHEN event.actor_installation_id IS NOT NULL THEN 'application'
+		WHEN event.actor_cross_space_sync_job_id IS NOT NULL THEN 'system'
+		WHEN event.actor_member_id IS NULL AND event.event_type = 'work_item.node_activated'
+			AND event.request_id = '` + crossProjectNodeStartActorID + `' THEN 'system'
+		WHEN event.actor_member_id IS NULL AND event.request_id = '` + deliverableAutomaticNodeActorID + `' THEN 'system'
+		ELSE '' END,
+	COALESCE(event.actor_application_id, ''), COALESCE(event.actor_installation_id, ''),
+	COALESCE(event.actor_automation_run_id, ''),
+	CASE WHEN event.resource_type = 'record_comment' THEN 0 ELSE COALESCE(event.resource_revision, 0) END,
+	CASE WHEN event.resource_type = 'record_comment' THEN jsonb_build_object(
+		'recordId', event.details->'recordId', 'commentId', event.resource_id, 'commentRevision', event.resource_revision)
+		WHEN jsonb_typeof(event.details) = 'object' THEN event.details ELSE '{}'::jsonb END,
+	event.private_changes
+FROM page JOIN audit_events event ON event.id = page.id
+LEFT JOIN tenant_members member ON (member.tenant_id, member.id) = (event.tenant_id, event.actor_member_id)
+LEFT JOIN users actor ON actor.id = member.user_id
+LEFT JOIN applications app ON app.id = event.actor_application_id
+ORDER BY page.occurred_at DESC, page.id DESC`
+)
+
+func recordWorkflowMigrationOrigin(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (int64, *recordFlowSnapshot, error) {
+	var revision int64
+	var snapshot []byte
+	err := tx.QueryRowContext(ctx, `SELECT r.flow_config_revision, flow.snapshot
+		FROM records r JOIN project_record_flows flow
+		  ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+		   = (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
+		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`, tenantID, projectID, recordID).Scan(&revision, &snapshot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil, missing("record_not_found", "工作项不存在或无法访问")
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	var flow recordFlowSnapshot
+	if err := json.Unmarshal(snapshot, &flow); err != nil {
+		return 0, nil, err
+	}
+	return revision, &flow, nil
+}
+
+func recordHistoryPinnedHiddenFields(ctx context.Context, access recordAccess, record Record, items []RecordHistoryEntry) (map[int64]map[string]bool, error) {
+	var revisions []int64
+	for _, entry := range items {
+		if (entry.Type == "work_item.status_changed" || entry.Type == "work_item.node_completed") && len(entry.Changes) != 0 {
+			revisions = append(revisions, entry.Revision())
+		}
+	}
+	if len(revisions) == 0 {
+		return nil, nil
+	}
+	_, current, err := recordWorkflowMigrationOrigin(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID)
+	if err != nil {
+		return nil, err
+	}
+	currentHidden, err := recordHistoryFlowHiddenFields(ctx, access, record, current)
+	if err != nil {
+		return nil, err
+	}
+	hidden := make(map[int64]map[string]bool, len(revisions))
+	for _, revision := range revisions {
+		hidden[revision] = currentHidden
+	}
+	type historyEpoch struct {
+		Revisions []int64
+		Flow      recordFlowSnapshot
+	}
+	rows, err := access.tx.QueryContext(ctx, `SELECT to_jsonb(array_agg(DISTINCT revision.id)), flow.snapshot
+		FROM unnest($4::bigint[]) revision(id)
+		JOIN LATERAL (
+			SELECT m.source_config_revision, m.source_workflow_id, m.type_id
+			FROM record_workflow_migrations m
+			WHERE (m.tenant_id, m.project_id, m.record_id) = ($1, $2, $3)
+			  AND m.record_revision > revision.id
+			ORDER BY m.record_revision LIMIT 1
+		) origin ON true
+		JOIN project_record_flows flow
+		  ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+		   = ($1, $2, origin.source_config_revision, origin.type_id, origin.source_workflow_id)
+		GROUP BY flow.config_revision, flow.type_id, flow.flow_key, flow.snapshot`,
+		access.actor.TenantID(), access.projectID, record.ID, revisions)
+	epochs, err := scanRows(rows, err, func(row scanner) (historyEpoch, error) {
+		var epoch historyEpoch
+		var encodedRevisions, encodedFlow []byte
+		if err := row.Scan(&encodedRevisions, &encodedFlow); err != nil {
+			return historyEpoch{}, err
+		}
+		if err := json.Unmarshal(encodedRevisions, &epoch.Revisions); err != nil {
+			return historyEpoch{}, err
+		}
+		return epoch, json.Unmarshal(encodedFlow, &epoch.Flow)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, epoch := range epochs {
+		fields, err := recordHistoryFlowHiddenFields(ctx, access, record, &epoch.Flow)
+		if err != nil {
+			return nil, err
+		}
+		for id := range currentHidden {
+			fields[id] = true
+		}
+		for _, revision := range epoch.Revisions {
+			hidden[revision] = fields
+		}
+	}
+	return hidden, nil
+}
+
+func recordHistoryFlowHiddenFields(ctx context.Context, access recordAccess, record Record, flow *recordFlowSnapshot) (map[string]bool, error) {
+	hidden := map[string]bool{}
+	if flow == nil {
+		return hidden, nil
+	}
+	for _, form := range flow.Forms {
+		for _, field := range form.Fields {
+			allowed, err := access.allowsRecordField(ctx, record, fieldDefinitionAccess(field).read, false)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				hidden[field.ID] = true
+			}
+		}
+	}
+	return hidden, nil
+}
+
+func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record Record, readable map[string]bool, pinnedHiddenFields map[string]bool, entry *RecordHistoryEntry) error {
+	memberID := access.memberID()
+	if !access.admin && (memberID == "" || entry.Actor.ID != memberID) {
+		entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
+			return change.Field == nodeReviewOpinionHistoryField || change.Field == nodeConfirmationOverrideReasonField
+		})
+	}
+	if entry.Type == eventkit.RecordCommentMentionedEvent {
+		entry.Data = json.RawMessage("{}")
+		return nil
+	}
+	if eventkit.IsRecordReviewElementEvent(entry.Type) {
+		return projectRecordReviewElementHistory(ctx, access, record, entry)
+	}
+	if entry.Type == eventkit.RecordReviewIssueRaisedEvent {
+		return projectRecordReviewIssueHistory(ctx, access, record, entry)
+	}
+	if entry.Type == eventkit.RecordNodeAssigneesChangedEvent {
+		var step struct {
+			NodeID     string `json:"nodeId"`
+			WorkflowID string `json:"workflowId"`
+		}
+		if err := json.Unmarshal(entry.Data, &step); err != nil {
+			return err
+		}
+		var err error
+		entry.Data, err = json.Marshal(step)
+		return err
+	}
+	if readable == nil {
+		return nil
+	}
+	entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
+		if change.FieldID == "" {
+			return false
+		}
+		if !readable[change.FieldID] {
+			return true
+		}
+		switch entry.Type {
+		case "work_item.status_changed", "work_item.node_completed":
+			return pinnedHiddenFields[change.FieldID]
+		default:
+			return false
+		}
+	})
+	if entry.Type != "work_item.created" && entry.Type != "work_item.updated" {
+		return nil
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(entry.Data, &data); err != nil {
+		return err
+	}
+	if fieldIDs := data["fieldIds"]; len(fieldIDs) > 0 {
+		var ids []string
+		if err := json.Unmarshal(fieldIDs, &ids); err != nil {
+			return err
+		}
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !readable[id] })
+		data["fieldIds"], _ = json.Marshal(ids)
+	}
+	if rawID := data["ownerId"]; len(rawID) > 0 {
+		var ownerID string
+		if err := json.Unmarshal(rawID, &ownerID); err != nil {
+			return err
+		}
+		if ownerID != "" {
+			if err := access.requireVisible(ctx, ownerID); err != nil {
+				var domain *errs.Error
+				if !errors.As(err, &domain) || domain.Code != "record_not_found" {
+					return err
+				}
+				delete(data, "ownerId")
+			}
+		}
+	}
+	var err error
+	entry.Data, err = json.Marshal(data)
+	return err
+}
+
+func scanRecordHistoryEntry(row scanner) (RecordHistoryEntry, error) {
+	var entry RecordHistoryEntry
+	var revision int64
+	var changes []byte
+	if err := row.Scan(&entry.ID, &entry.Type, &entry.OccurredAt, &entry.Actor.ID, &entry.Actor.Name,
+		&entry.Actor.Kind, &entry.Actor.ApplicationID, &entry.Actor.InstallationID, &entry.Actor.AutomationRunID,
+		&revision, &entry.Data, &changes); err != nil {
+		return RecordHistoryEntry{}, err
+	}
+	entry.SetRevision(revision)
+	entry.OccurredAt = entry.OccurredAt.UTC()
+	if entry.Actor.Kind == "system" {
+		if entry.Actor.ID == "cross-space-sync" {
+			entry.Actor.Name = "跨空间字段同步"
+			switch entry.Type {
+			case "work_item.status_changed", "work_item.node_completed", "work_item.node_activated":
+				entry.Actor.Name = "跨空间流程联动"
+			}
+		} else if entry.Actor.ID == deliverableAutomaticNodeActorID {
+			entry.Actor.Name = "交付物自动完成"
+		} else {
+			entry.Actor.ID = crossProjectNodeStartActorID
+			entry.Actor.Name = "系统"
+		}
+	}
+	if len(changes) > 0 {
+		if err := json.Unmarshal(changes, &entry.Changes); err != nil {
+			return RecordHistoryEntry{}, err
+		}
+	}
+	return entry, nil
+}
+
+func projectRecordReviewElementHistory(ctx context.Context, access recordAccess, source Record, entry *RecordHistoryEntry) error {
+	var data struct {
+		WorkflowID    string `json:"workflowId"`
+		NodeID        string `json:"nodeId"`
+		DeliverableID string `json:"deliverableId,omitempty"`
+	}
+	if json.Unmarshal(entry.Data, &data) != nil || !ValidWorkItemID(data.DeliverableID) ||
+		!configIdentifier.MatchString(data.WorkflowID) || !configIdentifier.MatchString(data.NodeID) {
+		entry.Data = json.RawMessage("{}")
+		return nil
+	}
+	var pinnedNode, currentNode []byte
+	var deleted bool
+	err := access.tx.QueryRowContext(ctx, `SELECT origin_node.item, current_node.item, child.deleted_at IS NOT NULL
+		FROM record_plan_generated_deliverables binding
+		JOIN records source ON (source.tenant_id,source.project_id,source.id)=(binding.tenant_id,binding.project_id,binding.source_id)
+		JOIN records child ON (child.tenant_id,child.project_id,child.id)=(binding.tenant_id,binding.project_id,binding.deliverable_id)
+		JOIN project_record_flows origin ON (origin.tenant_id,origin.project_id,origin.type_id,origin.config_revision,origin.flow_key)
+			=(source.tenant_id,source.project_id,source.type_id,binding.source_config_revision,binding.source_workflow_id)
+		JOIN LATERAL (SELECT item FROM jsonb_array_elements(origin.snapshot #> '{nodeFlow,nodes}') AS node(item)
+			WHERE item->>'id'=binding.source_node_id) origin_node ON true
+		LEFT JOIN project_record_flows current_flow ON (current_flow.tenant_id,current_flow.project_id,current_flow.type_id,current_flow.config_revision,current_flow.flow_key)
+			=(source.tenant_id,source.project_id,source.type_id,source.flow_config_revision,source.flow_key)
+			AND current_flow.flow_key=binding.source_workflow_id
+		LEFT JOIN LATERAL (SELECT item FROM jsonb_array_elements(current_flow.snapshot #> '{nodeFlow,nodes}') AS node(item)
+			WHERE item->>'id'=binding.source_node_id) current_node ON true
+		WHERE (binding.tenant_id,binding.project_id,binding.source_id,binding.deliverable_id,binding.source_workflow_id,binding.source_node_id)
+			=($1,$2,$3,$4,$5,$6) AND binding.element_key<>''`, access.actor.TenantID(), access.projectID, source.ID,
+		data.DeliverableID, data.WorkflowID, data.NodeID).Scan(&pinnedNode, &currentNode, &deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		entry.Data = json.RawMessage("{}")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	visible, err := canReadReviewHistoryNodes(ctx, access, source.ID, pinnedNode, currentNode)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		entry.Data = json.RawMessage("{}")
+		return nil
+	}
+	visible, err = canReadReviewHistoryRecord(ctx, access, data.DeliverableID, deleted)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		data.DeliverableID = ""
+	}
+	entry.Data, err = json.Marshal(data)
+	return err
+}
+
+func projectRecordReviewIssueHistory(ctx context.Context, access recordAccess, source Record, entry *RecordHistoryEntry) error {
+	var data recordReviewIssueEventData
+	if json.Unmarshal(entry.Data, &data) != nil || !ValidWorkItemID(data.IssueRecordID) ||
+		!configIdentifier.MatchString(data.WorkflowID) || !configIdentifier.MatchString(data.NodeID) {
+		entry.Data = json.RawMessage("{}")
+		return nil
+	}
+	var pinnedNode, currentNode []byte
+	var deleted bool
+	err := access.tx.QueryRowContext(ctx, `SELECT origin_node.item, current_node.item, issue.deleted_at IS NOT NULL
+		FROM record_review_issues binding
+		JOIN records source ON (source.tenant_id,source.project_id,source.id)=(binding.tenant_id,binding.project_id,binding.source_record_id)
+		JOIN records issue ON (issue.tenant_id,issue.project_id,issue.id)=(binding.tenant_id,binding.project_id,binding.issue_record_id)
+		JOIN project_record_flows origin ON (origin.tenant_id,origin.project_id,origin.type_id,origin.config_revision,origin.flow_key)
+			=(source.tenant_id,source.project_id,source.type_id,binding.source_flow_config_revision,binding.source_workflow_id)
+		JOIN LATERAL (SELECT item FROM jsonb_array_elements(origin.snapshot #> '{nodeFlow,nodes}') AS node(item)
+			WHERE item->>'id'=binding.source_node_id) origin_node ON true
+		LEFT JOIN project_record_flows current_flow ON (current_flow.tenant_id,current_flow.project_id,current_flow.type_id,current_flow.config_revision,current_flow.flow_key)
+			=(source.tenant_id,source.project_id,source.type_id,source.flow_config_revision,source.flow_key)
+			AND current_flow.flow_key=binding.source_workflow_id
+		LEFT JOIN LATERAL (SELECT item FROM jsonb_array_elements(current_flow.snapshot #> '{nodeFlow,nodes}') AS node(item)
+			WHERE item->>'id'=binding.source_node_id) current_node ON true
+		WHERE (binding.tenant_id,binding.project_id,binding.source_record_id,binding.issue_record_id,binding.source_workflow_id,binding.source_node_id)
+			=($1,$2,$3,$4,$5,$6)`, access.actor.TenantID(), access.projectID, source.ID,
+		data.IssueRecordID, data.WorkflowID, data.NodeID).Scan(&pinnedNode, &currentNode, &deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		entry.Data = json.RawMessage("{}")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	visible, err := canReadReviewHistoryNodes(ctx, access, source.ID, pinnedNode, currentNode)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		entry.Data = json.RawMessage("{}")
+		return nil
+	}
+	visible, err = canReadReviewHistoryRecord(ctx, access, data.IssueRecordID, deleted)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		entry.Data, err = json.Marshal(map[string]string{"workflowId": data.WorkflowID, "nodeId": data.NodeID})
+		return err
+	}
+	entry.Data, err = json.Marshal(data)
+	return err
+}
+
+func canReadReviewHistoryNodes(ctx context.Context, access recordAccess, sourceID string, pinnedNode, currentNode []byte) (bool, error) {
+	for _, raw := range [][]byte{pinnedNode, currentNode} {
+		if len(raw) == 0 {
+			continue
+		}
+		var node configmodel.ProjectWorkflowNode
+		if err := json.Unmarshal(raw, &node); err != nil {
+			return false, err
+		}
+		visible, err := memberNotificationNodeLinkVisible(ctx, access, sourceID, node)
+		var problem *errs.Error
+		if errors.As(err, &problem) && problem.Code == "record_not_found" {
+			return false, nil
+		}
+		if err != nil || !visible {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func canReadReviewHistoryRecord(ctx context.Context, access recordAccess, recordID string, deleted bool) (bool, error) {
+	if deleted {
+		return followerRecycleLinkVisible(ctx, access, recordID)
+	}
+	err := access.checkRecordVisibility(ctx, recordID, authzsql.NotDeleted)
+	var problem *errs.Error
+	if errors.As(err, &problem) && problem.Code == "record_not_found" {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func followerRecycleLinkVisible(ctx context.Context, access recordAccess, recordID string) (bool, error) {
+	if access.admin || !access.projectEditor {
+		return access.admin, nil
+	}
+	if err := access.checkRecordVisibility(ctx, recordID, authzsql.Deleted); err != nil {
+		var denied *errs.Error
+		if errors.As(err, &denied) && (denied.Status == 403 || denied.Status == 404) {
+			return false, nil
+		}
+		return false, err
+	}
+	record, err := scanFullRecord(access.tx.QueryRowContext(ctx, recordQuery+`
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND `+authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Deleted),
+		access.actor.TenantID(), access.projectID, recordID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	err = access.requireRecordRecycleAction(ctx, record, recordRecoverAction)
+	var denied *errs.Error
+	if errors.As(err, &denied) && (denied.Status == 403 || denied.Status == 404) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (access recordAccess) requireRecordRecycleAction(ctx context.Context, record Record, operation string) error {
+	if access.admin {
+		return nil
+	}
+	action, err := access.loadRecordActionAccess(ctx, record.ID)
+	if err != nil {
+		return err
+	}
+	rule := action.policy.Delete
+	if operation == recordRecoverAction {
+		rule = action.policy.Recover
+	}
+	if rule == nil {
+		err = recordActionForbidden()
+	} else {
+		err = action.require(ctx, access, record, rule, access.writing)
+	}
+	var denied *errs.Error
+	if operation == recordRecoverAction && errors.As(err, &denied) && denied.Code == "record_action_forbidden" {
+		return invisibleRecord()
+	}
+	return err
+}
+
+func memberNotificationNodeLinkVisible(ctx context.Context, access recordAccess, recordID string, node configmodel.ProjectWorkflowNode) (bool, error) {
+	if !node.Restricted || access.admin {
+		return true, nil
+	}
+	if !access.projectEditor {
+		return false, nil
+	}
+	record, err := findFullRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	if err != nil {
+		return false, err
+	}
+	manages, err := canManageRestrictedRecordNode(ctx, access, record)
+	if err != nil || manages {
+		return manages, err
+	}
+	var explicit []string
+	if effectiveNodeAssigneeMode(node) != nodeAssigneeModeRoleLinked {
+		sets, err := loadRecordNodeAssigneeSets(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+		if err != nil {
+			return false, err
+		}
+		explicit = sets[node.ID]
+	}
+	assignees, err := resolveRecordNodeAssignees(ctx, access.tx, access.actor.TenantID(), access.projectID,
+		recordID, record.RoleAssignments, node, explicit)
+	return assignees[access.actor.MemberID()], err
+}
+
+func canManageRestrictedRecordNode(ctx context.Context, access recordAccess, record Record) (bool, error) {
+	if access.admin {
+		return true, nil
+	}
+	role, err := resolveBusinessLineNodeGrant(ctx, access, record)
+	return role == businessLineNodeSuperAdmin, err
+}
+
+func resolveBusinessLineNodeGrant(ctx context.Context, access recordAccess, record Record) (string, error) {
+	if record.BusinessLineID == "" || record.ArchivedAt != nil || (!access.admin && !access.projectEditor) || access.actor.IsApplication() {
+		return "", nil
+	}
+	var role string
+	err := access.tx.QueryRowContext(ctx, `WITH RECURSIVE ancestors(space_id, id, parent_id, active, depth) AS (
+		SELECT line.space_id, line.id, line.parent_id, line.active, 1
+		FROM records record
+		JOIN projects project ON (project.tenant_id, project.id, project.space_id)
+			= (record.tenant_id, record.project_id, record.business_line_space_id)
+		JOIN space_business_lines line ON (line.tenant_id, line.space_id, line.id)
+			= (record.tenant_id, project.space_id, record.business_line_id)
+		WHERE (record.tenant_id, record.project_id, record.id, record.business_line_id) = ($1, $2, $3, $4)
+			AND record.archived_at IS NULL
+		UNION ALL
+		SELECT parent.space_id, parent.id, parent.parent_id, parent.active, child.depth + 1
+		FROM ancestors child
+		JOIN space_business_lines parent ON (parent.tenant_id, parent.space_id, parent.id) = ($1, child.space_id, child.parent_id)
+		WHERE child.depth < $6
+	)
+	SELECT COALESCE((
+		SELECT grant_entry.role FROM ancestors line
+		JOIN space_business_line_node_grants grant_entry ON (grant_entry.tenant_id, grant_entry.space_id, grant_entry.business_line_id, grant_entry.member_id)
+			= ($1, line.space_id, line.id, $5)
+		JOIN tenant_members member ON (member.tenant_id, member.id) = (grant_entry.tenant_id, grant_entry.member_id)
+		WHERE (line.depth = 1 OR grant_entry.include_descendants) AND member.disabled_at IS NULL
+			AND (SELECT bool_and(active) AND bool_or(parent_id IS NULL) FROM ancestors)
+		ORDER BY (grant_entry.role = 'super_admin') DESC LIMIT 1
+	), '')`, access.actor.TenantID(), access.projectID, record.ID, record.BusinessLineID, access.memberID(), definitionkit.MaxBusinessLineDepth).Scan(&role)
+	return role, err
+}
+
+const activeRecordNodeEditorSQL = `pm.role IN ('admin','editor') AND m.disabled_at IS NULL`
+
+func loadRecordNodeAssigneeSets(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (map[string][]string, error) {
+	type assignment struct{ nodeID, memberID string }
+	rows, err := tx.QueryContext(ctx, `SELECT owner.node_id,owner.member_id FROM record_node_assignees owner JOIN records r
+		ON (r.tenant_id,r.project_id,r.id,r.type_id,r.flow_config_revision,r.flow_key)
+		 = (owner.tenant_id,owner.project_id,owner.record_id,owner.type_id,owner.flow_config_revision,owner.flow_key)
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, tenantID, projectID, recordID)
+	items, err := scanRows(rows, err, func(row scanner) (assignment, error) {
+		var entry assignment
+		err := row.Scan(&entry.nodeID, &entry.memberID)
+		return entry, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	sets := make(map[string][]string)
+	for _, row := range items {
+		sets[row.nodeID] = append(sets[row.nodeID], row.memberID)
+	}
+	for _, members := range sets {
+		slices.Sort(members)
+	}
+	return sets, nil
+}
+
+func resolveRecordNodeAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, roles map[string][]string,
+	node configmodel.ProjectWorkflowNode, explicit []string) (map[string]bool, error) {
+	mode := effectiveNodeAssigneeMode(node)
+	selected := explicit
+	if mode == nodeAssigneeModeRoleLinked {
+		selected = nil
+		for _, role := range node.RoleIDs {
+			selected = append(selected, roles[role]...)
+		}
+	}
+	if node.Completion == automaticNodeCompletion || len(selected) == 0 {
+		return nil, nil
+	}
+	var editors []string
+	var err error
+	if mode == nodeAssigneeModeRoleLinked {
+		rows, qErr := tx.QueryContext(ctx, `SELECT pm.member_id FROM project_members pm
+			JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
+			WHERE (pm.tenant_id,pm.project_id)=($1,$2) AND ($3::text[] IS NULL OR pm.member_id=ANY($3))
+			AND `+activeRecordNodeEditorSQL, tenantID, projectID, selected)
+		editors, err = scanRows(rows, qErr, func(row scanner) (string, error) {
+			var id string
+			err := row.Scan(&id)
+			return id, err
+		})
+	} else {
+		rows, qErr := tx.QueryContext(ctx, `SELECT pm.member_id FROM project_members pm
+			JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
+			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(pm.tenant_id,pm.project_id,$3)
+			WHERE (pm.tenant_id,pm.project_id)=($1,$2) AND ($4::text[] IS NULL OR pm.member_id=ANY($4))
+			AND `+activeRecordNodeEditorSQL+` AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted),
+			tenantID, projectID, recordID, selected)
+		editors, err = scanRows(rows, qErr, func(row scanner) (string, error) {
+			var id string
+			err := row.Scan(&id)
+			return id, err
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	eligible := make(map[string]bool)
+	for _, memberID := range editors {
+		assigned := slices.Contains(explicit, memberID)
+		if mode == nodeAssigneeModeRoleLinked {
+			assigned = containsNodeRole(node.RoleIDs, roles, memberID)
+		} else if mode == nodeAssigneeModeRoleScope {
+			assigned = assigned && containsNodeRole(node.RoleIDs, roles, memberID)
+		}
+		if assigned {
+			eligible[memberID] = true
+		}
+	}
+	return eligible, nil
+}
+
+func containsNodeRole(roles []string, assignments map[string][]string, memberID string) bool {
+	return slices.ContainsFunc(roles, func(id string) bool { return slices.Contains(assignments[id], memberID) })
+}

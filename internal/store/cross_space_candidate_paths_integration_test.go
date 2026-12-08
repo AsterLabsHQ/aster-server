@@ -94,7 +94,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	}
 	_, err = link(admin, fromIteration, iteration, other, roadmap, roadB)
 	must(t, err)
-	form, err := repo.CreateRecordForm(ctx, editor, source.ID, "bug")
+	form, err := readWorkItemCreateRecordForm(repo, ctx, editor, source.ID, "bug")
 	must(t, err)
 	index := slices.IndexFunc(form.CrossSpaceFields, func(field store.RecordFormCrossSpaceField) bool { return field.ID == "iteration" })
 	if index < 0 || form.CrossSpaceFields[index].PathSourceFieldID != "roadmap" {

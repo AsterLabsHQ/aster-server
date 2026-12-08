@@ -80,7 +80,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	first, second := createOrigin("来源一"), createOrigin("来源二")
 	transition := func(id, status string) int64 {
 		t.Helper()
-		before, err := repo.Record(ctx, owner, source.ID, id)
+		before, err := readWorkItemRecord(repo, ctx, owner, source.ID, id)
 		must(t, err)
 		after, err := repo.UpdateRecord(ctx, owner, source.ID, id, store.UpdateRecordInput{Revision: before.Revision, Status: &status})
 		must(t, err)
@@ -208,7 +208,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	}
 	originalEventID := eventForJob()
 	progress, done := "in_progress", "done"
-	currentIssue, err := repo.Record(ctx, owner, target.ID, issue.Issue.RecordID)
+	currentIssue, err := readWorkItemRecord(repo, ctx, owner, target.ID, issue.Issue.RecordID)
 	must(t, err)
 	working, err := repo.UpdateRecord(ctx, owner, target.ID, issue.Issue.RecordID, store.UpdateRecordInput{
 		Revision: currentIssue.Revision, Status: &progress,

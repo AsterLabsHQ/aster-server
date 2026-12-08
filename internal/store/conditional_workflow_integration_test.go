@@ -35,9 +35,9 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	form, err := repo.CreateRecordForm(ctx, editor, project.ID, "issue")
+	form, err := readWorkItemCreateRecordForm(repo, ctx, editor, project.ID, "issue")
 	must(t, err)
-	schema, err := repo.ProjectRecordSchema(ctx, editor, project.ID)
+	schema, err := readWorkItemProjectRecordSchema(repo, ctx, editor, project.ID)
 	must(t, err)
 	typeIndex := slices.IndexFunc(schema.Types, func(kind store.RecordSchemaType) bool { return kind.ID == "issue" })
 	if typeIndex < 0 || len(schema.Types[typeIndex].WorkflowSelectionRules) != 2 || len(form.WorkflowSelectionRules) != 2 ||
@@ -72,7 +72,7 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	if first.WorkflowID != "hotfix" || first.Status != "triage" {
 		t.Fatalf("automatic selection did not pin the matching workflow: %+v", first)
 	}
-	filteredDetail, err := repo.RecordDetailForm(ctx, editor, project.ID, first.ID)
+	filteredDetail, err := readWorkItemRecordDetailForm(repo, ctx, editor, project.ID, first.ID)
 	must(t, err)
 	if len(filteredDetail.WorkflowSelectionRules) != 0 {
 		t.Fatalf("detail form included creation rules: %+v", filteredDetail)

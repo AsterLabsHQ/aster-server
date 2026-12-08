@@ -39,7 +39,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 	repo := store.NewTestAutomationStore(db)
 	projectID := store.DemoProjectID
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "integration"}
-	workspace, err := repo.Workspace(ctx, actor, projectID)
+	workspace, err := readWorkItemWorkspace(repo, ctx, actor, projectID)
 	must(t, err)
 	typeIDs := map[string]string{}
 	for _, kind := range workspace.Types {
@@ -59,7 +59,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 		t.Fatalf("missing sample work item types or records: types=%v records=%v", typeIDs, recordIDs)
 	}
 
-	_, err = repo.Workspace(ctx, store.Principal{TenantID: "another-tenant", MemberID: actor.MemberID}, projectID)
+	_, err = readWorkItemWorkspace(repo, ctx, store.Principal{TenantID: "another-tenant", MemberID: actor.MemberID}, projectID)
 	requireStatus(t, err, http.StatusNotFound)
 
 	events := func() int {

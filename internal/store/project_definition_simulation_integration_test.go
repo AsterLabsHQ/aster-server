@@ -63,7 +63,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 	must(t, err)
 	actual, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "保留已发布配置的正在处理的工作项"}, "")
 	must(t, err)
-	actual, err = repo.Record(ctx, owner, project.ID, actual.ID)
+	actual, err = readWorkItemRecord(repo, ctx, owner, project.ID, actual.ID)
 	must(t, err)
 	actualFlow, err := repo.RecordNodeFlow(ctx, owner, project.ID, actual.ID)
 	must(t, err)
@@ -210,7 +210,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 		t.Fatalf("simulation changed configuration, draft, releases, role mappings, or durable runtime effects: rows=%v -> %v, runtime=%v -> %v",
 			beforeRows, afterRows, beforeRuntimeRows, afterRuntimeRows)
 	}
-	stillActual, err := repo.Record(ctx, owner, project.ID, actual.ID)
+	stillActual, err := readWorkItemRecord(repo, ctx, owner, project.ID, actual.ID)
 	must(t, err)
 	stillFlow, err := repo.RecordNodeFlow(ctx, owner, project.ID, actual.ID)
 	must(t, err)

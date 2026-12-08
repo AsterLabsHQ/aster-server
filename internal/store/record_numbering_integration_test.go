@@ -95,7 +95,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	if err == nil {
 		t.Fatal("accepted a display code with a noncanonical decimal number")
 	}
-	oldItem, err := repo.Record(ctx, actor, project.ID, before.ID)
+	oldItem, err := readWorkItemRecord(repo, ctx, actor, project.ID, before.ID)
 	must(t, err)
 	if oldItem.DisplayCode != "" {
 		t.Fatalf("enabling the series changed a historical work item: %+v", oldItem)

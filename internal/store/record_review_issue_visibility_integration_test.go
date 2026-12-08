@@ -74,7 +74,7 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 	}
 	history := func(actor store.Principal, sourceID string) json.RawMessage {
 		t.Helper()
-		page, err := repo.RecordHistory(ctx, actor, project.ID, sourceID, store.RecordPageQuery{})
+		page, err := readWorkItemRecordHistory(repo, ctx, actor, project.ID, sourceID, store.RecordPageQuery{})
 		must(t, err)
 		index := slices.IndexFunc(page.Items, func(entry store.RecordHistoryEntry) bool { return entry.Type == eventType })
 		if index < 0 {
