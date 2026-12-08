@@ -199,37 +199,54 @@ func validateRecordRoles(ctx context.Context, tx *sql.Tx, actor Actor, projectID
 }
 
 func validateRecordRoleAssignments(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, definitions []configmodel.ProjectRoleDefinition,
-	assignments, retained map[string][]string, patch bool,
+	input, retained map[string][]string, requireEditor bool,
 ) (map[string][]string, error) {
-	if len(assignments) == 0 {
-		return nil, nil
+	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, true); err != nil {
+		return nil, err
 	}
-	roles := indexBy(definitions, func(role configmodel.ProjectRoleDefinition) string { return role.ID })
-	result := make(map[string][]string, len(assignments))
-	members := make([]string, 0)
-	for roleID, ids := range assignments {
-		role, exists := roles[roleID]
-		if !exists {
-			return nil, invalid("unknown_record_role", "所选角色未绑定到当前工作项")
+	return checkRecordRoleAssignments(ctx, tx, actor.TenantID(), projectID, definitions, input, retained, requireEditor)
+}
+
+func checkRecordRoleAssignments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, definitions []configmodel.ProjectRoleDefinition,
+	input, retained map[string][]string, requireEditor bool,
+) (map[string][]string, error) {
+	byID := indexBy(definitions, func(role configmodel.ProjectRoleDefinition) string { return role.ID })
+	assignments := make(map[string][]string, len(input))
+	memberSet := map[string]bool{}
+	for roleID, memberIDs := range input {
+		role, ok := byID[roleID]
+		if !ok {
+			return nil, invalid("invalid_record_role", "请选择工作项允许分配的流程角色")
 		}
-		if !role.Multiple && len(ids) > 1 {
-			return nil, invalid("single_member_role", "单人角色最多分配一名成员")
+		if !role.Multiple && len(memberIDs) > 1 {
+			return nil, invalid("invalid_role_cardinality", "单人流程角色只能分配给一名项目成员")
 		}
-		if len(ids) > 0 {
-			result[roleID] = ids
-			for _, id := range ids {
-				if patch && slices.Contains(retained[roleID], id) {
-					continue
-				}
-				members = append(members, id)
+		if len(memberIDs) > 0 {
+			assignments[roleID] = memberIDs
+		}
+		for _, id := range memberIDs {
+			if !slices.Contains(retained[roleID], id) {
+				memberSet[id] = true
 			}
 		}
 	}
-	slices.Sort(members)
-	if err := validateAssignees(ctx, tx, actor.TenantID(), projectID, slices.Compact(members)); err != nil {
-		return nil, invalid("invalid_role_assignee", "角色分配人员必须是当前项目的成员")
+	if len(memberSet) > 0 {
+		var found int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM project_members pm
+			JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
+			WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND pm.member_id = ANY($3::text[]) AND m.disabled_at IS NULL
+			AND (NOT $4 OR pm.role IN ('admin','editor'))`,
+			tenantID, projectID, slices.AppendSeq([]string{}, maps.Keys(memberSet)), requireEditor).Scan(&found); err != nil {
+			return nil, err
+		}
+		if found != len(memberSet) {
+			if requireEditor {
+				return nil, invalid("invalid_node_assignee", "新增节点负责人须为具有项目写权限的有效成员")
+			}
+			return nil, invalid("invalid_role_member", "流程角色须分配给当前项目成员")
+		}
 	}
-	return result, nil
+	return assignments, nil
 }
 
 func changedRecordRoles(before, after map[string][]string) []string {
