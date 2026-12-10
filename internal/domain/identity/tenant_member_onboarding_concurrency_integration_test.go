@@ -133,7 +133,7 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 func TestPasswordSetupWaitsForConcurrentTenantAttachmentOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	db := pgfixture.OpenWithTracer(t, ctx, pgfixture.BackendPIDTracer{})
+	db := pgfixture.Open(t, ctx)
 	identities := domainidentity.NewService(platformdb.NewTxManager(db))
 	local := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	foreign := otherTenantAdmin(t, db)
@@ -150,53 +150,25 @@ func TestPasswordSetupWaitsForConcurrentTenantAttachmentOnPostgres(t *testing.T)
 	barrier, err := db.BeginTx(raceCtx, nil)
 	mustIdentity(t, err)
 	defer barrier.Rollback()
-	var barrierPID int32
+	var barrierPID int
 	mustIdentity(t, barrier.QueryRowContext(raceCtx, `SELECT pg_backend_pid()`).Scan(&barrierPID))
 	// Stop the new membership just before its transaction can commit.
 	_, err = barrier.ExecContext(raceCtx, `LOCK TABLE tenant_member_audit_events IN SHARE MODE`)
 	mustIdentity(t, err)
 
-	start := func(run func(context.Context) error) (int32, <-chan error) {
-		t.Helper()
-		pids, result := make(chan int32, 1), make(chan error, 1)
-		go func() { result <- run(pgfixture.WithBackendPIDTrace(raceCtx, pids)) }()
-		select {
-		case pid := <-pids:
-			return pid, result
-		case <-raceCtx.Done():
-			t.Fatalf("the request did not reach PostgreSQL: %v", raceCtx.Err())
-		}
-		return 0, nil
-	}
-	waitUntilBlocked := func(pid, blocker int32, result <-chan error) {
-		t.Helper()
-		ticker := time.NewTicker(10 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			var waiting bool
-			mustIdentity(t, db.QueryRowContext(raceCtx, `SELECT $2 = ANY(pg_blocking_pids($1))`, pid, blocker).Scan(&waiting))
-			if waiting {
-				return
-			}
-			select {
-			case err := <-result:
-				t.Fatalf("request finished before waiting on backend %d: %v", blocker, err)
-			case <-raceCtx.Done():
-				t.Fatalf("request did not wait on backend %d: %v", blocker, raceCtx.Err())
-			case <-ticker.C:
-			}
-		}
-	}
-	onboardingPID, onboarded := start(func(requestCtx context.Context) error {
-		_, err := identities.CreateTenantMember(requestCtx, identitySubjectForTest(foreign), foreign.RequestID, input)
-		return err
-	})
-	waitUntilBlocked(onboardingPID, barrierPID, onboarded)
-	redemptionPID, redeemed := start(func(requestCtx context.Context) error {
-		_, err := identities.CompletePasswordSetup(requestCtx, setup.Token, "a sufficiently long password")
-		return err
-	})
-	waitUntilBlocked(redemptionPID, onboardingPID, redeemed)
+	onboarded := make(chan error, 1)
+	go func() {
+		_, err := identities.CreateTenantMember(raceCtx, identitySubjectForTest(foreign), foreign.RequestID, input)
+		onboarded <- err
+	}()
+	onboardingPID := pgfixture.WaitForBlockedStatement(t, raceCtx, db, barrierPID, "INSERT INTO tenant_member_audit_events", onboarded)
+	redeemed := make(chan error, 1)
+	go func() {
+		_, err := identities.CompletePasswordSetup(raceCtx, setup.Token, "a sufficiently long password")
+		redeemed <- err
+	}()
+	// Token preflight and the account-locking transaction can use different connections.
+	pgfixture.WaitForBlockedStatement(t, raceCtx, db, onboardingPID, "FROM users WHERE id = $1 FOR NO KEY UPDATE", redeemed)
 	mustIdentity(t, barrier.Commit())
 	select {
 	case err := <-onboarded:
