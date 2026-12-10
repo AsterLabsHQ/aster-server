@@ -5,7 +5,7 @@ import (
 	"sync"
 )
 
-type workflowJobRepository interface {
+type planningWorkflowWorker interface {
 	RunNextCrossProjectNodeStart(context.Context) (bool, error)
 }
 
@@ -26,11 +26,11 @@ type recordImportWorker interface {
 	RunNextRecordImport(context.Context) (bool, error)
 }
 
-func startWorkflowJobs(parent context.Context, jobs workflowJobRepository, crossSpace crossSpaceWorkflowWorker, definitions definitionWorkflowWorker, imports recordImportWorker, workItems workItemWorkflowWorker) func() {
+func startWorkflowJobs(parent context.Context, planning planningWorkflowWorker, crossSpace crossSpaceWorkflowWorker, definitions definitionWorkflowWorker, imports recordImportWorker, workItems workItemWorkflowWorker) func() {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	workers.Go(func() {
-		runProjectRecordWorker(ctx, "cross-project plan reconciliation", jobs.RunNextCrossProjectNodeStart)
+		runProjectRecordWorker(ctx, "cross-project plan reconciliation", planning.RunNextCrossProjectNodeStart)
 	})
 	workers.Go(func() {
 		runProjectRecordWorker(ctx, "cross-space synchronization", crossSpace.RunNextCrossSpaceSync)

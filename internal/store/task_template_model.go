@@ -245,54 +245,6 @@ func validateTaskTemplateValues(kind Type, item TaskTemplateItem) error {
 	return nil
 }
 
-func normalizeTaskTemplateInput(principal Principal, input ApplyTaskTemplateInput) (ApplyTaskTemplateInput, error) {
-	if principal.IsApplication() && (input.AssigneeIDs != nil || input.ItemAssignments != nil) {
-		return ApplyTaskTemplateInput{}, applicationOperationForbidden()
-	}
-	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
-		return ApplyTaskTemplateInput{}, invalid("invalid_revision", "预期配置修订号须为正整数")
-	}
-	if err := validateExpectedRoleDefaultsRevision(input.ExpectedRoleDefaultsRevision); err != nil {
-		return ApplyTaskTemplateInput{}, err
-	}
-	if expected := input.ExpectedBusinessLineDirectoryRevision; expected != nil && *expected < 0 {
-		return ApplyTaskTemplateInput{}, invalid("invalid_revision", "预期业务线目录修订号须为非负整数")
-	}
-	if err := validateTaskTemplateScheduleOptions(input.AnchorDate, input.ScheduleDirection, input.ExpectedCalendarRevision); err != nil {
-		return ApplyTaskTemplateInput{}, err
-	}
-	var err error
-	input.AssigneeIDs, err = normalizeAssignees(input.AssigneeIDs)
-	if err != nil {
-		return ApplyTaskTemplateInput{}, err
-	}
-	input.ItemAssignments, err = normalizeTaskTemplateItemAssignments(input.ItemAssignments)
-	if err != nil {
-		return ApplyTaskTemplateInput{}, err
-	}
-	if len(input.ItemValues) > 50 {
-		return ApplyTaskTemplateInput{}, invalidTaskTemplateItemValues()
-	}
-	for id, fields := range input.ItemValues {
-		if !configIdentifier.MatchString(id) || len(fields) == 0 || len(fields) > 80 {
-			return ApplyTaskTemplateInput{}, invalidTaskTemplateItemValues()
-		}
-		for fieldID, value := range fields {
-			if !configIdentifier.MatchString(fieldID) || !validFieldJSON(value) || recordValueCleared(value) {
-				return ApplyTaskTemplateInput{}, invalidTaskTemplateItemValues()
-			}
-		}
-	}
-	if len(input.ItemValues) == 0 {
-		input.ItemValues = nil
-	}
-	return input, nil
-}
-
-func invalidTaskTemplateItemValues() error {
-	return invalid("invalid_task_template_item_values", "每个子任务须填写 1 至 80 个模板允许的字段，字段值不能为 null")
-}
-
 func validateTaskTemplateDependencies(items map[string]TaskTemplateItem) error {
 	visiting := make(map[string]bool, len(items))
 	visited := make(map[string]bool, len(items))

@@ -203,7 +203,6 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 
 type collectionReadTestStore struct {
 	automationTestService
-	Store
 	actor            authz.Subject
 	projectID        string
 	ruleID           string

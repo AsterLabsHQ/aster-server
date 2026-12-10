@@ -106,7 +106,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_cross_project_start_event
 		CHECK (payload #>> '{actor,kind}' IS DISTINCT FROM 'system')`)
 	must(t, err)
-	worked, err = repo.RunNextCrossProjectNodeStart(ctx)
+	worked, err = store.PlanningForTest(repo).RunNextCrossProjectNodeStart(ctx)
 	if !worked || err == nil {
 		t.Fatalf("expected the worker to retain and defer the failed job, got worked=%t, err=%v", worked, err)
 	}
@@ -134,7 +134,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	var obsoleteID int64
 	must(t, db.QueryRowContext(ctx, `INSERT INTO cross_project_node_start_jobs (tenant_id,project_id,record_id,ready_at)
 		VALUES ($1,$2,$3,$4::timestamptz - interval '1 second') RETURNING id`, actor.TenantID, source.ID, task.ID, originalReady).Scan(&obsoleteID))
-	worked, err = repo.RunNextCrossProjectNodeStart(ctx)
+	worked, err = store.PlanningForTest(repo).RunNextCrossProjectNodeStart(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("the ready obsolete job was not drained")
@@ -149,7 +149,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = db.ExecContext(ctx, `UPDATE cross_project_node_start_jobs SET ready_at=now() WHERE id=$1`, jobID)
 	must(t, err)
-	worked, err = repo.RunNextCrossProjectNodeStart(ctx)
+	worked, err = store.PlanningForTest(repo).RunNextCrossProjectNodeStart(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("the failed job did not retry")
@@ -180,7 +180,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	if worked {
 		t.Fatal("applied cross-space recheck left duplicate jobs")
 	}
-	worked, err = repo.RunNextCrossProjectNodeStart(ctx)
+	worked, err = store.PlanningForTest(repo).RunNextCrossProjectNodeStart(ctx)
 	must(t, err)
 	if worked {
 		t.Fatal("queue should be empty after the successful retry")

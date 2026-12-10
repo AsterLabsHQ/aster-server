@@ -12,7 +12,6 @@ import (
 )
 
 type workItemFlowTestStore struct {
-	Store
 	workItemTestService
 	actor   store.Principal
 	project string

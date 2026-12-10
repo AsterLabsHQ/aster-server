@@ -20,7 +20,6 @@ import (
 const oauthTestAccessToken = "ones_app_fake_for_http_tests"
 
 type applicationHTTPTestStore struct {
-	Store
 	openplatform.Service
 	workItemTestService
 	actor   store.Principal

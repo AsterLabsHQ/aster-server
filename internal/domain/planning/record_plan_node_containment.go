@@ -1,43 +1,35 @@
-package store
+package planning
 
 import (
 	"context"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
+	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
-type recordPlanNodeContainment struct {
-	NodeID           string                          `json:"nodeId"`
-	WorkflowID       string                          `json:"workflowId"`
-	WorkflowRevision int64                           `json:"workflowRevision"`
-	WorkflowEpoch    int64                           `json:"workflowEpoch"`
-	Tasks            []recordPlanNodeContainmentTask `json:"tasks"`
-}
-
-type recordPlanNodeContainmentTask struct {
-	ID        string `json:"id"`
-	Revision  int64  `json:"revision"`
-	StartDate string `json:"startDate,omitempty"`
-	DueDate   string `json:"dueDate,omitempty"`
-}
-
-func loadRecordPlanNodeContainment(ctx context.Context, access recordAccess, rootID, nodeID string) (*recordPlanNodeContainment, error) {
+func loadRecordPlanNodeContainment(ctx context.Context, access planAccess, rootID, nodeID string) (*recordPlanNodeContainment, error) {
 	result := recordPlanNodeContainment{NodeID: nodeID}
-	tenantID := access.actor.TenantID
-	if err := access.tx.QueryRowContext(ctx, `SELECT r.flow_key,r.flow_config_revision,`+recordWorkflowEpochForRecordSQL+`
+	tenantID := access.tenantID()
+	if err := access.tx.QueryRowContext(ctx, `SELECT r.flow_key,r.flow_config_revision,`+workitemkit.RecordWorkflowEpochForRecordSQL+`
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, tenantID, access.projectID, rootID).
 		Scan(&result.WorkflowID, &result.WorkflowRevision, &result.WorkflowEpoch); err != nil {
 		return nil, err
 	}
-	// The complete tree has already been checked and locked for writes. Use the
-	// active task binding for this workflow visit, independently of dependency edges.
-	tasks, err := queryRows(ctx, access.tx, func(row scanner) (recordPlanNodeContainmentTask, error) {
+	qRows, qErr := access.tx.QueryContext(ctx, `SELECT task.id,task.revision,
+		COALESCE(to_char(task.planned_start_date,'YYYY-MM-DD'),''),
+		COALESCE(to_char(task.planned_due_date,'YYYY-MM-DD'),'')
+		FROM records r JOIN record_node_task_bindings binding ON `+planningkit.CurrentRecordTaskNodeScopeSQL+`
+		JOIN records task ON (task.tenant_id,task.project_id,task.id)=(binding.tenant_id,binding.project_id,binding.task_id)
+		WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=($1,$2,$3,$4)
+		AND task.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
+		ORDER BY task.id`, tenantID, access.projectID, rootID, nodeID, access.memberID(), access.admin)
+	tasks, err := scanRows(qRows, qErr, func(row scanner) (recordPlanNodeContainmentTask, error) {
 		var task recordPlanNodeContainmentTask
 		err := row.Scan(&task.ID, &task.Revision, &task.StartDate, &task.DueDate)
 		return task, err
-	}, `SELECT task.id,task.revision,
-		COALESCE(to_char(task.planned_start_date,'YYYY-MM-DD'),''),
-		COALESCE(to_char(task.planned_due_date,'YYYY-MM-DD'),'') `+visibleRecordNodeTasksSQL()+`
-		ORDER BY task.id`, tenantID, access.projectID, rootID, nodeID, access.memberID(), access.admin)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -49,14 +41,14 @@ func planRecordNodeContainment(ctx context.Context, calendar TenantWorkCalendar,
 	rowID string, tasks []recordPlanNodeContainmentTask) ([]RecordPlanScheduleItem, error) {
 	row, found := rows[rowID]
 	if !found || row.Kind != "node" {
-		return nil, recordNodeTaskNotFound()
+		return nil, planningkit.RecordNodeTaskNotFound()
 	}
 	if row.IsMilestone {
 		return nil, invalid("invalid_record_milestone_schedule", "请在计划表编辑里程碑截止日")
 	}
 	item := newRecordPlanScheduleItem(row)
 	item.Reason = "node_task_containment"
-	start, due, _ := row.Schedule.columns()
+	start, due, _ := row.Schedule.Columns()
 	item.Schedule.StartDate, item.Schedule.DueDate = start, due
 	for _, task := range tasks {
 		if task.StartDate != "" && (item.Schedule.StartDate == "" || task.StartDate < item.Schedule.StartDate) {
@@ -110,15 +102,12 @@ func validateRecordPlanNodeContainmentEdges(ctx context.Context, calendar workCa
 		if source == currentSource && target == currentTarget {
 			continue
 		}
-		// An unscheduled successor has no fixed date that this edit could violate.
 		if edge.To != item.RowID && target == "" {
 			continue
 		}
 		if source == "" || target == "" {
 			return conflict("record_plan_schedule_change_boundary_required", "固定的依赖活动须填写联动规则引用的日期")
 		}
-		// Exact dates remain as stored. Workday offsets still use the same rules
-		// as forward planning, with the counterpart treated as a fixed date.
 		from, _ := time.Parse(time.DateOnly, source)
 		to, _ := time.Parse(time.DateOnly, target)
 		sentinel := time.Date(0, time.December, 31, 0, 0, 0, 0, time.UTC)

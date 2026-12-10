@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	planningapi "ones.local/backend/internal/api/planning"
 	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 )
 
@@ -15,32 +18,33 @@ const crossProjectScheduleApplicationID = "96cc5edf-efe1-44f9-b8ff-a0a8fad6c56c"
 
 type crossProjectScheduleTestStore struct {
 	testStore
+	planningapi.RecordPlanScheduleStore
 	previewCalls, applyCalls int
-	input                    store.CrossProjectPlanScheduleInput
-	apply                    store.ApplyCrossProjectPlanScheduleInput
-	preview                  store.CrossProjectPlanSchedulePreview
+	input                    domainplanning.CrossProjectPlanScheduleInput
+	apply                    domainplanning.ApplyCrossProjectPlanScheduleInput
+	preview                  domainplanning.CrossProjectPlanSchedulePreview
 	undoCalls                int
 	undoApplicationID        string
 	undoActor                store.Principal
 	undoError                error
 }
 
-func (s *crossProjectScheduleTestStore) PreviewCrossProjectPlanSchedule(_ context.Context, _ store.Principal, input store.CrossProjectPlanScheduleInput) (store.CrossProjectPlanSchedulePreview, error) {
+func (s *crossProjectScheduleTestStore) PreviewCrossProjectPlanSchedule(_ context.Context, _ planningkit.Actor, input domainplanning.CrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanSchedulePreview, error) {
 	s.previewCalls++
 	s.input = input
 	return s.preview, nil
 }
 
-func (s *crossProjectScheduleTestStore) ApplyCrossProjectPlanSchedule(_ context.Context, _ store.Principal, input store.ApplyCrossProjectPlanScheduleInput) (store.CrossProjectPlanScheduleApplyResult, error) {
+func (s *crossProjectScheduleTestStore) ApplyCrossProjectPlanSchedule(_ context.Context, _ planningkit.Actor, input domainplanning.ApplyCrossProjectPlanScheduleInput) (domainplanning.CrossProjectPlanScheduleApplyResult, error) {
 	s.applyCalls++
 	s.apply = input
-	return store.CrossProjectPlanScheduleApplyResult{CalendarRevision: 2, ChangedCount: 2, ApplicationID: crossProjectScheduleApplicationID}, nil
+	return domainplanning.CrossProjectPlanScheduleApplyResult{CalendarRevision: 2, ChangedCount: 2, ApplicationID: crossProjectScheduleApplicationID}, nil
 }
 
-func (s *crossProjectScheduleTestStore) UndoCrossProjectPlanSchedule(_ context.Context, actor store.Principal, applicationID string) (store.CrossProjectPlanScheduleApplyResult, error) {
+func (s *crossProjectScheduleTestStore) UndoCrossProjectPlanSchedule(_ context.Context, actor planningkit.Actor, applicationID string) (domainplanning.CrossProjectPlanScheduleApplyResult, error) {
 	s.undoCalls++
-	s.undoActor, s.undoApplicationID = actor, applicationID
-	return store.CrossProjectPlanScheduleApplyResult{CalendarRevision: 2, ChangedCount: 2}, s.undoError
+	s.undoActor, s.undoApplicationID = planningActorPrincipal(actor), applicationID
+	return domainplanning.CrossProjectPlanScheduleApplyResult{CalendarRevision: 2, ChangedCount: 2}, s.undoError
 }
 
 func (s *crossProjectScheduleTestStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
@@ -48,7 +52,7 @@ func (s *crossProjectScheduleTestStore) ResolveApplicationToken(ctx context.Cont
 }
 
 func TestCrossProjectPlanScheduleHTTP(t *testing.T) {
-	data := &crossProjectScheduleTestStore{preview: store.CrossProjectPlanSchedulePreview{CalendarRevision: 2}}
+	data := &crossProjectScheduleTestStore{preview: domainplanning.CrossProjectPlanSchedulePreview{CalendarRevision: 2}}
 	server := signedInTestServer(t, data)
 	post := func(operation, fields string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -94,13 +98,13 @@ func TestCrossProjectPlanScheduleHTTP(t *testing.T) {
 }
 
 func TestCrossProjectPlanScheduleChangeHTTP(t *testing.T) {
-	origin := store.CrossProjectPlanEndpoint{ProjectID: "a", RootRecordID: httpTestRecordID, ActivityID: "record:" + httpTestTaskRecordID}
-	data := &crossProjectScheduleTestStore{preview: store.CrossProjectPlanSchedulePreview{
-		Plans: []store.CrossProjectPlanSchedulePlanPreview{{
+	origin := domainplanning.CrossProjectPlanEndpoint{ProjectID: "a", RootRecordID: httpTestRecordID, ActivityID: "record:" + httpTestTaskRecordID}
+	data := &crossProjectScheduleTestStore{preview: domainplanning.CrossProjectPlanSchedulePreview{
+		Plans: []domainplanning.CrossProjectPlanSchedulePlanPreview{{
 			ProjectID: "b", RecordID: httpTestPeerRecordID,
-			Items: []store.CrossProjectPlanScheduleItem{{
-				RecordPlanScheduleItem: store.RecordPlanScheduleItem{RowID: "node:" + httpTestPeerRecordID + ":close", Reason: "dependency"},
-				RelatedActivities:      []store.CrossProjectPlanEndpoint{origin},
+			Items: []domainplanning.CrossProjectPlanScheduleItem{{
+				RecordPlanScheduleItem: domainplanning.RecordPlanScheduleItem{RowID: "node:" + httpTestPeerRecordID + ":close", Reason: "dependency"},
+				RelatedActivities:      []domainplanning.CrossProjectPlanEndpoint{origin},
 			}},
 		}},
 	}}

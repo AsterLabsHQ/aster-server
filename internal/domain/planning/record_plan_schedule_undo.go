@@ -1,4 +1,4 @@
-package store
+package planning
 
 import (
 	"context"
@@ -10,32 +10,23 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/platform/errs"
 )
 
-type recordPlanScheduleAppliedChange struct {
-	RowID                string                     `json:"rowId"`
-	Before               *Schedule                  `json:"before"`
-	After                *Schedule                  `json:"after"`
-	RecordRevision       int64                      `json:"recordRevision,omitempty"`
-	PlannedDuration      *recordPlanAppliedDuration `json:"plannedDuration,omitempty"`
-	PlannedDurationAfter *int                       `json:"plannedDurationAfter,omitempty"`
-}
-
 func (change recordPlanScheduleAppliedChange) undoItem(row RecordPlanRow) RecordPlanScheduleItem {
-	start, finish, estimate := change.Before.columns()
-	item := RecordPlanScheduleItem{RowID: row.ID, Changed: true,
-		Schedule: Schedule{StartDate: start, DueDate: finish, EstimateMinutes: estimate}}
+	start, finish, estimate := change.Before.Columns()
+	item := RecordPlanScheduleItem{
+		RowID:    row.ID,
+		Changed:  true,
+		Schedule: Schedule{StartDate: start, DueDate: finish, EstimateMinutes: estimate},
+	}
 	if change.PlannedDuration != nil {
 		item.PlannedDurationChanged = true
 		item.PlannedDurationWorkdays = change.PlannedDuration.Before
 	}
 	return item
-}
-
-type recordPlanScheduleChangeContainment struct {
-	RowID            string   `json:"rowId"`
-	Direction        string   `json:"direction"`
-	AuthorityNodeIDs []string `json:"authorityNodeIds,omitempty"`
 }
 
 type recordPlanScheduleApplicationReceipt struct {
@@ -50,7 +41,7 @@ type recordPlanScheduleApplicationReceipt struct {
 	MilestoneAuthorityNodeIDs []string                             `json:"milestoneAuthorityNodeIds,omitempty"`
 }
 
-func saveRecordPlanScheduleApplication(ctx context.Context, access recordAccess, configRevision int64, snapshot recordPlanScheduleSnapshot,
+func saveRecordPlanScheduleApplication(ctx context.Context, access planAccess, configRevision int64, snapshot recordPlanScheduleSnapshot,
 	result RecordPlanScheduleApplyResult, changes []recordPlanScheduleAppliedChange, batch bool) error {
 	changed := indexBy(changes, func(change recordPlanScheduleAppliedChange) string { return change.RowID })
 	if snapshot.milestone != nil {
@@ -64,8 +55,10 @@ func saveRecordPlanScheduleApplication(ctx context.Context, access recordAccess,
 	if err != nil {
 		return err
 	}
-	receipt := recordPlanScheduleApplicationReceipt{Changes: changes, Fence: fence,
-		CheckAutoContainment: batch, AutoContainmentNodeIDs: snapshot.autoContainmentNodeIDs(changed)}
+	receipt := recordPlanScheduleApplicationReceipt{
+		Changes: changes, Fence: fence,
+		CheckAutoContainment: batch, AutoContainmentNodeIDs: snapshot.autoContainmentNodeIDs(changed),
+	}
 	if snapshot.changeContainment != nil {
 		receipt.ChangeContainment = snapshot.changeContainment
 		receipt.AutoContainmentNodeIDs = snapshot.autoContainmentNodeIDs(nil)
@@ -77,8 +70,6 @@ func saveRecordPlanScheduleApplication(ctx context.Context, access recordAccess,
 		receipt.MilestoneNodeID = snapshot.milestone.NodeID
 		receipt.MilestoneAuthorityNodeIDs = snapshot.milestoneAuthorityNodeIDs
 	}
-	// A milestone anchors the application even when it only changes task rows.
-	// Retain the plan revision to detect a date change followed by a reversion.
 	if snapshot.milestone != nil || result.PlanRevision != snapshot.settings.Revision {
 		receipt.PlanRevision = &result.PlanRevision
 	}
@@ -86,38 +77,35 @@ func saveRecordPlanScheduleApplication(ctx context.Context, access recordAccess,
 	if err != nil {
 		return err
 	}
-	actor := access.actor
 	_, err = access.tx.ExecContext(ctx, `INSERT INTO record_plan_schedule_applications
 		(tenant_id, project_id, record_id, id, actor_member_id, receipt)
 		VALUES ($1, $2, $3, $4, $5, $6)`,
-		actor.TenantID, access.projectID, snapshot.root.ID, result.ApplicationID, actor.MemberID, string(body))
+		access.tenantID(), access.projectID, snapshot.root.ID, result.ApplicationID, access.memberID(), string(body))
 	return err
 }
 
-func (s *Store) UndoRecordPlanSchedule(ctx context.Context, actor Principal, projectID, recordID, applicationID string) (RecordPlanScheduleApplyResult, error) {
-	ctx = s.withNotificationWriter(ctx)
+// UndoRecordPlanSchedule reverts a previously applied single-project schedule atomically and idempotently.
+func (s *Service) UndoRecordPlanSchedule(ctx context.Context, actor Actor, projectID, recordID, applicationID string) (RecordPlanScheduleApplyResult, error) {
+	ctx = planningkit.WithWriter(ctx, s.Writer())
 	id, err := uuid.Parse(applicationID)
 	if err != nil || id.String() != applicationID {
 		return RecordPlanScheduleApplyResult{}, invalid("invalid_record_plan_schedule_application", "须提供有效的排期应用标识")
 	}
 	var result RecordPlanScheduleApplyResult
-	err = s.writeCompleteRecordPlanSchedule(ctx, actor, projectID, func(ctx context.Context, access recordAccess, configRevision int64) error {
+	err = s.writeCompleteRecordPlanSchedule(ctx, actor, projectID, func(ctx context.Context, access planAccess, configRevision int64) error {
 		receipt, replay, err := loadRecordPlanScheduleApplication(ctx, access, recordID, applicationID)
 		if err != nil {
 			return err
 		}
 		request := RecordPlanScheduleInput{ContainNodeID: receipt.ContainNodeID, MilestoneNodeID: receipt.MilestoneNodeID}
 		if receipt.CheckAutoContainment {
-			// A batch receipt fences the same pairs in either direction.
 			request.Direction = "forward"
 		}
 		if change := receipt.ChangeContainment; change != nil {
-			// Only the directed scope is needed to verify the receipt. Do not
-			// replay the original edit against the post-application dates.
 			request.Direction = change.Direction
 			request.Change = &RecordPlanScheduleChange{RowID: change.RowID}
 		}
-		snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, s.regionalHolidays, configRevision, recordID, request)
+		snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, configRevision, recordID, request)
 		if err != nil {
 			return receipt.scopeLoadError(err)
 		}
@@ -134,7 +122,7 @@ func (s *Store) UndoRecordPlanSchedule(ctx context.Context, actor Principal, pro
 		nodeIDs = append(nodeIDs, receipt.AutoContainmentNodeIDs...)
 		if receipt.MilestoneNodeID != "" {
 			if err := snapshot.authorizeRecordPlanSchedule(ctx, access); err != nil {
-				var domain *Error
+				var domain *errs.Error
 				if errors.As(err, &domain) {
 					return staleRecordPlanScheduleApplication()
 				}
@@ -143,7 +131,7 @@ func (s *Store) UndoRecordPlanSchedule(ctx context.Context, actor Principal, pro
 			nodeIDs = append(nodeIDs, receipt.MilestoneAuthorityNodeIDs...)
 		}
 		if err := snapshot.requireAutoContainmentAccess(ctx, access, nodeIDs); err != nil {
-			var domain *Error
+			var domain *errs.Error
 			if errors.As(err, &domain) && domain.Code == "record_plan_schedule_incomplete_scope" {
 				return staleRecordPlanScheduleApplication()
 			}
@@ -183,7 +171,7 @@ func (s *Store) UndoRecordPlanSchedule(ctx context.Context, actor Principal, pro
 		}
 		_, err = access.tx.ExecContext(ctx, `UPDATE record_plan_schedule_applications SET undo_result = $5, undone_at = now()
 			WHERE tenant_id = $1 AND project_id = $2 AND record_id = $3 AND id = $4`,
-			actor.TenantID, projectID, recordID, applicationID, string(body))
+			access.tenantID(), projectID, recordID, applicationID, string(body))
 		return err
 	})
 	if err != nil {
@@ -193,7 +181,7 @@ func (s *Store) UndoRecordPlanSchedule(ctx context.Context, actor Principal, pro
 }
 
 func (receipt recordPlanScheduleApplicationReceipt) scopeLoadError(err error) error {
-	var domain *Error
+	var domain *errs.Error
 	if !errors.As(err, &domain) {
 		return err
 	}
@@ -210,14 +198,13 @@ func (receipt recordPlanScheduleApplicationReceipt) scopeLoadError(err error) er
 	return err
 }
 
-func loadRecordPlanScheduleApplication(ctx context.Context, access recordAccess, recordID, applicationID string) (recordPlanScheduleApplicationReceipt, *RecordPlanScheduleApplyResult, error) {
+func loadRecordPlanScheduleApplication(ctx context.Context, access planAccess, recordID, applicationID string) (recordPlanScheduleApplicationReceipt, *RecordPlanScheduleApplyResult, error) {
 	var receipt recordPlanScheduleApplicationReceipt
-	actor := access.actor
 	var body, result []byte
 	err := access.tx.QueryRowContext(ctx, `SELECT receipt, undo_result FROM record_plan_schedule_applications
 		WHERE tenant_id = $1 AND project_id = $2 AND record_id = $3 AND id = $4
 			AND actor_member_id = $5`,
-		actor.TenantID, access.projectID, recordID, applicationID, actor.MemberID).Scan(&body, &result)
+		access.tenantID(), access.projectID, recordID, applicationID, access.memberID()).Scan(&body, &result)
 	if errors.Is(err, sql.ErrNoRows) {
 		return receipt, nil, missing("record_plan_schedule_application_not_found", "找不到可撤回的排期应用")
 	}
@@ -250,8 +237,7 @@ func (snapshot recordPlanScheduleSnapshot) undoItems(configRevision int64, recei
 	items := make([]RecordPlanScheduleItem, 0, len(receipt.Changes))
 	for _, change := range receipt.Changes {
 		row := rows[change.RowID]
-		// Node schedules share a guarded plan revision. Tasks use their own revision.
-		if (row.Kind == "task" && row.RecordRevision != change.RecordRevision) || !row.Schedule.equal(change.After) ||
+		if (row.Kind == "task" && row.RecordRevision != change.RecordRevision) || !row.Schedule.Equal(change.After) ||
 			!equalRecordPlanDuration(row.PlannedDurationWorkdays, change.PlannedDurationAfter) {
 			return nil, staleRecordPlanScheduleApplication()
 		}
@@ -287,9 +273,6 @@ func (snapshot recordPlanScheduleSnapshot) undoFence(configRevision int64, chang
 		}
 		incident = append(incident, entry)
 	}
-	// Reverting these exact dates is safe while the surrounding constraints
-	// still refer to the same endpoints and dates. Unrelated rows and titles
-	// need not match their prior revisions.
 	data, err := json.Marshal(struct {
 		ConfigRevision   int64
 		CalendarRevision int64
@@ -298,8 +281,10 @@ func (snapshot recordPlanScheduleSnapshot) undoFence(configRevision int64, chang
 		AutoContainment  *recordPlanAutoContainmentUndoFence `json:",omitempty"`
 		Milestone        *recordPlanMilestoneUndoFence       `json:",omitempty"`
 		OtherMilestones  []recordPlanMilestoneUndoFence      `json:",omitempty"`
-	}{configRevision, snapshot.calendar.Revision, incident, snapshot.containment, snapshot.autoContainmentUndoFence(rows, changed),
-		snapshot.milestoneUndoFence(rows), snapshot.milestoneBoundaryUndoFences(rows)})
+	}{
+		configRevision, snapshot.calendar.Revision, incident, snapshot.containment, snapshot.autoContainmentUndoFence(rows, changed),
+		snapshot.milestoneUndoFence(rows), snapshot.milestoneBoundaryUndoFences(rows),
+	})
 	if err != nil {
 		return "", err
 	}
@@ -316,7 +301,7 @@ func (snapshot recordPlanScheduleSnapshot) milestoneUndoFence(rows map[string]Re
 	if snapshot.milestone == nil {
 		return nil
 	}
-	anchor := (planActivityEndpoint{recordID: snapshot.root.ID, nodeID: snapshot.milestone.NodeID}).id()
+	anchor := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: snapshot.milestone.NodeID}).ID()
 	return &recordPlanMilestoneUndoFence{
 		DueDate: recordPlanScheduleRowBoundaryDate(rows[anchor], "finish"), Membership: snapshot.milestone,
 	}
@@ -328,14 +313,14 @@ func (snapshot recordPlanScheduleSnapshot) milestoneBoundaryUndoFences(rows map[
 		membership := *milestone
 		membership.Tasks = nil
 		for _, task := range milestone.Tasks {
-			if snapshot.milestoneBoundaryTasks[recordPlanRowID(task.ID)] {
+			if snapshot.milestoneBoundaryTasks[planningkit.RecordPlanRowID(task.ID)] {
 				membership.Tasks = append(membership.Tasks, task)
 			}
 		}
 		if len(membership.Tasks) == 0 {
 			continue
 		}
-		rowID := (planActivityEndpoint{recordID: snapshot.root.ID, nodeID: milestone.NodeID}).id()
+		rowID := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: milestone.NodeID}).ID()
 		result = append(result, recordPlanMilestoneUndoFence{
 			DueDate: recordPlanScheduleRowBoundaryDate(rows[rowID], "finish"), Membership: &membership,
 		})
@@ -348,8 +333,8 @@ func recordPlanScheduleAppliedMilestone(milestone *recordPlanNodeContainment, ch
 	applied.Tasks = slices.Clone(milestone.Tasks)
 	for i := range applied.Tasks {
 		task := &applied.Tasks[i]
-		if change, exists := changed[recordPlanRowID(task.ID)]; exists {
-			task.StartDate, task.DueDate, _ = change.After.columns()
+		if change, exists := changed[planningkit.RecordPlanRowID(task.ID)]; exists {
+			task.StartDate, task.DueDate, _ = change.After.Columns()
 			task.Revision = change.RecordRevision
 		}
 	}
@@ -375,8 +360,9 @@ func (snapshot recordPlanScheduleSnapshot) autoContainmentUndoFence(rows map[str
 	if links == nil {
 		return nil
 	}
-	fence := recordPlanAutoContainmentUndoFence{WorkflowID: links.WorkflowID,
-		WorkflowRevision: links.WorkflowRevision, WorkflowEpoch: links.WorkflowEpoch}
+	fence := recordPlanAutoContainmentUndoFence{
+		WorkflowID: links.WorkflowID, WorkflowRevision: links.WorkflowRevision, WorkflowEpoch: links.WorkflowEpoch,
+	}
 	for _, pair := range links.Pairs {
 		_, nodeChanged := changed[pair.NodeRowID]
 		taskChange, taskChanged := changed[pair.TaskRowID]
@@ -385,13 +371,13 @@ func (snapshot recordPlanScheduleSnapshot) autoContainmentUndoFence(rows map[str
 		}
 		entry := recordPlanAutoContainmentUndoPair{recordPlanAutoContainmentPair: pair}
 		if !nodeChanged {
-			entry.NodeStart, entry.NodeDue, _ = rows[pair.NodeRowID].Schedule.columns()
+			entry.NodeStart, entry.NodeDue, _ = rows[pair.NodeRowID].Schedule.Columns()
 		}
 		if taskChanged {
 			entry.TaskRevision = taskChange.RecordRevision
 		} else {
 			task := rows[pair.TaskRowID]
-			entry.TaskStart, entry.TaskDue, _ = task.Schedule.columns()
+			entry.TaskStart, entry.TaskDue, _ = task.Schedule.Columns()
 			entry.TaskRevision = task.RecordRevision
 		}
 		fence.Pairs = append(fence.Pairs, entry)
@@ -400,21 +386,6 @@ func (snapshot recordPlanScheduleSnapshot) autoContainmentUndoFence(rows map[str
 		return nil
 	}
 	return &fence
-}
-
-func recordPlanScheduleBoundaryDate(schedule *Schedule, field string) string {
-	start, finish, _ := schedule.columns()
-	if field == "finish" {
-		return finish
-	}
-	return start
-}
-
-func recordPlanScheduleRowBoundaryDate(row RecordPlanRow, field string) string {
-	if row.IsMilestone {
-		field = "finish"
-	}
-	return recordPlanScheduleBoundaryDate(row.Schedule, field)
 }
 
 func staleRecordPlanScheduleApplication() error {

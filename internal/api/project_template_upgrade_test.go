@@ -13,7 +13,6 @@ import (
 )
 
 type templateUpgradeTestStore struct {
-	Store
 	definitionTestService
 	actor      definition.Actor
 	templateID string

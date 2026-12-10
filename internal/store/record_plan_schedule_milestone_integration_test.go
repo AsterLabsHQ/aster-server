@@ -98,19 +98,19 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 		Durations: []store.RecordPlanScheduleDuration{{RowID: taskID(owned), Workdays: 2}}}
 	preview := func(options store.RecordPlanScheduleInput) store.RecordPlanSchedulePreview {
 		t.Helper()
-		result, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, options)
+		result, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, options)
 		must(t, err)
 		return result
 	}
 	apply := func(options store.RecordPlanScheduleInput, proposal store.RecordPlanSchedulePreview) (store.RecordPlanScheduleApplyResult, error) {
 		t.Helper()
-		return repo.ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+		return store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 			RecordPlanScheduleInput: options, PreviewHash: proposal.PreviewHash,
 		})
 	}
 	undo := func(applicationID string) (store.RecordPlanScheduleApplyResult, error) {
 		t.Helper()
-		return repo.UndoRecordPlanSchedule(ctx, admin, project.ID, root.ID, applicationID)
+		return store.PlanningForTest(repo).UndoRecordPlanSchedule(ctx, admin, project.ID, root.ID, applicationID)
 	}
 	assertDates := func(proposal store.RecordPlanSchedulePreview, rowID, phase, start, due string, fixed bool) {
 		t.Helper()
@@ -125,7 +125,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 		t.Fatalf("missing milestone proposal row %s", rowID)
 	}
 	before = read()
-	denied, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	denied, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	if len(denied.Items) != 0 || denied.PreviewHash != "" {
 		t.Fatalf("restricted predecessor leaked a preview: %+v", denied)
@@ -213,9 +213,9 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "admin")
 	must(t, err)
 	assignPrepare(editor.MemberID)
-	editorProposal, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	editorProposal, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
 	must(t, err)
-	editorResult, err := repo.ApplyRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+	editorResult, err := store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: input, PreviewHash: editorProposal.PreviewHash,
 	})
 	must(t, err)
@@ -225,7 +225,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	beforeRevokedUndo := read()
-	_, err = repo.UndoRecordPlanSchedule(ctx, editor, project.ID, root.ID, editorResult.ApplicationID)
+	_, err = store.PlanningForTest(repo).UndoRecordPlanSchedule(ctx, editor, project.ID, root.ID, editorResult.ApplicationID)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	if !reflect.DeepEqual(read(), beforeRevokedUndo) {
 		t.Fatal("undo succeeded after direct project administration was revoked")

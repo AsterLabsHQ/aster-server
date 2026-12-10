@@ -22,6 +22,45 @@ const (
 )
 
 type (
+	CreateRecordPlanBaselineInput               = planningkit.CreateRecordPlanBaselineInput
+	CrossProjectPlanDateRule                    = planningkit.CrossProjectPlanDateRule
+	CrossProjectPlanReference                   = planningkit.CrossProjectPlanReference
+	PendingDateRuleRevision                     = planningkit.PendingDateRuleRevision
+	PlanActivityDependency                      = planningkit.PlanActivityDependency
+	PlanActivityRevision                        = planningkit.PlanActivityRevision
+	RecordPlanActivityDependencyResult          = planningkit.RecordPlanActivityDependencyResult
+	RecordPlanBaselineSummary                   = planningkit.RecordPlanBaselineSummary
+	RecordPlanCrossProjectDateRulePresetBinding = planningkit.RecordPlanCrossProjectDateRulePresetBinding
+	RecordPlanGeneratedDeliverable              = planningkit.RecordPlanGeneratedDeliverable
+	RecordPlanPlannedDuration                   = planningkit.RecordPlanPlannedDuration
+	RecordPlanRowCriticalPath                   = planningkit.RecordPlanRowCriticalPath
+	RecordTaskNodeBindingRevision               = planningkit.RecordTaskNodeBindingRevision
+	TaskDependency                              = planningkit.TaskDependency
+	UpdateCrossProjectPlanDateRuleInput         = planningkit.UpdateCrossProjectPlanDateRuleInput
+	RecordPlanScheduleChange                    = planningfixture.RecordPlanScheduleChange
+	RecordPlanScheduleDuration                  = planningfixture.RecordPlanScheduleDuration
+	RecordPlanScheduleInput                     = planningfixture.RecordPlanScheduleInput
+	RecordPlanScheduleItem                      = planningfixture.RecordPlanScheduleItem
+	RecordPlanSchedulePreview                   = planningfixture.RecordPlanSchedulePreview
+	RecordPlanScheduleApplyResult               = planningfixture.RecordPlanScheduleApplyResult
+	ApplyRecordPlanScheduleInput                = planningfixture.ApplyRecordPlanScheduleInput
+	RecordPlanScheduleScope                     = planningfixture.RecordPlanScheduleScope
+	RecordPlanScheduleScopePlan                 = planningfixture.RecordPlanScheduleScopePlan
+	RecordPlanScheduleScopeActivity             = planningfixture.RecordPlanScheduleScopeActivity
+	CrossProjectPlanScheduleDuration            = planningfixture.CrossProjectPlanScheduleDuration
+	CrossProjectPlanScheduleChange              = planningfixture.CrossProjectPlanScheduleChange
+	CrossProjectPlanScheduleInput               = planningfixture.CrossProjectPlanScheduleInput
+	CrossProjectPlanSchedulePreview             = planningfixture.CrossProjectPlanSchedulePreview
+	CrossProjectPlanSchedulePlanPreview         = planningfixture.CrossProjectPlanSchedulePlanPreview
+	CrossProjectPlanScheduleItem                = planningfixture.CrossProjectPlanScheduleItem
+	ApplyCrossProjectPlanScheduleInput          = planningfixture.ApplyCrossProjectPlanScheduleInput
+	CrossProjectPlanScheduleApplyResult         = planningfixture.CrossProjectPlanScheduleApplyResult
+	CrossProjectPlanSchedulePlanResult          = planningfixture.CrossProjectPlanSchedulePlanResult
+	RecordPlanRow                               = planningfixture.RecordPlanRow
+	RecordPlanDeliverableOptions                = planningfixture.RecordPlanDeliverableOptions
+	RecordPlanDeliverableField                  = planningfixture.RecordPlanDeliverableField
+	RecordPlanDeliverableRelation               = planningfixture.RecordPlanDeliverableRelation
+
 	RecordPlanSettingsView struct {
 		RecordPlanSettings
 		FullRevision *PlanSettingsRevision `json:"revision,omitempty"`
@@ -123,20 +162,13 @@ type (
 	}
 )
 
-func init() {
-	defaultTestPlanningWriter = planningfixture.New(nil, planningfixture.WorkTimeCollaborators{},
-		planningfixture.WithProjectEvents(planningkit.ProjectEventWriterFunc(AppendPlanningProjectEventTx)),
-		planningfixture.WithWorkItemWriter(workitemfixture.DomainWriter()),
-	).Writer()
-	defaultTestPlanningWriterFactory = func(repo *Store) planningkit.Writer {
-		return PlanningServiceForTest(repo).Writer()
+func newBarePlanningServiceForTest(repo *Store) *planningfixture.Service {
+	var db *sql.DB
+	if repo != nil {
+		db = repo.db
 	}
-}
-
-// PlanningServiceForTest composes the extracted planning domain alongside a Store test fixture.
-func PlanningServiceForTest(repo *Store) *planningfixture.Service {
 	var svc *planningfixture.Service
-	svc = planningfixture.New(repo.db, planningfixture.WorkTimeCollaborators{
+	svc = planningfixture.New(db, planningfixture.WorkTimeCollaborators{
 		AuthorizeRecordRead:       AuthorizeWorkTimeRecordReadTx,
 		AuthorizeSummaryRead:      AuthorizeWorkTimeSummaryReadTx,
 		AuthorizeWrite:            AuthorizeWorkTimeWriteTx,
@@ -161,16 +193,19 @@ func PlanningServiceForTest(repo *Store) *planningfixture.Service {
 			LoadContext: LoadRecordNodePersonalPlanContextTx,
 		}),
 	)
+	return svc
+}
+
+// PlanningServiceForTest composes the extracted planning domain alongside a Store test fixture.
+func PlanningServiceForTest(repo *Store) *planningfixture.Service {
+	svc := newBarePlanningServiceForTest(repo)
 	if repo != nil {
-		if repo.planningWriter.PlanCore == nil {
-			repo.BindPlanningWriter(svc.Writer())
-		}
 		if repo.workItemWriter.RecordPipeline != nil {
 			w := workitemfixture.DomainWriter()
 			w.RecordPipeline = repo.workItemWriter.RecordPipeline
 			svc.BindWorkItemWriter(w)
 		} else {
-			workItems := WorkItemServiceForTest(repo)
+			workItems := workItemServiceForTestWithPlanning(repo, svc)
 			svc.BindWorkItemWriter(workItems.Writer())
 		}
 	}
@@ -318,6 +353,70 @@ func (h PlanningTestHarness) PreviewTaskTemplateSchedule(ctx context.Context, ac
 	}, nil
 }
 
+func toPlanningKitApplyTaskTemplateInput(input ApplyTaskTemplateInput) planningfixture.ApplyTaskTemplateInput {
+	assignments := make(map[string]planningfixture.TaskTemplateItemAssignments, len(input.ItemAssignments))
+	for k, v := range input.ItemAssignments {
+		assignments[k] = planningfixture.TaskTemplateItemAssignments{
+			AssigneeIDs:     v.AssigneeIDs,
+			RoleAssignments: v.RoleAssignments,
+		}
+	}
+	if input.ItemAssignments == nil {
+		assignments = nil
+	}
+	return planningfixture.ApplyTaskTemplateInput{
+		ExpectedConfigRevision:                input.ExpectedConfigRevision,
+		ExpectedRoleDefaultsRevision:          input.ExpectedRoleDefaultsRevision,
+		AnchorDate:                            input.AnchorDate,
+		AssigneeIDs:                           input.AssigneeIDs,
+		ItemAssignments:                       assignments,
+		ItemValues:                            input.ItemValues,
+		ScheduleDirection:                     input.ScheduleDirection,
+		ExpectedCalendarRevision:              input.ExpectedCalendarRevision,
+		ExpectedBusinessLineDirectoryRevision: input.ExpectedBusinessLineDirectoryRevision,
+	}
+}
+
+func toPlanningKitSettings(in RecordPlanSettings) planningkit.RecordPlanSettings {
+	nodes := make([]planningkit.RecordPlanNodeSchedule, len(in.NodeSchedules))
+	for i, n := range in.NodeSchedules {
+		nodes[i] = planningkit.RecordPlanNodeSchedule{
+			NodeID: n.NodeID,
+			Schedule: planningkit.Schedule{
+				StartDate:       n.Schedule.StartDate,
+				DueDate:         n.Schedule.DueDate,
+				EstimateMinutes: n.Schedule.EstimateMinutes,
+			},
+		}
+	}
+	return planningkit.RecordPlanSettings{
+		Revision:      in.Revision,
+		RevisionToken: in.RevisionToken,
+		NodeSchedules: nodes,
+		Milestones:    in.Milestones,
+	}
+}
+
+func fromPlanningKitSettings(in planningkit.RecordPlanSettings) RecordPlanSettings {
+	nodes := make([]RecordPlanNodeSchedule, len(in.NodeSchedules))
+	for i, n := range in.NodeSchedules {
+		nodes[i] = RecordPlanNodeSchedule{
+			NodeID: n.NodeID,
+			Schedule: Schedule{
+				StartDate:       n.Schedule.StartDate,
+				DueDate:         n.Schedule.DueDate,
+				EstimateMinutes: n.Schedule.EstimateMinutes,
+			},
+		}
+	}
+	return RecordPlanSettings{
+		Revision:      in.Revision,
+		RevisionToken: in.RevisionToken,
+		NodeSchedules: nodes,
+		Milestones:    in.Milestones,
+	}
+}
+
 func (h PlanningTestHarness) ApplyTaskTemplate(ctx context.Context, actor Principal, projectID, recordID, templateID string, input ApplyTaskTemplateInput) (ApplyTaskTemplateResult, error) {
 	res, err := h.Service.ApplyTaskTemplate(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, templateID, toPlanningKitApplyTaskTemplateInput(input))
 	if err != nil {
@@ -343,64 +442,6 @@ func (h PlanningTestHarness) SetRecordTaskNode(ctx context.Context, actor Princi
 }
 
 func fromPlanningDomainRecordPlan(in planningfixture.RecordPlan) RecordPlan {
-	rows := make([]RecordPlanRow, len(in.Rows))
-	for i, row := range in.Rows {
-		var deliverables *RecordPlanDeliverableOptions
-		if row.PlanDeliverables != nil {
-			fields := make([]RecordPlanDeliverableField, len(row.PlanDeliverables.Fields))
-			for j, f := range row.PlanDeliverables.Fields {
-				fields[j] = RecordPlanDeliverableField{Field: f.Field, Value: f.Value, CanEdit: f.CanEdit}
-			}
-			rels := make([]RecordPlanDeliverableRelation, len(row.PlanDeliverables.Relations))
-			for j, r := range row.PlanDeliverables.Relations {
-				rels[j] = RecordPlanDeliverableRelation{
-					ProjectPlanDeliverableRelation: r.ProjectPlanDeliverableRelation,
-					Name:                           r.Name,
-					TargetTypeID:                   r.TargetTypeID,
-					Targets:                        r.Targets,
-					CanEdit:                        r.CanEdit,
-				}
-			}
-			deliverables = &RecordPlanDeliverableOptions{Fields: fields, Relations: rels}
-		}
-		rows[i] = RecordPlanRow{
-			ID:                          row.ID,
-			ParentID:                    row.ParentID,
-			RecordID:                    row.RecordID,
-			RecordRevision:              row.RecordRevision,
-			WorkItemRevision:            WorkItemRevision(row.WorkItemRevision),
-			ActivityRevision:            row.ActivityRevision,
-			NodeID:                      row.NodeID,
-			MilestoneID:                 row.MilestoneID,
-			IsMilestone:                 row.IsMilestone,
-			Kind:                        row.Kind,
-			Title:                       row.Title,
-			Status:                      row.Status,
-			StatusName:                  row.StatusName,
-			StatusCategory:              row.StatusCategory,
-			Schedule:                    fromPlanningKitSchedule(row.Schedule),
-			BaseDurationWorkdays:        row.BaseDurationWorkdays,
-			PlannedDurationWorkdays:     row.PlannedDurationWorkdays,
-			PredecessorIDs:              row.PredecessorIDs,
-			TaskDependencies:            row.TaskDependencies,
-			CanEditTaskDependencies:     row.CanEditTaskDependencies,
-			ActivityDependencies:        row.ActivityDependencies,
-			CanEditActivityDependencies: row.CanEditActivityDependencies,
-			CanEditDraftAssignees:       row.CanEditDraftAssignees,
-			CanCoverTaskDates:           row.CanCoverTaskDates,
-			CanEditMilestoneDue:         row.CanEditMilestoneDue,
-			AssigneeIDs:                 row.AssigneeIDs,
-			PlanDeliverables:            deliverables,
-			GeneratedDeliverables:       row.GeneratedDeliverables,
-			ActualStartAt:               row.ActualStartAt,
-			ActualEndAt:                 row.ActualEndAt,
-			CriticalPath:                row.CriticalPath,
-			BaselineSchedule:            fromPlanningKitSchedule(row.BaselineSchedule),
-			ElementsTotal:               row.ElementsTotal,
-			ElementsSatisfied:           row.ElementsSatisfied,
-			ElementsBlocking:            row.ElementsBlocking,
-		}
-	}
 	var pending *RecordPlanPendingDateRules
 	if in.PendingCrossProjectDateRules != nil {
 		copied := RecordPlanPendingDateRules{
@@ -420,7 +461,7 @@ func fromPlanningDomainRecordPlan(in planningfixture.RecordPlan) RecordPlan {
 			RecordPlanSettings: fromPlanningKitSettings(in.Settings.RecordPlanSettings),
 			FullRevision:       in.Settings.FullRevision,
 		},
-		Rows:                         rows,
+		Rows:                         in.Rows,
 		Truncated:                    in.Truncated,
 		DateRules:                    in.DateRules,
 		DateRulesOverridden:          in.DateRulesOverridden,
@@ -563,4 +604,36 @@ func (h PlanningTestHarness) ApplyRecordPlanCrossProjectDateRulePresets(ctx cont
 
 func (h PlanningTestHarness) ApplyRecordPlanPendingDateRules(ctx context.Context, actor Principal, projectID, recordID string, revision PendingDateRuleRevision) error {
 	return h.Service.ApplyRecordPlanPendingDateRules(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, revision)
+}
+
+func (h PlanningTestHarness) DiscoverRecordPlanScheduleScope(ctx context.Context, actor Principal, projectID, recordID string) (RecordPlanScheduleScope, error) {
+	return h.Service.DiscoverRecordPlanScheduleScope(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID)
+}
+
+func (h PlanningTestHarness) PreviewRecordPlanSchedule(ctx context.Context, actor Principal, projectID, recordID string, input RecordPlanScheduleInput) (RecordPlanSchedulePreview, error) {
+	return h.Service.PreviewRecordPlanSchedule(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, input)
+}
+
+func (h PlanningTestHarness) ApplyRecordPlanSchedule(ctx context.Context, actor Principal, projectID, recordID string, input ApplyRecordPlanScheduleInput) (RecordPlanScheduleApplyResult, error) {
+	return h.Service.ApplyRecordPlanSchedule(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, input)
+}
+
+func (h PlanningTestHarness) UndoRecordPlanSchedule(ctx context.Context, actor Principal, projectID, recordID, applicationID string) (RecordPlanScheduleApplyResult, error) {
+	return h.Service.UndoRecordPlanSchedule(h.bindCtx(ctx), PlanningActorForTest(actor), projectID, recordID, applicationID)
+}
+
+func (h PlanningTestHarness) PreviewCrossProjectPlanSchedule(ctx context.Context, actor Principal, input CrossProjectPlanScheduleInput) (CrossProjectPlanSchedulePreview, error) {
+	return h.Service.PreviewCrossProjectPlanSchedule(h.bindCtx(ctx), PlanningActorForTest(actor), input)
+}
+
+func (h PlanningTestHarness) ApplyCrossProjectPlanSchedule(ctx context.Context, actor Principal, input ApplyCrossProjectPlanScheduleInput) (CrossProjectPlanScheduleApplyResult, error) {
+	return h.Service.ApplyCrossProjectPlanSchedule(h.bindCtx(ctx), PlanningActorForTest(actor), input)
+}
+
+func (h PlanningTestHarness) UndoCrossProjectPlanSchedule(ctx context.Context, actor Principal, applicationID string) (CrossProjectPlanScheduleApplyResult, error) {
+	return h.Service.UndoCrossProjectPlanSchedule(h.bindCtx(ctx), PlanningActorForTest(actor), applicationID)
+}
+
+func (h PlanningTestHarness) RunNextCrossProjectNodeStart(ctx context.Context) (bool, error) {
+	return h.Service.RunNextCrossProjectNodeStart(h.bindCtx(ctx))
 }

@@ -39,7 +39,7 @@ func TestRelatedViewSourceAnchorFilterConfigurationRoutes(t *testing.T) {
 	project := &projectDefinitionDraftHTTPStore{}
 	for _, route := range []struct {
 		name, path string
-		data       Store
+		data       any
 		body       func(string) string
 		saved      func() *store.ProjectDefinition
 	}{

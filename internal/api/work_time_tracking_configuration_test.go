@@ -19,7 +19,7 @@ func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {
 	for _, writer := range []struct {
 		name     string
 		path     string
-		data     Store
+		data     any
 		wrap     func(string) string
 		received func() *store.ProjectDefinition
 	}{

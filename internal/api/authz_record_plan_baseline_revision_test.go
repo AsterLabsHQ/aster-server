@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -19,8 +20,8 @@ func TestAuthorizationPlanBaselineHidesCaptureRecordRevisionOnPostgres(t *testin
 	root := world.ticket("Shared plan with a baseline", "private note", "1", false)
 	planPath := "/open/v1/projects/" + world.project.ID + "/records/" + root.ID + "/plan"
 	listPath := planPath + "/baselines"
-	baseline := configurationHTTPDecode[store.RecordPlanBaselineSummary](world.http, http.MethodPost, listPath, world.owner,
-		store.CreateRecordPlanBaselineInput{Name: "Approved schedule"}, http.StatusCreated)
+	baseline := configurationHTTPDecode[domainplanning.RecordPlanBaselineSummary](world.http, http.MethodPost, listPath, world.owner,
+		domainplanning.CreateRecordPlanBaselineInput{Name: "Approved schedule"}, http.StatusCreated)
 	if baseline.ID == "" || baseline.RecordID != root.ID {
 		t.Fatalf("baseline creation did not return its visible identity: %+v", baseline)
 	}

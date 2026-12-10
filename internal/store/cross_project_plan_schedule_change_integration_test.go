@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld/planningfixture"
 )
@@ -87,10 +88,10 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	}
 	beforeTarget := readTarget()
 	preview := func(actor store.Principal, request store.CrossProjectPlanScheduleInput) (store.CrossProjectPlanSchedulePreview, error) {
-		return repo.PreviewCrossProjectPlanSchedule(ctx, actor, request)
+		return store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, actor, request)
 	}
 	apply := func(request store.CrossProjectPlanScheduleInput, hash string) (store.CrossProjectPlanScheduleApplyResult, error) {
-		return repo.ApplyCrossProjectPlanSchedule(ctx, admin, store.ApplyCrossProjectPlanScheduleInput{
+		return store.PlanningForTest(repo).ApplyCrossProjectPlanSchedule(ctx, admin, store.ApplyCrossProjectPlanScheduleInput{
 			CrossProjectPlanScheduleInput: request, PreviewHash: hash,
 		})
 	}
@@ -154,7 +155,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	_, err = preview(editor, forbidden)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 
-	scope, err := repo.DiscoverRecordPlanScheduleScope(ctx, admin, target.ID, right.ID)
+	scope, err := store.PlanningForTest(repo).DiscoverRecordPlanScheduleScope(ctx, admin, target.ID, right.ID)
 	must(t, err)
 	if beforeTarget.Settings.Revision != 0 {
 		t.Fatal("the editor received the complete plan revision")
@@ -178,9 +179,8 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	}
 	originProof, _ := proof(from)
 	estimateOnly := input
-	estimated := *original
 	minutes := 90
-	estimated.EstimateMinutes = &minutes
+	estimated := planningkit.Schedule{StartDate: original.StartDate, DueDate: original.DueDate, EstimateMinutes: &minutes}
 	estimateOnly.Change = &store.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: from,
 		Schedule: &estimated, ExpectedRecordRevision: &originProof.RecordRevision,
 	}
@@ -196,7 +196,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	backward := input
 	backward.Direction = "backward"
 	backward.Change = &store.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: build,
-		Schedule:               &store.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
+		Schedule:               &planningkit.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
 		ExpectedRecordRevision: &buildProof.RecordRevision, ExpectedPlanRevision: &targetPlanRevision,
 	}
 	back, err := preview(admin, backward)
@@ -235,7 +235,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	if unchanged := readTask(source, spare); unchanged.Revision != spare.Revision || unchanged.Title != title {
 		t.Fatal("single-activity change wrote to an unaffected task")
 	}
-	undo, err := repo.UndoCrossProjectPlanSchedule(ctx, admin, result.ApplicationID)
+	undo, err := store.PlanningForTest(repo).UndoCrossProjectPlanSchedule(ctx, admin, result.ApplicationID)
 	must(t, err)
 	if undo.ChangedCount != 2 || !reflect.DeepEqual(readTask(source, origin).Schedule, original) ||
 		!reflect.DeepEqual(readTarget().Settings.NodeSchedules, beforeTarget.Settings.NodeSchedules) {

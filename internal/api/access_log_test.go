@@ -54,7 +54,7 @@ func TestAccessLogFilterCoversMatchedAndUnmatchedRequests(t *testing.T) {
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMethodNotAllowed) }),
 	))
 	data := &accessLogHTTPStore{}
-	if err := Register(server, data, Config{Identity: testIdentity(data), OpenPlatform: data, WorkItem: data}); err != nil {
+	if err := Register(server, Config{Identity: testIdentity(data), OpenPlatform: data, WorkItem: data}); err != nil {
 		t.Fatal(err)
 	}
 	const recordPath = "/open/v1/projects/delivery/records/"
@@ -147,7 +147,7 @@ func TestAccessLogFilterOAuthRedactsCredentials(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&output, nil))
 	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(logger)))
 	data := &applicationHTTPTestStore{}
-	if err := Register(server, data, Config{OpenPlatform: data}); err != nil {
+	if err := Register(server, Config{OpenPlatform: data}); err != nil {
 		t.Fatal(err)
 	}
 	for _, trial := range []struct {
@@ -189,7 +189,7 @@ func TestAccessLogFilterMemberSession(t *testing.T) {
 	data := &memberSessionTestStore{info: domainidentity.MemberSession{
 		TenantID: "signed-in-tenant", MemberID: "signed-in-member", Name: "hide-session-name", ExpiresAt: time.Now().Add(time.Hour),
 	}}
-	if err := Register(server, data, Config{Identity: data, MemberOIDC: &testMemberOIDC{}}); err != nil {
+	if err := Register(server, Config{Identity: data, MemberOIDC: &testMemberOIDC{}}); err != nil {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/open/v1/auth/session", nil)
@@ -212,7 +212,7 @@ func TestAccessLogFilterRecordsKnownNestedResourceIDs(t *testing.T) {
 	var output bytes.Buffer
 	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(slog.New(slog.NewJSONHandler(&output, nil)))))
 	data := &accessLogHTTPStore{}
-	if err := Register(server, data, Config{Identity: testIdentity(data), OpenPlatform: data, Definition: data}); err != nil {
+	if err := Register(server, Config{Identity: testIdentity(data), OpenPlatform: data, Definition: data}); err != nil {
 		t.Fatal(err)
 	}
 	for _, trial := range []struct {
@@ -350,7 +350,7 @@ func TestAccessLogFilterTelemetryTraceCorrelationAndLowCardinalityMetrics(t *tes
 	logger := slog.New(slog.NewJSONHandler(&logOutput, nil))
 	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(logger)))
 	traceData := &accessLogHTTPStore{}
-	if err := Register(server, traceData, Config{Identity: testIdentity(nil), WorkItem: traceData}); err != nil {
+	if err := Register(server, Config{Identity: testIdentity(nil), WorkItem: traceData}); err != nil {
 		t.Fatal(err)
 	}
 

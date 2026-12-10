@@ -37,7 +37,7 @@ func memberAPIWithConfig(t *testing.T, repo *store.Store, actor store.Principal,
 	if config.Identity == nil {
 		config.Identity = identity
 	}
-	must(t, api.Register(server, repo, config))
+	must(t, api.Register(server, config))
 	issued, err := identity.IssueMemberAccessToken(t.Context(), identitySubjectForTest(actor), actor.MemberID, identityfixture.IssueMemberAccessTokenInput{Name: "integration test"})
 	must(t, err)
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {

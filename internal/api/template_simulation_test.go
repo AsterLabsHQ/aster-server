@@ -15,7 +15,6 @@ import (
 )
 
 type templateSimulationTestStore struct {
-	Store
 	definitionTestService
 	templateID string
 	input      definition.TemplateSimulationInput
@@ -79,7 +78,7 @@ func TestSimulationWorkTimeRegisteredTransport(t *testing.T) {
 	project := &projectDefinitionSimulationHTTPStore{}
 	for _, tc := range []struct {
 		name, path, projectFields string
-		repo                      Store
+		repo                      any
 		steps                     func() []store.TemplateSimulationStep
 	}{
 		{"template", "/open/v1/templates/allowed/draft:simulate", "", template,
@@ -115,7 +114,7 @@ func TestSimulationReviewConclusionTransport(t *testing.T) {
 	project := &projectDefinitionSimulationHTTPStore{}
 	for _, tc := range []struct {
 		name, path, projectFields string
-		repo                      Store
+		repo                      any
 		input                     func() store.TemplateSimulationInput
 	}{
 		{"template", "/open/v1/templates/allowed/draft:simulate", "", template,

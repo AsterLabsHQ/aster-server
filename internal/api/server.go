@@ -44,16 +44,6 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-type Store interface {
-	DiscoverRecordPlanScheduleScope(context.Context, store.Principal, string, string) (store.RecordPlanScheduleScope, error)
-	PreviewRecordPlanSchedule(context.Context, store.Principal, string, string, store.RecordPlanScheduleInput) (store.RecordPlanSchedulePreview, error)
-	ApplyRecordPlanSchedule(context.Context, store.Principal, string, string, store.ApplyRecordPlanScheduleInput) (store.RecordPlanScheduleApplyResult, error)
-	PreviewCrossProjectPlanSchedule(context.Context, store.Principal, store.CrossProjectPlanScheduleInput) (store.CrossProjectPlanSchedulePreview, error)
-	ApplyCrossProjectPlanSchedule(context.Context, store.Principal, store.ApplyCrossProjectPlanScheduleInput) (store.CrossProjectPlanScheduleApplyResult, error)
-	UndoCrossProjectPlanSchedule(context.Context, store.Principal, string) (store.CrossProjectPlanScheduleApplyResult, error)
-	UndoRecordPlanSchedule(context.Context, store.Principal, string, string, string) (store.RecordPlanScheduleApplyResult, error)
-}
-
 // Config holds deployment-specific dependencies and settings for the HTTP surface.
 type Config struct {
 	// PlainHTTP drops the Secure attribute from cookies, for a loopback listener without TLS.
@@ -71,22 +61,23 @@ type Config struct {
 	HolidayCalendars planningapi.HolidayCalendarStore
 	// WorkCalendars, PlanningTeams, WorkTime, DateRuleBindings, PersonalPlan,
 	// and Planning serve the routes owned by the planning domain.
-	WorkCalendars    planningapi.WorkCalendarStore
-	PlanningTeams    planningapi.PlanningTeamStore
-	WorkTime         planningapi.WorkTimeStore
-	DateRuleBindings planningapi.DateRuleBindingsStore
-	PersonalPlan     planningapi.PersonalPlanStore
-	TaskTemplates    planningapi.TaskTemplatesStore
-	NodeTasks        planningapi.NodeTasksStore
-	RecordPlan       planningapi.RecordPlanStore
-	PlanBaselines    planningapi.PlanBaselinesStore
-	RecordPlanDraft  planningapi.RecordPlanDraftStore
-	CrossProjectPlan planningapi.CrossProjectPlanStore
-	Planning         planningapi.Service
-	OpenPlatform     openplatformapi.Service
-	Automation       automationapi.Service
-	CrossSpace       crossspaceapi.Service
-	Notifications    notificationapi.Service
+	WorkCalendars      planningapi.WorkCalendarStore
+	PlanningTeams      planningapi.PlanningTeamStore
+	WorkTime           planningapi.WorkTimeStore
+	DateRuleBindings   planningapi.DateRuleBindingsStore
+	PersonalPlan       planningapi.PersonalPlanStore
+	TaskTemplates      planningapi.TaskTemplatesStore
+	NodeTasks          planningapi.NodeTasksStore
+	RecordPlan         planningapi.RecordPlanStore
+	PlanBaselines      planningapi.PlanBaselinesStore
+	RecordPlanDraft    planningapi.RecordPlanDraftStore
+	CrossProjectPlan   planningapi.CrossProjectPlanStore
+	RecordPlanSchedule planningapi.RecordPlanScheduleStore
+	Planning           planningapi.Service
+	OpenPlatform       openplatformapi.Service
+	Automation         automationapi.Service
+	CrossSpace         crossspaceapi.Service
+	Notifications      notificationapi.Service
 	// Views serves the read-only project views listing, detail, and tree query
 	// routes owned by internal/query/views.
 	Views viewsapi.Reader
@@ -154,45 +145,45 @@ func NewWorkItemQueryReader(db *sql.DB) workitemqueryapi.Reader {
 }
 
 type service struct {
-	storage          Store
-	healthCheck      func(context.Context) error
-	holidayCalendars planningapi.HolidayCalendarStore
-	workCalendars    planningapi.WorkCalendarStore
-	planningTeams    planningapi.PlanningTeamStore
-	workTime         planningapi.WorkTimeStore
-	dateRuleBindings planningapi.DateRuleBindingsStore
-	personalPlan     planningapi.PersonalPlanStore
-	taskTemplates    planningapi.TaskTemplatesStore
-	nodeTasks        planningapi.NodeTasksStore
-	recordPlan       planningapi.RecordPlanStore
-	planBaselines    planningapi.PlanBaselinesStore
-	recordPlanDraft  planningapi.RecordPlanDraftStore
-	crossProjectPlan planningapi.CrossProjectPlanStore
-	planning         planningapi.Service
-	views            viewsapi.Reader
-	viewsWrite       viewsapi.WriteService
-	schedule         scheduleapi.Reader
-	search           searchapi.Reader
-	searchWriter     searchapi.Writer
-	panorama         panoramaapi.Reader
-	metrics          metricsapi.Reader
-	workItemQuery    workitemqueryapi.Reader
-	workItem         workitemapi.Service
-	secureCookies    bool
-	memberOIDC       MemberOIDC
-	identity         identityapi.Service
-	importExport     importexportapi.Service
-	review           reviewapi.Service
-	definition       definitionapi.Service
-	webhookKey       []byte
-	openPlatform     openplatformapi.Service
-	automation       automationapi.Service
-	crossSpace       crossspaceapi.Service
-	notifications    notificationapi.Service
+	healthCheck        func(context.Context) error
+	holidayCalendars   planningapi.HolidayCalendarStore
+	workCalendars      planningapi.WorkCalendarStore
+	planningTeams      planningapi.PlanningTeamStore
+	workTime           planningapi.WorkTimeStore
+	dateRuleBindings   planningapi.DateRuleBindingsStore
+	personalPlan       planningapi.PersonalPlanStore
+	taskTemplates      planningapi.TaskTemplatesStore
+	nodeTasks          planningapi.NodeTasksStore
+	recordPlan         planningapi.RecordPlanStore
+	planBaselines      planningapi.PlanBaselinesStore
+	recordPlanDraft    planningapi.RecordPlanDraftStore
+	crossProjectPlan   planningapi.CrossProjectPlanStore
+	recordPlanSchedule planningapi.RecordPlanScheduleStore
+	planning           planningapi.Service
+	views              viewsapi.Reader
+	viewsWrite         viewsapi.WriteService
+	schedule           scheduleapi.Reader
+	search             searchapi.Reader
+	searchWriter       searchapi.Writer
+	panorama           panoramaapi.Reader
+	metrics            metricsapi.Reader
+	workItemQuery      workitemqueryapi.Reader
+	workItem           workitemapi.Service
+	secureCookies      bool
+	memberOIDC         MemberOIDC
+	identity           identityapi.Service
+	importExport       importexportapi.Service
+	review             reviewapi.Service
+	definition         definitionapi.Service
+	webhookKey         []byte
+	openPlatform       openplatformapi.Service
+	automation         automationapi.Service
+	crossSpace         crossspaceapi.Service
+	notifications      notificationapi.Service
 }
 
 // Register attaches the HTTP contract to a Kratos server.
-func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
+func Register(server *kratoshttp.Server, cfg Config) error {
 	if len(cfg.WebhookSigningKey) != 0 && len(cfg.WebhookSigningKey) != 32 {
 		return errors.New("api webhook signing key must contain 32 bytes")
 	}
@@ -200,46 +191,43 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		if workItemSvc, ok := cfg.WorkItem.(*domainworkitem.Service); ok && workItemSvc != nil {
 			planningSvc.BindWorkItemWriter(workItemSvc.Writer())
 		}
-		if repo, ok := storage.(*store.Store); ok && repo != nil {
-			repo.BindPlanningWriter(planningSvc.Writer())
-		}
 	}
 	svc := service{
-		storage:          storage,
-		healthCheck:      cfg.HealthCheck,
-		holidayCalendars: cfg.HolidayCalendars,
-		workCalendars:    cfg.WorkCalendars,
-		planningTeams:    cfg.PlanningTeams,
-		workTime:         cfg.WorkTime,
-		dateRuleBindings: cfg.DateRuleBindings,
-		personalPlan:     cfg.PersonalPlan,
-		taskTemplates:    cfg.TaskTemplates,
-		nodeTasks:        cfg.NodeTasks,
-		recordPlan:       cfg.RecordPlan,
-		planBaselines:    cfg.PlanBaselines,
-		recordPlanDraft:  cfg.RecordPlanDraft,
-		crossProjectPlan: cfg.CrossProjectPlan,
-		planning:         cfg.Planning,
-		views:            cfg.Views,
-		viewsWrite:       cfg.ViewsWrite,
-		schedule:         cfg.Schedule,
-		search:           cfg.Search,
-		searchWriter:     cfg.SearchWriter,
-		panorama:         cfg.Panorama,
-		metrics:          cfg.Metrics,
-		workItemQuery:    cfg.WorkItemQuery,
-		workItem:         cfg.WorkItem,
-		secureCookies:    !cfg.PlainHTTP,
-		memberOIDC:       cfg.MemberOIDC,
-		identity:         cfg.Identity,
-		importExport:     cfg.ImportExport,
-		review:           cfg.Review,
-		definition:       cfg.Definition,
-		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
-		openPlatform:     cfg.OpenPlatform,
-		automation:       cfg.Automation,
-		crossSpace:       cfg.CrossSpace,
-		notifications:    cfg.Notifications,
+		healthCheck:        cfg.HealthCheck,
+		holidayCalendars:   cfg.HolidayCalendars,
+		workCalendars:      cfg.WorkCalendars,
+		planningTeams:      cfg.PlanningTeams,
+		workTime:           cfg.WorkTime,
+		dateRuleBindings:   cfg.DateRuleBindings,
+		personalPlan:       cfg.PersonalPlan,
+		taskTemplates:      cfg.TaskTemplates,
+		nodeTasks:          cfg.NodeTasks,
+		recordPlan:         cfg.RecordPlan,
+		planBaselines:      cfg.PlanBaselines,
+		recordPlanDraft:    cfg.RecordPlanDraft,
+		crossProjectPlan:   cfg.CrossProjectPlan,
+		recordPlanSchedule: cfg.RecordPlanSchedule,
+		planning:           cfg.Planning,
+		views:              cfg.Views,
+		viewsWrite:         cfg.ViewsWrite,
+		schedule:           cfg.Schedule,
+		search:             cfg.Search,
+		searchWriter:       cfg.SearchWriter,
+		panorama:           cfg.Panorama,
+		metrics:            cfg.Metrics,
+		workItemQuery:      cfg.WorkItemQuery,
+		workItem:           cfg.WorkItem,
+		secureCookies:      !cfg.PlainHTTP,
+		memberOIDC:         cfg.MemberOIDC,
+		identity:           cfg.Identity,
+		importExport:       cfg.ImportExport,
+		review:             cfg.Review,
+		definition:         cfg.Definition,
+		webhookKey:         slices.Clone(cfg.WebhookSigningKey),
+		openPlatform:       cfg.OpenPlatform,
+		automation:         cfg.Automation,
+		crossSpace:         cfg.CrossSpace,
+		notifications:      cfg.Notifications,
 	}
 
 	root := server.Route("/", captureAccessLogRoute)

@@ -1,10 +1,13 @@
-package store
+package planning
 
 import (
 	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/platform/errs"
 )
 
 func TestCrossProjectPlanScheduleKeepsLegacyFingerprintInput(t *testing.T) {
@@ -33,10 +36,10 @@ func TestNormalizeCrossProjectPlanScheduleInput(t *testing.T) {
 	first := CrossProjectPlanReference{ProjectID: "first", RecordID: "01961409-0ed9-720a-902a-100000000001"}
 	second := CrossProjectPlanReference{ProjectID: "first", RecordID: "01961409-0ed9-720a-902a-100000000002"}
 	third := CrossProjectPlanReference{ProjectID: "second", RecordID: first.RecordID}
-	one := CrossProjectPlanEndpoint{ProjectID: first.ProjectID, RootRecordID: first.RecordID, ActivityID: recordPlanRowID(first.RecordID)}
+	one := CrossProjectPlanEndpoint{ProjectID: first.ProjectID, RootRecordID: first.RecordID, ActivityID: planningkit.RecordPlanRowID(first.RecordID)}
 	two := CrossProjectPlanEndpoint{ProjectID: second.ProjectID, RootRecordID: second.RecordID,
-		ActivityID: (planActivityEndpoint{recordID: second.RecordID, nodeID: "review"}).id()}
-	three := CrossProjectPlanEndpoint{ProjectID: third.ProjectID, RootRecordID: third.RecordID, ActivityID: recordPlanRowID(third.RecordID)}
+		ActivityID: (planningkit.PlanActivityEndpoint{RecordID: second.RecordID, NodeID: "review"}).ID()}
+	three := CrossProjectPlanEndpoint{ProjectID: third.ProjectID, RootRecordID: third.RecordID, ActivityID: planningkit.RecordPlanRowID(third.RecordID)}
 	input := CrossProjectPlanScheduleInput{
 		Plans: []CrossProjectPlanReference{third, second, first}, AnchorDate: "2026-12-04", Direction: "forward",
 		Durations: []CrossProjectPlanScheduleDuration{
@@ -72,7 +75,7 @@ func TestNormalizeCrossProjectPlanScheduleInput(t *testing.T) {
 		}},
 		{name: "non-v7 activity ID", edit: func(input *CrossProjectPlanScheduleInput) {
 			invalidTarget := two
-			invalidTarget.ActivityID = recordPlanRowID("01961409-0ed9-420a-902a-100000000003")
+			invalidTarget.ActivityID = planningkit.RecordPlanRowID("01961409-0ed9-420a-902a-100000000003")
 			input.Fixed = []CrossProjectPlanEndpoint{invalidTarget}
 		}},
 		{name: "duration and fixed", edit: func(input *CrossProjectPlanScheduleInput) { input.Fixed = []CrossProjectPlanEndpoint{one} }},
@@ -84,7 +87,7 @@ func TestNormalizeCrossProjectPlanScheduleInput(t *testing.T) {
 			request := input
 			tt.edit(&request)
 			_, _, err := normalizeCrossProjectPlanScheduleInput(request)
-			var domain *Error
+			var domain *errs.Error
 			if !errors.As(err, &domain) || domain.Code != "invalid_cross_project_plan_schedule" {
 				t.Fatalf("invalid inputs were not rejected: %v", err)
 			}

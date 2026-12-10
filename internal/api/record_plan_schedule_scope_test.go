@@ -9,21 +9,25 @@ import (
 	"strings"
 	"testing"
 
+	planningapi "ones.local/backend/internal/api/planning"
 	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/store"
 )
 
 type recordPlanScheduleScopeTestStore struct {
 	testStore
+	planningapi.RecordPlanScheduleStore
 	actor         store.Principal
 	project, root string
-	scope         store.RecordPlanScheduleScope
+	scope         domainplanning.RecordPlanScheduleScope
 	err           error
 	calls         int
 }
 
-func (s *recordPlanScheduleScopeTestStore) DiscoverRecordPlanScheduleScope(_ context.Context, actor store.Principal, projectID, rootID string) (store.RecordPlanScheduleScope, error) {
-	s.actor, s.project, s.root = actor, projectID, rootID
+func (s *recordPlanScheduleScopeTestStore) DiscoverRecordPlanScheduleScope(_ context.Context, actor planningkit.Actor, projectID, rootID string) (domainplanning.RecordPlanScheduleScope, error) {
+	s.actor, s.project, s.root = planningActorPrincipal(actor), projectID, rootID
 	s.calls++
 	return s.scope, s.err
 }
@@ -33,14 +37,14 @@ func (s *recordPlanScheduleScopeTestStore) ResolveApplicationToken(ctx context.C
 }
 
 func TestRecordPlanScheduleScopeHTTP(t *testing.T) {
-	data := &recordPlanScheduleScopeTestStore{scope: store.RecordPlanScheduleScope{
+	data := &recordPlanScheduleScopeTestStore{scope: domainplanning.RecordPlanScheduleScope{
 		Mode:             "joint",
 		CalendarRevision: 3,
-		Plans: []store.RecordPlanScheduleScopePlan{
-			{CrossProjectPlanReference: store.CrossProjectPlanReference{ProjectID: "peer", RecordID: httpTestPeerRecordID}, RecordRevision: 6, PlanRevision: 2, ActivityCount: 1,
-				Activities: []store.RecordPlanScheduleScopeActivity{{RowID: "node:" + httpTestPeerRecordID + ":intake", RecordRevision: 6}}},
-			{CrossProjectPlanReference: store.CrossProjectPlanReference{ProjectID: "project", RecordID: httpTestRecordID}, RecordRevision: 5, PlanRevision: 0, ActivityCount: 1,
-				Activities: []store.RecordPlanScheduleScopeActivity{{RowID: "record:" + httpTestRecordID, RecordRevision: 5}}},
+		Plans: []domainplanning.RecordPlanScheduleScopePlan{
+			{CrossProjectPlanReference: domainplanning.CrossProjectPlanReference{ProjectID: "peer", RecordID: httpTestPeerRecordID}, RecordRevision: 6, PlanRevision: 2, ActivityCount: 1,
+				Activities: []domainplanning.RecordPlanScheduleScopeActivity{{RowID: "node:" + httpTestPeerRecordID + ":intake", RecordRevision: 6}}},
+			{CrossProjectPlanReference: domainplanning.CrossProjectPlanReference{ProjectID: "project", RecordID: httpTestRecordID}, RecordRevision: 5, PlanRevision: 0, ActivityCount: 1,
+				Activities: []domainplanning.RecordPlanScheduleScopeActivity{{RowID: "record:" + httpTestRecordID, RecordRevision: 5}}},
 		},
 	}}
 	server := testServer(t, data)

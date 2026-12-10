@@ -115,7 +115,7 @@ func projectPanoramaNodePlans(ctx context.Context, access recordAccess, parent p
 		row := parent
 		row.NodeID, row.Name, row.MemberID = node.ID, node.Name, memberID
 		row.personalPlanScope = mode.pin + ":" + mode.mode
-		row.PlannedStartDate, row.PlannedDueDate, row.EstimateMinutes = schedule.columns()
+		row.PlannedStartDate, row.PlannedDueDate, row.EstimateMinutes = schedule.Columns()
 		row.personalWorkloadSchedules = components
 		row.personalWorkloadHasResidual = residual
 		row.personalWorkloadResidualSynthetic = residual && mode.mode != NodeScheduleModePerPerson && !candidate.owner
@@ -221,7 +221,7 @@ func preparePanoramaNodePersonalPlanCandidates(ctx context.Context, access recor
 		if owner && !hasTaskEstimate && (!workload || !hasTaskPlan) {
 			// Owners' dynamic node schedules need baseline dates or a known
 			// estimate. Workload also preserves their own task-only dates.
-			start, due, estimate := candidate.baseline.columns()
+			start, due, estimate := candidate.baseline.Columns()
 			if start == "" && due == "" && estimate == nil {
 				if !candidate.canEmitBlank {
 					continue

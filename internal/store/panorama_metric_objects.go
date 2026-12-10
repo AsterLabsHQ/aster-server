@@ -209,7 +209,7 @@ func projectPanoramaMetricNodes(ctx context.Context, access recordAccess, parent
 	schedules := indexBy(settings.NodeSchedules, func(schedule RecordPlanNodeSchedule) string { return schedule.NodeID })
 	for i := range rows {
 		schedule := schedules[rows[i].NodeID].Schedule
-		rows[i].PlannedStartDate, rows[i].PlannedDueDate, rows[i].EstimateMinutes = schedule.columns()
+		rows[i].PlannedStartDate, rows[i].PlannedDueDate, rows[i].EstimateMinutes = schedule.Columns()
 	}
 	return rows, nil
 }

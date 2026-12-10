@@ -29,7 +29,6 @@ func newIdentityTestRepository(db *sql.DB, options ...store.StoreOption) (*store
 		store.WithReviewWriter(review.Writer()),
 		store.WithSearchWriter(domainsearch.Writer()),
 		store.WithWorkItemWriter(domainworkitem.Writer()),
-		store.WithPlanningWriter(api.NewPlanningService(tx).Writer()),
 	)...)
 	return repo, identity
 }

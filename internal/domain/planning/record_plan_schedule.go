@@ -1,0 +1,238 @@
+package planning
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"slices"
+
+	"github.com/google/uuid"
+
+	"ones.local/backend/internal/planningkit"
+)
+
+// PreviewRecordPlanSchedule calculates a deterministic single-project schedule preview and hash.
+func (s *Service) PreviewRecordPlanSchedule(ctx context.Context, actor Actor, projectID, recordID string, input RecordPlanScheduleInput) (RecordPlanSchedulePreview, error) {
+	ctx = planningkit.WithWriter(ctx, s.Writer())
+	input, err := normalizeRecordPlanScheduleInput(input)
+	if err != nil {
+		return RecordPlanSchedulePreview{}, err
+	}
+	var preview RecordPlanSchedulePreview
+	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		txCtx, err := authorizeScheduleTopology(ctx, tx, actor, false)
+		if err != nil {
+			return err
+		}
+		configRevision, err := requireCompleteScheduleProjectAdmin(txCtx, tx, actor, projectID, false)
+		if err != nil {
+			return err
+		}
+		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents)
+		access.admin = true
+		snapshot, err := loadRecordPlanScheduleSnapshot(txCtx, access, configRevision, recordID, input)
+		if err != nil {
+			return err
+		}
+		if err := snapshot.authorizeRecordPlanSchedule(txCtx, access); err != nil {
+			return err
+		}
+		if err := snapshot.authorizeRecordPlanDurationChange(txCtx, access, input.Change); err != nil {
+			return err
+		}
+		items, err := snapshot.plan(txCtx, input)
+		if err != nil {
+			return err
+		}
+		if err := validateRecordPlanMilestoneTaskChanges(txCtx, access, snapshot.rows, items); err != nil {
+			return err
+		}
+		preview = RecordPlanSchedulePreview{
+			PreviewHash:      snapshot.hash,
+			CalendarRevision: snapshot.calendar.Revision,
+			RecordRevision:   snapshot.root.Revision,
+			PlanRevision:     snapshot.settings.Revision,
+			Items:            items,
+		}
+		return nil
+	})
+	return preview, err
+}
+
+// ApplyRecordPlanSchedule verifies the preview hash, applies the schedule changes, and persists an undo receipt.
+func (s *Service) ApplyRecordPlanSchedule(ctx context.Context, actor Actor, projectID, recordID string, input ApplyRecordPlanScheduleInput) (RecordPlanScheduleApplyResult, error) {
+	ctx = planningkit.WithWriter(ctx, s.Writer())
+	request, err := normalizeRecordPlanScheduleInput(input.RecordPlanScheduleInput)
+	if err != nil {
+		return RecordPlanScheduleApplyResult{}, err
+	}
+	hash, err := hex.DecodeString(input.PreviewHash)
+	if err != nil || len(hash) != sha256.Size || hex.EncodeToString(hash) != input.PreviewHash {
+		return RecordPlanScheduleApplyResult{}, invalid("invalid_record_plan_schedule_preview", "须提供有效的排期预览标识")
+	}
+	var result RecordPlanScheduleApplyResult
+	err = s.writeCompleteRecordPlanSchedule(ctx, actor, projectID, func(ctx context.Context, access planAccess, configRevision int64) error {
+		snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, configRevision, recordID, request)
+		if err != nil {
+			return err
+		}
+		if err := requireRecordPlanLivePublication(ctx, access, snapshot.root, snapshot.scheduleFlow); err != nil {
+			return err
+		}
+		if snapshot.hash != input.PreviewHash {
+			return conflict("stale_record_plan_schedule_preview", "排期预览已失效，请重新预览后再提交")
+		}
+		if err := snapshot.authorizeRecordPlanSchedule(ctx, access); err != nil {
+			return err
+		}
+		if err := snapshot.authorizeRecordPlanDurationChange(ctx, access, request.Change); err != nil {
+			return err
+		}
+		items, err := snapshot.plan(ctx, request)
+		if err != nil {
+			return err
+		}
+		applied, err := applyRecordPlanSchedule(ctx, access, configRevision, snapshot, items)
+		if err != nil {
+			return err
+		}
+		result = applied.RecordPlanScheduleApplyResult
+		if result.ChangedCount == 0 {
+			return nil
+		}
+		result.ApplicationID = uuid.NewString()
+		batch := request.Direction != "" && request.Change == nil
+		return saveRecordPlanScheduleApplication(ctx, access, configRevision, snapshot, result, applied.changes, batch)
+	})
+	if err != nil {
+		return RecordPlanScheduleApplyResult{}, err
+	}
+	return result, nil
+}
+
+func (snapshot recordPlanScheduleSnapshot) plan(ctx context.Context, input RecordPlanScheduleInput) ([]RecordPlanScheduleItem, error) {
+	rows := indexBy(snapshot.rows, func(row RecordPlanRow) string { return row.ID })
+	if snapshot.containment != nil {
+		rowID := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: snapshot.containment.NodeID}).ID()
+		return planRecordNodeContainment(ctx, snapshot.calendar, rows, snapshot.edges, rowID, snapshot.containment.Tasks)
+	}
+	if change := input.Change; change != nil {
+		if err := requireRecordPlanScheduleChangeOrigin(rows[change.RowID], snapshot.settings.Revision, *change); err != nil {
+			return nil, err
+		}
+	}
+	var items []RecordPlanScheduleItem
+	var err error
+	if snapshot.milestone != nil {
+		anchorID, ownedTaskIDs, pairs, otherMilestoneEdges := snapshot.milestoneScheduleRows()
+		items, err = planRecordScheduleAroundMilestone(ctx, snapshot.calendar, snapshot.rows, snapshot.edges, input, anchorID, ownedTaskIDs, otherMilestoneEdges, pairs...)
+	} else if snapshot.autoContainment == nil {
+		items, err = planRecordSchedule(ctx, snapshot.calendar, snapshot.rows, snapshot.edges, input)
+	} else if input.Change != nil {
+		items, err = planRecordScheduleChangeWithContainment(ctx, newWorkCalendarEvaluator(snapshot.calendar), snapshot.rows, snapshot.edges,
+			*input.Change, recordPlanScheduleChangeStep(input.Direction), snapshot.autoContainment.Pairs)
+	} else {
+		items, err = planRecordScheduleWithContainment(ctx, snapshot.calendar, snapshot.rows, snapshot.edges, input, snapshot.autoContainment.Pairs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		row := rows[item.RowID]
+		if item.Changed && row.Kind == "task" && !row.CanEditTaskDependencies {
+			return nil, recordActionForbidden()
+		}
+	}
+	return items, nil
+}
+
+func (snapshot recordPlanScheduleSnapshot) milestoneScheduleRows() (string, []string, []recordPlanAutoContainmentPair, []recordPlanScheduleEdge) {
+	anchorID := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: snapshot.milestone.NodeID}).ID()
+	taskIDs := make([]string, 0, len(snapshot.milestone.Tasks))
+	for _, task := range snapshot.milestone.Tasks {
+		taskIDs = append(taskIDs, planningkit.RecordPlanRowID(task.ID))
+	}
+	var pairs []recordPlanAutoContainmentPair
+	if snapshot.autoContainment != nil {
+		pairs = snapshot.autoContainment.Pairs
+	}
+	var otherMilestoneEdges []recordPlanScheduleEdge
+	for _, milestone := range snapshot.otherMilestones {
+		rowID := (planningkit.PlanActivityEndpoint{RecordID: snapshot.root.ID, NodeID: milestone.NodeID}).ID()
+		for _, task := range milestone.Tasks {
+			otherMilestoneEdges = append(otherMilestoneEdges, recordPlanScheduleEdge{From: planningkit.RecordPlanRowID(task.ID), To: rowID, Kind: planningkit.TaskDependencyFinishToFinish})
+		}
+	}
+	return anchorID, taskIDs, pairs, otherMilestoneEdges
+}
+
+func (snapshot *recordPlanScheduleSnapshot) authorizeRecordPlanSchedule(ctx context.Context, access planAccess) error {
+	if snapshot.milestone == nil {
+		nodeIDs := snapshot.autoContainmentNodeIDs(nil)
+		if snapshot.changeContainment != nil {
+			nodeIDs = append(nodeIDs, snapshot.changeContainment.AuthorityNodeIDs...)
+		}
+		return snapshot.requireAutoContainmentAccess(ctx, access, nodeIDs)
+	}
+	anchorID, ownedTaskIDs, pairs, otherMilestoneEdges := snapshot.milestoneScheduleRows()
+	scope, err := selectRecordPlanMilestoneScheduleScope(snapshot.rows, snapshot.edges, anchorID, ownedTaskIDs, pairs, otherMilestoneEdges)
+	if err != nil {
+		return err
+	}
+	if snapshot.scheduleFlow == nil || snapshot.scheduleFlow.NodeFlow == nil {
+		return incompleteRecordPlanScheduleScope()
+	}
+	nodeIDs := restrictedRecordPlanScheduleNodeIDs(snapshot.scheduleFlow, scope.relevantRowIDs)
+	if err := snapshot.requireAutoContainmentAccess(ctx, access, nodeIDs); err != nil {
+		return err
+	}
+	snapshot.milestoneAuthorityNodeIDs = nodeIDs
+	snapshot.milestoneBoundaryTasks = make(map[string]bool)
+	for rowID := range scope.phaseByRowID {
+		snapshot.milestoneBoundaryTasks[rowID] = true
+	}
+	return nil
+}
+
+func (snapshot recordPlanScheduleSnapshot) autoContainmentNodeIDs(changed map[string]recordPlanScheduleAppliedChange) []string {
+	if snapshot.autoContainment == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(snapshot.autoContainment.Pairs))
+	for _, pair := range snapshot.autoContainment.Pairs {
+		if changed != nil && changed[pair.NodeRowID].RowID == "" && changed[pair.TaskRowID].RowID == "" {
+			continue
+		}
+		endpoint, _ := planningkit.ParseActivityEndpoint(pair.NodeRowID)
+		ids = append(ids, endpoint.NodeID)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+func requireRecordPlanScheduleChangeOrigin(row RecordPlanRow, planRevision int64, change RecordPlanScheduleChange) error {
+	if row.Kind == "task" && !row.CanEditTaskDependencies {
+		return recordActionForbidden()
+	}
+	if (change.ExpectedRecordRevision != nil && *change.ExpectedRecordRevision != row.RecordRevision) ||
+		(change.ExpectedPlanRevision != nil && *change.ExpectedPlanRevision != planRevision) {
+		return conflict("stale_record_plan_schedule_draft", "工作项或计划表已更新，请重新读取后再预览排期")
+	}
+	return nil
+}
+
+func (snapshot recordPlanScheduleSnapshot) authorizeRecordPlanDurationChange(ctx context.Context, access planAccess, change *RecordPlanScheduleChange) error {
+	if change == nil || change.PlannedDuration == nil {
+		return nil
+	}
+	for _, row := range snapshot.rows {
+		if row.ID == change.RowID && row.Kind == "node" {
+			if row.IsMilestone {
+				return invalid("invalid_record_milestone_schedule", "里程碑只填写截止日")
+			}
+			return snapshot.requireAutoContainmentAccess(ctx, access, []string{row.NodeID})
+		}
+	}
+	return nil
+}

@@ -8,6 +8,7 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/testworld/definitionfixture"
+	"ones.local/backend/internal/testworld/planningfixture"
 	"ones.local/backend/internal/testworld/reviewfixture"
 	"ones.local/backend/internal/testworld/workitemfixture"
 	"ones.local/backend/internal/workitemkit"
@@ -105,6 +106,10 @@ func mapWorkItemTestError(err error) error {
 // WorkItemServiceForTest composes the extracted workitem domain alongside a
 // Store test fixture, attaching repo's notification and cross-space event hooks.
 func WorkItemServiceForTest(repo *Store) *workitemfixture.Service {
+	return workItemServiceForTestWithPlanning(repo, nil)
+}
+
+func workItemServiceForTestWithPlanning(repo *Store, planningSvc *planningfixture.Service) *workitemfixture.Service {
 	if repo.workItemWriter.AttachmentClaims == nil || repo.workItemWriter.Links == nil {
 		mergeWorkItemWriter(&repo.workItemWriter, workitemfixture.DomainWriter())
 	}
@@ -116,18 +121,24 @@ func WorkItemServiceForTest(repo *Store) *workitemfixture.Service {
 	if reviewWriter.ClosedIssueSources == nil {
 		reviewWriter = reviewfixture.DomainWriter()
 	}
+	if planningSvc == nil {
+		planningSvc = newBarePlanningServiceForTest(repo)
+	}
+	linkCollabs := WorkItemLinkCollaborators(repo)
+	linkCollabs.RequireDeliverableLinkPublication = planningSvc.RequireDeliverableLinkPublication
 	opts := []workitemfixture.Option{
 		workitemfixture.WithRecordFlowWriter(recordFlowWriter),
 		workitemfixture.WithReviewWriter(reviewWriter),
 		workitemfixture.WithCrossSpaceHooks(repo.CrossSpaceHooks()),
-		workitemfixture.WithPlanningHooks(WorkItemPlanningHooks(repo)),
+		workitemfixture.WithPlanningHooks(planningSvc.WorkItemPlanningHooks()),
 		workitemfixture.WithProjectEvents(workItemTestEventWriter{repo: repo}),
-		workitemfixture.WithLinkCollaborators(WorkItemLinkCollaborators(repo)),
+		workitemfixture.WithLinkCollaborators(linkCollabs),
 	}
 	if raw, ok := testNotificationIntentReaders.Load(repo); ok {
 		opts = append(opts, workitemfixture.WithNotificationIntentReader(raw.(workitemkit.NotificationIntentReader)))
 	}
 	svc := workitemfixture.New(repo.db, opts...)
+	planningSvc.BindWorkItemWriter(svc.Writer())
 	repo.BindWorkItemPipeline(svc.Pipeline())
 	return svc
 }

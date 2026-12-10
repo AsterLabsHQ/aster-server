@@ -242,7 +242,7 @@ func run(args []string) (runErr error) {
 		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":
 		planningService := api.NewPlanningService(txManager)
-		repo := newStore(db, crossSpace.Hooks(), store.WithPlanningWriter(planningService.Writer()))
+		repo := newStore(db, crossSpace.Hooks())
 		definitions := api.NewDefinitionService(txManager, identities,
 			api.WithDefinitionStore(repo),
 			definition.WithCrossSpaceHooks(crossSpace.Hooks()),
@@ -250,7 +250,7 @@ func run(args []string) (runErr error) {
 		imports := api.NewImportExportService(txManager, repo)
 		workItems := api.NewWorkItemService(txManager, repo)
 		planningService.BindWorkItemWriter(workItems.Writer())
-		stopWorkers := startWorkflowJobs(processContext, repo, crossSpace, definitions, imports, workItems)
+		stopWorkers := startWorkflowJobs(processContext, planningService, crossSpace, definitions, imports, workItems)
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -384,7 +384,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	panoramaReader := querypanorama.NewService(txManager)
 	metricsReader := querymetrics.NewService(txManager)
 	workItemQueryReader := queryworkitem.NewService(txManager)
-	repo := newStore(txManager.DB(), crossSpace.Hooks(), store.WithPlanningWriter(planningService.Writer()))
+	repo := newStore(txManager.DB(), crossSpace.Hooks())
 	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader, api.WithNotificationStore(repo))
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
@@ -424,11 +424,11 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 			CheckCandidate: notifications.CheckNotificationActionCandidateTx,
 		}))
 	apiConfig.WorkItem = workItems
-	if err := api.Register(server, repo, apiConfig); err != nil {
+	if err := api.Register(server, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}
 	if cfg.Serve.InlineWorkflowJobs {
-		stopWorkers := startWorkflowJobs(context.Background(), repo, crossSpace, definitions, imports, workItems)
+		stopWorkers := startWorkflowJobs(context.Background(), planningService, crossSpace, definitions, imports, workItems)
 		defer stopWorkers()
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "process configured", cfg.LogAttrs()...)

@@ -13,7 +13,6 @@ import (
 )
 
 type lifecycleTestStore struct {
-	Store
 	workitemapi.Service
 	actor    store.Principal
 	project  string

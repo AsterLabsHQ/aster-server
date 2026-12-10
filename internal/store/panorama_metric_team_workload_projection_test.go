@@ -26,7 +26,7 @@ func TestPanoramaTeamNodeOwnerPlansMatchIndividualAllocation(t *testing.T) {
 			if subject := team[owner]; subject != nil {
 				got = subject.plan
 			}
-			if !got.equal(want) {
+			if !got.Equal(want) {
 				t.Fatalf("baseline %+v, owner %q: got %+v, want %+v", baseline, owner, got, want)
 			}
 		}
@@ -37,7 +37,7 @@ func TestPanoramaTeamNodeOwnerPlansMatchIndividualAllocation(t *testing.T) {
 		if err := applyPanoramaTeamNodeOwnerPlans(selected, inputs, baseline, owners, panoramaWorkloadMembers{"c": true}, 1); err != nil {
 			t.Fatal(err)
 		}
-		if len(selected) != 1 || selected["c"] == nil || !selected["c"].plan.equal(team["c"].plan) {
+		if len(selected) != 1 || selected["c"] == nil || !selected["c"].plan.Equal(team["c"].plan) {
 			t.Fatalf("filtered owner allocation changed the member's full-pool share: %+v", selected)
 		}
 	}

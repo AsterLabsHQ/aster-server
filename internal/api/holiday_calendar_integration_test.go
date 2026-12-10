@@ -103,7 +103,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repo, identity := newIdentityTestRepository(db, store.WithRegionalHolidays(planningHolidayReader))
+	_, identity := newIdentityTestRepository(db, store.WithRegionalHolidays(planningHolidayReader))
 	planningSvc := api.NewPlanningService(platformdb.NewTxManager(db))
 
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
@@ -165,7 +165,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	appAuth := "Bearer " + appToken.AccessToken
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, repo, api.Config{Identity: identity, HolidayCalendars: planningSvc, Planning: planningSvc, OpenPlatform: platform}); err != nil {
+	if err := api.Register(handler, api.Config{Identity: identity, HolidayCalendars: planningSvc, Planning: planningSvc, OpenPlatform: platform}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -424,18 +424,23 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 
 	// Working days in CN 2026: 09-29 (Tue), 09-30 (Wed), [10-01..10-07 National Day rest],
 	// 10-08 (Thu), 10-09 (Fri), 10-10 (Sat comp workday) => ends 2026-10-10.
-	scheduleInput := store.RecordPlanScheduleInput{
-		AnchorDate: "2026-09-29",
-		Direction:  "forward",
-		Durations: []store.RecordPlanScheduleDuration{
-			{RowID: "record:" + task.ID, Workdays: 5},
-		},
-	}
-	preview, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, scheduleInput)
+	adminSubject, err := admin.AuthorizationSubject()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var taskItem *store.RecordPlanScheduleItem
+	adminPlanningActor := planning.Actor{Subject: adminSubject}
+	scheduleInput := planning.RecordPlanScheduleInput{
+		AnchorDate: "2026-09-29",
+		Direction:  "forward",
+		Durations: []planning.RecordPlanScheduleDuration{
+			{RowID: "record:" + task.ID, Workdays: 5},
+		},
+	}
+	preview, err := planningSvc.PreviewRecordPlanSchedule(ctx, adminPlanningActor, project.ID, root.ID, scheduleInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var taskItem *planning.RecordPlanScheduleItem
 	for i := range preview.Items {
 		if preview.Items[i].RowID == "record:"+task.ID {
 			taskItem = &preview.Items[i]
@@ -445,7 +450,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	if taskItem == nil || taskItem.Schedule.StartDate != "2026-09-29" || taskItem.Schedule.DueDate != "2026-10-10" {
 		t.Fatalf("expected 5 workdays across CN National Day to span 2026-09-29..2026-10-10, got %+v", taskItem)
 	}
-	if _, err := repo.ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+	if _, err := planningSvc.ApplyRecordPlanSchedule(ctx, adminPlanningActor, project.ID, root.ID, planning.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: scheduleInput,
 		PreviewHash:             preview.PreviewHash,
 	}); err != nil {
@@ -454,10 +459,6 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 
 	// Mutating regional holiday data afterwards through planning domain service
 	// does NOT auto-reschedule existing records.
-	adminSubject, err := admin.AuthorizationSubject()
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := planningSvc.ReplaceHolidayCalendar(ctx, adminSubject, "CN", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{}}); err != nil {
 		t.Fatal(err)
 	}

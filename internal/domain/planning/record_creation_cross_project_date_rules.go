@@ -1,11 +1,22 @@
-package store
+package planning
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
+
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
+)
+
+const (
+	createRecordOperation           = "create_record"
+	projectCrossProjectDateRulePeer = "local_to_peer"
 )
 
 type createRecordDateRulePlan struct {
@@ -15,63 +26,141 @@ type createRecordDateRulePlan struct {
 	err        error
 }
 
-func (s *Store) planCreateRecordDateRules(ctx context.Context, actor Principal, projectID string, input CreateRecordInput, key string) createRecordDateRulePlan {
-	enabled, err := hasCreateRecordDateRuleDefaults(ctx, s.db, actor, projectID, key)
+// ProjectIDs implements workitemkit.DateRulePlan.
+func (plan createRecordDateRulePlan) ProjectIDs() []string {
+	return plan.projects
+}
+
+// HasCreateRecordDateRuleDefaultsTx reports whether projectID has any
+// cross-project date-rule default bindings configured.
+func (s *Service) HasCreateRecordDateRuleDefaultsTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string) (bool, error) {
+	return hasCreateRecordDateRuleDefaults(ctx, tx, actor, projectID, "")
+}
+
+// LockCreateRecordDateRuleMemberAccountTx locks the calling member's account
+// row FOR SHARE before acquiring cross-project date-rule locks.
+func (s *Service) LockCreateRecordDateRuleMemberAccountTx(ctx context.Context, tx *sql.Tx, actor Actor) error {
+	return lockCreateRecordDateRuleMemberAccount(ctx, tx, actor)
+}
+
+// PrepareCreateRecordDateRulePlannerTx loads project bindings and definitions
+// once and returns a per-row planner cached by selected workflow ID.
+func (s *Service) PrepareCreateRecordDateRulePlannerTx(ctx context.Context, tx *sql.Tx, actor Actor, projectID string, revision int64, typeID string) (func(context.Context, workitemkit.CreateWorkItemInput) workitemkit.DateRulePlan, error) {
+	defaults, err := loadProjectCrossProjectDateRuleBindingsTx(ctx, tx, actor.TenantID(), projectID)
+	if err != nil {
+		return nil, err
+	}
+	definition, err := loadProjectDefinitionSnapshot(ctx, tx, actor.TenantID(), projectID, revision)
+	if err != nil {
+		return nil, err
+	}
+	kind, err := workitemkit.ConfiguredProjectType(definition, typeID)
+	if err != nil {
+		return nil, err
+	}
+	pipeline := s.effectiveWorkItem(ctx).RecordPipeline
+	if pipeline == nil {
+		return nil, errors.New("workitem record pipeline is required")
+	}
+	plans := make(map[string]createRecordDateRulePlan)
+	return func(ctx context.Context, input workitemkit.CreateWorkItemInput) workitemkit.DateRulePlan {
+		values, err := workitemkit.RecordDefaults(input.Values, definition, kind)
+		if err != nil {
+			return nil
+		}
+		routingKey, err := pipeline.ResolveProjectCreateBusinessLineRoutingKeyTx(ctx, tx, actor.TenantID(), projectID, kind.ID, revision, values, input.BusinessLineID, input.SkipBusinessLineDefault, input.ExpectedBusinessLineDirectoryRevision, false)
+		if err != nil {
+			return nil
+		}
+		workflowID := selectCreateRecordWorkflowForBusinessLine(kind, input.WorkflowID, values, routingKey)
+		if plan, ok := plans[workflowID]; ok {
+			return plan
+		}
+		plan := s.planCreateRecordDateRuleSources(ctx, tx, actor, projectID, workflowID, definition.Workflows, defaults.Bindings)
+		plans[workflowID] = plan
+		return plan
+	}, nil
+}
+
+func (s *Service) planCreateRecordDateRules(ctx context.Context, actor Actor, projectID string, input workitemkit.CreateWorkItemInput, key string) createRecordDateRulePlan {
+	if s == nil || s.tx == nil || s.tx.DB() == nil {
+		return createRecordDateRulePlan{}
+	}
+	enabled, err := hasCreateRecordDateRuleDefaults(ctx, s.tx.DB(), actor, projectID, key)
 	if err != nil || !enabled {
 		return createRecordDateRulePlan{err: err}
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := s.tx.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return createRecordDateRulePlan{err: err}
 	}
 	defer tx.Rollback()
-	revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
-	if err != nil || revision == 0 {
+	form, err := authorizeRecordFormAccess(ctx, tx, actor, projectID, applicationScopeWorkItemsWrite, true)
+	if err != nil || form.revision == 0 {
 		return createRecordDateRulePlan{err: err}
 	}
-	defaults, err := loadProjectCrossProjectDateRuleBindings(ctx, tx, actor.TenantID, projectID)
+	revision := form.revision
+	defaults, err := loadProjectCrossProjectDateRuleBindingsTx(ctx, tx, actor.TenantID(), projectID)
 	if err != nil || len(defaults.Bindings) == 0 {
 		return createRecordDateRulePlan{err: err}
 	}
-	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, revision)
+	definition, err := loadProjectDefinitionSnapshot(ctx, tx, actor.TenantID(), projectID, revision)
 	if err != nil {
 		return createRecordDateRulePlan{err: err}
 	}
-	kind, err := configuredProjectType(definition, input.TypeID)
+	kind, err := workitemkit.ConfiguredProjectType(definition, input.TypeID)
 	if err != nil {
 		return createRecordDateRulePlan{err: err}
 	}
-	values, err := recordDefaults(input.Values, definition, kind)
+	values, err := workitemkit.RecordDefaults(input.Values, definition, kind)
 	if err != nil {
 		return createRecordDateRulePlan{err: err}
 	}
-	selection, err := resolveProjectCreateBusinessLine(ctx, tx, actor.TenantID, projectID, kind.BusinessLineForm, values, input.businessLineChoice(), false)
+	pipeline := s.effectiveWorkItem(ctx).RecordPipeline
+	if pipeline == nil {
+		return createRecordDateRulePlan{err: errors.New("workitem record pipeline is required")}
+	}
+	routingKey, err := pipeline.ResolveProjectCreateBusinessLineRoutingKeyTx(ctx, tx, actor.TenantID(), projectID, kind.ID, revision, values, input.BusinessLineID, input.SkipBusinessLineDefault, input.ExpectedBusinessLineDirectoryRevision, false)
 	if err != nil {
 		return createRecordDateRulePlan{err: err}
 	}
-	workflowID := selectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, values, selection.routingKey)
-	return planCreateRecordDateRuleSources(ctx, tx, actor, projectID, workflowID, definition.Workflows, defaults.Bindings)
+	workflowID := selectCreateRecordWorkflowForBusinessLine(kind, input.WorkflowID, values, routingKey)
+	return s.planCreateRecordDateRuleSources(ctx, tx, actor, projectID, workflowID, definition.Workflows, defaults.Bindings)
+}
+
+func selectCreateRecordWorkflowForBusinessLine(kind configmodel.ProjectWorkItemType, explicit string, values map[string]json.RawMessage, businessLineKey string) string {
+	if explicit != "" {
+		return explicit
+	}
+	for _, rule := range kind.WorkflowSelectionRules {
+		if (rule.BusinessLineKey != "" || len(rule.Conditions) != 0) &&
+			workitemkit.RecordCreationRuleMatches(rule.Conditions, rule.BusinessLineKey, businessLineKey, values) {
+			return rule.WorkflowID
+		}
+	}
+	return kind.DefaultWorkflowID
 }
 
 type createRecordDateRuleReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func hasCreateRecordDateRuleDefaults(ctx context.Context, reader createRecordDateRuleReader, actor Principal, projectID, key string) (bool, error) {
+func hasCreateRecordDateRuleDefaults(ctx context.Context, reader createRecordDateRuleReader, actor Actor, projectID, key string) (bool, error) {
 	// The write transaction rechecks the selected pinned workflow, defaults and
 	// every needed current read permission. This probe only skips empty preflights.
 	const hasDefaultsSQL = `SELECT EXISTS (SELECT 1 FROM project_cross_project_date_rule_bindings
 		WHERE (tenant_id, project_id)=($1,$2) AND bindings <> '[]'::jsonb)`
-	scope := newIdempotencyReceiptScope(actor, projectID, createRecordOperation, key)
+	wiActor := workItemActorFromPlanning(actor)
+	scope := workitemkit.NewIdempotencyReceiptScope(wiActor, projectID, createRecordOperation, key)
 	var row *sql.Row
 	switch {
 	case key == "":
 		row = reader.QueryRowContext(ctx, hasDefaultsSQL, scope.TenantID, scope.ProjectID)
 	case scope.InstallationID != "":
-		row = reader.QueryRowContext(ctx, hasDefaultsSQL+` AND NOT EXISTS (`+idempotencyReceiptExistsSQL+installationReceiptSQL+`)`,
+		row = reader.QueryRowContext(ctx, hasDefaultsSQL+` AND NOT EXISTS (`+workitemkit.IdempotencyReceiptExistsSQL+workitemkit.InstallationReceiptSQL+`)`,
 			scope.TenantID, scope.ProjectID, scope.Operation, scope.Key, scope.InstallationID)
 	default:
-		row = reader.QueryRowContext(ctx, hasDefaultsSQL+` AND NOT EXISTS (`+idempotencyReceiptExistsSQL+memberProjectReceiptSQL+`)`,
+		row = reader.QueryRowContext(ctx, hasDefaultsSQL+` AND NOT EXISTS (`+workitemkit.IdempotencyReceiptExistsSQL+workitemkit.MemberProjectReceiptSQL+`)`,
 			scope.TenantID, scope.ProjectID, scope.Operation, scope.Key, scope.MemberID)
 	}
 	var enabled bool
@@ -79,27 +168,17 @@ func hasCreateRecordDateRuleDefaults(ctx context.Context, reader createRecordDat
 	return enabled, err
 }
 
-func dateRuleDefaultsForWorkflow(bindings []ProjectCrossProjectDateRuleBinding, workflowID string) []ProjectCrossProjectDateRuleBinding {
-	var selected []ProjectCrossProjectDateRuleBinding
-	for _, binding := range bindings {
-		if binding.WorkflowID == workflowID {
-			selected = append(selected, binding)
-		}
-	}
-	return selected
-}
-
-func planCreateRecordDateRuleSources(ctx context.Context, tx *sql.Tx, actor Principal, projectID, workflowID string,
-	workflows []ProjectWorkflow, defaults []ProjectCrossProjectDateRuleBinding,
+func (s *Service) planCreateRecordDateRuleSources(ctx context.Context, tx *sql.Tx, actor Actor, projectID, workflowID string,
+	workflows []configmodel.ProjectWorkflow, defaults []ProjectCrossProjectDateRuleBinding,
 ) createRecordDateRulePlan {
-	index := slices.IndexFunc(workflows, func(workflow ProjectWorkflow) bool { return workflow.ID == workflowID })
+	index := slices.IndexFunc(workflows, func(workflow configmodel.ProjectWorkflow) bool { return workflow.ID == workflowID })
 	if index < 0 || workflows[index].NodeFlow == nil || len(workflows[index].NodeFlow.CrossProjectDateRulePresets) == 0 {
 		return createRecordDateRulePlan{}
 	}
 	plan := createRecordDateRulePlan{workflowID: workflowID, bindings: dateRuleDefaultsForWorkflow(defaults, workflowID)}
 	presets := workflows[index].NodeFlow.CrossProjectDateRulePresets
-	if len(plan.bindings) == 0 || slices.ContainsFunc(presets, func(preset ProjectCrossProjectDateRulePreset) bool {
-		return preset.Direction == projectCrossProjectDateRuleLocalToPeer
+	if len(plan.bindings) == 0 || slices.ContainsFunc(presets, func(preset configmodel.ProjectCrossProjectDateRulePreset) bool {
+		return preset.Direction == projectCrossProjectDateRulePeer
 	}) {
 		// Creation may only initialize the new work item. A batch containing
 		// outgoing rules waits for the administrator's explicit command.
@@ -116,7 +195,7 @@ func planCreateRecordDateRuleSources(ctx context.Context, tx *sql.Tx, actor Prin
 	}
 	// An unreadable endpoint never contributes even its project lock. A
 	// project viewer may still be unable to read a bound record or node.
-	dates, err := readCreateRecordDateRuleSources(ctx, tx, actor, sources, false)
+	dates, err := s.readCreateRecordDateRuleSources(ctx, tx, actor, sources, false)
 	if err != nil || dates == nil {
 		plan.err = err
 		return plan
@@ -129,7 +208,7 @@ func planCreateRecordDateRuleSources(ctx context.Context, tx *sql.Tx, actor Prin
 	return plan
 }
 
-func lockCreateRecordDateRuleMemberAccount(ctx context.Context, tx *sql.Tx, actor Principal) error {
+func lockCreateRecordDateRuleMemberAccount(ctx context.Context, tx *sql.Tx, actor Actor) error {
 	if actor.IsApplication() {
 		return nil
 	}
@@ -137,17 +216,17 @@ func lockCreateRecordDateRuleMemberAccount(ctx context.Context, tx *sql.Tx, acto
 	// before any project locks, then the project admission rechecks activity.
 	_, err := tx.ExecContext(ctx, `SELECT account.id
 		FROM tenant_members member JOIN users account ON account.id=member.user_id
-		WHERE (member.tenant_id,member.id)=($1,$2) FOR SHARE OF account`, actor.TenantID, actor.MemberID)
+		WHERE (member.tenant_id,member.id)=($1,$2) FOR SHARE OF account`, actor.TenantID(), actor.MemberID())
 	return err
 }
 
-func (s *Store) applyCreateRecordDateRules(ctx context.Context, access recordAccess, record *Record, flow *recordFlowSnapshot,
+func (s *Service) applyCreateRecordDateRules(ctx context.Context, access planAccess, record *workitemkit.Record, flow *workitemkit.RecordFlowSnapshot,
 	plan createRecordDateRulePlan, peersLocked bool) error {
 	if flow == nil || flow.NodeFlow == nil || len(flow.NodeFlow.CrossProjectDateRulePresets) == 0 {
 		return nil
 	}
 	tx, actor, projectID := access.tx, access.actor, access.projectID
-	defaults, err := loadProjectCrossProjectDateRuleBindings(ctx, tx, actor.TenantID, projectID)
+	defaults, err := loadProjectCrossProjectDateRuleBindingsTx(ctx, tx, actor.TenantID(), projectID)
 	if err != nil {
 		return err
 	}
@@ -159,16 +238,16 @@ func (s *Store) applyCreateRecordDateRules(ctx context.Context, access recordAcc
 		return plan.err
 	}
 	if plan.workflowID != record.WorkflowID || !slices.Equal(plan.bindings, current) || !peersLocked || len(plan.projects) == 0 {
-		return markRecordCreateDateRulesPending(ctx, access, *record)
+		return markRecordCreateDateRulesPendingTx(ctx, tx, actor.TenantID(), projectID, record.ID)
 	}
 	seed := CrossProjectPlanReference{ProjectID: projectID, RecordID: record.ID}
 	bindings := make([]RecordPlanCrossProjectDateRulePresetBinding, 0, len(current))
 	for _, binding := range current {
 		bindings = append(bindings, RecordPlanCrossProjectDateRulePresetBinding{Key: binding.Key, CrossProjectPlanEndpoint: binding.CrossProjectPlanEndpoint})
 	}
-	rules, err := bindCrossProjectDateRulePresets(ctx, seed, flow.NodeFlow, bindings)
+	rules, err := bindCrossProjectDateRulePresets(seed, flow.NodeFlow, bindings)
 	if isCreateRecordDateRuleUnavailable(err) {
-		return markRecordCreateDateRulesPending(ctx, access, *record)
+		return markRecordCreateDateRulesPendingTx(ctx, tx, actor.TenantID(), projectID, record.ID)
 	}
 	if err != nil {
 		return err
@@ -178,28 +257,28 @@ func (s *Store) applyCreateRecordDateRules(ctx context.Context, access recordAcc
 		return err
 	}
 	if err != nil || !ready {
-		return markRecordCreateDateRulesPending(ctx, access, *record)
+		return markRecordCreateDateRulesPendingTx(ctx, tx, actor.TenantID(), projectID, record.ID)
 	}
 
 	// All edges point into this new record. The creation pipeline has only
 	// minted local relations and tasks so far. No preexisting plan edge can
 	// leave this fresh root, and the old external graph is not an input.
-	changes, err := stageCrossProjectDateRulePresets(ctx, tx, actor.TenantID, rules)
+	changes, err := stageCrossProjectDateRulePresets(ctx, access, rules)
 	if err != nil {
 		return err
 	}
 	if len(changes) != 0 {
-		current, err := findRecord(ctx, tx, actor.TenantID, projectID, record.ID)
+		current, err := findRecord(ctx, tx, actor.TenantID(), projectID, record.ID)
 		if err != nil {
 			return err
 		}
 		current.TaskTemplateApplication = record.TaskTemplateApplication
 		*record = current
-		if err := bumpPlanDependencyRevision(ctx, tx, actor.TenantID, projectID, record); err != nil {
+		if err := bumpPlanDependencyRevision(ctx, access, record); err != nil {
 			return err
 		}
 		for _, change := range changes {
-			if err := appendCrossProjectPlanDateRuleEvent(ctx, tx, actor, projectID, *record, change.input, "set", *change.input.OffsetWorkdays); err != nil {
+			if err := appendCrossProjectPlanDateRuleEvent(ctx, access, *record, change.Input, "set", *change.Input.OffsetWorkdays); err != nil {
 				return err
 			}
 		}
@@ -211,7 +290,7 @@ func (s *Store) applyCreateRecordDateRules(ctx context.Context, access recordAcc
 }
 
 func isCreateRecordDateRuleUnavailable(err error) bool {
-	var domain *Error
+	var domain *errs.Error
 	return errors.As(err, &domain) && domain.Status < 500
 }
 
@@ -226,18 +305,18 @@ type createRecordDateSchedule struct {
 	calendar TenantWorkCalendar
 }
 
-func (s *Store) prepareCreateRecordDateRuleSchedule(ctx context.Context, access recordAccess, record Record, flow *ProjectNodeFlow,
+func (s *Service) prepareCreateRecordDateRuleSchedule(ctx context.Context, access planAccess, record workitemkit.Record, flow *configmodel.ProjectNodeFlow,
 	rules []CrossProjectPlanDateRule, lockedProjects []string) (RecordPlanSettings, createRecordDateSchedule, bool, error) {
 	targets := make(map[string]bool)
 	for _, rule := range rules {
-		node, valid := parsePlanActivityEndpoint(rule.Target.ActivityID)
+		node, valid := planningkit.ParseActivityEndpoint(rule.Target.ActivityID)
 		if !valid || rule.Target.ProjectID != access.projectID || rule.Target.RootRecordID != record.ID ||
-			node.recordID != record.ID || node.nodeID == "" || !slices.Contains(lockedProjects, rule.Source.ProjectID) {
+			node.RecordID != record.ID || node.NodeID == "" || !slices.Contains(lockedProjects, rule.Source.ProjectID) {
 			return RecordPlanSettings{}, createRecordDateSchedule{}, false, nil
 		}
-		targets[node.nodeID] = true
+		targets[node.NodeID] = true
 	}
-	settings, err := loadRecordPlanSettings(ctx, access.tx, access.actor.TenantID, access.projectID, record.ID)
+	settings, err := loadRecordPlanSettings(ctx, access.tx, access.tenantID(), access.projectID, record.ID)
 	if err != nil {
 		return RecordPlanSettings{}, createRecordDateSchedule{}, false, err
 	}
@@ -266,7 +345,7 @@ func (s *Store) prepareCreateRecordDateRuleSchedule(ctx context.Context, access 
 	for index := range plan.rows {
 		plan.rows[index].PredecessorIDs = slices.DeleteFunc(plan.rows[index].PredecessorIDs, func(id string) bool { return !includedRows[id] })
 	}
-	plan.calendar, err = s.loadTenantWorkCalendar(ctx, access.tx, access.actor.TenantID)
+	plan.calendar, err = loadTenantWorkCalendarTx(ctx, access.tx, access.tenantID())
 	if err != nil {
 		return RecordPlanSettings{}, createRecordDateSchedule{}, false, err
 	}
@@ -274,7 +353,7 @@ func (s *Store) prepareCreateRecordDateRuleSchedule(ctx context.Context, access 
 	for _, rule := range rules {
 		request = append(request, createRecordDateSource{endpoint: rule.Source, date: rule.SourceDate})
 	}
-	sources, err := readCreateRecordDateRuleSources(ctx, access.tx, access.actor, request, true)
+	sources, err := s.readCreateRecordDateRuleSources(ctx, access.tx, access.actor, request, true)
 	if err != nil || sources == nil {
 		return RecordPlanSettings{}, createRecordDateSchedule{}, false, err
 	}
@@ -282,10 +361,10 @@ func (s *Store) prepareCreateRecordDateRuleSchedule(ctx context.Context, access 
 	return settings, plan, err == nil, err
 }
 
-func readCreateRecordDateRuleSources(ctx context.Context, tx *sql.Tx, actor Principal, requested []createRecordDateSource, fenced bool,
+func (s *Service) readCreateRecordDateRuleSources(ctx context.Context, tx *sql.Tx, actor Actor, requested []createRecordDateSource, fenced bool,
 ) (map[createRecordDateSource]time.Time, error) {
 	sources := make(map[createRecordDateSource]time.Time, len(requested))
-	peerAccess := make(map[string]recordAccess)
+	peerAccess := make(map[string]planAccess)
 	for _, key := range requested {
 		if _, loaded := sources[key]; loaded {
 			continue
@@ -294,7 +373,7 @@ func readCreateRecordDateRuleSources(ctx context.Context, tx *sql.Tx, actor Prin
 		peer, ok := peerAccess[projectID]
 		if !ok {
 			var err error
-			peer, _, err = authorizePlanRecordRead(ctx, tx, actor, projectID, "record_plan.read")
+			peer, _, err = s.authorizePlanRecordRead(ctx, tx, actor, projectID, "record_plan.read")
 			if err != nil {
 				return nil, err
 			}
@@ -312,44 +391,7 @@ func readCreateRecordDateRuleSources(ctx context.Context, tx *sql.Tx, actor Prin
 	return sources, nil
 }
 
-// The pinned flow already projects these node and predecessor IDs in /plan.
-// Include an intermediary only when it joins two explicit preset targets.
-// Production links, external dependencies, and arbitrary local tasks are not
-// inputs to creation; this calculation has no need to discover their graph.
-func createRecordDateRuleNodeClosure(edges []ProjectNodeEdge, targets map[string]bool) map[string]bool {
-	forward := make(map[string][]string)
-	backward := make(map[string][]string)
-	for _, edge := range edges {
-		forward[edge.From] = append(forward[edge.From], edge.To)
-		backward[edge.To] = append(backward[edge.To], edge.From)
-	}
-	walk := func(next map[string][]string) map[string]bool {
-		visited := make(map[string]bool, len(targets))
-		queue := make([]string, 0, len(targets))
-		for id := range targets {
-			visited[id] = true
-			queue = append(queue, id)
-		}
-		for head := 0; head < len(queue); head++ {
-			for _, id := range next[queue[head]] {
-				if !visited[id] {
-					visited[id] = true
-					queue = append(queue, id)
-				}
-			}
-		}
-		return visited
-	}
-	successors, ancestors := walk(forward), walk(backward)
-	for id := range successors {
-		if !ancestors[id] {
-			delete(successors, id)
-		}
-	}
-	return successors
-}
-
-func createRecordDateRuleNodeRows(ctx context.Context, access recordAccess, record Record,
+func createRecordDateRuleNodeRows(ctx context.Context, access planAccess, record workitemkit.Record,
 	settings RecordPlanSettings) ([]RecordPlanRow, error) {
 	rows, flow, err := projectRecordPlanActivities(ctx, access, record, settings)
 	if err != nil || flow == nil || flow.NodeFlow == nil {
@@ -361,25 +403,25 @@ func createRecordDateRuleNodeRows(ctx context.Context, access recordAccess, reco
 	return rows, nil
 }
 
-func readCreateRecordDateRuleSource(ctx context.Context, access recordAccess, key createRecordDateSource) (time.Time, error) {
+func readCreateRecordDateRuleSource(ctx context.Context, access planAccess, key createRecordDateSource) (time.Time, error) {
 	ref := key.endpoint
-	endpoint, valid := parsePlanActivityEndpoint(ref.ActivityID)
+	endpoint, valid := planningkit.ParseActivityEndpoint(ref.ActivityID)
 	if !valid {
 		return time.Time{}, missingCrossProjectPlanDateRule()
 	}
 	if err := requireCrossProjectPlanEndpoint(ctx, access, ref.RootRecordID, endpoint); err != nil {
 		return time.Time{}, err
 	}
-	tenantID, projectID := access.actor.TenantID, access.projectID
-	if err := requireCrossProjectMilestoneRuleDate(ctx, access.tx, tenantID, projectID, endpoint, key.date); err != nil {
+	tenantID, projectID := access.tenantID(), access.projectID
+	if err := requireCrossProjectMilestoneRuleDate(ctx, access, projectID, endpoint, key.date); err != nil {
 		return time.Time{}, err
 	}
 	var date string
-	if endpoint.nodeID == "" {
+	if endpoint.NodeID == "" {
 		err := access.tx.QueryRowContext(ctx, `SELECT COALESCE(to_char(CASE WHEN $4='start'
 			THEN planned_start_date ELSE planned_due_date END,'YYYY-MM-DD'),'')
 			FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3) AND archived_at IS NULL AND deleted_at IS NULL`,
-			tenantID, projectID, endpoint.recordID, key.date).Scan(&date)
+			tenantID, projectID, endpoint.RecordID, key.date).Scan(&date)
 		if errors.Is(err, sql.ErrNoRows) {
 			return time.Time{}, nil
 		}
@@ -387,11 +429,11 @@ func readCreateRecordDateRuleSource(ctx context.Context, access recordAccess, ke
 			return time.Time{}, err
 		}
 	} else {
-		record, err := findRecord(ctx, access.tx, tenantID, projectID, endpoint.recordID)
+		record, err := findRecord(ctx, access.tx, tenantID, projectID, endpoint.RecordID)
 		if err != nil {
 			return time.Time{}, err
 		}
-		settings, err := loadRecordPlanSettings(ctx, access.tx, tenantID, projectID, endpoint.recordID)
+		settings, err := loadRecordPlanSettings(ctx, access.tx, tenantID, projectID, endpoint.RecordID)
 		if err != nil {
 			return time.Time{}, err
 		}
@@ -400,7 +442,7 @@ func readCreateRecordDateRuleSource(ctx context.Context, access recordAccess, ke
 			return time.Time{}, err
 		}
 		for _, node := range rows {
-			if node.NodeID == endpoint.nodeID && node.nodeScheduleVisible && node.Schedule != nil {
+			if node.NodeID == endpoint.NodeID && node.nodeScheduleVisible && node.Schedule != nil {
 				date = node.Schedule.DueDate
 				if key.date == "start" {
 					date = node.Schedule.StartDate
@@ -469,40 +511,4 @@ func calculateCreateRecordDateRuleNodes(ctx context.Context, calendar TenantWork
 		return nil, missingCrossProjectPlanDateRule()
 	}
 	return items, nil
-}
-
-func scheduleCreateRecordDateRuleNode(ctx context.Context, calendar workCalendarEvaluator, row RecordPlanRow,
-	bound recordPlanDates) (RecordPlanScheduleItem, recordPlanDates, error) {
-	item := newRecordPlanScheduleItem(row)
-	if _, err := prepareRecordPlanCalendarItem(ctx, calendar, &item); err != nil {
-		return item, recordPlanDates{}, err
-	}
-	if currentStart, currentFinish, _ := row.Schedule.columns(); currentStart != "" || currentFinish != "" {
-		if date, err := time.Parse(time.DateOnly, currentStart); err == nil && date.After(bound.start) {
-			bound.start = date
-		}
-		if date, err := time.Parse(time.DateOnly, currentFinish); err == nil && date.After(bound.finish) {
-			bound.finish = date
-		}
-	}
-	var err error
-	if !bound.finish.IsZero() {
-		bound.finish, err = seekRecordPlanWorkday(ctx, calendar, bound.finish, 1, 1)
-		if err != nil {
-			return item, recordPlanDates{}, err
-		}
-	}
-	if bound.start.IsZero() {
-		bound.start, err = seekRecordPlanWorkday(ctx, calendar, bound.finish, -1, item.Workdays)
-	} else {
-		bound.start, err = seekRecordPlanWorkday(ctx, calendar, bound.start, 1, 1)
-	}
-	if err != nil {
-		return item, recordPlanDates{}, err
-	}
-	dates, err := scheduleRecordPlanActivity(ctx, calendar, bound, 1, item.Workdays)
-	if err == nil {
-		setRecordPlanScheduleDates(&item, dates)
-	}
-	return item, dates, err
 }

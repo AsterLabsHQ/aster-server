@@ -69,18 +69,6 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			handler: handler,
 		}
 	}
-	gated := func(method, path string, credentials authz.CredentialSet, handler authorizationHTTPHandler, scopes ...[]string) authorizationHTTPBinding {
-		entry := authz.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: scopes}
-		return authorizationHTTPBinding{entry: entry, handler: svc.authorize(entry, handler)}
-	}
-	ignoreSessionToken := func(handler func(kratoshttp.Context, store.Principal) error) authorizationHTTPHandler {
-		return func(ctx kratoshttp.Context, actor store.Principal, _ string) error {
-			return handler(ctx, actor)
-		}
-	}
-	member := func(method, path string, handler func(kratoshttp.Context, store.Principal) error) authorizationHTTPBinding {
-		return gated(method, path, authz.MemberCredentials, ignoreSessionToken(handler))
-	}
 	definitionHandler := svc.definitionHandler()
 	definitionMember := func(method, path string, handler func(kratoshttp.Context, definition.Actor) error) authorizationHTTPBinding {
 		return svc.bindDefinition(method, path, authz.MemberCredentials, handler)
@@ -112,6 +100,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		planningapi.WithPlanBaselines(svc.planBaselines),
 		planningapi.WithRecordPlanDraft(svc.recordPlanDraft),
 		planningapi.WithCrossProjectPlan(svc.crossProjectPlan),
+		planningapi.WithRecordPlanSchedule(svc.recordPlanSchedule),
 		planningapi.WithService(svc.planning),
 		planningapi.WithErrorCodeObserver(captureAccessLogErrorCode),
 		planningapi.WithFailureLogger(logRequestFailure),
@@ -634,15 +623,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	for _, route := range planningHandler.CrossProjectPlanRoutes() {
 		bindings = append(bindings, mountPlanningActor(route))
 	}
-	bindings = append(bindings,
-		member(http.MethodPost, "/open/v1/cross-project-plan-schedules:preview", svc.previewCrossProjectPlanSchedule),
-		member(http.MethodPost, "/open/v1/cross-project-plan-schedules:apply", svc.applyCrossProjectPlanSchedule),
-		member(http.MethodPost, "/open/v1/cross-project-plan-schedules:undo", svc.undoCrossProjectPlanSchedule),
-		member(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule-scope", svc.discoverRecordPlanScheduleScope),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview", svc.previewRecordPlanSchedule),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply", svc.applyRecordPlanSchedule),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo", svc.undoRecordPlanSchedule),
-	)
+	for _, route := range planningHandler.RecordPlanScheduleRoutes() {
+		bindings = append(bindings, mountPlanningActor(route))
+	}
 	for _, route := range planningHandler.RecordPlanDraftRoutes() {
 		bindings = append(bindings, mountPlanningActor(route))
 	}

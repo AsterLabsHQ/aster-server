@@ -122,11 +122,11 @@ type RecordPlanSchedulePreview struct {
 
 // RecordPlanScheduleApplyResult reports the applied single-project schedule result.
 type RecordPlanScheduleApplyResult struct {
-	UndoToken        string `json:"undoToken,omitempty"`
-	ChangedCount     int    `json:"changedCount"`
+	ApplicationID    string `json:"applicationId,omitempty"`
 	CalendarRevision int64  `json:"calendarRevision"`
 	RecordRevision   int64  `json:"recordRevision"`
 	PlanRevision     int64  `json:"planRevision"`
+	ChangedCount     int    `json:"changedCount"`
 }
 
 // CrossProjectPlanDependency represents a persisted dependency between plan

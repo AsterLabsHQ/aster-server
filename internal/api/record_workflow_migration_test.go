@@ -14,7 +14,6 @@ import (
 const migrationRevision = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 
 type recordWorkflowMigrationTestStore struct {
-	Store
 	workItemTestService
 	actor   store.Principal
 	project string

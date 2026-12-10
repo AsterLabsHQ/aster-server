@@ -327,7 +327,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		platform := openplatform.NewService(tx)
 		searchSvc := querysearch.NewService(tx)
 		searchWriteSvc := domainsearch.NewService(tx)
-		if err := api.Register(kratosSrv, repo, api.Config{
+		if err := api.Register(kratosSrv, api.Config{
 			PlainHTTP:        true,
 			HealthCheck:      tx.Ping,
 			HolidayCalendars: planningSvc,

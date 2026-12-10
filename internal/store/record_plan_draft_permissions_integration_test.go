@@ -64,9 +64,9 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	workdays := 3
 	duration := store.RecordPlanScheduleInput{Direction: "forward", Change: &store.RecordPlanScheduleChange{RowID: "record:" + child.ID,
 		PlannedDuration: &store.RecordPlanPlannedDuration{Workdays: &workdays}}}
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, parent.ID, duration)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, editor, project.ID, parent.ID, duration)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
-	_, err = repo.ApplyRecordPlanSchedule(ctx, editor, project.ID, parent.ID, store.ApplyRecordPlanScheduleInput{
+	_, err = store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, editor, project.ID, parent.ID, store.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: duration, PreviewHash: strings.Repeat("0", 64)})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	title := "普通详情改名"
@@ -119,14 +119,14 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	}
 
 	origin := store.RecordPlanScheduleInput{Direction: "forward", AnchorDate: day}
-	_, err = repo.PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, publisher.MemberID))
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, publisher.MemberID, "admin")
 	must(t, err)
-	preview, err := repo.PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)
+	preview, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)
 	must(t, err)
-	result, err := repo.ApplyRecordPlanSchedule(ctx, publisher, project.ID, root.ID,
+	result, err := store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, publisher, project.ID, root.ID,
 		store.ApplyRecordPlanScheduleInput{RecordPlanScheduleInput: origin, PreviewHash: preview.PreviewHash})
 	must(t, err)
 	if result.ApplicationID == "" || result.ChangedCount == 0 {
@@ -134,6 +134,6 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	}
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), project.ID, publisher.MemberID, "editor")
 	must(t, err)
-	_, err = repo.UndoRecordPlanSchedule(ctx, publisher, project.ID, root.ID, result.ApplicationID)
+	_, err = store.PlanningForTest(repo).UndoRecordPlanSchedule(ctx, publisher, project.ID, root.ID, result.ApplicationID)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 }

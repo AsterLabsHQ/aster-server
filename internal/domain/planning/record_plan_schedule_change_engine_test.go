@@ -1,8 +1,10 @@
-package store
+package planning
 
 import (
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestPlanRecordScheduleExactChangePreservesFiledInterval(t *testing.T) {
@@ -42,8 +44,8 @@ func TestPlanRecordScheduleExactChangePreservesFiledInterval(t *testing.T) {
 			byID := indexBy(items, func(item RecordPlanScheduleItem) string { return item.RowID })
 			origin := byID[change.RowID]
 			related := byID[test.relatedID]
-			if !origin.Schedule.equal(&exact) || origin.Workdays != 3 || origin.Reason != "requested" || !origin.Changed ||
-				!related.Schedule.equal(&Schedule{StartDate: test.date, DueDate: test.date}) {
+			if !origin.Schedule.Equal(&exact) || origin.Workdays != 3 || origin.Reason != "requested" || !origin.Changed ||
+				!related.Schedule.Equal(&Schedule{StartDate: test.date, DueDate: test.date}) {
 				t.Fatalf("exact origin or propagated interval differs from the request: %+v", items)
 			}
 		})
@@ -99,7 +101,7 @@ func TestPlanRecordScheduleExactEstimateChangeDoesNotMoveDependencies(t *testing
 		{ID: "record:" + planFixtureRecordAfter, Kind: "task"},
 	}
 	snapshot := recordPlanScheduleSnapshot{
-		rows: rows, root: Record{Revision: rootRevision}, settings: RecordPlanSettings{Revision: planRevision},
+		rows: rows, root: workitemkit.Record{Revision: rootRevision}, settings: RecordPlanSettings{Revision: planRevision},
 		calendar: defaultTenantWorkCalendar(),
 		edges: []recordPlanScheduleEdge{
 			{From: rows[0].ID, To: rows[1].ID, Kind: taskDependencyFinishToStart},
@@ -110,7 +112,7 @@ func TestPlanRecordScheduleExactEstimateChangeDoesNotMoveDependencies(t *testing
 	change := &RecordPlanScheduleChange{RowID: rows[1].ID, Schedule: &exact, ExpectedRecordRevision: &originRevision}
 	input := RecordPlanScheduleInput{Direction: "forward", Change: change}
 	items, err := snapshot.plan(t.Context(), input)
-	if err != nil || len(items) != 1 || !items[0].Schedule.equal(&exact) || !items[0].Changed {
+	if err != nil || len(items) != 1 || !items[0].Schedule.Equal(&exact) || !items[0].Changed {
 		t.Fatalf("estimate change must update only the selected task: %+v, %v", items, err)
 	}
 	change.ExpectedRecordRevision = &rootRevision
@@ -194,9 +196,9 @@ func TestPlanRecordScheduleSingleChangeBackwardDurationAndBoundary(t *testing.T)
 		t.Fatal(err)
 	}
 	if len(items) != 2 || items[0].RowID != "record:"+planFixtureRecordPreceding ||
-		!items[0].Schedule.equal(&Schedule{StartDate: "2026-12-05", DueDate: "2026-12-07"}) ||
+		!items[0].Schedule.Equal(&Schedule{StartDate: "2026-12-05", DueDate: "2026-12-07"}) ||
 		!slices.Equal(items[0].RelatedRowIDs, []string{"node:" + planFixtureRecordRoot + ":origin"}) ||
-		!items[1].Schedule.equal(&Schedule{StartDate: "2026-12-09", DueDate: "2026-12-10"}) ||
+		!items[1].Schedule.Equal(&Schedule{StartDate: "2026-12-09", DueDate: "2026-12-10"}) ||
 		items[1].Reason != "requested" {
 		t.Fatalf("backward adjustment did not preserve the exact finish, use the outside bound and skip the holiday: %+v", items)
 	}
@@ -264,8 +266,8 @@ func TestPlanRecordScheduleSingleChangeAtDateFloor(t *testing.T) {
 	items, err := planRecordSchedule(t.Context(), calendar, rows, edges, RecordPlanScheduleInput{
 		Direction: "forward", Change: &RecordPlanScheduleChange{RowID: "record:" + planFixtureRecordOrigin, Date: "0001-01-01"},
 	})
-	if err != nil || len(items) != 3 || !items[1].Schedule.equal(&Schedule{StartDate: "0001-01-01", DueDate: "0001-01-03"}) ||
-		!items[2].Schedule.equal(rows[2].Schedule) || items[2].Changed {
+	if err != nil || len(items) != 3 || !items[1].Schedule.Equal(&Schedule{StartDate: "0001-01-01", DueDate: "0001-01-03"}) ||
+		!items[2].Schedule.Equal(rows[2].Schedule) || items[2].Changed {
 		t.Fatalf("date-floor fallback must keep valid working dates and preserve duration: %+v, %v", items, err)
 	}
 }
@@ -296,7 +298,7 @@ func TestPlanRecordScheduleSingleChangeKeepsDatesThroughForwardChain(t *testing.
 	}
 	for _, index := range []int{1, 2} {
 		item := items[index]
-		if !item.Fixed || item.Changed || !item.Schedule.equal(rows[index].Schedule) ||
+		if !item.Fixed || item.Changed || !item.Schedule.Equal(rows[index].Schedule) ||
 			item.Reason != "dependency" || !slices.Equal(item.RelatedRowIDs, []string{rows[index-1].ID}) {
 			t.Fatalf("expected retained dates, effort and reason: %+v", item)
 		}
@@ -324,7 +326,7 @@ func TestPlanRecordScheduleSingleChangeKeepsDatesBackward(t *testing.T) {
 	input := RecordPlanScheduleInput{Direction: "backward", Change: change}
 	items, err := planRecordSchedule(t.Context(), defaultTenantWorkCalendar(), rows, edges, input)
 	if err != nil || len(items) != len(rows) || items[2].Schedule.DueDate != change.Date ||
-		!items[1].Fixed || items[1].Changed || !items[1].Schedule.equal(rows[1].Schedule) ||
+		!items[1].Fixed || items[1].Changed || !items[1].Schedule.Equal(rows[1].Schedule) ||
 		items[0].Schedule.DueDate != "2026-12-07" {
 		t.Fatalf("backward plan should preserve review and propagate its start: %+v, %v", items, err)
 	}

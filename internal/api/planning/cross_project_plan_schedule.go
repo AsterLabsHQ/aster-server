@@ -1,4 +1,4 @@
-package api
+package planning
 
 import (
 	"encoding/json"
@@ -7,55 +7,66 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
-	"ones.local/backend/internal/store"
+
+	domainplanning "ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/planningkit"
 )
 
 const maxCrossProjectPlanScheduleJSONBody = 1 << 19
 
-func (s service) previewCrossProjectPlanSchedule(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.CrossProjectPlanScheduleInput](ctx, maxCrossProjectPlanScheduleJSONBody, func(raw []byte) error {
+func (h *Handler) previewCrossProjectPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+	var input domainplanning.CrossProjectPlanScheduleInput
+	if !h.readJSONWithValidator(ctx, maxCrossProjectPlanScheduleJSONBody, func(raw []byte) error {
 		return validateCrossProjectPlanScheduleJSON(raw, false)
-	})
-	if !ok {
+	}, &input) {
 		return nil
 	}
-	result, err := s.storage.PreviewCrossProjectPlanSchedule(ctx, actor, input)
+	if h.planSchedule == nil {
+		return h.handleError(ctx, actor.RequestID, errors.New("cross-project plan schedule service not configured"))
+	}
+	result, err := h.planSchedule.PreviewCrossProjectPlanSchedule(ctx, actor, input)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.handleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (s service) applyCrossProjectPlanSchedule(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.ApplyCrossProjectPlanScheduleInput](ctx, maxCrossProjectPlanScheduleJSONBody, func(raw []byte) error {
+func (h *Handler) applyCrossProjectPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+	var input domainplanning.ApplyCrossProjectPlanScheduleInput
+	if !h.readJSONWithValidator(ctx, maxCrossProjectPlanScheduleJSONBody, func(raw []byte) error {
 		return validateCrossProjectPlanScheduleJSON(raw, true)
-	})
-	if !ok {
+	}, &input) {
 		return nil
 	}
-	result, err := s.storage.ApplyCrossProjectPlanSchedule(ctx, actor, input)
+	if h.planSchedule == nil {
+		return h.handleError(ctx, actor.RequestID, errors.New("cross-project plan schedule service not configured"))
+	}
+	result, err := h.planSchedule.ApplyCrossProjectPlanSchedule(ctx, actor, input)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.handleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (s service) undoCrossProjectPlanSchedule(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[struct {
+func (h *Handler) undoCrossProjectPlanSchedule(ctx kratoshttp.Context, actor planningkit.Actor) error {
+	var input struct {
 		ApplicationID string `json:"applicationId"`
-	}](ctx, maxJSONBody, func(raw []byte) error {
+	}
+	if !h.readJSONWithValidator(ctx, maxPlanningJSONBody, func(raw []byte) error {
 		return validateObjectProperties(raw, "applicationId")
-	})
-	if !ok {
+	}, &input) {
 		return nil
 	}
 	id, err := uuid.Parse(input.ApplicationID)
 	if err != nil || id.String() != input.ApplicationID {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid cross-project schedule application identifier")
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid cross-project schedule application identifier", nil)
 	}
-	result, err := s.storage.UndoCrossProjectPlanSchedule(ctx, actor, input.ApplicationID)
+	if h.planSchedule == nil {
+		return h.handleError(ctx, actor.RequestID, errors.New("cross-project plan schedule service not configured"))
+	}
+	result, err := h.planSchedule.UndoCrossProjectPlanSchedule(ctx, actor, input.ApplicationID)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return h.handleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
 }
@@ -68,7 +79,7 @@ func validateCrossProjectPlanScheduleJSON(raw []byte, applying bool) error {
 	if err := validateObjectProperties(raw, allowed...); err != nil {
 		return err
 	}
-	var input store.ApplyCrossProjectPlanScheduleInput
+	var input domainplanning.ApplyCrossProjectPlanScheduleInput
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return err
 	}
@@ -85,7 +96,7 @@ func validateCrossProjectPlanScheduleJSON(raw []byte, applying bool) error {
 		return errors.New("at least two plan roots are required")
 	}
 	for _, plan := range input.Plans {
-		if !validIdentifier(plan.ProjectID) || !store.ValidWorkItemID(plan.RecordID) {
+		if !validIdentifier(plan.ProjectID) || !planningkit.ValidWorkItemID(plan.RecordID) {
 			return errors.New("valid plan root identifiers are required")
 		}
 	}
@@ -107,15 +118,15 @@ func validateCrossProjectPlanScheduleJSON(raw []byte, applying bool) error {
 		case "change":
 			return validateCrossProjectPlanScheduleChangeJSON(value)
 		case "plans":
-			return validateRecordPlanArray(value, 8, func(entry json.RawMessage) error {
+			return ValidateRecordPlanArray(value, 8, func(entry json.RawMessage) error {
 				return validateObjectProperties(entry, "projectId", "recordId")
 			})
 		case "fixed":
-			return validateRecordPlanArray(value, 551, func(entry json.RawMessage) error {
+			return ValidateRecordPlanArray(value, 551, func(entry json.RawMessage) error {
 				return validateObjectProperties(entry, "projectId", "rootRecordId", "activityId")
 			})
 		case "durations":
-			return validateRecordPlanArray(value, 551, func(entry json.RawMessage) error {
+			return ValidateRecordPlanArray(value, 551, func(entry json.RawMessage) error {
 				return validateObjectProperties(entry, "projectId", "rootRecordId", "activityId", "workdays")
 			})
 		}
@@ -128,7 +139,7 @@ func validateCrossProjectPlanScheduleChangeJSON(raw []byte) error {
 		return err
 	}
 	var change struct {
-		store.CrossProjectPlanEndpoint
+		planningkit.CrossProjectPlanEndpoint
 		recordPlanScheduleChangeOriginJSON
 		Keep json.RawMessage `json:"keep"`
 	}
@@ -142,23 +153,16 @@ func validateCrossProjectPlanScheduleChangeJSON(raw []byte) error {
 		return err
 	}
 	if len(change.Keep) > 0 {
-		return validateRecordPlanArray(change.Keep, 550, func(raw json.RawMessage) error {
+		return ValidateRecordPlanArray(change.Keep, 550, func(raw json.RawMessage) error {
 			if err := validateObjectProperties(raw, "projectId", "rootRecordId", "activityId"); err != nil {
 				return err
 			}
-			var endpoint store.CrossProjectPlanEndpoint
+			var endpoint planningkit.CrossProjectPlanEndpoint
 			if err := json.Unmarshal(raw, &endpoint); err != nil {
 				return err
 			}
 			return validateCrossProjectScheduleActivity(endpoint)
 		})
-	}
-	return nil
-}
-
-func validateCrossProjectScheduleActivity(activity store.CrossProjectPlanEndpoint) error {
-	if !validIdentifier(activity.ProjectID) || !store.ValidWorkItemID(activity.RootRecordID) || !validPlanActivityID(activity.ActivityID) {
-		return errors.New("valid plan activity identifiers are required")
 	}
 	return nil
 }

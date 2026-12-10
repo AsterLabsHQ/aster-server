@@ -1,28 +1,32 @@
 package store
 
 import (
-	"context"
 	"database/sql"
 	"testing"
+
+	"ones.local/backend/internal/planningkit"
 )
 
 func TestNodeStartEventProofRequiresExactActivation(t *testing.T) {
 	tx := &sql.Tx{}
-	proof := nodeStartEventProof{
-		command:    nodeStartReconciliation{tx: tx, tenantID: "tenant", projectID: "project", recordID: "record"},
-		revision:   7,
-		workflowID: "workflow",
-		nodeID:     "build",
-		attempt:    3,
+	proof := planningkit.NodeStartEventProof{
+		Tx:         tx,
+		TenantID:   "tenant",
+		ProjectID:  "project",
+		RecordID:   "record",
+		Revision:   7,
+		WorkflowID: "workflow",
+		NodeID:     "build",
+		Attempt:    3,
 	}
-	ctx := context.WithValue(t.Context(), nodeStartEventKey{}, proof)
+	ctx := planningkit.WithNodeStartEventProof(t.Context(), proof)
 	resource := eventResource{Type: "work_item", ID: "record", Revision: 7}
 	body := map[string]any{"workflowId": "workflow", "nodeId": "build", "attempt": 3}
 	actor := Principal{TenantID: "tenant"}
 	base := eventActor{Kind: "member"}
 	const activation = "work_item.node_activated"
 	got, requestID, err := nodeStartEventAttribution(ctx, tx, actor, "project", activation, resource, body, base, "")
-	if err != nil || got.Kind != "system" || requestID != crossProjectNodeStartActorID {
+	if err != nil || got.Kind != "system" || requestID != planningkit.CrossProjectNodeStartActorID {
 		t.Fatalf("exact activation attribution = %#v, %q, %v", got, requestID, err)
 	}
 	for _, test := range []struct {
@@ -51,8 +55,8 @@ func TestNodeStartEventProofRequiresExactActivation(t *testing.T) {
 		})
 	}
 	got, requestID, err = nodeStartEventAttribution(t.Context(), tx, actor, "project", activation,
-		resource, body, base, crossProjectNodeStartActorID)
-	if err != nil || got != base || requestID != crossProjectNodeStartActorID {
+		resource, body, base, planningkit.CrossProjectNodeStartActorID)
+	if err != nil || got != base || requestID != planningkit.CrossProjectNodeStartActorID {
 		t.Fatalf("request ID alone changed attribution: %#v, %q, %v", got, requestID, err)
 	}
 }

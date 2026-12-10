@@ -144,7 +144,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
 		Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}}})
 	must(t, err)
-	preview, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, old.ID, store.RecordPlanScheduleInput{
+	preview, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, project.ID, old.ID, store.RecordPlanScheduleInput{
 		AnchorDate: "2026-12-07", Direction: "forward", FixedRowIDs: []string{"node:" + old.ID + ":intake"},
 	})
 	must(t, err)

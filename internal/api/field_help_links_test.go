@@ -43,7 +43,7 @@ func TestFieldHelpLinksConfigurationRoutes(t *testing.T) {
 	}
 	for _, route := range []struct {
 		name, path string
-		store      Store
+		store      any
 		body       func(string) string
 		received   func() transportedLinks
 	}{

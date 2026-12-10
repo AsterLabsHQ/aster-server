@@ -181,7 +181,7 @@ func projectPanoramaMetricTeamWorkload(ctx context.Context, access recordAccess,
 			row := parent
 			row.NodeID, row.Name, row.MemberID = node.ID, node.Name, memberID
 			row.personalPlanScope = mode.pin + ":" + mode.mode
-			row.PlannedStartDate, row.PlannedDueDate, row.EstimateMinutes = schedule.columns()
+			row.PlannedStartDate, row.PlannedDueDate, row.EstimateMinutes = schedule.Columns()
 			row.personalWorkloadSchedules = components
 			row.personalWorkloadHasResidual = subject.plan != nil
 			row.workloadUnscheduled = schedule == nil
@@ -396,7 +396,7 @@ func applyPanoramaTeamNodeOwnerPlans(workloads panoramaTeamNodeWorkloads, inputs
 func (workloads panoramaTeamNodeWorkloads) setDynamicOwnerPlan(memberID string, baseline *Schedule, contribution recordNodeDynamicContribution,
 	minutes int64, limit int,
 ) error {
-	startDate, dueDate, baselineEstimate := baseline.columns()
+	startDate, dueDate, baselineEstimate := baseline.Columns()
 	plan := Schedule{StartDate: startDate, DueDate: dueDate}
 	if baselineEstimate != nil || contribution.hasEstimate {
 		estimate := int(minutes)

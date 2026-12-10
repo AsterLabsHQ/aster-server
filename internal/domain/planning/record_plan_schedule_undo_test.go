@@ -1,9 +1,12 @@
-package store
+package planning
 
 import (
 	"errors"
 	"slices"
 	"testing"
+
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestRecordPlanScheduleOrdinaryUndoFenceCompatibility(t *testing.T) {
@@ -96,7 +99,7 @@ func TestRecordPlanScheduleNodeContainmentUndoFence(t *testing.T) {
 	}
 	receipt := recordPlanScheduleApplicationReceipt{ContainNodeID: "intake", Fence: fence, Changes: changes}
 	items, err := snapshot.undoItems(9, receipt, rows)
-	if err != nil || len(items) != 1 || items[0].RowID != rowID || !items[0].Changed || !items[0].Schedule.equal(before) {
+	if err != nil || len(items) != 1 || items[0].RowID != rowID || !items[0].Changed || !items[0].Schedule.Equal(before) {
 		t.Fatalf("unchanged containment did not allow an exact undo: items=%+v err=%v", items, err)
 	}
 	t.Run("changed binding", func(t *testing.T) {
@@ -134,7 +137,7 @@ func TestRecordPlanScheduleMilestoneUndoFencesPostApplyMembership(t *testing.T) 
 	changes := []recordPlanScheduleAppliedChange{{RowID: ownerTaskID, Before: before, After: after, RecordRevision: 8}}
 	prior := recordPlanNodeContainment{NodeID: "review", WorkflowID: "flow", WorkflowRevision: 2, WorkflowEpoch: 3,
 		Tasks: []recordPlanNodeContainmentTask{{ID: "task", Revision: 7, StartDate: before.StartDate, DueDate: before.DueDate}}}
-	preApply := recordPlanScheduleSnapshot{root: Record{ID: "root"}, settings: RecordPlanSettings{Revision: 4},
+	preApply := recordPlanScheduleSnapshot{root: workitemkit.Record{ID: "root"}, settings: RecordPlanSettings{Revision: 4},
 		calendar: TenantWorkCalendar{Revision: 1}, milestone: &prior,
 		rows: []RecordPlanRow{
 			{ID: anchorID, Kind: "node", IsMilestone: true, Schedule: anchor},
@@ -157,7 +160,7 @@ func TestRecordPlanScheduleMilestoneUndoFencesPostApplyMembership(t *testing.T) 
 	live.rows[1].Schedule, live.rows[1].RecordRevision = after, changes[0].RecordRevision
 	rows := indexBy(live.rows, func(row RecordPlanRow) string { return row.ID })
 	items, err := live.undoItems(9, receipt, rows)
-	if err != nil || len(items) != 1 || !items[0].Schedule.equal(before) {
+	if err != nil || len(items) != 1 || !items[0].Schedule.Equal(before) {
 		t.Fatalf("original post-apply schedule must be reversible: items=%+v err=%v", items, err)
 	}
 	t.Run("anchor date", func(t *testing.T) {
@@ -202,7 +205,7 @@ func TestRecordPlanScheduleMilestoneUndoFencesPostApplyMembership(t *testing.T) 
 func TestRecordPlanScheduleMilestoneUndoFencesOnlySelectedDeadlineBindings(t *testing.T) {
 	const selected = "record:selected"
 	const boundary = "node:root:release"
-	snapshot := recordPlanScheduleSnapshot{root: Record{ID: "root"},
+	snapshot := recordPlanScheduleSnapshot{root: workitemkit.Record{ID: "root"},
 		otherMilestones: []*recordPlanNodeContainment{{NodeID: "release", WorkflowID: "flow", WorkflowRevision: 2,
 			Tasks: []recordPlanNodeContainmentTask{
 				{ID: "selected", Revision: 1, DueDate: "2026-12-08"},
@@ -238,7 +241,7 @@ func TestRecordPlanScheduleMilestoneUndoFencesOnlySelectedDeadlineBindings(t *te
 func requireStaleNodeContainmentUndoFence(t *testing.T, snapshot recordPlanScheduleSnapshot, receipt recordPlanScheduleApplicationReceipt, rows map[string]RecordPlanRow) {
 	t.Helper()
 	items, err := snapshot.undoItems(9, receipt, rows)
-	var domain *Error
+	var domain *errs.Error
 	if len(items) != 0 || !errors.As(err, &domain) || domain.Code != "stale_record_plan_schedule_application" {
 		t.Fatalf("expected a stale containment receipt with no changes: items=%+v err=%v", items, err)
 	}

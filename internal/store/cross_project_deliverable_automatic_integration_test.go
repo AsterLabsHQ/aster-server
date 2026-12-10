@@ -78,7 +78,7 @@ func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T)
 	requireNodeState(t, waiting, "verify", "active")
 	advance(upstream.ID, remote, "done")
 	requireNodeState(t, read(), "verify", "active")
-	worked, err := repo.RunNextCrossProjectNodeStart(ctx)
+	worked, err := store.PlanningForTest(repo).RunNextCrossProjectNodeStart(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("upstream completion did not enqueue a wake")

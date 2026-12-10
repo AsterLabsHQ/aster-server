@@ -3,8 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"maps"
 	"slices"
 
@@ -18,22 +16,6 @@ type (
 	ReplaceProjectCrossProjectDateRuleBindingsInput = planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput
 	projectDateRuleBindingVersion                   = planningkit.DateRuleBindingVersion
 )
-
-func loadProjectCrossProjectDateRuleBindings(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (ProjectCrossProjectDateRuleBindings, error) {
-	result := ProjectCrossProjectDateRuleBindings{Bindings: []ProjectCrossProjectDateRuleBinding{}, Slots: []ProjectCrossProjectDateRuleSlot{}}
-	var data []byte
-	err := tx.QueryRowContext(ctx, `SELECT revision, bindings FROM project_cross_project_date_rule_bindings WHERE (tenant_id, project_id)=($1,$2)`, tenantID, projectID).Scan(&result.Revision, &data)
-	if errors.Is(err, sql.ErrNoRows) {
-		return result, nil
-	}
-	if err != nil {
-		return ProjectCrossProjectDateRuleBindings{}, err
-	}
-	if err := json.Unmarshal(data, &result.Bindings); err != nil {
-		return ProjectCrossProjectDateRuleBindings{}, err
-	}
-	return result, nil
-}
 
 func projectCrossProjectDateRuleSlots(definition *ProjectDefinition) []ProjectCrossProjectDateRuleSlot {
 	keys := make(map[ProjectCrossProjectDateRuleSlot]bool)
@@ -78,7 +60,7 @@ func projectCrossProjectDateRuleBindingVersions(ctx context.Context, tx *sql.Tx,
 
 func projectCrossProjectDateRuleBindingVersion(ctx context.Context, tx *sql.Tx, actor Principal, ref CrossProjectPlanEndpoint, write bool) (projectDateRuleBindingVersion, error) {
 	var result projectDateRuleBindingVersion
-	endpoint, valid := parsePlanActivityEndpoint(ref.ActivityID)
+	endpoint, valid := planningkit.ParseActivityEndpoint(ref.ActivityID)
 	if !valid {
 		return result, projectCrossProjectDateRuleBindingUnavailable()
 	}
@@ -102,8 +84,8 @@ func projectCrossProjectDateRuleBindingVersion(ctx context.Context, tx *sql.Tx, 
 		return result, err
 	}
 	activity := root
-	if endpoint.recordID != root.ID {
-		activity, err = findRecord(ctx, tx, actor.TenantID, ref.ProjectID, endpoint.recordID)
+	if endpoint.RecordID != root.ID {
+		activity, err = findRecord(ctx, tx, actor.TenantID, ref.ProjectID, endpoint.RecordID)
 		if err != nil {
 			return result, err
 		}

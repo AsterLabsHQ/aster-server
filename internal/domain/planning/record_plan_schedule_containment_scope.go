@@ -34,6 +34,12 @@ type recordPlanNodeContainmentTask struct {
 	DueDate   string `json:"dueDate,omitempty"`
 }
 
+type recordPlanScheduleChangeContainment struct {
+	RowID            string   `json:"rowId"`
+	Direction        string   `json:"direction"`
+	AuthorityNodeIDs []string `json:"authorityNodeIds,omitempty"`
+}
+
 func recordPlanScheduleParticipants(linked []recordPlanScheduleEdge, rules []RecordPlanDateRule) map[string]bool {
 	participants := make(map[string]bool)
 	for _, edge := range linked {

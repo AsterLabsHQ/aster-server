@@ -16,7 +16,6 @@ import (
 )
 
 type workItemAttachmentHTTPStore struct {
-	Store
 	workitemapi.Service
 	actor     domainworkitem.Actor
 	projectID string

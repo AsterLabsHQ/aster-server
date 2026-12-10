@@ -13,7 +13,6 @@ import (
 )
 
 type recordBatchTestStore struct {
-	Store
 	workItemTestService
 	workitemqueryapi.Reader
 	preview, applied domainworkitem.RecordBatchUpdateInput

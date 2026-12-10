@@ -184,7 +184,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	if events != 3 {
 		t.Fatalf("expected exactly one internal event for each committed rule, got %d", events)
 	}
-	preview, err := repo.PreviewCrossProjectPlanSchedule(ctx, admin, store.CrossProjectPlanScheduleInput{Plans: input.Plans, AnchorDate: "2026-12-07", Direction: "forward"})
+	preview, err := store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, admin, store.CrossProjectPlanScheduleInput{Plans: input.Plans, AnchorDate: "2026-12-07", Direction: "forward"})
 	must(t, err)
 	var due string
 	for _, plan := range preview.Plans {

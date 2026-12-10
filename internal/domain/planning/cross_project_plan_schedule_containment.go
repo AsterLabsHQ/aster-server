@@ -1,8 +1,11 @@
-package store
+package planning
 
 import (
 	"context"
 	"maps"
+
+	"ones.local/backend/internal/planningkit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type crossProjectPlanChangeContainment struct {
@@ -19,7 +22,7 @@ func (snapshot *crossProjectPlanScheduleSnapshot) loadRequestedChangeContainment
 	if _, index, found := snapshot.locate(change.CrossProjectPlanEndpoint); found {
 		part := snapshot.parts[index]
 		rows := part.snapshot.rows
-		local := change.recordPlanChange(change.ActivityID)
+		local := crossProjectScheduleChangeToLocal(*change, change.ActivityID)
 		if err := part.snapshot.authorizeRecordPlanDurationChange(ctx, part.access, &local); err != nil {
 			return err
 		}
@@ -112,8 +115,8 @@ func (snapshot *crossProjectPlanScheduleSnapshot) loadChangeContainment(ctx cont
 		var nodeIDs []string
 		var restrictedNodeIDs []string
 		for _, node := range flow.NodeFlow.Nodes {
-			rowID := (planActivityEndpoint{recordID: part.ref.RecordID, nodeID: node.ID}).id()
-			if node.Completion != automaticNodeCompletion && relevant[crossProjectScheduleRowID(part.ref.ProjectID, rowID)] {
+			rowID := (planningkit.PlanActivityEndpoint{RecordID: part.ref.RecordID, NodeID: node.ID}).ID()
+			if node.Completion != workitemkit.AutomaticNodeCompletion && relevant[crossProjectScheduleRowID(part.ref.ProjectID, rowID)] {
 				nodeIDs = append(nodeIDs, node.ID)
 				if node.Restricted {
 					restrictedNodeIDs = append(restrictedNodeIDs, node.ID)

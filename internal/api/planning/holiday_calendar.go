@@ -139,6 +139,7 @@ type Service interface {
 	PlanBaselinesStore
 	RecordPlanDraftStore
 	CrossProjectPlanStore
+	RecordPlanScheduleStore
 }
 
 // Route pairs one authorization boundary entry with its authenticated handler.
@@ -256,6 +257,15 @@ func WithCrossProjectPlan(store CrossProjectPlanStore) Option {
 	}
 }
 
+// WithRecordPlanSchedule configures the smart schedule store on Handler.
+func WithRecordPlanSchedule(store RecordPlanScheduleStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.planSchedule = store
+		}
+	}
+}
+
 // WithService configures all planning sub-stores backed by svc unless already set.
 func WithService(svc Service) Option {
 	return func(h *Handler) {
@@ -298,6 +308,9 @@ func WithService(svc Service) Option {
 		if h.crossProjectPlan == nil {
 			h.crossProjectPlan = svc
 		}
+		if h.planSchedule == nil {
+			h.planSchedule = svc
+		}
 	}
 }
 
@@ -325,6 +338,7 @@ type Handler struct {
 	planBaselines    PlanBaselinesStore
 	planDraft        RecordPlanDraftStore
 	crossProjectPlan CrossProjectPlanStore
+	planSchedule     RecordPlanScheduleStore
 	observeErrorCode func(context.Context, string)
 	logFailure       func(context.Context, string, string, error)
 }

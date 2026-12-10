@@ -74,13 +74,13 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	}
 	preview := func(input store.RecordPlanScheduleInput) store.RecordPlanSchedulePreview {
 		t.Helper()
-		result, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, input)
+		result, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, input)
 		must(t, err)
 		return result
 	}
 	apply := func(input store.RecordPlanScheduleInput, reviewed store.RecordPlanSchedulePreview) store.RecordPlanScheduleApplyResult {
 		t.Helper()
-		result, err := repo.ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+		result, err := store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 			RecordPlanScheduleInput: input, PreviewHash: reviewed.PreviewHash})
 		must(t, err)
 		if result.ApplicationID == "" || result.PlanRevision != reviewed.PlanRevision+1 {
@@ -90,11 +90,11 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	}
 	undo := func(id string) {
 		t.Helper()
-		_, err := repo.UndoRecordPlanSchedule(ctx, admin, project.ID, root.ID, id)
+		_, err := store.PlanningForTest(repo).UndoRecordPlanSchedule(ctx, admin, project.ID, root.ID, id)
 		must(t, err)
 	}
 	set := request(nodeID, &duration)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, set)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, set)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	reviewed := preview(set)
 	proposed := make(map[string]store.RecordPlanScheduleItem, len(reviewed.Items))

@@ -14,7 +14,6 @@ import (
 )
 
 type eventSubscriptionTestStore struct {
-	Store
 	openplatform.Service
 	actor        domain.EventActor
 	created      domain.CreateEventSubscriptionInput
@@ -35,7 +34,7 @@ func (s *eventSubscriptionTestStore) EventSubscriptionEvents(_ context.Context, 
 func TestEventSubscriptionRoutesValidateEndpointAndCursor(t *testing.T) {
 	data := &eventSubscriptionTestStore{}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{Identity: testIdentity(data), WebhookSigningKey: bytes.Repeat([]byte{1}, 32), OpenPlatform: data}); err != nil {
+	if err := Register(server, Config{Identity: testIdentity(data), WebhookSigningKey: bytes.Repeat([]byte{1}, 32), OpenPlatform: data}); err != nil {
 		t.Fatal(err)
 	}
 	const path = "/open/v1/subscriptions"

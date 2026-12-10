@@ -1,12 +1,12 @@
 package store
 
-import "time"
+import (
+	"time"
 
-type Schedule struct {
-	StartDate       string `json:"startDate,omitempty"`
-	DueDate         string `json:"dueDate,omitempty"`
-	EstimateMinutes *int   `json:"estimateMinutes,omitempty"`
-}
+	"ones.local/backend/internal/planningkit"
+)
+
+type Schedule = planningkit.Schedule
 
 func normalizeSchedule(schedule *Schedule) (*Schedule, error) {
 	if schedule == nil || (schedule.StartDate == "" && schedule.DueDate == "" && schedule.EstimateMinutes == nil) {
@@ -30,24 +30,4 @@ func validScheduleDate(value string) bool {
 	}
 	date, err := time.Parse(time.DateOnly, value)
 	return err == nil && date.Year() > 0 && date.Format(time.DateOnly) == value
-}
-
-func (schedule *Schedule) columns() (string, string, *int) {
-	if schedule == nil {
-		return "", "", nil
-	}
-	return schedule.StartDate, schedule.DueDate, schedule.EstimateMinutes
-}
-
-func (schedule *Schedule) equal(other *Schedule) bool {
-	if schedule == nil || other == nil {
-		return schedule == other
-	}
-	if schedule.StartDate != other.StartDate || schedule.DueDate != other.DueDate {
-		return false
-	}
-	if schedule.EstimateMinutes == nil || other.EstimateMinutes == nil {
-		return schedule.EstimateMinutes == other.EstimateMinutes
-	}
-	return *schedule.EstimateMinutes == *other.EstimateMinutes
 }

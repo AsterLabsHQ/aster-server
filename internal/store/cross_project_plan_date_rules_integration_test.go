@@ -172,7 +172,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	if read(a).Revision != upstream.Revision || len(list(admin, a, store.CrossProjectPlanDateRuleQuery{}).Items) != 2 {
 		t.Fatal("cycle through the local node graph persisted cross-project state")
 	}
-	_, err = repo.PreviewRecordPlanSchedule(ctx, admin, source.ID, upstream.ID, store.RecordPlanScheduleInput{AnchorDate: "2026-12-07", Direction: "forward"})
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, source.ID, upstream.ID, store.RecordPlanScheduleInput{AnchorDate: "2026-12-07", Direction: "forward"})
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	_, err = store.PlanningForTest(repo).UpdateTenantWorkCalendar(ctx, admin, planningfixture.TenantWorkCalendar{
 		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
@@ -183,7 +183,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	}
 	preview := func() store.CrossProjectPlanSchedulePreview {
 		t.Helper()
-		result, err := repo.PreviewCrossProjectPlanSchedule(ctx, admin, input)
+		result, err := store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, admin, input)
 		must(t, err)
 		return result
 	}
@@ -205,7 +205,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	assertStart(reviewed, a, "2026-12-07")
 	assertStart(reviewed, b, "2026-12-10")
 	assertStart(reviewed, build, "2026-12-09")
-	applied, err := repo.ApplyCrossProjectPlanSchedule(ctx, admin, store.ApplyCrossProjectPlanScheduleInput{CrossProjectPlanScheduleInput: input, PreviewHash: reviewed.PreviewHash})
+	applied, err := store.PlanningForTest(repo).ApplyCrossProjectPlanSchedule(ctx, admin, store.ApplyCrossProjectPlanScheduleInput{CrossProjectPlanScheduleInput: input, PreviewHash: reviewed.PreviewHash})
 	must(t, err)
 	if applied.ApplicationID == "" || read(b).Schedule.StartDate != "2026-12-10" {
 		t.Fatalf("joint apply omitted rule-driven dates or its receipt: %+v", applied)
@@ -216,9 +216,9 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	updated, err := save(admin, b, first)
 	must(t, err)
 	assertStart(preview(), b, "2026-12-11")
-	_, err = repo.ApplyCrossProjectPlanSchedule(ctx, admin, store.ApplyCrossProjectPlanScheduleInput{CrossProjectPlanScheduleInput: input, PreviewHash: oldRulePreview.PreviewHash})
+	_, err = store.PlanningForTest(repo).ApplyCrossProjectPlanSchedule(ctx, admin, store.ApplyCrossProjectPlanScheduleInput{CrossProjectPlanScheduleInput: input, PreviewHash: oldRulePreview.PreviewHash})
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_project_plan_schedule_preview")
-	_, err = repo.UndoCrossProjectPlanSchedule(ctx, admin, applied.ApplicationID)
+	_, err = store.PlanningForTest(repo).UndoCrossProjectPlanSchedule(ctx, admin, applied.ApplicationID)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_project_plan_schedule_application")
 	if read(b).Schedule.StartDate != "2026-12-10" {
 		t.Fatal("stale apply or undo unexpectedly moved the saved schedule")
@@ -240,6 +240,6 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	}
 	_, err = setWorkItemArchived(repo, ctx, admin, source.ID, upstream.ID, lifecycleFixtureRevision(t, repo, admin, source.ID, upstream.ID), false)
 	must(t, err)
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, admin, input)
+	_, err = store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, admin, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 }

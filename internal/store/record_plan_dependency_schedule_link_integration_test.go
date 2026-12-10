@@ -96,7 +96,7 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	input := store.RecordPlanScheduleInput{AnchorDate: "2026-12-07", Direction: "forward"}
 	preview := func() store.RecordPlanSchedulePreview {
 		t.Helper()
-		result, err := repo.PreviewRecordPlanSchedule(ctx, actor, project.ID, root.ID, input)
+		result, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, actor, project.ID, root.ID, input)
 		must(t, err)
 		return result
 	}
@@ -126,7 +126,7 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	if edits != 8 || countOnly != edits || private != edits {
 		t.Fatalf("expected exactly eight internal count-only dependency events, got %d edits, %d count-only and %d private", edits, countOnly, private)
 	}
-	_, err = repo.ApplyRecordPlanSchedule(ctx, actor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+	_, err = store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, actor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: input, PreviewHash: withoutLinks.PreviewHash,
 	})
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
@@ -140,6 +140,6 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE task_dependencies SET schedule_linked=true WHERE (tenant_id,project_id,task_id,predecessor_id)=($1,$2,$3,$4)`,
 		actor.TenantID, project.ID, outside.ID, source.ID)
 	must(t, err)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, actor, project.ID, root.ID, input)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, actor, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 }

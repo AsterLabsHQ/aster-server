@@ -141,7 +141,7 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 	if !unbound.DateRulesOverridden || !slices.Equal(unbound.DateRules, taskRules) {
 		t.Fatalf("task-only plan lost its persisted rules: %+v", unbound)
 	}
-	preview, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, taskOnly.ID, store.RecordPlanScheduleInput{
+	preview, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, admin, project.ID, taskOnly.ID, store.RecordPlanScheduleInput{
 		AnchorDate: "2026-12-04", Direction: "forward",
 	})
 	must(t, err)

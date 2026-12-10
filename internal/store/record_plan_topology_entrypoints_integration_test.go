@@ -82,15 +82,15 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 	}
 	observe := func() []store.Error {
 		t.Helper()
-		schedule, err := repo.PreviewRecordPlanSchedule(ctx, limited, local.ID, root.ID, request)
+		schedule, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, limited, local.ID, root.ID, request)
 		got := []store.Error{problem(schedule, err, "record_plan_schedule_authority_required")}
-		scope, err := repo.DiscoverRecordPlanScheduleScope(ctx, limited, local.ID, root.ID)
+		scope, err := store.PlanningForTest(repo).DiscoverRecordPlanScheduleScope(ctx, limited, local.ID, root.ID)
 		got = append(got, problem(scope, err, "record_plan_schedule_authority_required"))
-		applied, err := repo.ApplyRecordPlanSchedule(ctx, limited, local.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+		applied, err := store.PlanningForTest(repo).ApplyRecordPlanSchedule(ctx, limited, local.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 			RecordPlanScheduleInput: request, PreviewHash: dummyHash,
 		})
 		got = append(got, problem(applied, err, "record_plan_schedule_authority_required"))
-		undo, err := repo.UndoRecordPlanSchedule(ctx, limited, local.ID, root.ID, "00000000-0000-7000-8000-000000000019")
+		undo, err := store.PlanningForTest(repo).UndoRecordPlanSchedule(ctx, limited, local.ID, root.ID, "00000000-0000-7000-8000-000000000019")
 		got = append(got, problem(undo, err, "record_plan_schedule_authority_required"))
 		preview, err := store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, limited, local.ID, root.ID, review)
 		got = append(got, problem(preview, err, "record_plan_draft_edit_forbidden"))
@@ -126,7 +126,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 	if after := read(limited); !reflect.DeepEqual(staged, after) {
 		t.Fatalf("the hidden incident changed limited draft authority: %+v", after)
 	}
-	scope, err := repo.DiscoverRecordPlanScheduleScope(ctx, admin, local.ID, root.ID)
+	scope, err := store.PlanningForTest(repo).DiscoverRecordPlanScheduleScope(ctx, admin, local.ID, root.ID)
 	must(t, err)
 	if scope.Mode != "joint" || len(scope.Plans) != 2 {
 		t.Fatalf("the authorized control could not observe the actual linked graph: %+v", scope)

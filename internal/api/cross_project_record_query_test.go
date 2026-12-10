@@ -16,7 +16,6 @@ import (
 )
 
 type crossProjectRecordQueryTestStore struct {
-	Store
 	workitemqueryapi.Reader
 	caller queryworkitem.Caller
 	input  queryworkitem.CrossProjectRecordQueryInput

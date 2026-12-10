@@ -12,7 +12,6 @@ import (
 )
 
 type crossSpaceHTTPTestStore struct {
-	Store
 	crossSpaceTestService
 	deleted    [3]string
 	created    store.CreateCrossSpaceRelationInput

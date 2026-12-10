@@ -18,7 +18,6 @@ import (
 )
 
 type tenantDirectoryResponseStore struct {
-	Store
 	identityapi.Service
 	createdAt time.Time
 	targetID  string
@@ -76,7 +75,7 @@ func (s *tenantDirectoryResponseStore) UpdateTenantMemberProfile(ctx context.Con
 func TestTenantMemberDirectoryResponse(t *testing.T) {
 	data := &tenantDirectoryResponseStore{createdAt: time.Date(2026, time.November, 28, 1, 2, 3, 0, time.UTC)}
 	server := kratoshttp.NewServer()
-	if err := Register(server, data, Config{
+	if err := Register(server, Config{
 		Identity:   testIdentity(data),
 		MemberOIDC: &testMemberOIDC{},
 	}); err != nil {

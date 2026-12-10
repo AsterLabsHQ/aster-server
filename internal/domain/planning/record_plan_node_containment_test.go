@@ -1,4 +1,4 @@
-package store
+package planning
 
 import "testing"
 
@@ -16,8 +16,8 @@ func TestPlanRecordNodeContainmentExactBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := &Schedule{StartDate: "2026-12-05", DueDate: "2026-12-09", EstimateMinutes: &zero}
-	if len(items) != 1 || !items[0].Changed || !items[0].Schedule.equal(want) || items[0].Workdays != 4 ||
-		!items[0].Current.equal(saved) || saved.StartDate != "2026-12-07" || saved.DueDate != "2026-12-08" {
+	if len(items) != 1 || !items[0].Changed || !items[0].Schedule.Equal(want) || items[0].Workdays != 4 ||
+		!items[0].Current.Equal(saved) || saved.StartDate != "2026-12-07" || saved.DueDate != "2026-12-08" {
 		t.Fatalf("containment must widen only the scheduled node and preserve zero effort: %+v", items)
 	}
 

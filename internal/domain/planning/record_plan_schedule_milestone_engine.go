@@ -1,9 +1,11 @@
-package store
+package planning
 
 import (
 	"context"
 	"slices"
 	"time"
+
+	"ones.local/backend/internal/planningkit"
 )
 
 type recordPlanMilestoneScheduleScope struct {
@@ -13,8 +15,6 @@ type recordPlanMilestoneScheduleScope struct {
 	pairs          []recordPlanAutoContainmentPair
 }
 
-// Scope selection is independent of date values and can be used before authorizing
-// the selected nodes and their fixed boundary neighbors.
 func selectRecordPlanMilestoneScheduleScope(rows []RecordPlanRow, edges []recordPlanScheduleEdge, anchorRowID string,
 	ownedTaskRowIDs []string, pairs []recordPlanAutoContainmentPair, otherMilestoneEdges []recordPlanScheduleEdge) (recordPlanMilestoneScheduleScope, error) {
 	if len(rows) == 0 || len(rows) > maxRecordPlanScheduleRows {
@@ -29,7 +29,7 @@ func selectRecordPlanMilestoneScheduleScope(rows []RecordPlanRow, edges []record
 		if byID[taskID].Kind != "task" {
 			return recordPlanMilestoneScheduleScope{}, incompleteRecordPlanScheduleScope()
 		}
-		allEdges = append(allEdges, recordPlanScheduleEdge{From: taskID, To: anchorRowID, Kind: taskDependencyFinishToFinish})
+		allEdges = append(allEdges, recordPlanScheduleEdge{From: taskID, To: anchorRowID, Kind: planningkit.TaskDependencyFinishToFinish})
 	}
 	forward, backward := make(map[string][]string), make(map[string][]string)
 	for _, edge := range allEdges {
@@ -53,8 +53,6 @@ func selectRecordPlanMilestoneScheduleScope(rows []RecordPlanRow, edges []record
 	for _, id := range discover(forward) {
 		scope.phaseByRowID[id] = "after"
 	}
-	// Prefer the predecessor classification for a row reachable in both
-	// directions. Endpoint solving still checks whether the cycle is feasible.
 	for _, id := range discover(backward) {
 		scope.phaseByRowID[id] = "before"
 	}
@@ -65,13 +63,11 @@ func selectRecordPlanMilestoneScheduleScope(rows []RecordPlanRow, edges []record
 			relevant[edge.From], relevant[edge.To] = true, true
 		}
 	}
-	// Other owners' due dates constrain tasks already in scope. The ownership
-	// relation alone does not bring that milestone's own plan into this preview.
 	for _, edge := range otherMilestoneEdges {
 		if scope.phaseByRowID[edge.From] == "" {
 			continue
 		}
-		if byID[edge.From].Kind != "task" || !byID[edge.To].IsMilestone || edge.Kind != taskDependencyFinishToFinish || edge.Rule != nil {
+		if byID[edge.From].Kind != "task" || !byID[edge.To].IsMilestone || edge.Kind != planningkit.TaskDependencyFinishToFinish || edge.Rule != nil {
 			return recordPlanMilestoneScheduleScope{}, incompleteRecordPlanScheduleScope()
 		}
 		scope.edges = append(scope.edges, edge)
@@ -167,7 +163,6 @@ func planRecordScheduleAroundMilestone(ctx context.Context, calendar TenantWorkC
 	}
 	for endpoint := range fixed {
 		if items[endpoint/2].MilestonePhase == "" && !checked[endpoint] {
-			// There is no edge on this endpoint of an external activity.
 			fixed[endpoint] = anchor.finish
 		}
 	}
@@ -275,9 +270,6 @@ func solveRecordPlanMilestoneWithWidening(ctx context.Context, calendar workCale
 	if err != nil {
 		return nil, err
 	}
-	// Establish feasibility with relaxed containment ranges, then restore exact
-	// durations wherever the result still satisfies the complete plan. Keep the
-	// plan's row order when several individual relaxations could resolve a conflict.
 	for index, item := range items {
 		if !widening[index] {
 			continue
@@ -321,8 +313,6 @@ func tightenRecordPlanMilestoneSpans(ctx context.Context, calendar workCalendarE
 			endpoint, other = other, endpoint
 			constraints, step = backward, 1
 		}
-		// Move only the spare endpoint toward the other. Inverting its outgoing
-		// bounds (incoming for a predecessor) keeps every other date feasible.
 		bound := dates[other]
 		for _, edge := range constraints[endpoint] {
 			if err := boundRecordPlanEndpoint(ctx, calendar, &bound, dates[edge.target], -edge.offset, step); err != nil {
@@ -364,8 +354,6 @@ func solveRecordPlanMilestoneDates(ctx context.Context, calendar workCalendarEva
 			latest[index] = fixedDate
 		}
 	}
-	// Propagating upper bounds from every fixed row constrains earlier activities
-	// even through a bypass edge into the forward segment.
 	if err := solveRecordPlanEndpointConstraints(ctx, calendar, backward, items, latest, queue, -1); err != nil {
 		return nil, err
 	}

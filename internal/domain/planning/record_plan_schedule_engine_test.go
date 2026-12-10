@@ -1,8 +1,10 @@
-package store
+package planning
 
 import (
 	"errors"
 	"testing"
+
+	"ones.local/backend/internal/platform/errs"
 )
 
 // Keep the activity IDs ordered by their fixture names for sorting assertions.
@@ -74,7 +76,7 @@ func TestPlanRecordScheduleForward(t *testing.T) {
 	}
 	for index, item := range items {
 		if item.RowID != rows[index].ID || item.Title != rows[index].Title || item.Kind != rows[index].Kind ||
-			!item.Current.equal(rows[index].Schedule) || !item.Schedule.equal(&expected[index]) {
+			!item.Current.Equal(rows[index].Schedule) || !item.Schedule.Equal(&expected[index]) {
 			t.Errorf("item %d: got %+v, want dates %+v", index, item, expected[index])
 		}
 		if item.Fixed != (index == 3) || item.Changed != (index != 3) {
@@ -106,9 +108,9 @@ func TestPlanRecordScheduleBackwardAndFixedConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !items[0].Schedule.equal(&Schedule{StartDate: "2026-12-05", DueDate: "2026-12-07"}) ||
-		!items[1].Schedule.equal(rows[1].Schedule) ||
-		!items[2].Schedule.equal(&Schedule{StartDate: "2026-12-08", DueDate: "2026-12-10"}) {
+	if !items[0].Schedule.Equal(&Schedule{StartDate: "2026-12-05", DueDate: "2026-12-07"}) ||
+		!items[1].Schedule.Equal(rows[1].Schedule) ||
+		!items[2].Schedule.Equal(&Schedule{StartDate: "2026-12-08", DueDate: "2026-12-10"}) {
 		t.Fatalf("reverse FS and FF did not preserve dates and durations: %+v", items)
 	}
 	input.AnchorDate = "2026-12-09"
@@ -128,7 +130,7 @@ func TestPlanRecordScheduleDurationOverridesAndValidation(t *testing.T) {
 	requirePlanScheduleError(t, err, "invalid_record_plan_schedule")
 	input.Durations = []RecordPlanScheduleDuration{{RowID: "record:" + planFixtureRecordA, Workdays: 2}}
 	items, err := planRecordSchedule(t.Context(), calendar, rows, nil, input)
-	if err != nil || !items[0].Schedule.equal(&Schedule{StartDate: "2026-12-04", DueDate: "2026-12-07"}) {
+	if err != nil || !items[0].Schedule.Equal(&Schedule{StartDate: "2026-12-04", DueDate: "2026-12-07"}) {
 		t.Fatalf("override should replace the old duration: %+v, %v", items, err)
 	}
 	input.Durations = []RecordPlanScheduleDuration{{RowID: "record:" + planFixtureRecordHidden, Workdays: 2}}
@@ -213,12 +215,12 @@ func TestPlanRecordScheduleDateRulesPreserveDurationInBothDirections(t *testing.
 				Durations: []RecordPlanScheduleDuration{{RowID: rows[0].ID, Workdays: 2}, {RowID: rows[1].ID, Workdays: 2}},
 			}
 			forward, err := planRecordSchedule(t.Context(), calendar, rows, edges, input)
-			if err != nil || !forward[1].Schedule.equal(&test.forward) {
+			if err != nil || !forward[1].Schedule.Equal(&test.forward) {
 				t.Fatalf("forward = %+v, want target %+v, error = %v", forward, test.forward, err)
 			}
 			input.AnchorDate, input.Direction = "2026-12-11", "backward"
 			backward, err := planRecordSchedule(t.Context(), calendar, rows, edges, input)
-			if err != nil || !backward[0].Schedule.equal(&test.backward) {
+			if err != nil || !backward[0].Schedule.Equal(&test.backward) {
 				t.Fatalf("backward = %+v, want source %+v, error = %v", backward, test.backward, err)
 			}
 		})
@@ -242,7 +244,7 @@ func TestPlanRecordScheduleDateRulesJoinAndFixedConflict(t *testing.T) {
 	}
 	result, err := planRecordSchedule(t.Context(), calendar, rows, edges, input)
 	expected := Schedule{StartDate: "2026-12-11", DueDate: "2026-12-14"}
-	if err != nil || !result[2].Schedule.equal(&expected) {
+	if err != nil || !result[2].Schedule.Equal(&expected) {
 		t.Fatalf("merged forward bounds = %+v, want %+v, error = %v", result, expected, err)
 	}
 	input.FixedRowIDs = append(input.FixedRowIDs, "record:"+planFixtureRecordC)
@@ -318,7 +320,7 @@ func TestNormalizeRecordPlanScheduleInput(t *testing.T) {
 
 func requirePlanScheduleError(t *testing.T, err error, code string) {
 	t.Helper()
-	var domain *Error
+	var domain *errs.Error
 	if !errors.As(err, &domain) || domain.Code != code {
 		t.Fatalf("wanted %s, got %v", code, err)
 	}

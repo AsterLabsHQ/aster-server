@@ -41,7 +41,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 		return store.CrossProjectPlanReference{ProjectID: endpoint.ProjectID, RecordID: endpoint.RootRecordID}
 	}
 	discover := func(actor store.Principal, endpoint store.CrossProjectPlanEndpoint) (store.RecordPlanScheduleScope, error) {
-		return repo.DiscoverRecordPlanScheduleScope(ctx, actor, endpoint.ProjectID, endpoint.RootRecordID)
+		return store.PlanningForTest(repo).DiscoverRecordPlanScheduleScope(ctx, actor, endpoint.ProjectID, endpoint.RootRecordID)
 	}
 	mustDiscover := func(actor store.Principal, endpoint store.CrossProjectPlanEndpoint) store.RecordPlanScheduleScope {
 		t.Helper()
@@ -81,7 +81,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 		local.Plans[0].ActivityCount != 1 || local.Plans[0].RecordRevision != savedEdge.Revision {
 		t.Fatalf("flow-only dependency should not expand the scheduling scope: %+v", local)
 	}
-	legacy, err := repo.PreviewRecordPlanSchedule(ctx, reader, target.ID, middle.ID, store.RecordPlanScheduleInput{AnchorDate: "2026-12-07", Direction: "forward"})
+	legacy, err := store.PlanningForTest(repo).PreviewRecordPlanSchedule(ctx, reader, target.ID, middle.ID, store.RecordPlanScheduleInput{AnchorDate: "2026-12-07", Direction: "forward"})
 	must(t, err)
 	if legacy.CalendarRevision != local.CalendarRevision {
 		t.Fatal("local scope and local preview use different calendar revisions")
@@ -94,7 +94,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 		t.Fatalf("discovering from either direction should give the same scope: %+v / %+v", both, reverse)
 	}
 	before := toInput(both)
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, reader, before)
+	_, err = store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, reader, before)
 	must(t, err)
 
 	credential := installLinkTestApplication(t, repo, admin, source, "范围发现应用", "editor",
@@ -123,7 +123,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 		Plans: []store.CrossProjectPlanReference{ref(a), ref(b), ref(c)},
 	})
 	must(t, err)
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, reader, before)
+	_, err = store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, reader, before)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	three := mustDiscover(reader, c)
 	assertJoint(three, 3)
@@ -131,7 +131,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(three, readBack) {
 		t.Fatalf("transitive date rule was not discovered from both ends: %+v / %+v", three, readBack)
 	}
-	result, err := repo.PreviewCrossProjectPlanSchedule(ctx, reader, toInput(three))
+	result, err := store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, reader, toInput(three))
 	must(t, err)
 	for i, plan := range result.Plans {
 		seen := three.Plans[i]
@@ -145,13 +145,13 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	} else {
 		requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	}
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, limited, before)
+	_, err = store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, limited, before)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), peer.ID, limited.MemberID, "editor")
 	must(t, err)
 	_, err = discover(limited, a)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, limited, toInput(three))
+	_, err = store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, limited, toInput(three))
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	_, err = definitionServiceForTest(repo).SetProjectMember(ctx, definitionActorForTest(admin), peer.ID, limited.MemberID, "admin")
 	must(t, err)

@@ -13,7 +13,6 @@ import (
 )
 
 type nodeGrantsHTTPStore struct {
-	Store
 	definitionapi.Service
 	actor domain.Actor
 	space string

@@ -78,25 +78,27 @@ func TestProjectViewScheduleDragCommandsHTTPOnPostgres(t *testing.T) {
 				t.Fatalf("pinned workflow node metadata missing: %+v", bar)
 			}
 			planPath := "/open/v1/projects/" + bar.ProjectID + "/records/" + bar.PlanRootID + "/plan"
-			scope := configurationHTTPDecode[store.RecordPlanScheduleScope](transport, http.MethodGet, planPath+"/schedule-scope", world.owner, nil, http.StatusOK)
+			scope := configurationHTTPDecode[domainplanning.RecordPlanScheduleScope](transport, http.MethodGet, planPath+"/schedule-scope", world.owner, nil, http.StatusOK)
 			if len(scope.Plans) != 1 || scope.Plans[0].RecordID != child.ID {
 				t.Fatalf("unexpected direct edit scope: %+v", scope)
 			}
 			plan := scope.Plans[0]
-			activityIndex := slices.IndexFunc(plan.Activities, func(activity store.RecordPlanScheduleScopeActivity) bool { return activity.RowID == bar.ActivityID })
+			activityIndex := slices.IndexFunc(plan.Activities, func(activity domainplanning.RecordPlanScheduleScopeActivity) bool {
+				return activity.RowID == bar.ActivityID
+			})
 			if activityIndex < 0 {
 				t.Fatalf("activity %s is absent from its real plan scope: %+v", bar.ActivityID, plan.Activities)
 			}
-			change := &store.RecordPlanScheduleChange{
+			change := &domainplanning.RecordPlanScheduleChange{
 				RowID: bar.ActivityID, ExpectedRecordRevision: &plan.Activities[activityIndex].RecordRevision,
-				Schedule: &store.Schedule{StartDate: fixture.start, DueDate: fixture.end, EstimateMinutes: bar.EstimateMinutes},
+				Schedule: &domainplanning.Schedule{StartDate: fixture.start, DueDate: fixture.end, EstimateMinutes: bar.EstimateMinutes},
 			}
 			if fixture.kind == "node" {
 				change.ExpectedPlanRevision = &plan.PlanRevision
 			}
-			input := store.RecordPlanScheduleInput{Direction: "forward", Change: change}
-			preview := configurationHTTPDecode[store.RecordPlanSchedulePreview](transport, http.MethodPost, planPath+"/schedule:preview", world.owner, input, http.StatusOK)
-			if preview.PreviewHash == "" || !slices.ContainsFunc(preview.Items, func(item store.RecordPlanScheduleItem) bool {
+			input := domainplanning.RecordPlanScheduleInput{Direction: "forward", Change: change}
+			preview := configurationHTTPDecode[domainplanning.RecordPlanSchedulePreview](transport, http.MethodPost, planPath+"/schedule:preview", world.owner, input, http.StatusOK)
+			if preview.PreviewHash == "" || !slices.ContainsFunc(preview.Items, func(item domainplanning.RecordPlanScheduleItem) bool {
 				return item.RowID == fixture.id && item.Changed && item.Schedule.StartDate == fixture.start && item.Schedule.DueDate == fixture.end
 			}) {
 				t.Fatalf("preview did not resolve exact dates for the dragged activity: %+v", preview)
@@ -109,8 +111,8 @@ func TestProjectViewScheduleDragCommandsHTTPOnPostgres(t *testing.T) {
 				}
 			}
 			check(bar.StartDate, bar.EndDate)
-			apply := store.ApplyRecordPlanScheduleInput{RecordPlanScheduleInput: input, PreviewHash: preview.PreviewHash}
-			result := configurationHTTPDecode[store.RecordPlanScheduleApplyResult](transport, http.MethodPost, planPath+"/schedule:apply", world.owner, apply, http.StatusOK)
+			apply := domainplanning.ApplyRecordPlanScheduleInput{RecordPlanScheduleInput: input, PreviewHash: preview.PreviewHash}
+			result := configurationHTTPDecode[domainplanning.RecordPlanScheduleApplyResult](transport, http.MethodPost, planPath+"/schedule:apply", world.owner, apply, http.StatusOK)
 			if result.ChangedCount == 0 || result.ApplicationID == "" {
 				t.Fatalf("schedule apply lacks a reversible change: %+v", result)
 			}
@@ -246,9 +248,9 @@ func assertFilteredGanttPeerNode(t *testing.T, world authzWorkItemWorld, window 
 	predecessor := store.CrossProjectPlanEndpoint{ProjectID: world.project.ID, RootRecordID: root.ID, ActivityID: "record:" + local.ID}
 	offset := 1
 	rulePath := "/open/v1/projects/" + donor.ID + "/records/" + donorRoot.ID + "/plan/cross-project-date-rules"
-	world.http.request(http.MethodPatch, rulePath, world.owner, store.UpdateCrossProjectPlanDateRuleInput{
+	world.http.request(http.MethodPatch, rulePath, world.owner, domainplanning.UpdateCrossProjectPlanDateRuleInput{
 		TargetID: donorNode, Source: predecessor, Revision: proof.Revision, SourceDate: "start", TargetDate: "finish", OffsetWorkdays: &offset,
-		Plans: []store.CrossProjectPlanReference{{ProjectID: donor.ID, RecordID: donorRoot.ID}, {ProjectID: world.project.ID, RecordID: root.ID}},
+		Plans: []domainplanning.CrossProjectPlanReference{{ProjectID: donor.ID, RecordID: donorRoot.ID}, {ProjectID: world.project.ID, RecordID: root.ID}},
 	}, http.StatusOK)
 	before := readUnfiltered(world.reader)
 	peer := requireGanttBar(t, before.PeerBars, "node", donorRoot.ID)

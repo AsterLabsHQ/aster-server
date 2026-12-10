@@ -199,7 +199,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if len(rules(second)) != 2 {
 		t.Fatal("the second create failed to inherit the full existing peer scope")
 	}
-	scope, err := repo.DiscoverRecordPlanScheduleScope(ctx, admin, main.ID, second.ID)
+	scope, err := store.PlanningForTest(repo).DiscoverRecordPlanScheduleScope(ctx, admin, main.ID, second.ID)
 	must(t, err)
 	if scope.Mode != "joint" || len(scope.Plans) != 4 {
 		t.Fatalf("automatic defaults did not join both created plans and their peers: %+v", scope)
@@ -208,7 +208,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	for _, plan := range scope.Plans {
 		plans = append(plans, plan.CrossProjectPlanReference)
 	}
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, admin, store.CrossProjectPlanScheduleInput{Plans: plans, AnchorDate: "2026-12-07", Direction: "forward"})
+	_, err = store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, admin, store.CrossProjectPlanScheduleInput{Plans: plans, AnchorDate: "2026-12-07", Direction: "forward"})
 	must(t, err)
 
 	must(t, definitionServiceForTest(repo).RemoveProjectMember(ctx, definitionActorForTest(admin), source.ID, operator.MemberID))

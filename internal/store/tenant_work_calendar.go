@@ -77,10 +77,6 @@ func defaultTenantWorkCalendar() TenantWorkCalendar {
 	}
 }
 
-func (s *Store) loadTenantWorkCalendar(ctx context.Context, tx *sql.Tx, tenantID string) (TenantWorkCalendar, error) {
-	return loadTenantWorkCalendarWithHolidays(ctx, tx, s.regionalHolidays, tenantID)
-}
-
 func loadTenantWorkCalendarWithHolidays(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, tenantID string) (TenantWorkCalendar, error) {
 	var calendar TenantWorkCalendar
 	var settings []byte

@@ -72,9 +72,9 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	}
 	apply := func() store.CrossProjectPlanScheduleApplyResult {
 		t.Helper()
-		preview, err := repo.PreviewCrossProjectPlanSchedule(ctx, operator, input)
+		preview, err := store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, operator, input)
 		must(t, err)
-		result, err := repo.ApplyCrossProjectPlanSchedule(ctx, operator, store.ApplyCrossProjectPlanScheduleInput{
+		result, err := store.PlanningForTest(repo).ApplyCrossProjectPlanSchedule(ctx, operator, store.ApplyCrossProjectPlanScheduleInput{
 			CrossProjectPlanScheduleInput: input, PreviewHash: preview.PreviewHash,
 		})
 		must(t, err)
@@ -93,15 +93,15 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 		return scheduleState{upstream: current, target: plan}
 	}
 	undo := func(actor store.Principal, id string) (store.CrossProjectPlanScheduleApplyResult, error) {
-		return repo.UndoCrossProjectPlanSchedule(ctx, actor, id)
+		return store.PlanningForTest(repo).UndoCrossProjectPlanSchedule(ctx, actor, id)
 	}
 	before := readState()
-	preview, err := repo.PreviewCrossProjectPlanSchedule(ctx, operator, input)
+	preview, err := store.PlanningForTest(repo).PreviewCrossProjectPlanSchedule(ctx, operator, input)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `ALTER TABLE cross_project_plan_schedule_applications
 		ADD CONSTRAINT reject_cross_plan_apply_receipt CHECK (false) NOT VALID`)
 	must(t, err)
-	_, err = repo.ApplyCrossProjectPlanSchedule(ctx, operator, store.ApplyCrossProjectPlanScheduleInput{
+	_, err = store.PlanningForTest(repo).ApplyCrossProjectPlanSchedule(ctx, operator, store.ApplyCrossProjectPlanScheduleInput{
 		CrossProjectPlanScheduleInput: input, PreviewHash: preview.PreviewHash,
 	})
 	if err == nil {

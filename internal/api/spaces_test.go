@@ -12,7 +12,6 @@ import (
 )
 
 type spaceTestStore struct {
-	Store
 	definitionTestService
 	actor  definition.Actor
 	space  string

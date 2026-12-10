@@ -22,7 +22,6 @@ import (
 )
 
 type recordImportTestStore struct {
-	Store
 	workitemqueryapi.Reader
 	templateProject string
 	templateTypeID  string
@@ -451,7 +450,6 @@ func (s *recordImportTestStore) RecordImportErrors(_ context.Context, _ domainim
 
 type recordImportStep4APIStore struct {
 	automationTestService
-	Store
 	notificationapi.Service
 	savedRule automationkit.AutomationRuleInput
 	notiQuery notification.MemberNotificationQuery

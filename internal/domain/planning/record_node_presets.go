@@ -1,13 +1,15 @@
-package store
+package planning
 
 import (
 	"context"
 	"database/sql"
+
+	"ones.local/backend/internal/definitionkit/configmodel"
 )
 
 // A published preset becomes an editable instance edge. Runtime always uses
 // these rows, even after an instance removes or retypes one of its presets.
-func insertRecordNodePresets(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, flow ProjectNodeFlow) error {
+func insertRecordNodePresets(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, flow configmodel.ProjectNodeFlow) error {
 	if len(flow.ActivityDependencies) == 0 {
 		return nil
 	}
@@ -27,9 +29,4 @@ func insertRecordNodePresets(ctx context.Context, tx *sql.Tx, tenantID, projectI
 		FROM unnest($4::text[], $5::text[], $6::text[], $7::boolean[]) AS p(target,predecessor,kind,schedule_linked)`,
 		tenantID, projectID, recordID, targets, predecessors, kinds, scheduleLinks)
 	return err
-}
-
-func presetNodeCompleted(state recordNodeState, current map[string]int, nodeID string) bool {
-	index, exists := current[nodeID]
-	return exists && state.Attempts[index].State == nodeCompleted
 }

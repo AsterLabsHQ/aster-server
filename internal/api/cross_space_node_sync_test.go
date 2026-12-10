@@ -11,7 +11,6 @@ import (
 )
 
 type crossSpaceNodeSyncHTTPTestStore struct {
-	Store
 	crossSpaceTestService
 	actor authz.Subject
 	path  [3]string
