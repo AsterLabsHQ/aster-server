@@ -10,7 +10,7 @@ import (
 	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 type tenantProfileTestStore struct {
@@ -21,7 +21,7 @@ type tenantProfileTestStore struct {
 }
 
 func (s *tenantProfileTestStore) TenantProfile(_ context.Context, actor authz.Subject) (domainidentity.TenantProfile, error) {
-	s.actor = store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID()}
+	s.actor = testworld.Actor{TenantID: actor.TenantID(), MemberID: actor.MemberID()}
 	s.calls++
 	return s.profile, nil
 }

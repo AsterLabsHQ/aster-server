@@ -24,10 +24,10 @@ param(
     [string]$Run = '',
     [string[]]$AllowedSkips = @(
         'ones.local/backend/cmd/ones/TestWebhookArchiveRecoveryFixture',
-        'ones.local/backend/internal/store/TestGlobalSearchRoughPerformanceOnPostgres',
-        'ones.local/backend/internal/store/TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres',
-        'ones.local/backend/internal/store/TestSearchWriteCostOnPostgres',
-        'ones.local/backend/internal/store/TestSearchUpdateWriteCostOnPostgres'
+        'ones.local/backend/internal/api/TestGlobalSearchRoughPerformanceOnPostgres',
+        'ones.local/backend/internal/api/TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres',
+        'ones.local/backend/internal/api/TestSearchWriteCostOnPostgres',
+        'ones.local/backend/internal/api/TestSearchUpdateWriteCostOnPostgres'
     ),
     [string[]]$RequiredTests = @(),
     [string]$ImageTag = 'ones-backend:local',
@@ -438,7 +438,7 @@ function Run-CheckSchema {
 
         $auditSqlPath = Join-Path (Join-Path $RepoRoot 'scripts') 'audit-postgres-schema.sql'
         $auditSql = [IO.File]::ReadAllText($auditSqlPath)
-        $baselineSqlPath = Join-Path $BackendPath (Join-Path 'internal' (Join-Path 'store' (Join-Path 'migrations' '0001_baseline.sql')))
+        $baselineSqlPath = Join-Path $BackendPath 'internal/platform/schema/migrations/0001_baseline.sql'
         $baselineCanonical = ([IO.File]::ReadAllText($baselineSqlPath)) -replace "`r`n", "`n"
         $expectedBaselineSha = Get-StringSha256 $baselineCanonical
 
@@ -533,7 +533,7 @@ GRANT CONNECT ON DATABASE $dbA TO $runtimeRole;
         Push-Location $BackendPath
         try {
             $env:ONES_DATABASE_URL = $rtDsnStr
-            # search-reindex executes store.CheckRuntimeSchema on startup and exits cleanly on an empty database.
+            # search-reindex executes schema.CheckRuntimeSchema on startup and exits cleanly on an empty database.
             & go run -mod=readonly ./cmd/ones search-reindex
             Assert-LastExitCode 'ones CLI CheckRuntimeSchema as unprivileged runtime role'
         } finally {
@@ -860,7 +860,7 @@ switch ($Task) {
                 $effectiveMode = if ([string]::IsNullOrWhiteSpace($env:ONES_TEST_DB_MODE)) { 'schema' } else { $env:ONES_TEST_DB_MODE.ToLowerInvariant() }
                 $pkgAllowedSkips = @($AllowedSkips)
                 if ($effectiveMode -notin @('template', 'template-wal', 'template-filecopy')) {
-                    $pkgAllowedSkips += 'ones.local/backend/internal/store/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
+                    $pkgAllowedSkips += 'ones.local/backend/internal/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
                 }
                 $extra = @('-p', '1', '-parallel', '2', '-timeout', '40m')
                 if (-not [string]::IsNullOrWhiteSpace($Run)) {
@@ -905,26 +905,18 @@ switch ($Task) {
                 Write-Output "Running full PostgreSQL regression (ONES_TEST_DB_MODE=$effectiveMode, externalDB=$(-not [string]::IsNullOrWhiteSpace($DatabaseUrl)))..."
 
                 $effectiveAllowedSkips = @($AllowedSkips)
-                $storeReqTests = @('ones.local/backend/internal/store/TestSchemaHarnessLifecycleAndResidualAuditOnPostgres')
+                $fixtureTests = @('ones.local/backend/internal/testworld/pgfixture/TestSchemaHarnessLifecycleAndResidualAuditOnPostgres')
                 if ($effectiveMode -in @('template', 'template-wal', 'template-filecopy')) {
-                    $storeReqTests += 'ones.local/backend/internal/store/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
+                    $fixtureTests += 'ones.local/backend/internal/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
                 } else {
-                    $effectiveAllowedSkips += 'ones.local/backend/internal/store/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
+                    $effectiveAllowedSkips += 'ones.local/backend/internal/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
                 }
 
                 Push-Location $BackendPath
                 try {
                     $allPkgs = @(& go list -mod=readonly ./...)
                     Assert-LastExitCode 'go list ./...'
-                    $storePkgs = @($allPkgs | Where-Object { $_ -match '/internal/store$' })
-                    $otherPkgs = @($allPkgs | Where-Object { $_ -notmatch '/internal/store$' })
-
-                    if ($storePkgs.Count -gt 0) {
-                        Invoke-GoTestJson $storePkgs @('-p', '1', '-parallel', '2', '-timeout', '40m') $true $storeReqTests $effectiveAllowedSkips
-                    }
-                    if ($otherPkgs.Count -gt 0) {
-                        Invoke-GoTestJson $otherPkgs @('-p', '1', '-parallel', '2', '-timeout', '40m') $true @() $effectiveAllowedSkips
-                    }
+                    Invoke-GoTestJson $allPkgs @('-p', '1', '-parallel', '2', '-timeout', '40m') $true $fixtureTests $effectiveAllowedSkips
                 } finally { Pop-Location }
 
                 $baseUri = [Uri]$activeDsn

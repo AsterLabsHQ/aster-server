@@ -40,7 +40,6 @@ import (
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 )
 
 // Config holds deployment-specific dependencies and settings for the HTTP surface.
@@ -236,12 +235,6 @@ func Register(server *kratoshttp.Server, cfg Config) error {
 	return nil
 }
 
-func (s service) authorize(entry authz.HTTPEntry, handle authorizationHTTPHandler) kratoshttp.HandlerFunc {
-	return s.authorizeAuthenticated(entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, _ authz.Subject) error {
-		return handle(ctx, authenticated.actor, authenticated.sessionToken)
-	})
-}
-
 func (s service) authorizeAuthenticated(
 	entry authz.HTTPEntry,
 	handle func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error,
@@ -253,12 +246,9 @@ func (s service) authorizeAuthenticated(
 		}
 		ctx.Response().Header().Set("Cache-Control", "no-store")
 		authenticated, err := s.authenticate(ctx, ctx.Request())
-		var subject authz.Subject
-		if err == nil {
-			subject, err = authenticated.actor.AuthorizationSubject()
-			if err != nil || !subject.MatchesCredential(authenticated.credential) {
-				err = identityapi.ErrUnauthenticated
-			}
+		subject := authenticated.subject
+		if err == nil && !subject.MatchesCredential(authenticated.credential) {
+			err = identityapi.ErrUnauthenticated
 		}
 		if errors.Is(err, identityapi.ErrUnauthenticated) {
 			ctx.Response().Header().Set("WWW-Authenticate", "Bearer")
@@ -267,8 +257,12 @@ func (s service) authorizeAuthenticated(
 		if err != nil {
 			return s.storeError(ctx, requestID, err)
 		}
-		authenticated.actor.RequestID = requestID
-		captureAccessLogActor(ctx, authenticated.actor)
+		authenticated.requestID = requestID
+		if subject.Kind() == authz.Installation {
+			captureAccessLogInstallation(ctx, subject.TenantID(), subject.ApplicationID(), subject.InstallationID())
+		} else {
+			captureAccessLogMember(ctx, subject.TenantID(), subject.MemberID())
+		}
 		allowed := entry.AllowsSubject(subject, authenticated.credential)
 		if !allowed && authenticated.credential == authz.CredentialInstallationToken {
 			return writeError(ctx, http.StatusForbidden, "application_operation_forbidden", "this operation requires a member identity")
@@ -301,10 +295,11 @@ type MemberOIDC = identityapi.MemberOIDC
 const MemberOIDCCallbackPath = identityapi.MemberOIDCCallbackPath
 
 type authenticatedHTTPRequest struct {
-	actor                   store.Principal
-	credential              authz.CredentialSet
-	sessionToken            string
-	installationTokenDigest [32]byte
+	subject      authz.Subject
+	bearer       authz.InstallationBearer
+	credential   authz.CredentialSet
+	sessionToken string
+	requestID    string
 }
 
 func (s service) authenticate(ctx context.Context, request *http.Request) (authenticatedHTTPRequest, error) {
@@ -318,8 +313,12 @@ func (s service) authenticate(ctx context.Context, request *http.Request) (authe
 		if err != nil {
 			return authenticatedHTTPRequest{}, err
 		}
+		subject, err := authz.NewMemberSubject(session.TenantID, session.MemberID)
+		if err != nil {
+			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
+		}
 		return authenticatedHTTPRequest{
-			actor:        store.Principal{TenantID: session.TenantID, MemberID: session.MemberID},
+			subject:      subject,
 			credential:   authz.CredentialMemberSession,
 			sessionToken: cookies[0].Value,
 		}, nil
@@ -339,25 +338,16 @@ func (s service) authenticate(ctx context.Context, request *http.Request) (authe
 			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 		}
 		authenticated.credential = authz.CredentialMemberToken
-		subject, resolutionErr := s.identity.ResolveMemberAccessToken(ctx, token)
-		err = resolutionErr
-		if err == nil {
-			if subject.Kind() != authz.Member {
-				return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
-			}
-			authenticated.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
-		}
+		authenticated.subject, err = s.identity.ResolveMemberAccessToken(ctx, token)
 	case strings.HasPrefix(token, domainopenplatform.ApplicationTokenPrefix):
 		if s.openPlatform == nil {
 			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 		}
 		authenticated.credential = authz.CredentialInstallationToken
-		authenticated.installationTokenDigest = sha256.Sum256([]byte(token))
-		bearer, resolutionErr := s.openPlatform.ResolveApplicationToken(ctx, token)
-		err = resolutionErr
+		authenticated.bearer, err = s.openPlatform.ResolveApplicationToken(ctx, token)
 		if err == nil {
-			authenticated.actor, err = store.PrincipalFromInstallationBearer(bearer)
-			if err != nil {
+			authenticated.subject = authenticated.bearer.Subject()
+			if authenticated.bearer.TokenDigest() != sha256.Sum256([]byte(token)) {
 				return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 			}
 		}
@@ -381,14 +371,10 @@ func (s service) health(ctx kratoshttp.Context) error {
 	return ctx.JSON(http.StatusOK, healthResult{Status: "ok"})
 }
 
-func (s service) applicationIdentity(ctx kratoshttp.Context, actor store.Principal) error {
-	bearer, err := actor.InstallationBearer()
+func (s service) applicationIdentity(ctx kratoshttp.Context, request authenticatedHTTPRequest) error {
+	identity, err := s.openPlatform.ApplicationIdentity(ctx, request.bearer)
 	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	identity, err := s.openPlatform.ApplicationIdentity(ctx, bearer)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
+		return s.storeError(ctx, request.requestID, err)
 	}
 	return ctx.JSON(http.StatusOK, identity)
 }

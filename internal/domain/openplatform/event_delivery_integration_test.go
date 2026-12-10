@@ -14,6 +14,7 @@ import (
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/testworld/pgfixture"
 	"ones.local/backend/internal/webhook"
 )
 
@@ -34,7 +35,7 @@ func newEventTestFixture(t *testing.T) eventTestFixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
-	conn := openOpenPlatformTestDB(t, ctx)
+	conn := pgfixture.Open(t, ctx)
 	service := openplatform.NewService(platformdb.NewTxManager(conn))
 	const tenant, project = "events-tenant", "events-project"
 	seedOpenPlatformTenant(t, ctx, conn, tenant)

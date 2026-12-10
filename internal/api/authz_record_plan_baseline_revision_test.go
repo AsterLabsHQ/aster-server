@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
 
@@ -14,7 +14,7 @@ func TestAuthorizationPlanBaselineHidesCaptureRecordRevisionOnPostgres(t *testin
 	world := newAuthzWorkItemWorld(t)
 	draft := world.http.definitionDraft(world.owner, world.project.ID)
 	definition := draft.read().Configuration
-	definition.Types[0].Baseline = &store.ProjectWorkItemBaselinePolicy{Enabled: true}
+	definition.Types[0].Baseline = &configmodel.ProjectWorkItemBaselinePolicy{Enabled: true}
 	draft.publish(draft.save(definition))
 
 	root := world.ticket("Shared plan with a baseline", "private note", "1", false)

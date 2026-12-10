@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type spaceAccessHTTPStore struct {
@@ -199,9 +199,9 @@ func TestSpaceAccessTransport(t *testing.T) {
 		!slices.Equal(data.updatedPolicy.ApproverMemberIDs, data.policy.ApproverMemberIDs) {
 		t.Fatalf("policy CAS token or approvers were not propagated: %+v %d %s", data.updatedPolicy, res.Code, res.Body)
 	}
-	data.err = &store.Error{Status: http.StatusConflict, Code: "stale_space_access_policy_revision"}
+	data.err = &errs.Error{Status: http.StatusConflict, Code: "stale_space_access_policy_revision"}
 	assertError(request(http.MethodPut, policyPath, testToken, replacePolicy), http.StatusConflict, "stale_space_access_policy_revision")
-	data.err = &store.Error{Status: http.StatusForbidden, Code: "space_admin_required"}
+	data.err = &errs.Error{Status: http.StatusForbidden, Code: "space_admin_required"}
 	assertError(request(http.MethodGet, policyPath, testToken, ""), http.StatusForbidden, "space_admin_required")
 	data.err = nil
 	res = request(http.MethodGet, requestPath, testToken, "")
@@ -219,9 +219,9 @@ func TestSpaceAccessTransport(t *testing.T) {
 		!strings.Contains(res.Body.String(), `"nextCursor":"next-page"`) {
 		t.Fatalf("pagination and filtered policy were not forwarded: %+v %d %s", data.query, res.Code, res.Body)
 	}
-	data.err = &store.Error{Status: http.StatusForbidden, Code: "space_access_request_review_forbidden"}
+	data.err = &errs.Error{Status: http.StatusForbidden, Code: "space_access_request_review_forbidden"}
 	assertError(request(http.MethodGet, requestPath+"?view=review", testToken, ""), http.StatusForbidden, "space_access_request_review_forbidden")
-	data.err = &store.Error{Status: http.StatusNotFound, Code: "space_access_request_unavailable"}
+	data.err = &errs.Error{Status: http.StatusNotFound, Code: "space_access_request_unavailable"}
 	assertError(request(http.MethodPost, requestPath, testToken, submitBody, "retry"), http.StatusNotFound, "space_access_request_unavailable")
 	data.err = nil
 
@@ -233,7 +233,7 @@ func TestSpaceAccessTransport(t *testing.T) {
 		!strings.Contains(res.Body.String(), `"reason":"协作"`) {
 		t.Fatalf("exact request detail did not use both scoped identifiers: %+v %d %s", data, res.Code, res.Body)
 	}
-	data.err = &store.Error{Status: http.StatusNotFound, Code: "space_access_request_not_found"}
+	data.err = &errs.Error{Status: http.StatusNotFound, Code: "space_access_request_not_found"}
 	assertError(request(http.MethodGet, detailPath, testToken, ""), http.StatusNotFound, "space_access_request_not_found")
 	data.err = nil
 	for index, body := range []string{`{"reason":"  协作  ","replacesRequestId":"prior-a"}`, submitBody} {
@@ -256,6 +256,6 @@ func TestSpaceAccessTransport(t *testing.T) {
 		!strings.Contains(res.Body.String(), `"decidedByMemberId":"reviewer"`) {
 		t.Fatalf("decision did not use the scoped path or response: %+v %d %s", data.decision, res.Code, res.Body)
 	}
-	data.err = &store.Error{Status: http.StatusNotFound, Code: "space_access_request_not_found"}
+	data.err = &errs.Error{Status: http.StatusNotFound, Code: "space_access_request_not_found"}
 	assertError(request(http.MethodPost, decidePath, testToken, decisionBody), http.StatusNotFound, "space_access_request_not_found")
 }

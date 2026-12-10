@@ -11,7 +11,8 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type spaceDepartmentGrantsHTTPStore struct {
@@ -50,7 +51,7 @@ func (s *spaceDepartmentGrantsHTTPStore) SpaceUserGroups(_ context.Context, _ de
 			{ID: "admin", Name: "管理员", MemberIDs: []string{"member"}, DepartmentIDs: s.response.AdminDepartmentIDs},
 			{ID: "member", Name: "成员", MemberIDs: []string{"member"}, DepartmentIDs: s.response.MemberDepartmentIDs},
 		},
-		CustomGroups: []store.TenantPermissionGroupSummary{},
+		CustomGroups: []identitycontract.TenantPermissionGroupSummary{},
 	}, nil
 }
 
@@ -95,7 +96,7 @@ func TestSpaceDepartmentGrantsTransport(t *testing.T) {
 	if result.Code != http.StatusOK || strings.TrimSpace(result.Body.String()) != empty || data.spaceID != "space-a" || data.actor.MemberID() != "member" {
 		t.Fatalf("initial grants did not preserve explicit empty arrays, revision zero and scope: %+v %d %s", data, result.Code, result.Body)
 	}
-	data.err = &store.Error{Status: http.StatusForbidden, Code: "space_admin_required", Message: "需要空间管理员权限"}
+	data.err = &errs.Error{Status: http.StatusForbidden, Code: "space_admin_required", Message: "需要空间管理员权限"}
 	assertError(request(http.MethodGet, grantPath, testToken, ""), http.StatusForbidden, "space_admin_required")
 	assertError(request(http.MethodPut, grantPath, testToken, empty), http.StatusForbidden, "space_admin_required")
 	data.err = nil
@@ -151,7 +152,7 @@ func TestSpaceDepartmentGrantsTransport(t *testing.T) {
 		!slices.Equal(directory.SystemGroups[0].DepartmentIDs, []string{department}) || !slices.Equal(directory.SystemGroups[1].DepartmentIDs, []string{department}) {
 		t.Fatalf("existing system roster endpoint omitted configured departments or revision: %d %s", listed.Code, listed.Body)
 	}
-	data.err = &store.Error{Status: http.StatusConflict, Code: "stale_space_department_grant_revision", Message: "部门授权已更新"}
+	data.err = &errs.Error{Status: http.StatusConflict, Code: "stale_space_department_grant_revision", Message: "部门授权已更新"}
 	assertError(request(http.MethodPut, grantPath, testToken, empty), http.StatusConflict, "stale_space_department_grant_revision")
 	data.err = nil
 	result = request(http.MethodPut, grantPath, testToken, strings.Replace(empty, `"revision":0`, `"revision":1`, 1))

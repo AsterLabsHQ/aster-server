@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
-	"ones.local/backend/internal/store"
 )
 
 func TestAuthorizationRecordImportHiddenMappingHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -16,10 +16,10 @@ func TestAuthorizationRecordImportHiddenMappingHTTPNoninterferenceOnPostgres(t *
 	const locked, hidden = "import-write-locked", "import-hidden-guess"
 
 	definition := draft.read().Configuration
-	definition.Fields = append(definition.Fields, store.ProjectField{
+	definition.Fields = append(definition.Fields, configmodel.ProjectField{
 		ID: locked, Key: locked, Name: "审核备注", Kind: "text",
 	})
-	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.ProjectFieldBinding{
+	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, configmodel.ProjectFieldBinding{
 		FieldID: locked, WriteRoleIDs: []string{"review-lead"},
 	})
 	draft.publish(draft.save(definition))
@@ -46,10 +46,10 @@ func TestAuthorizationRecordImportHiddenMappingHTTPNoninterferenceOnPostgres(t *
 	}
 
 	definition = draft.read().Configuration
-	definition.Fields = append(definition.Fields, store.ProjectField{
+	definition.Fields = append(definition.Fields, configmodel.ProjectField{
 		ID: hidden, Key: hidden, Name: "内部风控字段", Kind: "text",
 	})
-	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.ProjectFieldBinding{
+	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, configmodel.ProjectFieldBinding{
 		FieldID: hidden, ReadRoleIDs: []string{"review-lead"},
 	})
 	draft.publish(draft.save(definition))

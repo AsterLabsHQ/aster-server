@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"ones.local/backend/internal/definitionkit/configengine"
 	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -237,7 +238,7 @@ func compatibleRecordWorkflowMigrationApproval(previous, target recordFlowSnapsh
 		return false
 	}
 	if from.Completion == automaticNodeCompletion || to.Completion == automaticNodeCompletion {
-		return crossSpaceFlowAutomaticNode(from) && crossSpaceFlowAutomaticNode(to) &&
+		return configengine.CrossSpaceFlowAutomaticNode(from) && configengine.CrossSpaceFlowAutomaticNode(to) &&
 			origin.ClosedAt != nil && len(origin.Votes) == 0 && origin.MigrationDisposition != migratedNodeComplete
 	}
 	// Independently assigned owners belong to a record's workflow pin. A new

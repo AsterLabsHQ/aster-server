@@ -180,7 +180,7 @@ func (s *Service) runLocalRelatedViewAttach(ctx context.Context, actor Actor, pr
 			if err != nil {
 				return err
 			}
-			preview.Items[i], err = s.planRelatedViewFieldAdjustments(ctx, access, revision, recordID, view.source.Filter, !matches)
+			preview.Items[i], err = s.planRelatedViewFieldAdjustments(ctx, access, revision, recordID, view.source.Filter, nil, !matches)
 			if err != nil {
 				return err
 			}
@@ -363,8 +363,8 @@ func relatedViewAttachPreviewHash(actor Actor, projectID, recordID string, guard
 }
 
 type relatedViewAdjustmentLeaf struct {
-	field, operator string
-	value           json.RawMessage
+	field, kind, operator string
+	value                 json.RawMessage
 }
 
 func localAdjustmentLeaves(filter *RecordQueryFilter, leaves *[]relatedViewAdjustmentLeaf) bool {
@@ -385,9 +385,27 @@ func localAdjustmentLeaves(filter *RecordQueryFilter, leaves *[]relatedViewAdjus
 	return true
 }
 
-func relatedViewAdjustmentSearchAvailable(local *RecordQueryFilter, localFields map[string]configmodel.Field) bool {
+func portableAdjustmentLeaves(filter *crossspacekit.CrossSpaceRelatedViewFilter, leaves *[]relatedViewAdjustmentLeaf) bool {
+	if filter == nil {
+		return true
+	}
+	if filter.Any != nil || filter.AnchorFieldID != "" {
+		return false
+	}
+	if filter.All == nil {
+		*leaves = append(*leaves, relatedViewAdjustmentLeaf{field: filter.FieldKey, kind: filter.FieldKind, operator: filter.Operator, value: filter.Value})
+	}
+	for i := range filter.All {
+		if !portableAdjustmentLeaves(&filter.All[i], leaves) {
+			return false
+		}
+	}
+	return true
+}
+
+func relatedViewAdjustmentSearchAvailable(local *RecordQueryFilter, portable *crossspacekit.CrossSpaceRelatedViewFilter, localFields map[string]configmodel.Field) bool {
 	var leaves []relatedViewAdjustmentLeaf
-	if !localAdjustmentLeaves(local, &leaves) {
+	if !localAdjustmentLeaves(local, &leaves) || !portableAdjustmentLeaves(portable, &leaves) {
 		return false
 	}
 	for _, leaf := range leaves {
@@ -395,7 +413,10 @@ func relatedViewAdjustmentSearchAvailable(local *RecordQueryFilter, localFields 
 		case "eq", "is_empty":
 			return true
 		case "contains":
-			kind := localFields[leaf.field].Kind
+			kind := leaf.kind
+			if local != nil {
+				kind = localFields[leaf.field].Kind
+			}
 			if kind == "multi_select" || kind == "tags" {
 				return true
 			}
@@ -426,8 +447,8 @@ func relatedViewAdjustmentPatch(item RelatedViewAttachPreviewItem) ([]byte, erro
 }
 
 func relatedViewProspectiveFilterMatches(ctx context.Context, access recordAccess, item RelatedViewAttachPreviewItem,
-	local *recordLinkView) (bool, error) {
-	if local == nil || local.source.Filter == nil {
+	local *recordLinkView, portable *crossspacekit.CrossSpaceRelatedViewFilter) (bool, error) {
+	if (local == nil || local.source.Filter == nil) && portable == nil {
 		return true, nil
 	}
 	patch, err := relatedViewAdjustmentPatch(item)
@@ -439,6 +460,13 @@ func relatedViewProspectiveFilterMatches(ctx context.Context, access recordAcces
 	if local != nil {
 		workflowIDs = local.source.WorkflowIDs
 		filterJSON, err = compileLocalFilterNodes(local.source.Filter, local.fields)
+		if err != nil {
+			return false, err
+		}
+	}
+	var portableJSON any
+	if portable != nil {
+		portableJSON, err = compilePortableFilterNodes(portable)
 		if err != nil {
 			return false, err
 		}
@@ -457,14 +485,17 @@ func relatedViewProspectiveFilterMatches(ctx context.Context, access recordAcces
 		AND (COALESCE(cardinality($7::text[]), 0) = 0 OR r.flow_key = ANY($7::text[]))
 		AND ($8::jsonb IS NULL OR (`+sqlLocalFilterInlinePrefix+`$8::jsonb`+sqlLocalFilterInlineMid1+
 		authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(3), authzsql.Param(4))+
-		sqlLocalFilterInlineSuffix+`)))`,
+		sqlLocalFilterInlineSuffix+`))
+		AND ($9::jsonb IS NULL OR (`+sqlPortableFilterInlinePrefix+`$9::jsonb`+sqlPortableFilterInlineMid1+
+		authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("portable_field"), authzsql.Param(3), authzsql.Param(4))+
+		sqlPortableFilterInlineSuffix+`)))`,
 		access.actor.TenantID(), access.projectID, access.memberID(), access.admin, item.RecordID, string(patch),
-		workflowIDs, filterJSON).Scan(&matches)
+		workflowIDs, filterJSON, portableJSON).Scan(&matches)
 	return matches, err
 }
 
 func (s *Service) planRelatedViewFieldAdjustments(ctx context.Context, access recordAccess, revision int64, recordID string,
-	local *RecordQueryFilter, needsAdjustment bool) (RelatedViewAttachPreviewItem, error) {
+	local *RecordQueryFilter, portable *crossspacekit.CrossSpaceRelatedViewFilter, needsAdjustment bool) (RelatedViewAttachPreviewItem, error) {
 	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
 		return RelatedViewAttachPreviewItem{}, err
 	}
@@ -488,7 +519,7 @@ func (s *Service) planRelatedViewFieldAdjustments(ctx context.Context, access re
 		return item, nil
 	}
 	var leaves []relatedViewAdjustmentLeaf
-	if !localAdjustmentLeaves(local, &leaves) {
+	if !localAdjustmentLeaves(local, &leaves) || !portableAdjustmentLeaves(portable, &leaves) {
 		return RelatedViewAttachPreviewItem{}, unsupportedRelatedViewAdjustment()
 	}
 	fields, err := loadTypeOrderedFields(ctx, access.tx, access.actor.TenantID(), access.projectID, record.TypeID)
@@ -499,7 +530,7 @@ func (s *Service) planRelatedViewFieldAdjustments(ctx context.Context, access re
 	if err != nil {
 		return RelatedViewAttachPreviewItem{}, err
 	}
-	changes, err := relatedViewAdjustmentChanges(fields, record.Values, readable, leaves)
+	changes, err := relatedViewAdjustmentChanges(fields, record.Values, readable, leaves, portable != nil)
 	if err != nil {
 		return RelatedViewAttachPreviewItem{}, err
 	}
@@ -514,19 +545,24 @@ func (s *Service) planRelatedViewFieldAdjustments(ctx context.Context, access re
 }
 
 func relatedViewAdjustmentChanges(fields []configmodel.Field, values map[string]json.RawMessage, readable map[string]bool,
-	leaves []relatedViewAdjustmentLeaf) ([]RelatedViewFieldAdjustment, error) {
-	lookup := indexBy(fields, func(field configmodel.Field) string { return field.ID })
+	leaves []relatedViewAdjustmentLeaf, portable bool) ([]RelatedViewFieldAdjustment, error) {
+	lookup := indexBy(fields, func(field configmodel.Field) string {
+		if portable {
+			return field.Key
+		}
+		return field.ID
+	})
 	planned := make(map[string]json.RawMessage)
 	for _, leaf := range leaves {
 		field, ok := lookup[leaf.field]
-		if !ok || !fieldReadableByID(readable, field.ID) {
+		if !ok || (portable && field.Kind != leaf.kind) || !fieldReadableByID(readable, field.ID) {
 			return nil, fieldWriteForbidden()
 		}
 		current, ok := planned[field.ID]
 		if !ok {
 			current = values[field.ID]
 		}
-		next, err := relatedViewAdjustmentValue(field, current, leaf)
+		next, err := relatedViewAdjustmentValue(field, current, leaf, portable)
 		if err != nil {
 			return nil, err
 		}
@@ -564,7 +600,10 @@ func sameRelatedViewAdjustmentValue(before, after json.RawMessage) bool {
 	return firstErr == nil && secondErr == nil && bytes.Equal(first, second)
 }
 
-func relatedViewAdjustmentValue(field configmodel.Field, current json.RawMessage, leaf relatedViewAdjustmentLeaf) (json.RawMessage, error) {
+func relatedViewAdjustmentValue(field configmodel.Field, current json.RawMessage, leaf relatedViewAdjustmentLeaf, portable bool) (json.RawMessage, error) {
+	if portable && portableRelatedViewChoiceAlreadyMatches(field, current, leaf) {
+		return nil, nil
+	}
 	switch leaf.operator {
 	case "is_empty":
 		if recordValueCleared(current) || ((field.Kind == "text" || field.Kind == "rich_text") && bytes.Equal(current, []byte(`""`))) ||
@@ -573,13 +612,41 @@ func relatedViewAdjustmentValue(field configmodel.Field, current json.RawMessage
 		}
 		return json.RawMessage(`null`), nil
 	case "eq":
+		if portable && field.Kind == "select" {
+			value, err := relatedViewChoiceID(field, leaf.value)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(value)
+		}
+		if portable && field.Kind == "multi_select" {
+			var labels []json.RawMessage
+			if err := json.Unmarshal(leaf.value, &labels); err != nil {
+				return nil, unsupportedRelatedViewAdjustment()
+			}
+			ids := make([]string, 0, len(labels))
+			for _, label := range labels {
+				id, err := relatedViewChoiceID(field, label)
+				if err != nil || slices.Contains(ids, id) {
+					return nil, unsupportedRelatedViewAdjustment()
+				}
+				ids = append(ids, id)
+			}
+			return json.Marshal(ids)
+		}
 		return bytes.Clone(leaf.value), nil
 	case "contains":
 		if field.Kind != "multi_select" && field.Kind != "tags" {
 			return nil, nil
 		}
 		var item string
-		if json.Unmarshal(leaf.value, &item) != nil {
+		if portable && field.Kind == "multi_select" {
+			id, err := relatedViewChoiceID(field, leaf.value)
+			if err != nil {
+				return nil, err
+			}
+			item = id
+		} else if json.Unmarshal(leaf.value, &item) != nil {
 			return nil, unsupportedRelatedViewAdjustment()
 		}
 		var values []string
@@ -593,6 +660,52 @@ func relatedViewAdjustmentValue(field configmodel.Field, current json.RawMessage
 	default:
 		return nil, nil
 	}
+}
+
+func portableRelatedViewChoiceAlreadyMatches(field configmodel.Field, current json.RawMessage, leaf relatedViewAdjustmentLeaf) bool {
+	if (field.Kind != "select" && field.Kind != "multi_select") ||
+		(leaf.operator != "eq" && leaf.operator != "contains") || recordValueCleared(current) {
+		return false
+	}
+	ids := choiceFieldOptions(field, current)
+	if ids == nil {
+		return false
+	}
+	options := indexBy(field.Options, func(option configmodel.Option) string { return option.ID })
+	labels := make([]string, 0, len(ids))
+	for _, id := range ids {
+		option, exists := options[id]
+		if !exists {
+			return false
+		}
+		labels = append(labels, option.Label)
+	}
+	if leaf.operator == "contains" || field.Kind == "select" {
+		var value string
+		return json.Unmarshal(leaf.value, &value) == nil && slices.Contains(labels, value)
+	}
+	var expected []string
+	return json.Unmarshal(leaf.value, &expected) == nil && slices.Equal(labels, expected)
+}
+
+func relatedViewChoiceID(field configmodel.Field, jsonLabel json.RawMessage) (string, error) {
+	var label string
+	if json.Unmarshal(jsonLabel, &label) != nil {
+		return "", unsupportedRelatedViewAdjustment()
+	}
+	var id string
+	for _, choice := range field.Options {
+		if choice.Label == label {
+			if id != "" {
+				return "", unsupportedRelatedViewAdjustment()
+			}
+			id = choice.ID
+		}
+	}
+	if id == "" {
+		return "", unsupportedRelatedViewAdjustment()
+	}
+	return id, nil
 }
 
 func (s *Service) writeRelatedViewFieldAdjustments(ctx context.Context, access recordAccess, item RelatedViewAttachPreviewItem, dryRun bool) error {

@@ -6,9 +6,9 @@
 go test -mod=readonly -count=1 ./internal/archguard
 ```
 
-`TestArchitecture` 先用 `go list -json` 检查 `L1` 技术设施、`L2` 共享内核、`L3` 领域包、`L4` 用例与查询、`L5` HTTP 接入与组装的依赖方向。同层依赖需要登记到明确的包对。`internal/store` 的存量访问登记到现存组合入口，架构门禁追踪受管包直接或传递的 Store 依赖。测试导入也参与检查。`internal`、`cmd` 和 `api` 保持在后端模块内，嵌套 Go 模块会使门禁失败。Go 包与代码按当前 `GOOS`、`GOARCH`、CGO 和 Go 默认构建标签选择，在不同部署目标上分别运行可覆盖目标专用文件。
+`TestArchitecture` 先用 `go list -json` 检查 `L1` 技术设施、`L2` 共享内核、`L3` 领域包、`L4` 用例与查询、`L5` HTTP 接入与组装的依赖方向。同层依赖需要登记到明确的包对。架构门禁要求退役路径 `internal/store` 保持删除，并拦截生产代码和测试对该路径的直接或传递依赖。测试夹具的必要跨层依赖按包对登记。`internal`、`cmd` 和 `api` 保持在后端模块内，嵌套 Go 模块会使门禁失败。Go 包与代码按当前 `GOOS`、`GOARCH`、CGO 和 Go 默认构建标签选择，在不同部署目标上分别运行可覆盖目标专用文件。
 
-第二道检查读取 [冻结表归属登记](table-ownership-frozen.yaml) 与 [活跃写路径迁移登记](active-write-paths.yaml)，从当前工作树重新解析 PostgreSQL 基线与 `internal/store`、`internal/domain` 维护写路径。它同时核对 [当前表归属](table-ownership.yaml) 和冻结登记允许的变动，包括 15 个已迁出的 Tier C 触发器。Tier A、Tier B 的定义与原有副作用逐项核对。迁出 `internal/store` 的维护写路径需要登记，并由表所有者对应的受管包执行。受管生产代码按 Go 类型识别 `database/sql` 和 pgx 执行入口，检查写入目标、已登记函数的传递写入及 `CopyFrom` 的目标表。
+第二道检查读取 [冻结表归属登记](table-ownership-frozen.yaml) 与 [活跃写路径迁移登记](active-write-paths.yaml)，从当前工作树重新解析 `internal/platform/schema` 的 PostgreSQL 基线、该包的引导写路径和领域维护写路径。它同时核对 [当前表归属](table-ownership.yaml) 和冻结登记允许的变动，包括 15 个已迁出的 Tier C 触发器。Tier A、Tier B 的定义与原有副作用逐项核对。维护写路径由表所有者对应的受管包执行。Schema 包的基线与演示 SQL 从固定文件嵌入，运行时探针仅查询经标识符转义的 `runtime_schema_status` 视图。受管生产代码按 Go 类型识别 `database/sql` 和 pgx 执行入口，检查写入目标、已登记函数的传递写入及 `CopyFrom` 的目标表。
 
 门禁可以解析 Go 常量、由已知片段拼接的语句，以及初始化后未重新赋值或取地址的局部变量。登记的 `authzsql` 构造器可进入 `WHERE`、`ON`、`HAVING`、`WHEN` 或布尔运算符后的谓词位置。解析时检验片段保留为独立词法单元，引号、注释、表名等位置会被拒绝。无法解析的运行期语句、驱动预编译名、批次执行和表名会在调用行报错。数据库运行角色继续控制部署时的真实写权限。
 
@@ -24,6 +24,6 @@ go test -mod=readonly -count=1 ./internal/archguard
 - `platform/db` 提供事务、保存点、重试与已取得结果的扫描。受管包的边界使用具体业务操作或有类型的查询接口。架构自测已覆盖已知驱动入口，自定义签名和闭包仍需通过接口设计与代码评审核查。
 - 同层依赖只登记实际需要的单向包对。`usecase` 禁止直接执行 SQL，跨域事务调用由表所有者实现的命令。
 
-`cmd/archmap -check` 从冻结提交复算结构清单。对当前结构的获准变更，[`active_schema`](active-write-paths.yaml) 记录 SQL 文件的规范化 SHA-256 和具体外键动作。架构门禁将登记的变更应用到冻结清单，再比对当前结构和摘要。PG 17 运行角色测试验证历史表的写权限。
+`cmd/archmap -check` 分别从冻结提交与当前工作树重算结构清单。对当前结构的获准变更，[`active_schema`](active-write-paths.yaml) 记录 SQL 文件的规范化 SHA-256 和具体外键动作。架构门禁将登记的变更应用到冻结清单，再比对当前结构和摘要。PG 17 运行角色测试验证历史表的写权限。
 
-Wave B 移除 Tier C 触发器或引入增量迁移时，需要继续核对触发器、外键完整定义和有效状态，覆盖 `MATCH` 与 `NOT VALID`，并用删除或定义变更的负向用例验证门禁。
+Wave B 已将 Tier C 业务副作用移入 Go 事务。后续改动继续核对触发器、外键完整定义和有效状态，覆盖 `MATCH` 与 `NOT VALID`，并用删除或定义变更的负向用例验证门禁。

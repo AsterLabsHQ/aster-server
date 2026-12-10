@@ -153,10 +153,7 @@ type ViewPage struct {
 }
 
 // MetricDateRange specifies an inclusive YYYY-MM-DD date window.
-type MetricDateRange struct {
-	StartDate string `json:"startDate"`
-	EndDate   string `json:"endDate"`
-}
+type MetricDateRange = viewskit.PanoramaMetricDateRange
 
 // WorkCalendarDay describes whether one calendar day is a working day.
 type WorkCalendarDay struct {
@@ -167,24 +164,10 @@ type WorkCalendarDay struct {
 }
 
 // WorkloadTimelineNodeFilter restricts workload projection for a source to selected workflow nodes.
-type WorkloadTimelineNodeFilter struct {
-	ProjectID string   `json:"projectId"`
-	TypeID    string   `json:"typeId"`
-	NodeIDs   []string `json:"nodeIds"`
-}
+type WorkloadTimelineNodeFilter = viewskit.PanoramaWorkloadTimelineNodeFilter
 
 // WorkloadTimelineDefaults stores saved workload timeline query preferences on a panorama view.
-type WorkloadTimelineDefaults struct {
-	Scope                 string                       `json:"scope,omitempty"`
-	TeamIDs               []string                     `json:"teamIds,omitempty"`
-	MemberIDs             []string                     `json:"memberIds,omitempty"`
-	IncludeDirectSubtasks bool                         `json:"includeDirectSubtasks,omitempty"`
-	IncludeUnscheduled    bool                         `json:"includeUnscheduled,omitempty"`
-	IncludeNodeTasks      bool                         `json:"includeNodeTasks,omitempty"`
-	OnlyScheduledMembers  bool                         `json:"onlyScheduledMembers,omitempty"`
-	NodeFilters           []WorkloadTimelineNodeFilter `json:"nodeFilters,omitempty"`
-	MemberSort            string                       `json:"memberSort,omitempty"`
-}
+type WorkloadTimelineDefaults = viewskit.PanoramaWorkloadTimelineDefaults
 
 // WorkloadTimelineInput specifies parameters for QueryPanoramaWorkloadTimeline and QuerySpaceWorkloadTimeline.
 type WorkloadTimelineInput struct {
@@ -326,30 +309,17 @@ type WorkloadSourceNode struct {
 // Shared view, column, and option representations.
 
 // ViewSource identifies one (project, work item type) source and optional filter.
-type ViewSource struct {
-	ProjectID string             `json:"projectId"`
-	TypeID    string             `json:"typeId"`
-	Filter    *RecordQueryFilter `json:"filter,omitempty"`
-}
+type ViewSource = viewskit.PanoramaViewSource
 
 type viewSource = ViewSource
 
 // ViewColumnMapping maps a panorama or cross-project column to a project type field.
-type ViewColumnMapping struct {
-	ProjectID string `json:"projectId"`
-	TypeID    string `json:"typeId"`
-	FieldID   string `json:"fieldId"`
-}
+type ViewColumnMapping = viewskit.PanoramaViewColumnMapping
 
 type viewColumnMapping = ViewColumnMapping
 
 // ViewColumn defines one mapped column on a panorama or cross-project source.
-type ViewColumn struct {
-	ID             string              `json:"id"`
-	Name           string              `json:"name"`
-	Mappings       []ViewColumnMapping `json:"mappings,omitempty"`
-	OperationsKind string              `json:"operationsKind,omitempty"`
-}
+type ViewColumn = viewskit.PanoramaViewColumn
 
 type viewColumn = ViewColumn
 

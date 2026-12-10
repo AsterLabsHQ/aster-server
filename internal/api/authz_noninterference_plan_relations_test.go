@@ -6,22 +6,24 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	definition := authzPlanDeliverableRelationDefinition()
 	project := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor,
-		store.CreateProjectInput{Name: "Plan relation observation", SpaceID: world.project.SpaceID}, definition)).require(t)
+		configmodel.CreateProjectInput{Name: "Plan relation observation", SpaceID: world.project.SpaceID}, definition)).require(t)
 	authzWorldResult(newDefinitionTestService(world.db, world.identity).SetProjectMember(world.ctx, definitionActorForAPITest(t, world.admin), project.ID, world.editor.MemberID, "editor")).require(t)
 	projectPath := "/open/v1/projects/" + project.ID
 
-	createPeer := func(t *testing.T, title, visibility string) store.Record {
+	createPeer := func(t *testing.T, title, visibility string) workitemkit.Record {
 		t.Helper()
-		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, store.CreateRecordInput{
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, workitemkit.CreateWorkItemInput{
 			TypeID: "artifact", Title: title, Values: map[string]json.RawMessage{"private-artifact": json.RawMessage(visibility)},
 		}, "")).require(t)
 	}
@@ -32,20 +34,20 @@ func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *t
 
 	for _, port := range definition.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Relations {
 		t.Run(port.Direction, func(t *testing.T) {
-			root := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, store.CreateRecordInput{
+			root := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, workitemkit.CreateWorkItemInput{
 				TypeID: "delivery", Title: "Delivery plan",
 				RoleAssignments: map[string][]string{"planner": {world.editor.MemberID}},
 			}, "")).require(t)
 			path := projectPath + "/records/" + root.ID + "/plan"
-			addLink := func(peer store.Record) {
+			addLink := func(peer workitemkit.Record) {
 				t.Helper()
-				link := store.Link{RelationID: port.RelationID, SourceID: root.ID, TargetID: peer.ID}
+				link := workitemkit.Link{RelationID: port.RelationID, SourceID: root.ID, TargetID: peer.ID}
 				if port.Direction == "inbound" {
 					link.SourceID, link.TargetID = link.TargetID, link.SourceID
 				}
 				authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), project.ID, link)).require(t)
 			}
-			checkPlan := func(label, auth string, peers ...store.Record) []testworld.Response {
+			checkPlan := func(label, auth string, peers ...workitemkit.Record) []testworld.Response {
 				t.Helper()
 				pages := captureAuthzWorld(t, label, world.get(auth, path), http.StatusOK, 1)
 				relation := authzPlanDeliverableRelation(t, pages[0].Body, root.ID, port)
@@ -53,7 +55,7 @@ func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *t
 					t.Fatalf("%s: wrong target type or number of visible endpoints: %+v", label, relation)
 				}
 				for _, peer := range peers {
-					if !slices.ContainsFunc(relation.Targets, func(endpoint store.RecordLinkEndpoint) bool {
+					if !slices.ContainsFunc(relation.Targets, func(endpoint crossspacekit.RecordLinkEndpoint) bool {
 						return endpoint.ID == peer.ID && endpoint.Title == peer.Title && endpoint.TypeID == peer.TypeID
 					}) {
 						t.Fatalf("%s: missing visible endpoint %s in %+v", label, peer.ID, relation)
@@ -78,7 +80,7 @@ func TestAuthorizationPlanDeliverableRelationsHTTPNoninterferenceOnPostgres(t *t
 	}
 }
 
-func authzPlanDeliverableRelation(t *testing.T, body []byte, rootID string, port store.ProjectPlanDeliverableRelation) domainplanning.RecordPlanDeliverableRelation {
+func authzPlanDeliverableRelation(t *testing.T, body []byte, rootID string, port configmodel.ProjectPlanDeliverableRelation) domainplanning.RecordPlanDeliverableRelation {
 	t.Helper()
 	var plan domainplanning.RecordPlan
 	if err := json.Unmarshal(body, &plan); err != nil {
@@ -98,39 +100,39 @@ func authzPlanDeliverableRelation(t *testing.T, body []byte, rootID string, port
 	return domainplanning.RecordPlanDeliverableRelation{}
 }
 
-func authzPlanDeliverableRelationDefinition() store.ProjectDefinition {
+func authzPlanDeliverableRelationDefinition() configmodel.ProjectDefinition {
 	const forward, reverse = "deliver-artifact", "artifact-for-delivery"
-	return store.ProjectDefinition{
-		Types: []store.ProjectWorkItemType{
+	return configmodel.ProjectDefinition{
+		Types: []configmodel.ProjectWorkItemType{
 			{ID: "delivery", Key: "delivery", Name: "Delivery", RoleIDs: []string{"planner"},
 				WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow"},
 			{ID: "artifact", Key: "artifact", Name: "Artifact",
-				FieldBindings: []store.ProjectFieldBinding{{FieldID: "private-artifact"}},
-				VisibilityRules: []store.WorkItemVisibilityRule{{ID: "private-artifacts", Name: "Restrict private artifacts",
-					Match: "all", Participants: true, Conditions: []store.WorkItemVisibilityCondition{{
+				FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "private-artifact"}},
+				VisibilityRules: []configmodel.WorkItemVisibilityRule{{ID: "private-artifacts", Name: "Restrict private artifacts",
+					Match: "all", Participants: true, Conditions: []configmodel.WorkItemVisibilityCondition{{
 						FieldID: "private-artifact", Operator: "equals", Value: json.RawMessage("true"),
 					}},
 				}}},
 		},
-		Fields: []store.ProjectField{{ID: "private-artifact", Key: "private-artifact", Name: "Private artifact", Kind: "boolean"}},
-		Roles:  []store.ProjectRoleDefinition{{ID: "planner", Key: "planner", Name: "Delivery planner"}},
-		Relations: []store.Relation{
+		Fields: []configmodel.ProjectField{{ID: "private-artifact", Key: "private-artifact", Name: "Private artifact", Kind: "boolean"}},
+		Roles:  []configmodel.ProjectRoleDefinition{{ID: "planner", Key: "planner", Name: "Delivery planner"}},
+		Relations: []configmodel.Relation{
 			{ID: forward, Name: "Deliverables", ReverseName: "Delivery", SourceTypeID: "delivery", TargetTypeID: "artifact"},
 			{ID: reverse, Name: "Delivery", ReverseName: "Incoming deliverables", SourceTypeID: "artifact", TargetTypeID: "delivery"},
 		},
-		Workflows: []store.ProjectWorkflow{{
+		Workflows: []configmodel.ProjectWorkflow{{
 			ID: "delivery-flow", Key: "delivery-flow", Name: "Delivery workflow", InitialStatusID: "queued",
-			Statuses: []store.WorkflowStatus{
+			Statuses: []configmodel.WorkflowStatus{
 				{ID: "queued", Name: "Queued", Category: "todo"},
 				{ID: "running", Name: "Running", Category: "in_progress"},
 				{ID: "done", Name: "Done", Category: "done"},
 			},
-			NodeFlow: &store.ProjectNodeFlow{
+			NodeFlow: &configmodel.ProjectNodeFlow{
 				StartNodeID: "deliver", InProgressStatusID: "running", CompletedStatusID: "done",
-				PlanDraftPermissions: &store.ProjectPlanDraftPermissions{EditRoleIDs: []string{"planner"}},
-				Nodes: []store.ProjectWorkflowNode{{
+				PlanDraftPermissions: &configmodel.ProjectPlanDraftPermissions{EditRoleIDs: []string{"planner"}},
+				Nodes: []configmodel.ProjectWorkflowNode{{
 					ID: "deliver", Name: "Deliver", Completion: "any", RoleIDs: []string{"planner"},
-					PlanDeliverables: &store.ProjectPlanDeliverables{Relations: []store.ProjectPlanDeliverableRelation{
+					PlanDeliverables: &configmodel.ProjectPlanDeliverables{Relations: []configmodel.ProjectPlanDeliverableRelation{
 						{RelationID: forward, Direction: "outbound"},
 						{RelationID: reverse, Direction: "inbound"},
 					}},

@@ -156,11 +156,17 @@ func TestOrganizationDirectoryAvoidsGroupLockInversionOnPostgres(t *testing.T) {
 	directory, err := service.ReplaceOrganizationDirectory(ctx, admin, "initial", input)
 	mustIdentity(t, err)
 
-	const firstGroupID, secondGroupID = "first-group", "second-group"
-	execIdentity(t, ctx, db, `INSERT INTO tenant_permission_groups (tenant_id,id,name) VALUES
-		($1,$2,'First group'),($1,$3,'Second group')`, tenantID, firstGroupID, secondGroupID)
-	execIdentity(t, ctx, db, `INSERT INTO tenant_permission_group_departments (tenant_id,group_id,department_id)
-		VALUES ($1,$2,$4),($1,$3,$4)`, tenantID, firstGroupID, secondGroupID, directory.Departments[0].ID)
+	departmentIDs := []string{directory.Departments[0].ID}
+	first, err := service.CreateTenantPermissionGroup(ctx, admin, "first-group", identity.CreateTenantPermissionGroupInput{
+		Name: "First group", DepartmentIDs: &departmentIDs,
+	})
+	mustIdentity(t, err)
+	second, err := service.CreateTenantPermissionGroup(ctx, admin, "second-group", identity.CreateTenantPermissionGroupInput{
+		Name: "Second group", DepartmentIDs: &departmentIDs,
+	})
+	mustIdentity(t, err)
+	groups := []string{first.ID, second.ID}
+	slices.Sort(groups)
 
 	reader, err := db.BeginTx(ctx, nil)
 	mustIdentity(t, err)
@@ -173,7 +179,7 @@ func TestOrganizationDirectoryAvoidsGroupLockInversionOnPostgres(t *testing.T) {
 	}
 	// Authorization can hold the higher ID before checking the lower one.
 	// The directory writer must roll back its ordered attempt to release the lower lock.
-	lock(secondGroupID)
+	lock(groups[1])
 	input.Revision = directory.Revision
 	input.Departments[0].MemberIDs = []string{}
 	done := make(chan error, 1)
@@ -188,7 +194,7 @@ func TestOrganizationDirectoryAvoidsGroupLockInversionOnPostgres(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("directory write never attempted the contended group lock")
 	}
-	lock(firstGroupID)
+	lock(groups[0])
 	mustIdentity(t, reader.Commit())
 	select {
 	case err := <-done:
@@ -199,7 +205,7 @@ func TestOrganizationDirectoryAvoidsGroupLockInversionOnPostgres(t *testing.T) {
 	var remaining int
 	mustIdentity(t, db.QueryRowContext(ctx, `SELECT count(*) FROM tenant_permission_group_effective_members
 		WHERE tenant_id=$1 AND group_id=ANY($2::text[]) AND member_id=$3`,
-		tenantID, []string{firstGroupID, secondGroupID}, memberID).Scan(&remaining))
+		tenantID, groups, memberID).Scan(&remaining))
 	if remaining != 0 {
 		t.Fatalf("permission membership survived directory revocation: %d groups", remaining)
 	}

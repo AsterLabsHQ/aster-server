@@ -918,6 +918,8 @@ type crossSpaceLinkRecord struct {
 	crossspacekit.CrossSpaceRecordEndpoint
 	flowKey        string
 	businessLineID string
+	draftValues    []byte
+	draftPathLinks []byte
 	typeDisabled   bool
 }
 

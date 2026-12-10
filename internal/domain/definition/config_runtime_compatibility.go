@@ -481,6 +481,10 @@ func readTemplateUpgradeProjectViewsTx(ctx context.Context, scope configScope) (
 }
 
 func readViewCatalogAtReleaseTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewskit.SavedView, types map[string]Type, definition *ProjectDefinition) (configengine.ViewCatalog, error) {
+	return readViewCatalogAtRelease(ctx, tx, tenantID, projectID, views, types, definition, false)
+}
+
+func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewskit.SavedView, types map[string]Type, definition *ProjectDefinition, requireReferencedHistory bool) (configengine.ViewCatalog, error) {
 	result := configengine.ViewCatalog{Definition: definition, Types: types, WorkflowStatuses: configengine.ViewWorkflowStatuses(definition)}
 	var withAssignee bool
 	var lineIDs []string
@@ -496,7 +500,7 @@ func readViewCatalogAtReleaseTx(ctx context.Context, tx *sql.Tx, tenantID, proje
 		}
 	}
 	if len(unresolved) > 0 {
-		historical, err := historicalViewStatusesTx(ctx, tx, tenantID, projectID, unresolved)
+		historical, err := historicalViewStatusesTx(ctx, tx, tenantID, projectID, unresolved, requireReferencedHistory)
 		if err != nil {
 			return configengine.ViewCatalog{}, err
 		}
@@ -538,12 +542,16 @@ func readViewCatalogAtReleaseTx(ctx context.Context, tx *sql.Tx, tenantID, proje
 	return result, nil
 }
 
-func historicalViewStatusesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, typeIDs []string) (map[string]map[string]bool, error) {
+func historicalViewStatusesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, typeIDs []string, requireReferencedHistory bool) (map[string]map[string]bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT flow.type_id, status.item->>'id'
 		FROM project_record_flows flow
 		CROSS JOIN LATERAL jsonb_array_elements(COALESCE(flow.snapshot->'statuses', '[]'::jsonb)) status(item)
 		WHERE flow.tenant_id = $1 AND flow.project_id = $2 AND flow.type_id = ANY($3::text[])
-			AND status.item->>'id' IS NOT NULL`, tenantID, projectID, typeIDs)
+			AND status.item->>'id' IS NOT NULL
+			AND (NOT $4::boolean OR EXISTS (SELECT 1 FROM records r WHERE
+				(r.tenant_id,r.project_id,r.type_id,r.flow_config_revision,r.flow_key)=
+				(flow.tenant_id,flow.project_id,flow.type_id,flow.config_revision,flow.flow_key) AND r.archived_at IS NULL))`,
+		tenantID, projectID, typeIDs, requireReferencedHistory)
 	type statusPair struct{ typeID, statusID string }
 	pairs, err := querySpaceRows(rows, err, func(row scanner) (statusPair, error) {
 		var p statusPair

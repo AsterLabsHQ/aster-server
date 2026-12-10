@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type spaceAuditHTTPStore struct {
@@ -106,12 +106,12 @@ func TestSpaceAuditTransport(t *testing.T) {
 		data.query.To != nil || data.spaceID != "space-a" || data.actor.MemberID() != "member" || data.actor.RequestID == "" {
 		t.Fatalf("default list was not normalized or scoped: query=%+v actor=%+v status=%d %s", data.query, data.actor, res.Code, res.Body)
 	}
-	data.err = &store.Error{Status: http.StatusForbidden, Code: "space_admin_required", Message: "需要空间管理员权限"}
+	data.err = &errs.Error{Status: http.StatusForbidden, Code: "space_admin_required", Message: "需要空间管理员权限"}
 	assertError(request(path, testToken), http.StatusForbidden, "space_admin_required")
 	assertError(request(eventPath, testToken), http.StatusForbidden, "space_admin_required")
-	data.err = &store.Error{Status: http.StatusBadRequest, Code: "invalid_cursor", Message: "分页标识无效"}
+	data.err = &errs.Error{Status: http.StatusBadRequest, Code: "invalid_cursor", Message: "分页标识无效"}
 	assertError(request(path+"?cursor=malformed-coordinate", testToken), http.StatusBadRequest, "invalid_cursor")
-	data.err = &store.Error{Status: http.StatusNotFound, Code: "space_audit_event_not_found", Message: "审计事件不存在或不可访问"}
+	data.err = &errs.Error{Status: http.StatusNotFound, Code: "space_audit_event_not_found", Message: "审计事件不存在或不可访问"}
 	assertError(request(eventPath, testToken), http.StatusNotFound, "space_audit_event_not_found")
 	data.err = nil
 	wantFrom := time.Date(2026, 11, 27, 5, 55, 14, 123456789, time.UTC)

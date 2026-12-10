@@ -61,7 +61,7 @@ func openScheduleTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	conn := stdlib.OpenDB(*scoped)
 	t.Cleanup(func() { _ = conn.Close() })
 
-	rawSQL, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", "0001_baseline.sql"))
+	rawSQL, err := os.ReadFile(filepath.Join("..", "..", "platform", "schema", "migrations", "0001_baseline.sql"))
 	if err != nil {
 		t.Fatalf("read baseline SQL: %v", err)
 	}

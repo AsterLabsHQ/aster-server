@@ -11,12 +11,13 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 )
 
 type workTimeEntryHTTPStore struct {
 	testStore
-	actor      store.Principal
+	actor      testworld.Actor
 	projectID  string
 	recordID   string
 	key        string
@@ -45,7 +46,7 @@ func (s *workTimeEntryHTTPStore) WorkTimeSummary(context.Context, authz.Subject,
 }
 
 func (s *workTimeEntryHTTPStore) ListWorkTimeEntries(_ context.Context, subject authz.Subject, projectID, recordID string, input domainplanning.WorkTimeEntryListInput) (domainplanning.WorkTimeEntryPage, error) {
-	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
+	s.actor = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
 	s.projectID, s.recordID, s.list = projectID, recordID, input
 	if s.listError != nil {
 		return domainplanning.WorkTimeEntryPage{}, s.listError
@@ -57,14 +58,14 @@ func (s *workTimeEntryHTTPStore) ListWorkTimeEntries(_ context.Context, subject 
 }
 
 func (s *workTimeEntryHTTPStore) CreateWorkTimeEntry(_ context.Context, subject authz.Subject, requestID, projectID, recordID string, input domainplanning.CreateWorkTimeEntryInput, key string) (domainplanning.WorkTimeEntry, error) {
-	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
+	s.actor = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
 	s.projectID, s.recordID = projectID, recordID
 	if s.limitError != nil {
 		return domainplanning.WorkTimeEntry{}, s.limitError
 	}
 	if s.receipt.ID != "" && s.key == key {
 		if s.create != input {
-			return domainplanning.WorkTimeEntry{}, &store.Error{Code: "idempotency_conflict", Status: http.StatusConflict}
+			return domainplanning.WorkTimeEntry{}, &errs.Error{Code: "idempotency_conflict", Status: http.StatusConflict}
 		}
 		return s.receipt, nil
 	}
@@ -84,16 +85,16 @@ func (s *workTimeEntryHTTPStore) CreateWorkTimeEntry(_ context.Context, subject 
 }
 
 func (s *workTimeEntryHTTPStore) UpdateWorkTimeEntry(_ context.Context, subject authz.Subject, requestID, projectID, recordID, entryID string, input domainplanning.UpdateWorkTimeEntryInput) (domainplanning.WorkTimeEntry, error) {
-	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
+	s.actor = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
 	s.projectID, s.recordID, s.update = projectID, recordID, &input
 	if s.limitError != nil {
 		return domainplanning.WorkTimeEntry{}, s.limitError
 	}
 	if entryID != s.entry.ID {
-		return domainplanning.WorkTimeEntry{}, &store.Error{Code: "work_time_entry_not_found", Status: http.StatusNotFound}
+		return domainplanning.WorkTimeEntry{}, &errs.Error{Code: "work_time_entry_not_found", Status: http.StatusNotFound}
 	}
 	if input.Revision != s.entry.Revision {
-		return domainplanning.WorkTimeEntry{}, &store.Error{Code: "stale_work_time_entry_revision", Status: http.StatusConflict}
+		return domainplanning.WorkTimeEntry{}, &errs.Error{Code: "stale_work_time_entry_revision", Status: http.StatusConflict}
 	}
 	s.entry.WorkDate, s.entry.Minutes, s.entry.Description = input.WorkDate, input.Minutes, input.Description
 	s.entry.Revision++
@@ -102,14 +103,14 @@ func (s *workTimeEntryHTTPStore) UpdateWorkTimeEntry(_ context.Context, subject 
 }
 
 func (s *workTimeEntryHTTPStore) VoidWorkTimeEntry(_ context.Context, subject authz.Subject, requestID, projectID, recordID, entryID string, revision int64) (domainplanning.WorkTimeEntry, error) {
-	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
+	s.actor = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}
 	s.projectID, s.recordID = projectID, recordID
 	s.voidChecks++
 	if entryID != s.entry.ID {
-		return domainplanning.WorkTimeEntry{}, &store.Error{Code: "work_time_entry_not_found", Status: http.StatusNotFound}
+		return domainplanning.WorkTimeEntry{}, &errs.Error{Code: "work_time_entry_not_found", Status: http.StatusNotFound}
 	}
 	if revision != s.entry.Revision {
-		return domainplanning.WorkTimeEntry{}, &store.Error{Code: "stale_work_time_entry_revision", Status: http.StatusConflict}
+		return domainplanning.WorkTimeEntry{}, &errs.Error{Code: "stale_work_time_entry_revision", Status: http.StatusConflict}
 	}
 	s.entry.Revision++
 	s.entry.UpdatedAt = s.entry.UpdatedAt.Add(time.Minute)
@@ -159,7 +160,7 @@ func TestWorkTimeEntryTransport(t *testing.T) {
 	if !strings.Contains(page.Body.String(), `"items":[]`) || data.list.Limit != 50 || data.actor.MemberID != "member" || data.projectID != "project-a" || data.recordID != httpTestRecordID {
 		t.Fatalf("list did not preserve scope or default pagination: %+v %s", data.list, page.Body)
 	}
-	data.listError = &store.Error{Code: "invalid_work_time_entry", Status: http.StatusBadRequest}
+	data.listError = &errs.Error{Code: "invalid_work_time_entry", Status: http.StatusBadRequest}
 	badDates := send(http.MethodGet, entries+"?startDate=2024-03-01&endDate=2024-02-29", "", testToken, http.StatusBadRequest)
 	if !strings.Contains(badDates.Body.String(), `"invalid_work_time_entry"`) {
 		t.Fatalf("list did not return the Store's chronological validation error: %s", badDates.Body)
@@ -240,7 +241,7 @@ func TestWorkTimeDailyLimitTransport(t *testing.T) {
 	const code = "work_time_daily_limit_exceeded"
 	const message = "The configured daily work-time limit would be exceeded."
 	const path = "/open/v1/projects/project-a/records/" + httpTestRecordID + "/time-entries"
-	repo := &workTimeEntryHTTPStore{limitError: &store.Error{
+	repo := &workTimeEntryHTTPStore{limitError: &errs.Error{
 		Code: code, Status: http.StatusConflict, Message: message,
 	}}
 	server := testServer(t, repo)

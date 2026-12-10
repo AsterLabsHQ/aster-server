@@ -12,12 +12,14 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
 	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/memberoidc"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 )
 
 const testMemberToken = "ones_member_fixture_only"
@@ -57,12 +59,12 @@ type memberSessionTestStore struct {
 	info            domainidentity.MemberSession
 }
 
-func (*memberSessionTestStore) ActiveTenantMember(context.Context, store.Principal) (bool, error) {
+func (*memberSessionTestStore) ActiveTenantMember(context.Context, testworld.Actor) (bool, error) {
 	return false, nil
 }
 
 func (*memberSessionTestStore) ResolveMemberAccessToken(context.Context, string) (authz.Subject, error) {
-	return authz.Subject{}, &store.Error{Code: "invalid_member_access_token", Status: http.StatusUnauthorized}
+	return authz.Subject{}, &errs.Error{Code: "invalid_member_access_token", Status: http.StatusUnauthorized}
 }
 
 func (s *memberSessionTestStore) StartMemberLogin(_ context.Context, tenant, issuer string) (domainidentity.MemberLoginAttempt, error) {
@@ -74,7 +76,7 @@ func (s *memberSessionTestStore) StartMemberLogin(_ context.Context, tenant, iss
 
 func (s *memberSessionTestStore) ConsumeMemberLogin(_ context.Context, state, browser string) (domainidentity.MemberLoginChallenge, error) {
 	if state != "saved-state" || browser != "browser-binding" || s.consumed {
-		return domainidentity.MemberLoginChallenge{}, &store.Error{Code: "invalid_member_login", Status: 401}
+		return domainidentity.MemberLoginChallenge{}, &errs.Error{Code: "invalid_member_login", Status: 401}
 	}
 	s.consumed = true
 	return domainidentity.MemberLoginChallenge{TenantID: s.info.TenantID, Issuer: "https://login.example.test", Nonce: "saved-nonce", PKCEVerifier: "saved-verifier"}, nil
@@ -131,7 +133,7 @@ func TestMemberBackchannelLogoutAcquiresOnlyVerifiedProviderClaims(t *testing.T)
 
 func (s *memberSessionTestStore) ResolveMemberSession(_ context.Context, token string) (domainidentity.MemberSession, error) {
 	if token != testMemberToken || s.revoked {
-		return domainidentity.MemberSession{}, &store.Error{Code: "invalid_member_session", Status: 401}
+		return domainidentity.MemberSession{}, &errs.Error{Code: "invalid_member_session", Status: 401}
 	}
 	return s.info, nil
 }

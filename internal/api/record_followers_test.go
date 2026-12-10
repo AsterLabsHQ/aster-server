@@ -10,7 +10,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 const (
@@ -102,7 +102,7 @@ func TestRecordFollowerRoutes(t *testing.T) {
 	if data.following || data.memberID != "peer" {
 		t.Fatalf("delegated unfollow lost its target: %+v", data)
 	}
-	data.writeError = &store.Error{Status: http.StatusForbidden, Code: "project_admin_required", Message: "需要项目管理员权限"}
+	data.writeError = &errs.Error{Status: http.StatusForbidden, Code: "project_admin_required", Message: "需要项目管理员权限"}
 	response := sendPanoramaMetricRequest(t, server, http.MethodPut, recordFollowersPath+"/peer", "", testToken, http.StatusForbidden)
 	if !strings.Contains(response.Body.String(), `"project_admin_required"`) {
 		t.Fatalf("delegation denial did not propagate: %s", response.Body)

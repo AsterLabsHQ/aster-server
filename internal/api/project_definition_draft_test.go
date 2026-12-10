@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type projectDefinitionDraftHTTPStore struct {
@@ -16,9 +17,9 @@ type projectDefinitionDraftHTTPStore struct {
 	definitionTestService
 	projectID string
 	actor     definition.Actor
-	save      store.SaveProjectDefinitionDraftInput
-	preview   store.PreviewProjectDefinitionDraftInput
-	publish   store.PublishProjectDefinitionDraftInput
+	save      configmodel.SaveProjectDefinitionDraftInput
+	preview   configmodel.PreviewProjectDefinitionDraftInput
+	publish   configmodel.PublishProjectDefinitionDraftInput
 	reads     int
 	saves     int
 	previews  int
@@ -43,22 +44,22 @@ func (s *projectDefinitionDraftHTTPStore) PreviewProjectDefinitionDraft(_ contex
 	s.projectID, s.actor, s.preview = projectID, actor, input
 	s.previews++
 	if input.BaseProjectRevision != 4 {
-		return definition.ProjectDefinitionPublishPreview{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
+		return definition.ProjectDefinitionPublishPreview{}, &errs.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
 	}
 	preview := definition.ProjectDefinitionPublishPreview{
 		ProjectID: projectID, DraftRevision: input.Revision, BaseProjectRevision: input.BaseProjectRevision,
-		Changes: []store.ProjectDefinitionPublishChange{
+		Changes: []configmodel.ProjectDefinitionPublishChange{
 			{Kind: "field", ID: "priority", Name: "优先级", Action: "updated"},
 		},
-		AffectedTypes: []store.ProjectDefinitionPublishTypeImpact{
+		AffectedTypes: []configmodel.ProjectDefinitionPublishTypeImpact{
 			{TypeID: "requirement", ActiveRecordCount: 2, ArchivedRecordCount: 1},
 		},
-		Issues: []store.ProjectDefinitionPublishIssue{},
+		Issues: []configmodel.ProjectDefinitionPublishIssue{},
 	}
 	if input.Revision == 2 {
-		preview.Issues = append(preview.Issues, store.ProjectDefinitionPublishIssue{
+		preview.Issues = append(preview.Issues, configmodel.ProjectDefinitionPublishIssue{
 			Code: "invalid_field", Message: "修正字段后发布",
-			Location: &store.TemplatePublicationLocation{Section: "fields", ID: "priority", Name: "优先级"},
+			Location: &configmodel.TemplatePublicationLocation{Section: "fields", ID: "priority", Name: "优先级"},
 		})
 		return preview, nil
 	}
@@ -70,10 +71,10 @@ func (s *projectDefinitionDraftHTTPStore) PublishProjectDefinitionDraft(_ contex
 	s.projectID, s.actor, s.publish = projectID, actor, input
 	s.publishes++
 	if input.Revision != 1 {
-		return definition.ProjectConfig{}, &store.Error{Status: http.StatusConflict, Code: "stale_project_definition_draft", Message: "the project definition draft changed"}
+		return definition.ProjectConfig{}, &errs.Error{Status: http.StatusConflict, Code: "stale_project_definition_draft", Message: "the project definition draft changed"}
 	}
 	if input.PreviewHash != "" && input.PreviewHash != projectDefinitionPreviewTestHash {
-		return definition.ProjectConfig{}, &store.Error{Status: http.StatusConflict, Code: "stale_project_definition_preview", Message: "the project definition preview changed"}
+		return definition.ProjectConfig{}, &errs.Error{Status: http.StatusConflict, Code: "stale_project_definition_preview", Message: "the project definition preview changed"}
 	}
 	return definition.ProjectConfig{Revision: input.BaseProjectRevision + 1}, nil
 }

@@ -11,7 +11,8 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 )
 
 type myWorkTimeHTTPStore struct {
@@ -23,7 +24,7 @@ type myWorkTimeHTTPStore struct {
 }
 
 func (s *myWorkTimeHTTPStore) MyWorkTime(_ context.Context, subject authz.Subject, input domainplanning.WorkTimeEntryListInput) (domainplanning.MyWorkTimeOverview, error) {
-	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
+	s.actor = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
 	s.input = input
 	s.calls++
 	return s.overview, s.err
@@ -66,7 +67,7 @@ func TestMyWorkTimeTransport(t *testing.T) {
 	if data.calls != 0 {
 		t.Fatalf("unauthorized or malformed overview reached Store %d times", data.calls)
 	}
-	data.err = &store.Error{Code: "invalid_my_work_time_range", Status: http.StatusBadRequest}
+	data.err = &errs.Error{Code: "invalid_my_work_time_range", Status: http.StatusBadRequest}
 	send("?startDate=2026-02-30&endDate=2026-03-01", testToken, http.StatusBadRequest, "invalid_my_work_time_range")
 	if data.input.StartDate != "2026-02-30" {
 		t.Fatalf("date validation was masked before reaching Store: %+v", data.input)

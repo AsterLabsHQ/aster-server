@@ -40,9 +40,8 @@ var sqlMaintenanceEntries = map[string][]string{
 
 var sqlMutationKeyword = regexp.MustCompile(`(?i)\b(?:insert\s+into|delete\s+from|update|truncate|merge\s+into|copy)\b`)
 
-func inspectSQLWritePaths(root string) (SQLTable, []SQLWritePath, error) {
-	const storePath = "internal/store"
-	const demoPath = storePath + "/demo.sql"
+func inspectSQLWritePaths(root, schemaPath string) (SQLTable, []SQLWritePath, error) {
+	demoPath := schemaPath + "/demo.sql"
 	var ledger SQLTable
 	var paths []SQLWritePath
 	demo, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(demoPath)))
@@ -59,7 +58,7 @@ func inspectSQLWritePaths(root string) (SQLTable, []SQLWritePath, error) {
 			Tables: []string{write.Table}, Source: fmt.Sprintf("%s:%d", demoPath, write.Line),
 		})
 	}
-	files, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(storePath)))
+	files, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(schemaPath)))
 	if err != nil {
 		return ledger, nil, err
 	}
@@ -67,7 +66,7 @@ func inspectSQLWritePaths(root string) (SQLTable, []SQLWritePath, error) {
 		if file.IsDir() || !strings.HasSuffix(file.Name(), ".go") || strings.HasSuffix(file.Name(), "_test.go") {
 			continue
 		}
-		path := storePath + "/" + file.Name()
+		path := schemaPath + "/" + file.Name()
 		items, foundLedger, err := inspectSQLGoFile(root, path, false)
 		if err != nil {
 			return ledger, nil, err

@@ -5,7 +5,6 @@ package metrics
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -74,6 +73,7 @@ const (
 type Caller struct {
 	Subject                 authz.Subject
 	InstallationTokenDigest [32]byte
+	regionalHolidays        querypanorama.RegionalHolidayReader
 }
 
 // MemberCaller wraps a member subject for metric queries.
@@ -132,7 +132,7 @@ type (
 	ProjectViewReadRevision    = queryviews.ProjectViewReadRevision
 	WorkItemRevision           = querypanorama.WorkItemRevision
 	RecordQueryFilter          = querypanorama.RecordQueryFilter
-	PanoramaMetricDateRange    = querypanorama.MetricDateRange
+	PanoramaMetricDateRange    = viewskit.PanoramaMetricDateRange
 	PanoramaViewItem           = querypanorama.ViewItem
 	PanoramaViewSource         = querypanorama.ViewSource
 	PanoramaViewColumn         = querypanorama.ViewColumn
@@ -182,33 +182,13 @@ func validDefinitionIDs(ids []string, limit int) bool {
 }
 
 // PanoramaMetricQueryInput specifies grouping, measures, filters, and object options for a metric query.
-type PanoramaMetricQueryInput struct {
-	Object                string                    `json:"object,omitempty"`
-	DateRange             *PanoramaMetricDateRange  `json:"dateRange,omitempty"`
-	ActualDateRange       *PanoramaMetricDateRange  `json:"actualDateRange,omitempty"`
-	IncludeDirectSubtasks bool                      `json:"includeDirectSubtasks,omitempty"`
-	TeamIDs               []string                  `json:"teamIds,omitempty"`
-	Search                string                    `json:"search,omitempty"`
-	Filter                *RecordQueryFilter        `json:"filter,omitempty"`
-	Dimension             *PanoramaMetricDimension  `json:"dimension,omitempty"`
-	Dimensions            []PanoramaMetricDimension `json:"dimensions,omitempty"`
-	Measures              []PanoramaMetricMeasure   `json:"measures"`
-}
+type PanoramaMetricQueryInput = viewskit.PanoramaMetricQueryInput
 
 // PanoramaMetricDimension specifies one grouping dimension ("project" or mapped "column").
-type PanoramaMetricDimension struct {
-	Kind     string `json:"kind"`
-	ColumnID string `json:"columnId,omitempty"`
-}
+type PanoramaMetricDimension = viewskit.PanoramaMetricDimension
 
 // PanoramaMetricMeasure specifies one base aggregate or derived formula measure.
-type PanoramaMetricMeasure struct {
-	ID        string                 `json:"id"`
-	Operation string                 `json:"operation"`
-	ColumnID  string                 `json:"columnId,omitempty"`
-	Filter    *RecordQueryFilter     `json:"filter,omitempty"`
-	Formula   *PanoramaMetricFormula `json:"formula,omitempty"`
-}
+type PanoramaMetricMeasure = viewskit.PanoramaMetricMeasure
 
 // PanoramaMetricFormula defines binary arithmetic over measures or decimal constants.
 type PanoramaMetricFormula = viewskit.PanoramaMetricFormula
@@ -217,12 +197,7 @@ type PanoramaMetricFormula = viewskit.PanoramaMetricFormula
 type PanoramaMetricFormulaOperand = viewskit.PanoramaMetricFormulaOperand
 
 // PanoramaMetricBucket holds one grouped aggregate row.
-type PanoramaMetricBucket struct {
-	Key      *string            `json:"key"`
-	Keys     []*string          `json:"keys,omitempty"`
-	RowCount int64              `json:"rowCount"`
-	Values   map[string]*string `json:"values"`
-}
+type PanoramaMetricBucket = viewskit.PanoramaMetricBucket
 
 type metricViewRevision interface {
 	int64 | PanoramaReadRevision | ProjectViewReadRevision
@@ -362,11 +337,7 @@ type RecordDetailMetricChartDrilldownPage struct {
 }
 
 // MetricChartOwner identifies the resource owning a metric chart.
-type MetricChartOwner struct {
-	Kind      string `json:"kind"`
-	ID        string `json:"id"`
-	ProjectID string `json:"projectId,omitempty"`
-}
+type MetricChartOwner = viewskit.MetricChartOwner
 
 // MetricChart describes a saved or published detail metric chart.
 type MetricChart struct {
@@ -383,50 +354,22 @@ type MetricChart struct {
 }
 
 // MetricChartDisplay specifies chart presentation, sorting, TopN, and pivot layout.
-type MetricChartDisplay struct {
-	Type       string            `json:"type"`
-	Dimensions []int             `json:"dimensions,omitempty"`
-	MeasureIDs []string          `json:"measureIds,omitempty"`
-	Sort       *MetricChartSort  `json:"sort,omitempty"`
-	TopN       int               `json:"topN,omitempty"`
-	ShowValues bool              `json:"showValues,omitempty"`
-	Pivot      *MetricChartPivot `json:"pivot,omitempty"`
-}
+type MetricChartDisplay = viewskit.MetricChartDisplay
 
 // MetricChartSort specifies chart bucket ordering.
-type MetricChartSort struct {
-	Dimension *int   `json:"dimension,omitempty"`
-	MeasureID string `json:"measureId,omitempty"`
-	Direction string `json:"direction"`
-}
+type MetricChartSort = viewskit.MetricChartSort
 
 // MetricChartPivot specifies row and column dimension axes for pivot charts.
-type MetricChartPivot struct {
-	RowDimensions    []int `json:"rowDimensions"`
-	ColumnDimensions []int `json:"columnDimensions"`
-}
+type MetricChartPivot = viewskit.MetricChartPivot
 
 // MetricChartPivotResult holds projected row/column axis tuples and cells for a pivot chart.
-type MetricChartPivotResult struct {
-	Rows    [][]*string            `json:"rows"`
-	Columns [][]*string            `json:"columns"`
-	Cells   []MetricChartPivotCell `json:"cells"`
-}
+type MetricChartPivotResult = viewskit.MetricChartPivotResult
 
 // MetricChartPivotCell holds one cell in a pivot chart projection.
-type MetricChartPivotCell struct {
-	Row      int                `json:"row"`
-	Column   int                `json:"column"`
-	RowCount int64              `json:"rowCount"`
-	Values   map[string]*string `json:"values"`
-}
+type MetricChartPivotCell = viewskit.MetricChartPivotCell
 
 // MetricChartSnapshotResult stores captured buckets, optional pivot, and display settings.
-type MetricChartSnapshotResult struct {
-	Buckets []PanoramaMetricBucket  `json:"buckets"`
-	Pivot   *MetricChartPivotResult `json:"pivot,omitempty"`
-	Display MetricChartDisplay      `json:"display"`
-}
+type MetricChartSnapshotResult = viewskit.MetricChartSnapshotResult
 
 // MetricChartSnapshot describes a captured metric chart snapshot and its availability.
 type MetricChartSnapshot struct {
@@ -444,25 +387,11 @@ type ExportResult struct {
 
 // Internal board / publication / detail source structures matching stored JSON definitions.
 
-type MetricBoardTypeFilter struct {
-	ProjectID string `json:"projectId"`
-	TypeID    string `json:"typeId"`
-}
+type MetricBoardTypeFilter = viewskit.MetricBoardTypeFilter
 
-type MetricBoardFilters struct {
-	CreatedFrom       *time.Time              `json:"createdFrom,omitempty"`
-	CreatedBefore     *time.Time              `json:"createdBefore,omitempty"`
-	AssigneeMemberIDs []string                `json:"assigneeMemberIds,omitempty"`
-	WorkItemTypes     []MetricBoardTypeFilter `json:"workItemTypes,omitempty"`
-}
+type MetricBoardFilters = viewskit.MetricBoardFilters
 
-type MetricBoardChartSource struct {
-	Kind      string               `json:"kind"`
-	ProjectID string               `json:"projectId,omitempty"`
-	ViewID    string               `json:"viewId,omitempty"`
-	Sources   []PanoramaViewSource `json:"sources,omitempty"`
-	Columns   []PanoramaViewColumn `json:"columns,omitempty"`
-}
+type MetricBoardChartSource = viewskit.MetricBoardChartSource
 
 type metricBoardChartSettings struct {
 	Source MetricBoardChartSource `json:"source"`

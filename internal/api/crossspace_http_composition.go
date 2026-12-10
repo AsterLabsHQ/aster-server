@@ -12,7 +12,6 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
 	domain "ones.local/backend/internal/domain/crossspace"
-	"ones.local/backend/internal/store"
 )
 
 func crossSpaceJSONValidation() crossspaceapi.JSONValidation {
@@ -78,15 +77,11 @@ func (ctx crossSpaceHTTPCredentialContext) Value(key any) any {
 
 // crossSpaceAuthenticatedContext keeps the verified installation proof available
 // for collaborator rechecks under the business transaction.
-func crossSpaceAuthenticatedContext(ctx kratoshttp.Context, actor store.Principal, subject authz.Subject) (kratoshttp.Context, error) {
+func crossSpaceAuthenticatedContext(ctx kratoshttp.Context, subject authz.Subject, bearer authz.InstallationBearer) kratoshttp.Context {
 	if subject.Kind() != authz.Installation {
-		return ctx, nil
+		return ctx
 	}
-	bearer, err := actor.InstallationBearer()
-	if err != nil {
-		return nil, err
-	}
-	return crossSpaceHTTPCredentialContext{Context: ctx, digest: bearer.TokenDigest()}, nil
+	return crossSpaceHTTPCredentialContext{Context: ctx, digest: bearer.TokenDigest()}
 }
 
 // CrossSpaceHTTPService adapts the domain to authenticated HTTP callers.

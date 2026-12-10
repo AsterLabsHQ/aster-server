@@ -8,21 +8,21 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/crossspacekit"
 )
 
 type crossSpaceHTTPTestStore struct {
 	crossSpaceTestService
 	deleted    [3]string
-	created    store.CreateCrossSpaceRelationInput
-	query      store.CrossSpaceLinkQueryInput
-	candidates store.CrossSpaceCandidateQueryInput
-	link       store.CreateCrossSpaceRecordLinkInput
+	created    crossspacekit.CreateCrossSpaceRelationInput
+	query      crossspacekit.CrossSpaceLinkQueryInput
+	candidates crossspacekit.CrossSpaceCandidateQueryInput
+	link       crossspacekit.CreateCrossSpaceRecordLinkInput
 }
 
-func (s *crossSpaceHTTPTestStore) CreateCrossSpaceRelation(_ context.Context, _ authz.Subject, _ string, _ string, input store.CreateCrossSpaceRelationInput) (store.CrossSpaceRelation, error) {
+func (s *crossSpaceHTTPTestStore) CreateCrossSpaceRelation(_ context.Context, _ authz.Subject, _ string, _ string, input crossspacekit.CreateCrossSpaceRelationInput) (crossspacekit.CrossSpaceRelation, error) {
 	s.created = input
-	return store.CrossSpaceRelation{Source: input.Source, Target: input.Target}, nil
+	return crossspacekit.CrossSpaceRelation{Source: input.Source, Target: input.Target}, nil
 }
 
 func (s *crossSpaceHTTPTestStore) DeleteCrossSpaceRecordLink(_ context.Context, _ authz.Subject, _ string, projectID, recordID, linkID string) error {
@@ -30,28 +30,28 @@ func (s *crossSpaceHTTPTestStore) DeleteCrossSpaceRecordLink(_ context.Context, 
 	return nil
 }
 
-func (s *crossSpaceHTTPTestStore) ListCrossSpaceRecordLinks(_ context.Context, _ authz.Subject, _ string, _, _ string, input store.CrossSpaceLinkQueryInput) (store.CrossSpaceLinkPage, error) {
+func (s *crossSpaceHTTPTestStore) ListCrossSpaceRecordLinks(_ context.Context, _ authz.Subject, _ string, _, _ string, input crossspacekit.CrossSpaceLinkQueryInput) (crossspacekit.CrossSpaceLinkPage, error) {
 	s.query = input
-	return store.CrossSpaceLinkPage{Items: []store.CrossSpaceRecordLink{}, Relations: []store.CrossSpaceRelation{},
-		ConfigRevision: 3, SourceID: input.SourceID, ViewColumns: []store.RecordLinkViewColumn{{Kind: "title"}, {Kind: "project"}}}, nil
+	return crossspacekit.CrossSpaceLinkPage{Items: []crossspacekit.CrossSpaceRecordLink{}, Relations: []crossspacekit.CrossSpaceRelation{},
+		ConfigRevision: 3, SourceID: input.SourceID, ViewColumns: []crossspacekit.RecordLinkViewColumn{{Kind: "title"}, {Kind: "project"}}}, nil
 }
 
-func (s *crossSpaceHTTPTestStore) ListCrossSpaceLinkCandidates(_ context.Context, _ authz.Subject, _ string, _, _ string, input store.CrossSpaceCandidateQueryInput) (store.CrossSpaceCandidatePage, error) {
+func (s *crossSpaceHTTPTestStore) ListCrossSpaceLinkCandidates(_ context.Context, _ authz.Subject, _ string, _, _ string, input crossspacekit.CrossSpaceCandidateQueryInput) (crossspacekit.CrossSpaceCandidatePage, error) {
 	s.candidates = input
-	items := []store.CrossSpaceRecordEndpoint{}
+	items := []crossspacekit.CrossSpaceRecordEndpoint{}
 	if input.Adjustable {
-		items = append(items, store.CrossSpaceRecordEndpoint{
-			RecordLinkEndpoint: store.RecordLinkEndpoint{ID: httpTestPeerRecordID},
+		items = append(items, crossspacekit.CrossSpaceRecordEndpoint{
+			RecordLinkEndpoint: crossspacekit.RecordLinkEndpoint{ID: httpTestPeerRecordID},
 			RequiresAdjustment: true,
 		})
 	}
-	return store.CrossSpaceCandidatePage{Items: items, AdjustmentSearchAvailable: input.Adjustable, ViewGuard: &store.CrossSpaceRelatedViewGuard{ViewID: input.ViewID, SourceID: input.SourceID,
+	return crossspacekit.CrossSpaceCandidatePage{Items: items, AdjustmentSearchAvailable: input.Adjustable, ViewGuard: &crossspacekit.CrossSpaceRelatedViewGuard{ViewID: input.ViewID, SourceID: input.SourceID,
 		Snapshot: strings.Repeat("A", 43), ExpectedConfigRevision: 3, ExpectedCrossSpaceFieldBindingsRevision: 2, ExpectedRelationRevision: 1}}, nil
 }
 
-func (s *crossSpaceHTTPTestStore) CreateCrossSpaceRecordLink(_ context.Context, _ authz.Subject, _ string, _, _ string, input store.CreateCrossSpaceRecordLinkInput) (store.CrossSpaceRecordLink, error) {
+func (s *crossSpaceHTTPTestStore) CreateCrossSpaceRecordLink(_ context.Context, _ authz.Subject, _ string, _, _ string, input crossspacekit.CreateCrossSpaceRecordLinkInput) (crossspacekit.CrossSpaceRecordLink, error) {
 	s.link = input
-	return store.CrossSpaceRecordLink{ID: "link-from-view"}, nil
+	return crossspacekit.CrossSpaceRecordLink{ID: "link-from-view"}, nil
 }
 
 func TestCrossSpaceRelationRequestValidation(t *testing.T) {
@@ -112,7 +112,7 @@ func TestCrossSpaceRelatedViewAttachTransport(t *testing.T) {
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
 		base+"/cross-space-link-candidates?viewId=project-summary&sourceId=primary&limit=3&cursor=next&search=case", nil))
-	if response.Code != http.StatusOK || data.candidates != (store.CrossSpaceCandidateQueryInput{ViewID: "project-summary", SourceID: "primary", Limit: 3, Cursor: "next", Search: "case"}) ||
+	if response.Code != http.StatusOK || data.candidates != (crossspacekit.CrossSpaceCandidateQueryInput{ViewID: "project-summary", SourceID: "primary", Limit: 3, Cursor: "next", Search: "case"}) ||
 		!strings.Contains(response.Body.String(), `"viewGuard":{"viewId":"project-summary","sourceId":"primary","snapshot":"`) {
 		t.Fatalf("configured candidates returned %d %s, query=%+v", response.Code, response.Body, data.candidates)
 	}

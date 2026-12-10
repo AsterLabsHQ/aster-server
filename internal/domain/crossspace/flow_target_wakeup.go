@@ -7,10 +7,11 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/eventkit"
 )
 
 func enqueueCrossSpaceFlowOnArrival(ctx context.Context, tx *sql.Tx, tenantID, projectID, eventID string,
-	resource crossspacekit.EventResource, data any) error {
+	resource eventkit.ProjectEventResource, data any) error {
 	if resource.Type != "work_item" || resource.Revision < 1 {
 		return nil
 	}

@@ -17,14 +17,14 @@ Branch: `perf/search-dense-400ms` (rebased onto `master@9984ddc` after PR #14 `i
 ## 1. Environment & Methodology
 
 - **PostgreSQL**: Docker `postgres:17-alpine` (`PostgreSQL 17.7`, locale `en_US.utf8`), default planner/memory parameters (`work_mem = 4MB`, `shared_buffers = 128MB`, `plan_cache_mode = auto`), dedicated benchmark database `ones_search_bench` with isolated temporary schema per run.
-- **M-Scale Corpus** ([`global_search_benchmark_test.go`](../../internal/store/global_search_benchmark_test.go)):
+- **M-Scale Corpus** ([`global_search_benchmark_test.go`](https://github.com/AsterLabsHQ/aster-server/blob/d2e5f5462319328e1ea4673a0526790925dca7d6/internal/store/global_search_benchmark_test.go)):
   - 20 spaces, 200 projects, 1,000 tenant members, 200,000 work items (largest project 50,000; single-project reindex target 10,000).
   - Reader `search-member-0001` authorized on 100 projects (196,227 title documents, 245,284 description documents, 39,245 comment documents).
   - Dense query `容量密集` matches 25,370 live authorized title rows (`24,552` visible after archive/status/type filters) across the 100 authorized projects.
 - **Alternating Same-Host Protocol (A-B-A-B)**:
   - Runs alternated between unmodified post-PR-14/PR-15 baseline (`A1` on `5e2e780`, `A2` on `9984ddc`) and the optimized `internal/query/search` implementation (`B1`, `B2` on `d248518`) on the exact same host and container under exclusive host PG17 access:
     - Read benchmarks: 5 warmups + 40 timed samples per scenario (`TestGlobalSearchRoughPerformanceOnPostgres`), plus 5 warmups + 25 timed samples for unauthorized isolation, Tier-2 dense substring, and pinyin (`TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres`).
-    - Write benchmarks: 20 warmups + 1,000 timed `CreateRecord` operations (`TestSearchWriteCostOnPostgres`, [search_write_cost_benchmark_test.go](../../internal/store/search_write_cost_benchmark_test.go)).
+    - Write benchmarks: 20 warmups + 1,000 timed `CreateRecord` operations (`TestSearchWriteCostOnPostgres`, [search_write_cost_benchmark_test.go](../../internal/api/search_write_cost_benchmark_test.go)).
 
 ---
 

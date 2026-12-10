@@ -7,6 +7,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/eventkit"
 )
 
 // NotificationIntentReader binds member notification action-token verification
@@ -24,17 +25,32 @@ type CrossSpaceEventAudit interface {
 }
 
 // ProjectEventResource identifies the audited resource for a project event.
-type ProjectEventResource struct {
-	Type     string
-	ID       string
-	Revision int64
-}
+type ProjectEventResource = eventkit.ProjectEventResource
 
 // RecordRolesChangedEventData carries work_item.roles_changed event payload
 // along with the pre-update record snapshot needed for follower/cross-space fan-out.
 type RecordRolesChangedEventData struct {
 	RoleIDs []string `json:"roleIds"`
 	Before  *Record  `json:"-"`
+}
+
+// RoleChangeEventPayload returns changed roles and any pre-update assignments
+// shared by work-item notification and cross-space event consumers.
+func RoleChangeEventPayload(data any) (roleIDs []string, previous map[string][]string, hasPrevious bool) {
+	switch fields := data.(type) {
+	case RecordRolesChangedEventData:
+		if fields.Before != nil {
+			return fields.RoleIDs, fields.Before.RoleAssignments, true
+		}
+		return fields.RoleIDs, nil, false
+	case map[string][]string:
+		return fields["roleIds"], nil, false
+	case map[string]any:
+		if ids, ok := fields["roleIds"].([]string); ok {
+			return ids, nil, false
+		}
+	}
+	return nil, nil, false
 }
 
 // RecordReviewIssueEventData carries work_item.review_issue_raised event payload

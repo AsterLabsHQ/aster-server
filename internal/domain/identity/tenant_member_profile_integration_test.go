@@ -1,0 +1,141 @@
+package identity_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	domainidentity "ones.local/backend/internal/domain/identity"
+	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/pgfixture"
+)
+
+func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	db := pgfixture.Open(t, ctx)
+	identities := domainidentity.NewService(platformdb.NewTxManager(db))
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "profile-first-tenant"}
+	otherAdmin := otherTenantAdmin(t, db)
+	otherAdmin.RequestID = "profile-second-tenant"
+	identity := domainidentity.CreateTenantMemberInput{Kind: domainidentity.MemberKindHuman, Name: "Global Account", Nickname: " Global Nickname ", Issuer: "https://profiles.example.test", Subject: "shared-account"}
+	local, err := identities.CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, identity)
+	mustIdentity(t, err)
+	_, err = identities.CreateTenantMember(ctx, identitySubjectForTest(otherAdmin), otherAdmin.RequestID, identity)
+	requireIdentityError(t, err, http.StatusConflict, "existing_account_profile")
+	joining := identity
+	joining.Nickname = ""
+	foreign, err := identities.CreateTenantMember(ctx, identitySubjectForTest(otherAdmin), otherAdmin.RequestID, joining)
+	mustIdentity(t, err)
+	if local.ID == foreign.ID || local.Revision != 1 || foreign.Revision != 1 || local.Status != "active" || local.JoinedAt == nil || local.LastLoginAt != nil {
+		t.Fatalf("invalid newly provisioned memberships: local=%+v foreign=%+v", local, foreign)
+	}
+	var localAccount, foreignAccount, accountName, nickname string
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT a.user_id, b.user_id, u.name, u.nickname
+		FROM tenant_members a JOIN users u ON u.id = a.user_id,
+		     tenant_members b WHERE (a.tenant_id, a.id) = ($1, $2) AND (b.tenant_id, b.id) = ($3, $4)`,
+		local.TenantID, local.ID, foreign.TenantID, foreign.ID).Scan(&localAccount, &foreignAccount, &accountName, &nickname))
+	if localAccount != foreignAccount || accountName != identity.Name || nickname != "Global Nickname" ||
+		local.Name != nickname || foreign.Name != nickname {
+		t.Fatalf("members do not share the expected name and nickname: %q %q %q %q", localAccount, foreignAccount, accountName, nickname)
+	}
+
+	value := func(value string) *string { return &value }
+	firstProfile := domainidentity.TenantMemberProfile{
+		Name: value(" Studio Member "), EmployeeNo: value("E-101"), JobTitle: value("Supervisor"),
+		EmploymentType: value("employee"), WorkEmail: value("studio-private@example.test"), WorkPhone: value("+852 5555 0101"),
+	}
+	secondProfile := domainidentity.TenantMemberProfile{
+		Name: value("Vendor Member"), EmployeeNo: value("E-101"),
+		WorkEmail: value("vendor-private@example.test"), WorkPhone: value("+852 5555 0102"),
+	}
+	update := func(actor testworld.Actor, member domainidentity.TenantMember, profile domainidentity.TenantMemberProfile) (domainidentity.TenantMember, error) {
+		t.Helper()
+		return identities.UpdateTenantMemberProfile(ctx, identitySubjectForTest(actor), actor.RequestID, member.ID, domainidentity.UpdateTenantMemberProfileInput{Revision: member.Revision, Profile: &profile})
+	}
+	updated, err := update(admin, local, firstProfile)
+	mustIdentity(t, err)
+	otherUpdated, err := update(otherAdmin, foreign, secondProfile)
+	mustIdentity(t, err)
+	if updated.Name != "Studio Member" || updated.Revision != 2 || otherUpdated.Name != "Vendor Member" || otherUpdated.Revision != 2 {
+		t.Fatalf("tenant-specific names or revisions changed unexpectedly: local=%+v foreign=%+v", updated, otherUpdated)
+	}
+	for _, entry := range []struct {
+		actor  testworld.Actor
+		member domainidentity.TenantMember
+		email  string
+		phone  string
+	}{
+		{admin, updated, *firstProfile.WorkEmail, *firstProfile.WorkPhone},
+		{otherAdmin, otherUpdated, *secondProfile.WorkEmail, *secondProfile.WorkPhone},
+	} {
+		detail, err := identities.TenantMember(ctx, identitySubjectForTest(entry.actor), entry.member.ID)
+		mustIdentity(t, err)
+		if detail.Name != entry.member.Name || detail.Profile == nil || detail.Profile.EmployeeNo == nil || *detail.Profile.EmployeeNo != "E-101" ||
+			detail.Profile.WorkEmail == nil || *detail.Profile.WorkEmail != entry.email || detail.Profile.WorkPhone == nil || *detail.Profile.WorkPhone != entry.phone {
+			t.Fatalf("incorrect scoped member profile: %+v", detail)
+		}
+		listed, err := identities.TenantMembers(ctx, identitySubjectForTest(entry.actor))
+		mustIdentity(t, err)
+		seen := false
+		for _, m := range listed {
+			if m.Profile != nil || m.TenantID != entry.actor.TenantID {
+				t.Fatalf("list exposed member profile or foreign data: %+v", m)
+			}
+			seen = seen || m.ID == entry.member.ID && m.Name == entry.member.Name
+		}
+		if !seen {
+			t.Fatal("list did not use the tenant display name")
+		}
+	}
+	_, err = update(otherAdmin, updated, firstProfile)
+	requireIdentityError(t, err, http.StatusNotFound, "tenant_member_not_found")
+	_, err = update(testworld.Actor{TenantID: admin.TenantID, MemberID: local.ID}, updated, firstProfile)
+	requireIdentityError(t, err, http.StatusForbidden, "tenant_admin_required")
+	_, err = update(admin, local, firstProfile)
+	requireIdentityError(t, err, http.StatusConflict, "tenant_member_revision_conflict")
+	unchanged, err := update(admin, updated, firstProfile)
+	mustIdentity(t, err)
+	if unchanged.Revision != updated.Revision || unchanged.UpdatedAt == nil || updated.UpdatedAt == nil || !unchanged.UpdatedAt.Equal(*updated.UpdatedAt) {
+		t.Fatalf("equivalent write changed revision or timestamp: before=%+v after=%+v", updated, unchanged)
+	}
+	otherIdentity := identity
+	otherIdentity.Subject = "another-account"
+	duplicate, err := identities.CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, otherIdentity)
+	mustIdentity(t, err)
+	_, err = update(admin, duplicate, secondProfile)
+	requireIdentityError(t, err, http.StatusConflict, "tenant_member_employee_no_conflict")
+
+	login, err := identities.CreateMemberSession(ctx, admin.TenantID, identity.Issuer, identity.Subject, domainidentity.MemberSessionProvider{})
+	mustIdentity(t, err)
+	loggedIn, err := identities.TenantMember(ctx, identitySubjectForTest(admin), local.ID)
+	mustIdentity(t, err)
+	foreignAfterLogin, err := identities.TenantMember(ctx, identitySubjectForTest(otherAdmin), foreign.ID)
+	mustIdentity(t, err)
+	if login.Name != updated.Name || loggedIn.LastLoginAt == nil || foreignAfterLogin.LastLoginAt != nil ||
+		loggedIn.Revision != updated.Revision || !loggedIn.UpdatedAt.Equal(*updated.UpdatedAt) {
+		t.Fatalf("login should only record a scoped timestamp: login=%+v local=%+v foreign=%+v", login.MemberSession, loggedIn, foreignAfterLogin)
+	}
+	var actorID, requestID, action, columnsJSON string
+	var auditCount int
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT actor_member_id, request_id, action, array_to_json(changed_fields)::text
+		FROM tenant_member_audit_events WHERE (tenant_id, member_id, revision) = ($1, $2, 2)`,
+		admin.TenantID, local.ID).Scan(&actorID, &requestID, &action, &columnsJSON))
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT count(*) FROM tenant_member_audit_events
+		WHERE (tenant_id, member_id) = ($1, $2)`, admin.TenantID, local.ID).Scan(&auditCount))
+	var columns []string
+	mustIdentity(t, json.Unmarshal([]byte(columnsJSON), &columns))
+	if actorID != admin.MemberID || requestID != admin.RequestID || action != "profile_updated" || auditCount != 2 ||
+		!slices.Equal(columns, []string{"name", "employeeNo", "jobTitle", "employmentType", "workEmail", "workPhone"}) {
+		t.Fatalf("invalid member audit: actor=%q request=%q action=%q count=%d changed fields=%s", actorID, requestID, action, auditCount, columnsJSON)
+	}
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, localAccount).Scan(&accountName))
+	if accountName != identity.Name {
+		t.Fatalf("tenant profile modified the global display name: %q", accountName)
+	}
+}

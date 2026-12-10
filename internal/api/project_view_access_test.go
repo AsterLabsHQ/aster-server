@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -17,23 +17,23 @@ type projectViewAccessHTTPStore struct {
 	viewsAndTemplatesTestStore
 	accessReads    int
 	accessRevision int64
-	updates        *store.ViewAccessInput
+	updates        *viewskit.ViewAccessInput
 }
 
-func (s *projectViewAccessHTTPStore) ProjectViewAccess(_ context.Context, actor viewskit.Actor, projectID, viewID string) (store.ViewAccessInput, error) {
+func (s *projectViewAccessHTTPStore) ProjectViewAccess(_ context.Context, actor viewskit.Actor, projectID, viewID string) (viewskit.ViewAccessInput, error) {
 	s.accessReads++
 	s.actor, s.project = viewsActorPrincipal(actor), projectID
 	if viewID != s.viewID {
-		return store.ViewAccessInput{}, &store.Error{Code: "project_admin_required", Status: http.StatusForbidden}
+		return viewskit.ViewAccessInput{}, &errs.Error{Code: "project_admin_required", Status: http.StatusForbidden}
 	}
-	return store.ViewAccessInput{ViewAccessSettings: *s.view.Access, Revision: s.accessRevision}, nil
+	return viewskit.ViewAccessInput{ViewAccessSettings: *s.view.Access, Revision: s.accessRevision}, nil
 }
 
-func (s *projectViewAccessHTTPStore) UpdateProjectViewAccess(_ context.Context, actor viewskit.Actor, projectID, viewID string, input store.ViewAccessInput) (store.ViewAccessInput, error) {
+func (s *projectViewAccessHTTPStore) UpdateProjectViewAccess(_ context.Context, actor viewskit.Actor, projectID, viewID string, input viewskit.ViewAccessInput) (viewskit.ViewAccessInput, error) {
 	s.actor, s.project, s.viewID = viewsActorPrincipal(actor), projectID, viewID
 	s.updates = &input
 	if input.Revision != s.accessRevision {
-		return store.ViewAccessInput{}, &store.Error{Code: "stale_view_revision", Status: http.StatusConflict}
+		return viewskit.ViewAccessInput{}, &errs.Error{Code: "stale_view_revision", Status: http.StatusConflict}
 	}
 	current := input
 	if current.GroupGrants == nil {
@@ -101,8 +101,8 @@ func TestProjectViewAccessTransport(t *testing.T) {
 		}
 	}
 
-	legacyUpdate, err := json.Marshal(store.ViewAccessInput{Revision: 1, ViewAccessSettings: store.ViewAccessSettings{
-		Mode: "restricted", Grants: []store.ViewAccessGrant{},
+	legacyUpdate, err := json.Marshal(viewskit.ViewAccessInput{Revision: 1, ViewAccessSettings: viewskit.ViewAccessSettings{
+		Mode: "restricted", Grants: []viewskit.ViewAccessGrant{},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestProjectViewAccessTransport(t *testing.T) {
 		t.Fatal("unauthorized request reached the access settings store")
 	}
 	response := send(http.MethodGet, access, "", testToken, http.StatusOK)
-	var settings store.ViewAccessInput
+	var settings viewskit.ViewAccessInput
 	if err := json.Unmarshal(response.Body.Bytes(), &settings); err != nil || settings.Mode != "project" || settings.Revision != 1 || len(settings.Grants) != 2 ||
 		len(settings.GroupGrants) != 2 || settings.GroupGrants[1].GroupID != "reviewers" || settings.GroupGrants[1].Role != "viewer" || data.project != "project-a" || data.actor.MemberID != "member" {
 		t.Fatalf("unexpected access settings or identity: %+v %s", settings, response.Body)
@@ -123,9 +123,9 @@ func TestProjectViewAccessTransport(t *testing.T) {
 	if !strings.Contains(denied.Body.String(), `"project_admin_required"`) {
 		t.Fatalf("access endpoint did not return the store permission error: %s", denied.Body)
 	}
-	tooMany := make([]store.ViewAccessGrant, 201)
+	tooMany := make([]viewskit.ViewAccessGrant, 201)
 	for i := range tooMany {
-		tooMany[i] = store.ViewAccessGrant{MemberID: "member-" + strconv.Itoa(i), Role: "viewer"}
+		tooMany[i] = viewskit.ViewAccessGrant{MemberID: "member-" + strconv.Itoa(i), Role: "viewer"}
 	}
 	grantsJSON, err := json.Marshal(tooMany)
 	if err != nil {
@@ -173,8 +173,8 @@ func TestProjectViewAccessTransport(t *testing.T) {
 		!strings.Contains(updated.Body.String(), `"revision":2`) || !strings.Contains(updated.Body.String(), `"grants":[]`) || !strings.Contains(updated.Body.String(), `"groupId":"reviewers"`) {
 		t.Fatalf("an existing update did not preserve the permission group roster: %s", updated.Body)
 	}
-	clear, err := json.Marshal(store.ViewAccessInput{Revision: 2, ViewAccessSettings: store.ViewAccessSettings{
-		Mode: "restricted", Grants: []store.ViewAccessGrant{}, GroupGrants: []store.ViewAccessGroupGrant{},
+	clear, err := json.Marshal(viewskit.ViewAccessInput{Revision: 2, ViewAccessSettings: viewskit.ViewAccessSettings{
+		Mode: "restricted", Grants: []viewskit.ViewAccessGrant{}, GroupGrants: []viewskit.ViewAccessGroupGrant{},
 	}})
 	if err != nil {
 		t.Fatal(err)

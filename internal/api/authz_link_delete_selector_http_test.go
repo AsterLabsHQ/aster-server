@@ -6,11 +6,12 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
-
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
@@ -22,29 +23,29 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	})).require(t)
 	draft := world.http.definitionDraft(world.owner, world.project.ID)
 	definition := draft.read().Configuration
-	definition.Fields = append(definition.Fields, store.ProjectField{
+	definition.Fields = append(definition.Fields, configmodel.ProjectField{
 		ID: protectedSelector, Key: protectedSelector, Name: "受限解除关联分类", Kind: "select",
-		Options: []store.Option{{ID: "eligible", Label: "匹配"}, {ID: "other", Label: "不匹配"}},
+		Options: []crossspacekit.CandidateFieldOption{{ID: "eligible", Label: "匹配"}, {ID: "other", Label: "不匹配"}},
 	})
 	kind := &definition.Types[0]
-	kind.FieldBindings = append(kind.FieldBindings, store.ProjectFieldBinding{
+	kind.FieldBindings = append(kind.FieldBindings, configmodel.ProjectFieldBinding{
 		FieldID: protectedSelector,
 	})
 	for i := range definition.Forms {
 		if definition.Forms[i].ID == kind.CreateFormID {
-			definition.Forms[i].Fields = append(definition.Forms[i].Fields, store.ProjectFormField{FieldID: protectedSelector})
+			definition.Forms[i].Fields = append(definition.Forms[i].Fields, configmodel.ProjectFormField{FieldID: protectedSelector})
 		}
 	}
 	definition.Relations = append(definition.Relations,
-		store.Relation{ID: restrictedRelation, Name: "受限解除关联", ReverseName: "反向受限解除关联",
+		configmodel.Relation{ID: restrictedRelation, Name: "受限解除关联", ReverseName: "反向受限解除关联",
 			SourceTypeID: kind.ID, TargetTypeID: kind.ID, TargetFieldID: protectedSelector, TargetOptionID: "eligible"},
-		store.Relation{ID: publicRelation, Name: "公开解除关联", ReverseName: "反向公开解除关联",
+		configmodel.Relation{ID: publicRelation, Name: "公开解除关联", ReverseName: "反向公开解除关联",
 			SourceTypeID: kind.ID, TargetTypeID: kind.ID, TargetFieldID: "state-world", TargetOptionID: "done-world"},
 	)
 	draft.publish(draft.save(definition))
 
 	source := world.ticket("解除关联来源", "来源说明", "1", false)
-	target := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+	target := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
 		TypeID: kind.ID, Title: "解除关联目标", Values: map[string]json.RawMessage{
 			"state-world": json.RawMessage(`"done-world"`), protectedSelector: json.RawMessage(`"eligible"`),
 		},
@@ -72,9 +73,9 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	appWriter := "Bearer " + token.AccessToken
 
 	project := "/open/v1/projects/" + world.project.ID
-	restricted := store.Link{RelationID: restrictedRelation, SourceID: source.ID, TargetID: target.ID}
-	public := store.Link{RelationID: publicRelation, SourceID: source.ID, TargetID: target.ID}
-	remove := func(credential string, link store.Link) testworld.Query {
+	restricted := workitemkit.Link{RelationID: restrictedRelation, SourceID: source.ID, TargetID: target.ID}
+	public := workitemkit.Link{RelationID: publicRelation, SourceID: source.ID, TargetID: target.ID}
+	remove := func(credential string, link workitemkit.Link) testworld.Query {
 		return world.query(http.MethodDelete, credential, "", func(string) (string, any) {
 			return project + "/links/" + link.RelationID + "/" + link.SourceID + "/" + link.TargetID, nil
 		})

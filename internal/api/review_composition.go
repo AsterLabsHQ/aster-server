@@ -1,19 +1,13 @@
 package api
 
 import (
-	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/domain/review"
+	"ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/usecase/reviewaction"
 )
 
 // NewReviewService composes review commands with work item, planning, and event collaborators.
-func NewReviewService(tx *platformdb.TxManager, repo *store.Store) *reviewaction.Service {
-	var hooks crossspacekit.Hooks
-	if repo != nil {
-		hooks = repo.CrossSpaceHooks()
-	}
-	workItems := newWorkItemPipelineService(tx, repo, hooks)
+func NewReviewService(tx *platformdb.TxManager, workItems *workitem.Service) *reviewaction.Service {
 	return reviewaction.NewService(tx, review.NewService(tx, workItems.ReviewCollaborators()))
 }

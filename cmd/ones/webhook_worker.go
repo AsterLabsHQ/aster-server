@@ -13,6 +13,7 @@ import (
 	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
+	"ones.local/backend/internal/domain/planning"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/webhook"
@@ -45,7 +46,7 @@ func deliverEvents(db *sql.DB, platform *openplatform.Service, cfg platformconfi
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	channels := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, planningRegionalHolidayReader)
+	channels := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, planning.LoadRegionalHolidayLookupTx, nil)
 	client := webhook.NewClient()
 	channelSender := notification.NewNotificationChannelSender()
 	for ctx.Err() == nil {

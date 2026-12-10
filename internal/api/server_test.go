@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
 	automationapi "ones.local/backend/internal/api/automation"
 	crossspaceapi "ones.local/backend/internal/api/crossspace"
 	definitionapi "ones.local/backend/internal/api/definition"
@@ -31,7 +32,8 @@ import (
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -44,7 +46,7 @@ type itemList[T any] struct {
 type testStore struct {
 	definitionTestService
 	workItemTestService
-	projectPrincipal store.Principal
+	projectPrincipal testworld.Actor
 	created          bool
 	project          string
 	key              string
@@ -61,7 +63,7 @@ const (
 )
 
 func (s *testStore) Projects(_ context.Context, actor definition.Actor) ([]definition.Project, error) {
-	s.projectPrincipal = store.Principal{
+	s.projectPrincipal = testworld.Actor{
 		TenantID:       actor.TenantID(),
 		MemberID:       actor.MemberID(),
 		AppID:          actor.ApplicationID(),
@@ -257,7 +259,7 @@ func TestCreateRecordAcceptsFullyEscapedRichText(t *testing.T) {
 }
 
 func TestConflictAndOpenAPI(t *testing.T) {
-	data := &testStore{createError: &store.Error{Code: "conflict", Message: "different payload", Status: http.StatusConflict}}
+	data := &testStore{createError: &errs.Error{Code: "conflict", Message: "different payload", Status: http.StatusConflict}}
 	server := signedInTestServer(t, data)
 	create := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/records", strings.NewReader(`{"typeId":"asset","title":"asset"}`))
 	create.Header.Set("Content-Type", "application/json")
@@ -332,8 +334,8 @@ type viewsWriteTestService = viewsapi.WriteService
 
 type workItemTestService = workitemapi.Service
 
-func workItemActorPrincipal(actor domainworkitem.Actor) store.Principal {
-	return store.Principal{
+func workItemActorPrincipal(actor domainworkitem.Actor) testworld.Actor {
+	return testworld.Actor{
 		TenantID:       actor.TenantID(),
 		MemberID:       actor.MemberID(),
 		AppID:          actor.ApplicationID(),
@@ -342,12 +344,14 @@ func workItemActorPrincipal(actor domainworkitem.Actor) store.Principal {
 	}
 }
 
-func viewsActorPrincipal(actor viewskit.Actor) store.Principal {
-	return store.PrincipalFromViewsActor(actor)
+func viewsActorPrincipal(actor viewskit.Actor) testworld.Actor {
+	return testworld.ObserveActor(actor.Subject, actor.Bearer, actor.RequestID)
 }
 
-func planningActorPrincipal(actor planningkit.Actor) store.Principal {
-	return store.PrincipalFromPlanningActor(actor)
+func planningActorPrincipal(actor planningkit.Actor) testworld.Actor {
+	result := testworld.ObserveActor(actor.Subject, actor.Bearer, actor.RequestID)
+	result.TenantID = actor.TenantID()
+	return result
 }
 
 type taskTemplatesTestStore = planningapi.TaskTemplatesStore
@@ -402,7 +406,7 @@ type fixtureMemberIdentity struct{ identityapi.Service }
 
 func (fixtureMemberIdentity) ResolveMemberAccessToken(_ context.Context, token string) (authz.Subject, error) {
 	if token != testToken {
-		return authz.Subject{}, &store.Error{Code: "invalid_member_access_token", Message: "invalid member access token", Status: http.StatusUnauthorized}
+		return authz.Subject{}, &errs.Error{Code: "invalid_member_access_token", Message: "invalid member access token", Status: http.StatusUnauthorized}
 	}
 	return authz.NewMemberSubject("tenant", "member")
 }

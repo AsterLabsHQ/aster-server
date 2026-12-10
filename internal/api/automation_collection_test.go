@@ -12,7 +12,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 func TestAutomationCollectionAuthoringJSON(t *testing.T) {
@@ -218,7 +218,7 @@ func (s *collectionReadTestStore) PreviewAutomationCollection(_ context.Context,
 	s.actor, s.projectID, s.ruleID, s.previewed = actor, projectID, ruleID, true
 	s.expectedRevision = expectedRevision
 	if expectedRevision != nil && *expectedRevision != 3 {
-		return automationkit.AutomationCollectionPreview{}, &store.Error{Status: http.StatusConflict, Code: "stale_revision", Message: "Rule changed"}
+		return automationkit.AutomationCollectionPreview{}, &errs.Error{Status: http.StatusConflict, Code: "stale_revision", Message: "Rule changed"}
 	}
 	when := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	samples := s.samples

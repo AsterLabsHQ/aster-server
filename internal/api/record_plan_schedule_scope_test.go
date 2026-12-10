@@ -13,13 +13,14 @@ import (
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 )
 
 type recordPlanScheduleScopeTestStore struct {
 	testStore
 	planningapi.RecordPlanScheduleStore
-	actor         store.Principal
+	actor         testworld.Actor
 	project, root string
 	scope         domainplanning.RecordPlanScheduleScope
 	err           error
@@ -99,7 +100,7 @@ func TestRecordPlanScheduleScopeHTTP(t *testing.T) {
 		t.Fatalf("application reached schedule discovery %d: %s", response.Code, response.Body)
 	}
 
-	data.err = &store.Error{Status: http.StatusConflict, Code: "record_plan_schedule_incomplete_scope", Message: "The schedule scope is incomplete"}
+	data.err = &errs.Error{Status: http.StatusConflict, Code: "record_plan_schedule_incomplete_scope", Message: "The schedule scope is incomplete"}
 	response = request(path, testToken)
 	if response.Code != http.StatusConflict || data.calls != 2 ||
 		!strings.Contains(response.Body.String(), `"code":"record_plan_schedule_incomplete_scope"`) || strings.Contains(response.Body.String(), `"plans"`) {

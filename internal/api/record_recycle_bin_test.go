@@ -11,16 +11,19 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type recordRecycleBinHTTPStore struct {
 	testStore
-	actor               store.Principal
+	actor               testworld.Actor
 	method              string
 	projectID, recordID string
-	revision            store.WorkItemRevision
-	query               store.RecordPageQuery
+	revision            workitemkit.WorkItemRevision
+	query               viewskit.RecordPageQuery
 	calls               int
 	page                domainworkitem.RecordRecycleBinPage
 	entry               domainworkitem.RecordRecycleBinEntry
@@ -31,24 +34,24 @@ func (s *recordRecycleBinHTTPStore) ResolveApplicationToken(ctx context.Context,
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *recordRecycleBinHTTPStore) capture(actor store.Principal, method, projectID, recordID string, revision store.WorkItemRevision) {
+func (s *recordRecycleBinHTTPStore) capture(actor testworld.Actor, method, projectID, recordID string, revision workitemkit.WorkItemRevision) {
 	s.actor, s.method = actor, method
 	s.projectID, s.recordID, s.revision = projectID, recordID, revision
 	s.calls++
 }
 
-func (s *recordRecycleBinHTTPStore) DeleteRecord(_ context.Context, actor domainworkitem.Actor, projectID, recordID string, revision store.WorkItemRevision) error {
+func (s *recordRecycleBinHTTPStore) DeleteRecord(_ context.Context, actor domainworkitem.Actor, projectID, recordID string, revision workitemkit.WorkItemRevision) error {
 	s.capture(workItemActorPrincipal(actor), http.MethodDelete, projectID, recordID, revision)
 	return s.err
 }
 
-func (s *recordRecycleBinHTTPStore) RecordRecycleBin(_ context.Context, actor domainworkitem.Actor, projectID string, query store.RecordPageQuery) (domainworkitem.RecordRecycleBinPage, error) {
+func (s *recordRecycleBinHTTPStore) RecordRecycleBin(_ context.Context, actor domainworkitem.Actor, projectID string, query viewskit.RecordPageQuery) (domainworkitem.RecordRecycleBinPage, error) {
 	s.capture(workItemActorPrincipal(actor), http.MethodGet, projectID, "", "")
 	s.query = query
 	return s.page, s.err
 }
 
-func (s *recordRecycleBinHTTPStore) RestoreRecordFromRecycleBin(_ context.Context, actor domainworkitem.Actor, projectID, recordID string, revision store.WorkItemRevision) (domainworkitem.RecordRecycleBinEntry, error) {
+func (s *recordRecycleBinHTTPStore) RestoreRecordFromRecycleBin(_ context.Context, actor domainworkitem.Actor, projectID, recordID string, revision workitemkit.WorkItemRevision) (domainworkitem.RecordRecycleBinEntry, error) {
 	s.capture(workItemActorPrincipal(actor), http.MethodPost, projectID, recordID, revision)
 	return s.entry, s.err
 }
@@ -142,7 +145,7 @@ func TestRecordRecycleBinTransport(t *testing.T) {
 		{http.MethodPost, restore, body, "record_restore_blocked", http.StatusConflict},
 		{http.MethodPost, restore, body, "stale_revision", http.StatusConflict},
 	} {
-		data.err = &store.Error{Status: failure.status, Code: failure.code}
+		data.err = &errs.Error{Status: failure.status, Code: failure.code}
 		response := sendPanoramaMetricRequest(t, server, failure.method, failure.path, failure.body, testToken, failure.status)
 		if !strings.Contains(response.Body.String(), `"code":"`+failure.code+`"`) {
 			t.Fatalf("recycle bin hid a domain error: %s", response.Body)

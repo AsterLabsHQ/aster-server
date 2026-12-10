@@ -21,20 +21,17 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/domain/crossspace"
-	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
-	"ones.local/backend/internal/domain/notification"
 	"ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/domain/review"
 	domainsearch "ones.local/backend/internal/domain/search"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/platform/telemetry"
 	querymetrics "ones.local/backend/internal/query/metrics"
 	querypanorama "ones.local/backend/internal/query/panorama"
@@ -42,7 +39,6 @@ import (
 	querysearch "ones.local/backend/internal/query/search"
 	queryviews "ones.local/backend/internal/query/views"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/usecase/nodecomplete"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -168,12 +164,12 @@ func run(args []string) (runErr error) {
 	}
 	txManager := platformdb.NewTxManager(db)
 	events := eventkit.NewService(txManager)
-	identities := identity.NewService(txManager, identity.WithProjectMemberDeactivation(
-		api.NewDefinitionService(txManager, nil).ApplyProjectMemberDeactivation,
-	))
 	crossSpace := api.NewCrossSpaceService(db)
+	identities := identity.NewService(txManager, identity.WithProjectMemberDeactivation(
+		api.NewDefinitionService(txManager, nil, crossSpace.Hooks()).ApplyProjectMemberDeactivation,
+	))
 	if requiresRuntimeSchema(command) {
-		if err := store.CheckRuntimeSchema(ctx, db); err != nil {
+		if err := schema.CheckRuntimeSchema(ctx, db); err != nil {
 			if processContext.Err() != nil {
 				return nil
 			}
@@ -189,15 +185,15 @@ func run(args []string) (runErr error) {
 	case "migrate":
 		migrationContext, cancelMigration := context.WithTimeout(processContext, cfg.Migrate.Timeout)
 		defer cancelMigration()
-		return store.Migrate(migrationContext, db, planning.SeedBuiltinHolidayCalendars)
+		return schema.Migrate(migrationContext, db, planning.SeedBuiltinHolidayCalendars)
 	case "seed-demo":
 		searchWriter := domainsearch.Writer()
-		return store.SeedDemo(ctx, db,
+		return schema.SeedDemo(ctx, db,
 			func(ctx context.Context, tx *sql.Tx) error {
-				return searchWriter.SeedDemoRecordDocuments(ctx, tx, store.DemoTenantID, store.DemoProjectID)
+				return searchWriter.SeedDemoRecordDocuments(ctx, tx, schema.DemoTenantID, schema.DemoProjectID)
 			},
 			func(ctx context.Context, tx *sql.Tx) error {
-				return searchWriter.SeedDemoCatalogDocuments(ctx, tx, store.DemoTenantID, store.DemoProjectID)
+				return searchWriter.SeedDemoCatalogDocuments(ctx, tx, schema.DemoTenantID, schema.DemoProjectID)
 			},
 		)
 	case "search-reindex":
@@ -244,13 +240,9 @@ func run(args []string) (runErr error) {
 		return runAutomation(api.NewAutomationService(db), cfg.Worker)
 	case "run-workflow-jobs":
 		planningService := api.NewPlanningService(txManager)
-		repo := newStore(db, crossSpace.Hooks())
-		definitions := api.NewDefinitionService(txManager, identities,
-			api.WithDefinitionStore(repo),
-			definition.WithCrossSpaceHooks(crossSpace.Hooks()),
-		)
-		imports := api.NewImportExportService(txManager, repo)
-		workItems := api.NewWorkItemService(txManager, repo)
+		definitions := api.NewDefinitionService(txManager, identities, crossSpace.Hooks())
+		workItems := api.NewWorkItemService(txManager, crossSpace.Hooks())
+		imports := api.NewImportExportService(txManager, workItems, crossSpace.Hooks())
 		planningService.BindWorkItemWriter(workItems.Writer())
 		stopWorkers := startWorkflowJobs(processContext, planningService, crossSpace, definitions, imports, nodecomplete.New(txManager, workItems))
 		<-processContext.Done()
@@ -266,36 +258,6 @@ func run(args []string) (runErr error) {
 func printPasswordSetup(output io.Writer, setup identity.PasswordSetup) {
 	fmt.Fprintf(output, "login: %s\npassword setup link: /#password-setup=%s\nexpires: %s\n",
 		setup.Login, setup.Token, setup.ExpiresAt.Format(time.RFC3339))
-}
-
-func newStore(db *sql.DB, hooks crossspacekit.Hooks, opts ...store.StoreOption) *store.Store {
-	all := make([]store.StoreOption, 0, len(opts)+7)
-	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader),
-		store.WithNotificationWriter(notification.Writer()), store.WithCrossSpaceHooks(hooks),
-		store.WithReviewWriter(review.Writer()),
-		store.WithProjectRecordFlowWriter(definition.RecordFlowWriter()),
-		store.WithSearchWriter(domainsearch.Writer()),
-		store.WithWorkItemWriter(api.WorkItemWriter()))
-	all = append(all, opts...)
-	return store.New(db, all...)
-}
-
-func planningRegionalHolidayReader(ctx context.Context, tx *sql.Tx, region string) (*store.RegionalHolidayLookup, error) {
-	lookup, err := planning.LoadRegionalHolidayLookupTx(ctx, tx, region)
-	if err != nil || lookup == nil {
-		return nil, err
-	}
-	dst := &store.RegionalHolidayLookup{
-		Years: make(map[int]bool, len(lookup.Years)),
-		Days:  make(map[int64]store.RegionalHolidayEntry, len(lookup.Days)),
-	}
-	for year, ok := range lookup.Years {
-		dst.Years[year] = ok
-	}
-	for dayNum, entry := range lookup.Days {
-		dst.Days[dayNum] = store.RegionalHolidayEntry{Working: entry.Working, Name: entry.Name}
-	}
-	return dst, nil
 }
 
 type holidayCalendarImporter interface {
@@ -386,8 +348,12 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	panoramaReader := querypanorama.NewService(txManager)
 	metricsReader := querymetrics.NewService(txManager)
 	workItemQueryReader := queryworkitem.NewService(txManager)
-	repo := newStore(txManager.DB(), crossSpace.Hooks())
-	notifications := api.NewNotificationService(txManager, channelConfig, planningRegionalHolidayReader, api.WithNotificationStore(repo))
+	workItems := api.NewWorkItemService(txManager, crossSpace.Hooks())
+	notifications := api.NewNotificationService(txManager, channelConfig, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
+	domainworkitem.WithNotificationIntentReader(workitemkit.NotificationIntentReader{
+		Seed:           notifications.NotificationActionSeedTx,
+		CheckCandidate: notifications.CheckNotificationActionCandidateTx,
+	})(workItems)
 	apiConfig := api.Config{
 		PlainHTTP:         cfg.HTTP.PlainHTTP,
 		HealthCheck:       txManager.Ping,
@@ -398,7 +364,7 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 		Planning:          api.NewPlanningHTTPService(txManager, planningService),
 		OpenPlatform:      openPlatform,
 		Views:             viewsReader,
-		ViewsWrite:        api.NewViewsService(txManager, planningRegionalHolidayReader),
+		ViewsWrite:        api.NewViewsService(txManager, planning.LoadRegionalHolidayLookupTx, crossSpace.Hooks()),
 		Schedule:          scheduleReader,
 		Search:            searchReader,
 		SearchWriter:      searchWriter,
@@ -413,19 +379,12 @@ func serve(txManager *platformdb.TxManager, identities *identity.Service, crossS
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	configureHTTPServerTimeouts(server, cfg.HTTP.Timeout)
-	definitions := api.NewDefinitionService(txManager, identities,
-		api.WithDefinitionStore(repo),
-		definition.WithCrossSpaceHooks(crossSpace.Hooks()),
-	)
+	definitions := api.NewDefinitionService(txManager, identities, crossSpace.Hooks())
 	apiConfig.Definition = definitions
-	imports := api.NewImportExportService(txManager, repo)
+	imports := api.NewImportExportService(txManager, workItems, crossSpace.Hooks())
 	apiConfig.ImportExport = imports
-	apiConfig.Review = api.NewReviewService(txManager, repo)
-	workItems := api.NewWorkItemService(txManager, repo,
-		domainworkitem.WithNotificationIntentReader(workitemkit.NotificationIntentReader{
-			Seed:           notifications.NotificationActionSeedTx,
-			CheckCandidate: notifications.CheckNotificationActionCandidateTx,
-		}))
+	planningService.BindWorkItemWriter(workItems.Writer())
+	apiConfig.Review = api.NewReviewService(txManager, workItems)
 	apiConfig.WorkItem = workItems
 	if err := api.Register(server, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}

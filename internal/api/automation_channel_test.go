@@ -11,7 +11,7 @@ import (
 
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/automationkit"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/notificationkit"
 )
 
 const automationChannelRulePath = "/open/v1/projects/project/automation-rules/rule"
@@ -70,7 +70,7 @@ func (s *channelAutomationHTTPStore) ListAutomationRuns(_ context.Context, _ aut
 func TestAutomationChannelPreviewAndReceiptTransport(t *testing.T) {
 	processed := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
 	finished := processed.Add(time.Minute)
-	receipt := store.NotificationChannelDeliveryReceipt{
+	receipt := notificationkit.NotificationChannelDeliveryReceipt{
 		ID: "delivery", ChannelID: testNotificationChannelID, ChannelKind: "webhook", Status: "failed",
 		AttemptCount: 10, CreatedAt: processed, FinishedAt: &finished, FailureReason: "retry_limit_reached", LastStatusCode: 503,
 	}

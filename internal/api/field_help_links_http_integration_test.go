@@ -13,18 +13,22 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo, identity := newIdentityTestRepository(db)
+	identity := newIdentityTestService(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "field-help-links", Name: "字段说明链接验收", AdminLogin: "field-help-admin", AdminName: "空间管理员",
 	})
@@ -33,7 +37,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	}
 	memberAuth := func(memberID string) string {
 		t.Helper()
-		actor := store.Principal{TenantID: tenant.TenantID, MemberID: memberID}
+		actor := testworld.Actor{TenantID: tenant.TenantID, MemberID: memberID}
 		credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, actor), memberID, domainidentity.IssueMemberAccessTokenInput{Name: "字段说明链接验收"})
 		if err != nil {
 			t.Fatal(err)
@@ -42,7 +46,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	}
 	admin := memberAuth(tenant.Setup.MemberID)
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	if err := api.Register(handler, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db, repo)}); err != nil {
+	if err := api.Register(handler, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), OpenPlatform: newOpenPlatformTestService(db), WorkItem: newWorkItemTestService(db)}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -57,22 +61,22 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	reviewer := addMember("field-help-reviewer", "评审人")
 	editor := addMember("field-help-editor", "项目编辑")
 	reviewerAuth, editorAuth := memberAuth(reviewer.ID), memberAuth(editor.ID)
-	space := configurationHTTPDecode[store.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "交付空间"}, http.StatusCreated)
-	oldLinks := []store.FieldHelpLink{
+	space := configurationHTTPDecode[definitionkit.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "交付空间"}, http.StatusCreated)
+	oldLinks := []configmodel.FieldHelpLink{
 		{Label: "交付填写指南", URL: "https://docs.example.test/guide?role=member#delivery"},
 		{Label: "检查清单", URL: "http://docs.example.test/checklist"},
 	}
-	newLinks := []store.FieldHelpLink{{Label: "新版空间手册", URL: "https://docs.example.test/space/v2"}}
-	templateLinks := []store.FieldHelpLink{{Label: "新版模板手册", URL: "https://docs.example.test/template/v2"}}
-	privateLinks := []store.FieldHelpLink{{Label: "hidden-review-guide", URL: "https://private.example.test/review"}}
-	childLinks := []store.FieldHelpLink{{Label: "hidden-proof-guide", URL: "https://private.example.test/proof"}}
-	checkLinks := func(actual, expected []store.FieldHelpLink) {
+	newLinks := []configmodel.FieldHelpLink{{Label: "新版空间手册", URL: "https://docs.example.test/space/v2"}}
+	templateLinks := []configmodel.FieldHelpLink{{Label: "新版模板手册", URL: "https://docs.example.test/template/v2"}}
+	privateLinks := []configmodel.FieldHelpLink{{Label: "hidden-review-guide", URL: "https://private.example.test/review"}}
+	childLinks := []configmodel.FieldHelpLink{{Label: "hidden-proof-guide", URL: "https://private.example.test/proof"}}
+	checkLinks := func(actual, expected []configmodel.FieldHelpLink) {
 		t.Helper()
 		if !slices.Equal(actual, expected) {
 			t.Fatalf("unexpected ordered field help links: got %+v, want %+v", actual, expected)
 		}
 	}
-	checkDefinition := func(config store.ProjectDefinition, expected []store.FieldHelpLink) {
+	checkDefinition := func(config configmodel.ProjectDefinition, expected []configmodel.FieldHelpLink) {
 		t.Helper()
 		for _, field := range config.Fields {
 			switch field.ID {
@@ -90,26 +94,26 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 			t.Fatalf("definition lost its fields: %+v", config.Fields)
 		}
 	}
-	definition := func(revision int64, links []store.FieldHelpLink) store.ProjectDefinition {
-		return store.ProjectDefinition{Revision: revision,
-			Types: []store.ProjectWorkItemType{{ID: typeID, Key: typeID, Name: "交付", RoleIDs: []string{"reviewer"}, WorkflowIDs: []string{}, CreateFormID: "create", DetailFormID: "detail",
-				FieldBindings: []store.ProjectFieldBinding{{FieldID: ordinaryID}, {FieldID: compoundID, ReadRoleIDs: []string{"reviewer"}}}}},
-			Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审人"}}, Relations: []store.Relation{}, Workflows: []store.ProjectWorkflow{},
-			Forms: []store.ProjectForm{
-				{ID: "create", Key: "create", Name: "创建", Context: "create", TypeID: typeID, Fields: []store.ProjectFormField{{FieldID: ordinaryID}, {FieldID: compoundID}}},
-				{ID: "detail", Key: "detail", Name: "详情", Context: "detail", TypeID: typeID, Fields: []store.ProjectFormField{{FieldID: ordinaryID}, {FieldID: compoundID}}},
+	definition := func(revision int64, links []configmodel.FieldHelpLink) configmodel.ProjectDefinition {
+		return configmodel.ProjectDefinition{Revision: revision,
+			Types: []configmodel.ProjectWorkItemType{{ID: typeID, Key: typeID, Name: "交付", RoleIDs: []string{"reviewer"}, WorkflowIDs: []string{}, CreateFormID: "create", DetailFormID: "detail",
+				FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: ordinaryID}, {FieldID: compoundID, ReadRoleIDs: []string{"reviewer"}}}}},
+			Roles: []configmodel.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审人"}}, Relations: []configmodel.Relation{}, Workflows: []configmodel.ProjectWorkflow{},
+			Forms: []configmodel.ProjectForm{
+				{ID: "create", Key: "create", Name: "创建", Context: "create", TypeID: typeID, Fields: []configmodel.ProjectFormField{{FieldID: ordinaryID}, {FieldID: compoundID}}},
+				{ID: "detail", Key: "detail", Name: "详情", Context: "detail", TypeID: typeID, Fields: []configmodel.ProjectFormField{{FieldID: ordinaryID}, {FieldID: compoundID}}},
 			},
-			Fields: []store.ProjectField{
+			Fields: []configmodel.ProjectField{
 				{ID: ordinaryID, Key: ordinaryID, Name: "摘要", Kind: "text", HelpText: "填写交付摘要。", HelpLinks: slices.Clone(links)},
 				{ID: compoundID, Key: compoundID, Name: "评审详情", Kind: "compound", HelpText: "hidden-review-text", HelpLinks: slices.Clone(privateLinks),
-					Children: []store.CompoundFieldChild{{ID: "proof", Name: "证据", Kind: "url", HelpText: "hidden-proof-text", HelpLinks: slices.Clone(childLinks)}}},
+					Children: []configmodel.CompoundFieldChild{{ID: "proof", Name: "证据", Kind: "url", HelpText: "hidden-proof-text", HelpLinks: slices.Clone(childLinks)}}},
 			},
 		}
 	}
-	createProject := func(name string, templateRevision int64, templateID string) store.Project {
+	createProject := func(name string, templateRevision int64, templateID string) definitionkit.Project {
 		t.Helper()
-		project := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, admin,
-			store.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
+		project := configurationHTTPDecode[definitionkit.Project](h, http.MethodPost, projects, admin,
+			configmodel.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
 		for _, member := range []domainidentity.TenantMember{editor, reviewer} {
 			h.request(http.MethodPut, projects+"/"+project.ID+"/members/"+member.ID, admin, map[string]string{"role": "editor"}, http.StatusOK)
 		}
@@ -118,21 +122,21 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	project := createProject("项目自有定义", 0, "")
 	projectPath := projects + "/" + project.ID
 	draftPath := projectPath + "/definition-draft"
-	readDraft := func() store.ProjectDefinitionDraft {
+	readDraft := func() configmodel.ProjectDefinitionDraft {
 		t.Helper()
-		return configurationHTTPDecode[store.ProjectDefinitionDraft](h, http.MethodGet, draftPath, admin, nil, http.StatusOK)
+		return configurationHTTPDecode[configmodel.ProjectDefinitionDraft](h, http.MethodGet, draftPath, admin, nil, http.StatusOK)
 	}
-	draftInput := func(draft store.ProjectDefinitionDraft, config store.ProjectDefinition) store.SaveProjectDefinitionDraftInput {
-		return store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: config}
+	draftInput := func(draft configmodel.ProjectDefinitionDraft, config configmodel.ProjectDefinition) configmodel.SaveProjectDefinitionDraftInput {
+		return configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: config}
 	}
-	saveDraft := func(config store.ProjectDefinition) store.ProjectDefinitionDraft {
+	saveDraft := func(config configmodel.ProjectDefinition) configmodel.ProjectDefinitionDraft {
 		t.Helper()
-		return configurationHTTPDecode[store.ProjectDefinitionDraft](h, http.MethodPut, draftPath, admin, draftInput(readDraft(), config), http.StatusOK)
+		return configurationHTTPDecode[configmodel.ProjectDefinitionDraft](h, http.MethodPut, draftPath, admin, draftInput(readDraft(), config), http.StatusOK)
 	}
-	publishDraft := func(draft store.ProjectDefinitionDraft) {
+	publishDraft := func(draft configmodel.ProjectDefinitionDraft) {
 		t.Helper()
 		h.request(http.MethodPost, draftPath+":publish", admin,
-			store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}, http.StatusOK)
+			configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}, http.StatusOK)
 	}
 	firstDraft := saveDraft(definition(0, oldLinks))
 	checkDefinition(firstDraft.Configuration, oldLinks)
@@ -140,7 +144,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	beforeInvalid := readDraft()
 	for i, badURL := range []string{"docs.example.test/no-scheme", "https://user:credential@example.test/review", "javascript:alert(1)"} {
 		invalid := definition(0, oldLinks)
-		links := [][]store.FieldHelpLink{invalid.Fields[0].HelpLinks, invalid.Fields[1].HelpLinks, invalid.Fields[1].Children[0].HelpLinks}
+		links := [][]configmodel.FieldHelpLink{invalid.Fields[0].HelpLinks, invalid.Fields[1].HelpLinks, invalid.Fields[1].Children[0].HelpLinks}
 		links[i][0].URL = badURL
 		h.expectProblem(http.MethodPut, draftPath, admin, draftInput(beforeInvalid, invalid), http.StatusBadRequest, "invalid_field_help_links")
 	}
@@ -148,15 +152,15 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 		t.Fatal("an invalid help link mutated the saved definition draft")
 	}
 
-	assertForm := func(path, auth string, links []store.FieldHelpLink, restricted bool) store.RecordForm {
+	assertForm := func(path, auth string, links []configmodel.FieldHelpLink, restricted bool) workitemkit.RecordForm {
 		t.Helper()
 		raw := h.request(http.MethodGet, path, auth, nil, http.StatusOK)
-		var form store.RecordForm
+		var form workitemkit.RecordForm
 		if err := json.Unmarshal(raw, &form); err != nil {
 			t.Fatal(err)
 		}
-		ordinary := slices.IndexFunc(form.Fields, func(field store.RecordFormField) bool { return field.ID == ordinaryID })
-		compound := slices.IndexFunc(form.Fields, func(field store.RecordFormField) bool { return field.ID == compoundID })
+		ordinary := slices.IndexFunc(form.Fields, func(field workitemkit.RecordFormField) bool { return field.ID == ordinaryID })
+		compound := slices.IndexFunc(form.Fields, func(field workitemkit.RecordFormField) bool { return field.ID == compoundID })
 		if ordinary == -1 || form.Fields[ordinary].HelpText != "填写交付摘要。" || (compound >= 0) != restricted {
 			t.Fatalf("unexpected form help projection for %s: %+v", path, form.Fields)
 		}
@@ -180,7 +184,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	createRecord := func(path string) domainworkitem.WorkItemSnapshot {
 		t.Helper()
 		return configurationHTTPDecode[domainworkitem.WorkItemSnapshot](h, http.MethodPost, path+"/records", admin,
-			store.CreateRecordInput{TypeID: typeID, Title: "带说明的交付", RoleAssignments: map[string][]string{"reviewer": {reviewer.ID}}}, http.StatusCreated)
+			workitemkit.CreateWorkItemInput{TypeID: typeID, Title: "带说明的交付", RoleAssignments: map[string][]string{"reviewer": {reviewer.ID}}}, http.StatusCreated)
 	}
 	createFormSuffix := "/record-types/" + typeID + "/create-form"
 	record := createRecord(projectPath)
@@ -225,26 +229,26 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	assertForm(projectPath+createFormSuffix, admin, oldLinks, true)
 	assertForm(detailPath, reviewerAuth, oldLinks, true)
 
-	preview := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet, projectPath+"/template-capture-preview", admin, nil, http.StatusOK)
+	preview := configurationHTTPDecode[configmodel.ProjectTemplateCapturePreview](h, http.MethodGet, projectPath+"/template-capture-preview", admin, nil, http.StatusOK)
 	if preview.Definition == nil {
 		t.Fatal("template capture omitted the published project definition")
 	}
 	checkDefinition(*preview.Definition, oldLinks)
-	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, admin,
-		store.CreateTemplateInput{ProjectID: project.ID, Name: "字段说明模板", DraftOnly: true,
+	template := configurationHTTPDecode[configmodel.Template](h, http.MethodPost, templates, admin,
+		configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "字段说明模板", DraftOnly: true,
 			CapturePreviewHash: preview.PreviewHash}, http.StatusCreated)
 	templateDraftPath := templates + "/" + template.ID + "/draft"
-	readTemplate := func() store.ProjectTemplateDraft {
+	readTemplate := func() configmodel.ProjectTemplateDraft {
 		t.Helper()
-		draft := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templateDraftPath, admin, nil, http.StatusOK)
+		draft := configurationHTTPDecode[configmodel.ProjectTemplateDraft](h, http.MethodGet, templateDraftPath, admin, nil, http.StatusOK)
 		if draft.Definition == nil {
 			t.Fatal("template omitted its field definitions")
 		}
 		return draft
 	}
-	publishTemplate := func(revision int64) store.ProjectTemplateRelease {
+	publishTemplate := func(revision int64) configmodel.ProjectTemplateRelease {
 		t.Helper()
-		return configurationHTTPDecode[store.ProjectTemplateRelease](h, http.MethodPost, templateDraftPath+":publish", admin,
+		return configurationHTTPDecode[configmodel.ProjectTemplateRelease](h, http.MethodPost, templateDraftPath+":publish", admin,
 			map[string]int64{"draftRevision": revision}, http.StatusOK)
 	}
 	captured := readTemplate()
@@ -257,14 +261,14 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	templateCurrent := readTemplate()
 	badDefinition := definition(templateCurrent.Definition.Revision, templateLinks)
 	badDefinition.Fields[1].Children[0].HelpLinks[0].URL = "ftp://docs.example.test/legacy"
-	saveTemplate := store.SaveProjectTemplateDraftInput{DraftRevision: templateCurrent.DraftRevision, Name: template.Name, Definition: &badDefinition}
+	saveTemplate := configmodel.SaveProjectTemplateDraftInput{DraftRevision: templateCurrent.DraftRevision, Name: template.Name, Definition: &badDefinition}
 	h.expectProblem(http.MethodPut, templateDraftPath, admin, saveTemplate, http.StatusBadRequest, "invalid_field_help_links")
 	if after := readTemplate(); !reflect.DeepEqual(after, templateCurrent) {
 		t.Fatal("an invalid compound child link mutated the saved template draft")
 	}
 	newDefinition := definition(templateCurrent.Definition.Revision, templateLinks)
 	saveTemplate.Definition = &newDefinition
-	updated := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodPut, templateDraftPath, admin, saveTemplate, http.StatusOK)
+	updated := configurationHTTPDecode[configmodel.ProjectTemplateDraft](h, http.MethodPut, templateDraftPath, admin, saveTemplate, http.StatusOK)
 	checkDefinition(*updated.Definition, templateLinks)
 	templateV2 := publishTemplate(updated.DraftRevision)
 	assertForm(templateProjectPath+createFormSuffix, admin, oldLinks, true)

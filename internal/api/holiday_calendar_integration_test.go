@@ -19,11 +19,14 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func openEmptyHolidayTestDB(t *testing.T, ctx context.Context) *sql.DB {
@@ -55,31 +58,6 @@ func openEmptyHolidayTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	return db
 }
 
-func planningHolidayReader(ctx context.Context, tx *sql.Tx, region string) (*store.RegionalHolidayLookup, error) {
-	lookup, err := planning.LoadRegionalHolidayLookupTx(ctx, tx, region)
-	if err != nil {
-		return nil, err
-	}
-	return convertRegionalHolidayLookup(lookup), nil
-}
-
-func convertRegionalHolidayLookup(src *planning.RegionalHolidayLookup) *store.RegionalHolidayLookup {
-	if src == nil {
-		return nil
-	}
-	dst := &store.RegionalHolidayLookup{
-		Years: make(map[int]bool, len(src.Years)),
-		Days:  make(map[int64]store.RegionalHolidayEntry, len(src.Days)),
-	}
-	for year, ok := range src.Years {
-		dst.Years[year] = ok
-	}
-	for dayNum, entry := range src.Days {
-		dst.Days[dayNum] = store.RegionalHolidayEntry{Working: entry.Working, Name: entry.Name}
-	}
-	return dst
-}
-
 func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
@@ -87,7 +65,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 
 	// M3 rollback check: a failing seed hook must roll back schema_migrations and tables atomically.
 	sentinel := errors.New("injected holiday seed failure")
-	if err := store.Migrate(ctx, db, func(context.Context, *sql.Tx) error { return sentinel }); !errors.Is(err, sentinel) {
+	if err := schema.Migrate(ctx, db, func(context.Context, *sql.Tx) error { return sentinel }); !errors.Is(err, sentinel) {
 		t.Fatalf("expected injected seed failure, got %v", err)
 	}
 	var tableCount int
@@ -99,11 +77,11 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	}
 
 	// First migration with built-in holiday seed succeeds on empty DB.
-	if err := store.Migrate(ctx, db, planning.SeedBuiltinHolidayCalendars); err != nil {
+	if err := schema.Migrate(ctx, db, planning.SeedBuiltinHolidayCalendars); err != nil {
 		t.Fatal(err)
 	}
 
-	_, identity := newIdentityTestRepository(db, store.WithRegionalHolidays(planningHolidayReader))
+	identity := newIdentityTestService(db)
 	planningSvc := api.NewPlanningService(platformdb.NewTxManager(db))
 
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
@@ -112,7 +90,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenantAdmin := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	tenantAdmin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
 	ordinaryMember, err := identity.CreateTenantMember(ctx, identityTestSubject(t, tenantAdmin), tenantAdmin.RequestID, domainidentity.CreateTenantMemberInput{
 		Kind: domainidentity.MemberKindHuman, Name: "Ordinary member", Login: "ordinary.holiday",
 	})
@@ -152,7 +130,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 
 	authFor := func(memberID string) string {
 		t.Helper()
-		principal := store.Principal{TenantID: tenant.TenantID, MemberID: memberID}
+		principal := testworld.Actor{TenantID: tenant.TenantID, MemberID: memberID}
 		issued, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, principal), memberID, domainidentity.IssueMemberAccessTokenInput{Name: "holiday http test"})
 		if err != nil {
 			t.Fatal(err)
@@ -253,7 +231,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	if replaced.Revision != 2 || len(replaced.Days) != 1 {
 		t.Fatalf("replace did not bump revision: %+v", replaced)
 	}
-	if err := store.Migrate(ctx, db, planning.SeedBuiltinHolidayCalendars); err != nil {
+	if err := schema.Migrate(ctx, db, planning.SeedBuiltinHolidayCalendars); err != nil {
 		t.Fatal(err)
 	}
 	stillCN2026 := configurationHTTPDecode[planning.HolidayCalendar](h, http.MethodGet, "/open/v1/holiday-calendars/CN/2026", ordinaryAuth, nil, http.StatusOK)
@@ -320,11 +298,11 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
 	db := openEmptyHolidayTestDB(t, ctx)
-	if err := store.Migrate(ctx, db, planning.SeedBuiltinHolidayCalendars); err != nil {
+	if err := schema.Migrate(ctx, db, planning.SeedBuiltinHolidayCalendars); err != nil {
 		t.Fatal(err)
 	}
 
-	repo, identity := newIdentityTestRepository(db, store.WithRegionalHolidays(planningHolidayReader))
+	identity := newIdentityTestService(db)
 	planningSvc := api.NewPlanningService(platformdb.NewTxManager(db))
 
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
@@ -333,7 +311,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID, RequestID: "holiday-schedule"}
+	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID, RequestID: "holiday-schedule"}
 	if err := identity.GrantPlatformAdmin(ctx, admin.TenantID, admin.MemberID); err != nil {
 		t.Fatal(err)
 	}
@@ -346,50 +324,50 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 		t.Fatal(err)
 	}
 
-	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
+	definitions := newDefinitionTestService(db, identity)
 	adminActor := definitionActorForAPITest(t, admin)
 	space, err := definitions.CreateSpace(ctx, adminActor, "节假日排期空间")
 	if err != nil {
 		t.Fatal(err)
 	}
-	def := store.ProjectDefinition{
-		Types: []store.ProjectWorkItemType{
+	def := configmodel.ProjectDefinition{
+		Types: []configmodel.ProjectWorkItemType{
 			{
 				ID: "delivery", Key: "delivery", Name: "交付事项",
-				FieldBindings: []store.ProjectFieldBinding{{FieldID: "extended"}, {FieldID: "evidence"}},
+				FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "extended"}, {FieldID: "evidence"}},
 				RoleIDs:       []string{"lead", "developer", "qa"},
 				WorkflowIDs:   []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow",
 			},
 			{ID: "work-task", Key: "work-task", Name: "研发任务", IsTask: true},
 		},
-		Fields: []store.ProjectField{
+		Fields: []configmodel.ProjectField{
 			{ID: "extended", Key: "extended", Name: "需要完整验证", Kind: "boolean"},
 			{ID: "evidence", Key: "evidence", Name: "验证记录", Kind: "text"},
 		},
-		Roles: []store.ProjectRoleDefinition{
+		Roles: []configmodel.ProjectRoleDefinition{
 			{ID: "lead", Key: "lead", Name: "负责人"},
 			{ID: "developer", Key: "developer", Name: "实施人"},
 			{ID: "qa", Key: "qa", Name: "验证人", Multiple: true},
 		},
-		Workflows: []store.ProjectWorkflow{{
+		Workflows: []configmodel.ProjectWorkflow{{
 			ID: "delivery-flow", Key: "delivery-flow", Name: "分支交付", InitialStatusID: "draft",
-			Statuses: []store.WorkflowStatus{
+			Statuses: []configmodel.WorkflowStatus{
 				{ID: "draft", Name: "待开始", Category: "todo"},
 				{ID: "building", Name: "处理中", Category: "in_progress"},
 				{ID: "released", Name: "已交付", Category: "done"},
 			},
-			NodeFlow: &store.ProjectNodeFlow{
+			NodeFlow: &configmodel.ProjectNodeFlow{
 				StartNodeID: "intake", InProgressStatusID: "building", CompletedStatusID: "released",
-				Nodes: []store.ProjectWorkflowNode{
+				Nodes: []configmodel.ProjectWorkflowNode{
 					{ID: "intake", Name: "受理", Completion: "any", RoleIDs: []string{"lead"}, FormID: "routing-form"},
 					{ID: "build", Name: "实施", Completion: "any", RoleIDs: []string{"developer"}},
 					{ID: "verify", Name: "完整验证", Completion: "all", RoleIDs: []string{"qa"}, FormID: "verification-form"},
 					{ID: "quick", Name: "快速检查", Completion: "any", RoleIDs: []string{"qa"}},
 					{ID: "ship", Name: "交付", Completion: "any", RoleIDs: []string{"lead"}, ReturnToNodeIDs: []string{"intake", "quick"}},
 				},
-				Edges: []store.ProjectNodeEdge{
+				Edges: []configmodel.ProjectNodeEdge{
 					{From: "intake", To: "build"},
-					{From: "intake", To: "verify", Condition: &store.ProjectNodeCondition{FieldID: "extended", Equals: json.RawMessage("true")}},
+					{From: "intake", To: "verify", Condition: &configmodel.ProjectNodeCondition{FieldID: "extended", Equals: json.RawMessage("true")}},
 					{From: "intake", To: "quick", Otherwise: true},
 					{From: "build", To: "ship"},
 					{From: "verify", To: "ship"},
@@ -397,25 +375,25 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 				},
 			},
 		}},
-		Forms: []store.ProjectForm{
-			{ID: "routing-form", Key: "routing-form", Name: "选择验证路径", TypeID: "delivery", Context: "transition", Fields: []store.ProjectFormField{{FieldID: "extended", Required: true}}},
-			{ID: "verification-form", Key: "verification-form", Name: "提交验证记录", TypeID: "delivery", Context: "transition", Fields: []store.ProjectFormField{{FieldID: "evidence", Required: true}}},
+		Forms: []configmodel.ProjectForm{
+			{ID: "routing-form", Key: "routing-form", Name: "选择验证路径", TypeID: "delivery", Context: "transition", Fields: []configmodel.ProjectFormField{{FieldID: "extended", Required: true}}},
+			{ID: "verification-form", Key: "verification-form", Name: "提交验证记录", TypeID: "delivery", Context: "transition", Fields: []configmodel.ProjectFormField{{FieldID: "evidence", Required: true}}},
 		},
 	}
-	project, err := createDefinedProject(ctx, definitions, adminActor, store.CreateProjectInput{
+	project, err := createDefinedProject(ctx, definitions, adminActor, configmodel.CreateProjectInput{
 		Name: "节假日排期项目", SpaceID: space.ID,
 	}, def)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	root, err := createAPITestRecord(t, newWorkItemTestService(db, repo), ctx, admin, project.ID, store.CreateRecordInput{
+	root, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
 		TypeID: "delivery", Title: "国庆交付需求",
 	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := createAPITestRecord(t, newWorkItemTestService(db, repo), ctx, admin, project.ID, store.CreateRecordInput{
+	task, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
 		TypeID: "work-task", OwnerID: root.ID, Title: "跨国庆任务",
 	}, "")
 	if err != nil {
@@ -462,7 +440,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	if _, err := planningSvc.ReplaceHolidayCalendar(ctx, adminSubject, "CN", 2026, planning.ReplaceHolidayCalendarInput{Days: []planning.HolidayCalendarDay{}}); err != nil {
 		t.Fatal(err)
 	}
-	after, err := newWorkItemTestService(db, repo).Record(ctx, workItemActorForAPITest(t, admin), project.ID, task.ID)
+	after, err := newWorkItemTestService(db).Record(ctx, workItemActorForAPITest(t, admin), project.ID, task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

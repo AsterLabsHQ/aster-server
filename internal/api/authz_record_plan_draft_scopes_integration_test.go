@@ -9,26 +9,27 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	h := world.http
 	definition := workItemDeliveryDefinition("draft-scopes", "排期工作项", "填写排期状态")
-	definition.Types = append(definition.Types, store.ProjectWorkItemType{
+	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{
 		ID: "draft-scope-task", Key: "draft-scope-task", Name: "可读排期任务", IsTask: true,
 	})
-	project := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor, store.CreateProjectInput{
+	project := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor, configmodel.CreateProjectInput{
 		Name: "计划草稿 scope 检查", SpaceID: world.project.SpaceID,
 	}, definition)).require(t)
-	root := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, store.CreateRecordInput{
+	root := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, workitemkit.CreateWorkItemInput{
 		TypeID: "ticket-draft-scopes", Title: "共享排期",
 		Values: map[string]json.RawMessage{"state-draft-scopes": json.RawMessage(`"done-draft-scopes"`)},
 	}, "")).require(t)
-	task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, store.CreateRecordInput{
+	task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, project.ID, workitemkit.CreateWorkItemInput{
 		TypeID: "draft-scope-task", Title: "可读计划行", OwnerID: root.ID,
 	}, "")).require(t)
 

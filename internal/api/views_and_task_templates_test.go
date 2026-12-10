@@ -15,7 +15,7 @@ import (
 	"ones.local/backend/internal/planningkit"
 	"ones.local/backend/internal/platform/errs"
 	queryviews "ones.local/backend/internal/query/views"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/viewskit"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -26,17 +26,17 @@ type viewsAndTemplatesTestStore struct {
 	viewsWriteTestService
 	workItemTestService
 	taskTemplatesTestStore
-	view             store.ViewInput
-	settingsRevision store.ProjectViewSettingsRevision
+	view             viewskit.ViewInput
+	settingsRevision viewskit.ProjectViewSettingsRevision
 	viewID           string
-	viewRevision     store.ProjectViewLifecycleRevision
-	actor            store.Principal
+	viewRevision     viewskit.ProjectViewLifecycleRevision
+	actor            testworld.Actor
 	project          string
 	parent           string
 	template         string
 	application      domainplanning.ApplyTaskTemplateInput
 	creation         domainworkitem.CreateWorkItemInput
-	membership       *store.FixedViewMembershipInput
+	membership       *viewskit.FixedViewMembershipInput
 }
 
 func (s *viewsAndTemplatesTestStore) queryViewSettings() queryviews.ProjectViewSettings {
@@ -53,11 +53,11 @@ func (s *viewsAndTemplatesTestStore) Views(context.Context, authz.Subject, strin
 	return []queryviews.ProjectViewSettings{s.queryViewSettings()}, nil
 }
 
-func (s *viewsAndTemplatesTestStore) viewResponse() store.SavedView {
+func (s *viewsAndTemplatesTestStore) viewResponse() viewskit.SavedView {
 	view := s.view
 	view.RecordIDs = nil
 	view.Access = nil
-	result := store.SavedView{ViewInput: view, ID: s.viewID, CanEdit: true, CanDelete: true,
+	result := viewskit.SavedView{ViewInput: view, ID: s.viewID, CanEdit: true, CanDelete: true,
 		SettingsRevision: savedViewSettingsRevisionFixture}
 	if view.Visibility == "shared" {
 		result.AccessMode, result.CanManageAccess = "project", true
@@ -69,7 +69,7 @@ func (s *viewsAndTemplatesTestStore) viewResponse() store.SavedView {
 }
 
 func (s *viewsAndTemplatesTestStore) View(_ context.Context, subject authz.Subject, project, view string) (queryviews.ProjectViewSettings, error) {
-	s.actor = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
+	s.actor = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID()}
 	s.project = project
 	if s.viewID != view {
 		return queryviews.ProjectViewSettings{}, errs.Concealed("view_not_found", "视图不存在或无法访问")
@@ -81,12 +81,12 @@ func (s *viewsAndTemplatesTestStore) QueryProjectViewTree(context.Context, query
 	return queryviews.TreePage{}, nil
 }
 
-func (s *viewsAndTemplatesTestStore) CreateView(_ context.Context, actor viewskit.Actor, project string, input store.ViewInput) (store.SavedView, error) {
+func (s *viewsAndTemplatesTestStore) CreateView(_ context.Context, actor viewskit.Actor, project string, input viewskit.ViewInput) (viewskit.SavedView, error) {
 	s.actor, s.project, s.viewID, s.view = viewsActorPrincipal(actor), project, "view-a", input
 	return s.viewResponse(), nil
 }
 
-func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor viewskit.Actor, project, view string, input store.ProjectViewEditInput) (store.SavedView, error) {
+func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor viewskit.Actor, project, view string, input viewskit.ProjectViewEditInput) (viewskit.SavedView, error) {
 	s.actor, s.project, s.viewID, s.view = viewsActorPrincipal(actor), project, view, input.ViewInput
 	s.settingsRevision = input.Revision
 	return s.viewResponse(), nil
@@ -95,7 +95,7 @@ func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor viewski
 const fixedViewMembershipRevisionFixture = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const updatedFixedViewMembershipRevisionFixture = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
-func (s *viewsAndTemplatesTestStore) UpdateFixedViewMembership(_ context.Context, actor viewskit.Actor, project, view string, input store.FixedViewMembershipInput) (store.SavedView, error) {
+func (s *viewsAndTemplatesTestStore) UpdateFixedViewMembership(_ context.Context, actor viewskit.Actor, project, view string, input viewskit.FixedViewMembershipInput) (viewskit.SavedView, error) {
 	s.actor, s.project, s.viewID, s.membership = viewsActorPrincipal(actor), project, view, &input
 	viewResult := s.viewResponse()
 	viewResult.MembershipRevision = updatedFixedViewMembershipRevisionFixture
@@ -191,7 +191,7 @@ func TestFixedSavedViewTransport(t *testing.T) {
 
 const testViewLifecycleRevision = "9494949494949494949494949494949494949494949494949494949494949494"
 
-func (s *viewsAndTemplatesTestStore) DeleteView(_ context.Context, _ viewskit.Actor, _, view string, revision store.ProjectViewLifecycleRevision) error {
+func (s *viewsAndTemplatesTestStore) DeleteView(_ context.Context, _ viewskit.Actor, _, view string, revision viewskit.ProjectViewLifecycleRevision) error {
 	s.viewID, s.viewRevision = view, revision
 	return nil
 }

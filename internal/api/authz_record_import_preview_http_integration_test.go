@@ -7,21 +7,22 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
-func publishAuthzImportRelations(t *testing.T, world authzWorkItemWorld, relations ...store.Relation) {
+func publishAuthzImportRelations(t *testing.T, world authzWorkItemWorld, relations ...configmodel.Relation) {
 	t.Helper()
 	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Relations = append(definition.Relations, relations...)
-	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID, store.SaveProjectDefinitionDraftInput{
+	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID, configmodel.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition,
 	})).require(t)
-	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID, store.PublishProjectDefinitionDraftInput{
+	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID, configmodel.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})).require(t)
 }
@@ -69,9 +70,9 @@ func TestAuthorizationImportPreviewBoundedRelationNoninterferenceOnPostgres(t *t
 	const sourceCap, targetCap, unbounded = "import-capped-source", "import-capped-target", "import-uncapped"
 	one := 1
 	publishAuthzImportRelations(t, world,
-		store.Relation{ID: sourceCap, Name: "单目标", ReverseName: "来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", SourceMax: &one},
-		store.Relation{ID: targetCap, Name: "目标", ReverseName: "单来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", TargetMax: &one},
-		store.Relation{ID: unbounded, Name: "开放关联", ReverseName: "开放反向关联", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world"},
+		configmodel.Relation{ID: sourceCap, Name: "单目标", ReverseName: "来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", SourceMax: &one},
+		configmodel.Relation{ID: targetCap, Name: "目标", ReverseName: "单来源", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", TargetMax: &one},
+		configmodel.Relation{ID: unbounded, Name: "开放关联", ReverseName: "开放反向关联", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world"},
 	)
 	anchor := world.ticket("可见固定端点", "", "1", false)
 	hidden := world.ticket("参与者专属占用项", "", "2", true)
@@ -95,11 +96,11 @@ func TestAuthorizationImportPreviewBoundedRelationNoninterferenceOnPostgres(t *t
 		return projectPath + "/records:export", queryworkitem.RecordExportInput{
 			RecordIDs: []string{anchor.ID},
 			Columns:   []string{"__title", "state-world", "__relation." + sourceCap, "__relation_reverse." + targetCap},
-			Format:    store.RecordImportFormatCSV, Importable: true,
+			Format:    domainimportexport.RecordImportFormatCSV, Importable: true,
 		}
 	})
 	visibleBefore := captureAuthzWorld(t, "visible export before protected occupancy", visible, http.StatusOK, 1)
-	for _, link := range []store.Link{
+	for _, link := range []workitemkit.Link{
 		{RelationID: sourceCap, SourceID: anchor.ID, TargetID: hidden.ID},
 		{RelationID: targetCap, SourceID: hidden.ID, TargetID: anchor.ID},
 	} {
@@ -118,19 +119,19 @@ func TestAuthorizationImportPreviewBoundedRelationNoninterferenceOnPostgres(t *t
 func TestAuthorizationImportPreviewHierarchyNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	const hierarchy = "import-parent"
-	publishAuthzImportRelations(t, world, store.Relation{
+	publishAuthzImportRelations(t, world, configmodel.Relation{
 		ID: hierarchy, Name: "子工作项", ReverseName: "父工作项", SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", Hierarchy: true,
 	})
 	parent := world.ticket("共同可见父项", "", "1", false)
 	projectPath := "/open/v1/projects/" + world.project.ID
-	var last store.Record
+	var last workitemkit.Record
 	// Make a nine-edge chain. The two worlds differ only by its final
 	// attachment to the shared parent, so that its depth becomes ten.
 	for i := range 10 {
 		next := world.ticket("隐私祖先", "", fmt.Sprint(i), true)
 		if i > 0 {
 			world.http.request(http.MethodPost, projectPath+"/links", world.owner,
-				store.Link{RelationID: hierarchy, SourceID: last.ID, TargetID: next.ID}, http.StatusCreated)
+				workitemkit.Link{RelationID: hierarchy, SourceID: last.ID, TargetID: next.ID}, http.StatusCreated)
 		}
 		last = next
 	}
@@ -152,12 +153,12 @@ func TestAuthorizationImportPreviewHierarchyNoninterferenceOnPostgres(t *testing
 	visible := world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
 		return projectPath + "/records:export", queryworkitem.RecordExportInput{
 			RecordIDs: []string{parent.ID}, Columns: []string{"__title", "state-world", "__parent"},
-			Format: store.RecordImportFormatCSV, Importable: true,
+			Format: domainimportexport.RecordImportFormatCSV, Importable: true,
 		}
 	})
 	visibleBefore := captureAuthzWorld(t, "visible export before hidden ancestry", visible, http.StatusOK, 1)
 	world.http.request(http.MethodPost, projectPath+"/links", world.owner,
-		store.Link{RelationID: hierarchy, SourceID: last.ID, TargetID: parent.ID}, http.StatusCreated)
+		workitemkit.Link{RelationID: hierarchy, SourceID: last.ID, TargetID: parent.ID}, http.StatusCreated)
 	if err := testworld.Equal(visibleBefore, captureAuthzWorld(t, "visible export after hidden ancestry", visible, http.StatusOK, 1)); err != nil {
 		t.Fatalf("hierarchy setup changed the visible export: %v", err)
 	}

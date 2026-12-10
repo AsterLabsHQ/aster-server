@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/eventkit"
 )
 
 // DeliverableAutomaticNodeActorID is the request ID attributed to automatic deliverable node events.
@@ -86,16 +86,16 @@ func DeliverableNodeActivationInheritsCause(ctx context.Context, tx *sql.Tx, ten
 
 // DeliverableNodeEventAttribution rewrites member-actor attribution to system for audited deliverable node events.
 func DeliverableNodeEventAttribution(ctx context.Context, tx *sql.Tx, tenantID, memberID string, isApplication bool, projectID, eventType string,
-	resource ProjectEventResource, data any, actor crossspacekit.EventActor, requestID string) (crossspacekit.EventActor, string, error) {
+	resource ProjectEventResource, data any, actor eventkit.ProjectEventActor, requestID string) (eventkit.ProjectEventActor, string, error) {
 	audit, ok := ctx.Value(deliverableNodeAuditKey{}).(DeliverableNodeAudit)
 	if !ok {
 		return actor, requestID, nil
 	}
 	if !audit.Scope.Matches(tx, tenantID, memberID, isApplication, projectID) || actor.Kind != "member" || resource != audit.Resource ||
 		!audit.permits(eventType, data) {
-		return crossspacekit.EventActor{}, "", errors.New("automatic deliverable node audit outside completion or activation scope")
+		return eventkit.ProjectEventActor{}, "", errors.New("automatic deliverable node audit outside completion or activation scope")
 	}
-	return crossspacekit.EventActor{Kind: "system"}, DeliverableAutomaticNodeActorID, nil
+	return eventkit.ProjectEventActor{Kind: "system"}, DeliverableAutomaticNodeActorID, nil
 }
 
 func (audit DeliverableNodeAudit) permits(eventType string, data any) bool {

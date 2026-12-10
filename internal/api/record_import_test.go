@@ -18,7 +18,6 @@ import (
 	domainimportexport "ones.local/backend/internal/domain/importexport"
 	"ones.local/backend/internal/domain/notification"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 )
 
 type recordImportTestStore struct {
@@ -48,13 +47,13 @@ func (s *recordImportTestStore) RecordImportTemplate(_ context.Context, _ domain
 	if format == "csv" {
 		return domainimportexport.RecordImportTemplateResult{
 			Content:     []byte("__title\n名称\n"),
-			ContentType: store.RecordImportContentTypeCSV,
+			ContentType: domainimportexport.RecordImportContentTypeCSV,
 			Filename:    "import-template-" + typeID + ".csv",
 		}, nil
 	}
 	return domainimportexport.RecordImportTemplateResult{
 		Content:     []byte("PK\x03\x04"),
-		ContentType: store.RecordImportContentTypeXLSX,
+		ContentType: domainimportexport.RecordImportContentTypeXLSX,
 		Filename:    "import-template-" + typeID + ".xlsx",
 	}, nil
 }
@@ -93,7 +92,7 @@ func (s *recordImportTestStore) CreateRecordImport(_ context.Context, _ domainim
 		ProjectID:       projectID,
 		TypeID:          input.TypeID,
 		SourceFormat:    domainimportexport.RecordImportSourceOnes,
-		FileFormat:      store.RecordImportFormatCSV,
+		FileFormat:      domainimportexport.RecordImportFormatCSV,
 		FileName:        input.FileName,
 		HeaderMode:      "id",
 		HeaderRows:      2,
@@ -111,7 +110,7 @@ func (s *recordImportTestStore) RecordImport(_ context.Context, _ domainimportex
 		ProjectID:       projectID,
 		TypeID:          "bug",
 		SourceFormat:    domainimportexport.RecordImportSourceOnes,
-		FileFormat:      store.RecordImportFormatCSV,
+		FileFormat:      domainimportexport.RecordImportFormatCSV,
 		FileName:        "bugs.csv",
 		HeaderMode:      "id",
 		HeaderRows:      2,
@@ -129,7 +128,7 @@ func (s *recordImportTestStore) UpdateRecordImportMapping(_ context.Context, _ d
 		ProjectID:       projectID,
 		TypeID:          "bug",
 		SourceFormat:    domainimportexport.RecordImportSourceOnes,
-		FileFormat:      store.RecordImportFormatCSV,
+		FileFormat:      domainimportexport.RecordImportFormatCSV,
 		FileName:        "bugs.csv",
 		HeaderMode:      "id",
 		HeaderRows:      2,
@@ -164,7 +163,7 @@ func TestRecordImportTemplateAndAlignedExportRoutes(t *testing.T) {
 	res := httptest.NewRecorder()
 	server.ServeHTTP(res, req)
 	if res.Code != http.StatusOK ||
-		res.Header().Get("Content-Type") != store.RecordImportContentTypeXLSX ||
+		res.Header().Get("Content-Type") != domainimportexport.RecordImportContentTypeXLSX ||
 		res.Header().Get("Content-Disposition") != `attachment; filename="import-template-bug.xlsx"` ||
 		data.templateProject != "proj" || data.templateTypeID != "bug" || data.templateFormat != "xlsx" {
 		t.Fatalf("unexpected xlsx template response: %d headers=%v store=%+v", res.Code, res.Header(), data)
@@ -174,7 +173,7 @@ func TestRecordImportTemplateAndAlignedExportRoutes(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/open/v1/projects/proj/record-import-template?typeId=bug&format=csv", nil)
 	res = httptest.NewRecorder()
 	server.ServeHTTP(res, req)
-	if res.Code != http.StatusOK || res.Header().Get("Content-Type") != store.RecordImportContentTypeCSV {
+	if res.Code != http.StatusOK || res.Header().Get("Content-Type") != domainimportexport.RecordImportContentTypeCSV {
 		t.Fatalf("unexpected csv template response: %d %s", res.Code, res.Body)
 	}
 
@@ -201,7 +200,7 @@ func TestRecordImportTemplateAndAlignedExportRoutes(t *testing.T) {
 	exportRes := httptest.NewRecorder()
 	server.ServeHTTP(exportRes, exportReq)
 	if exportRes.Code != http.StatusOK ||
-		exportRes.Header().Get("Content-Type") != store.RecordImportContentTypeXLSX ||
+		exportRes.Header().Get("Content-Type") != domainimportexport.RecordImportContentTypeXLSX ||
 		exportRes.Header().Get("Content-Disposition") != `attachment; filename="work-items.xlsx"` ||
 		exportRes.Header().Get("X-Exported-Records") != "2" ||
 		data.exported.Format != "xlsx" || !data.exported.Importable {
@@ -434,16 +433,16 @@ func (s *recordImportTestStore) CancelRecordImport(_ context.Context, _ domainim
 
 func (s *recordImportTestStore) RecordImportErrors(_ context.Context, _ domainimportexport.Actor, _, importID, format string) (domainimportexport.RecordImportTemplateResult, error) {
 	s.errorsID, s.errorsFormat = importID, format
-	if format == store.RecordImportFormatCSV {
+	if format == domainimportexport.RecordImportFormatCSV {
 		return domainimportexport.RecordImportTemplateResult{
 			Content:     []byte("__title,__import_error\n名称,错误说明\n,标题不能为空\n"),
-			ContentType: store.RecordImportContentTypeCSV,
+			ContentType: domainimportexport.RecordImportContentTypeCSV,
 			Filename:    "import-errors-" + importID + ".csv",
 		}, nil
 	}
 	return domainimportexport.RecordImportTemplateResult{
 		Content:     []byte("PK\x03\x04"),
-		ContentType: store.RecordImportContentTypeXLSX,
+		ContentType: domainimportexport.RecordImportContentTypeXLSX,
 		Filename:    "import-errors-" + importID + ".xlsx",
 	}, nil
 }

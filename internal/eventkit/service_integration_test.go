@@ -6,14 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -24,56 +20,18 @@ import (
 	"ones.local/backend/internal/eventbus"
 	"ones.local/backend/internal/eventkit"
 	platformdb "ones.local/backend/internal/platform/db"
+	"ones.local/backend/internal/testworld/pgfixture"
 )
 
-func openEventkitTestDB(t *testing.T, ctx context.Context) *sql.DB {
+func TestMain(m *testing.M) {
+	os.Exit(pgfixture.Run(m))
+}
+
+func must(t *testing.T, err error) {
 	t.Helper()
-	dsn := os.Getenv("ONES_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set ONES_TEST_DATABASE_URL to enable eventkit PostgreSQL integration tests")
-	}
-	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		t.Fatalf("parse ONES_TEST_DATABASE_URL: %v", err)
+		t.Fatal(err)
 	}
-	admin := stdlib.OpenDB(*cfg.Copy())
-	t.Cleanup(func() { _ = admin.Close() })
-
-	if _, err := admin.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions`); err != nil {
-		t.Fatalf("ensure pg_trgm extension: %v", err)
-	}
-	schema := pgx.Identifier{"ones_eventkit_" + strings.ReplaceAll(uuid.NewString(), "-", "")}.Sanitize()
-	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatalf("create temp schema: %v", err)
-	}
-	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if _, err := admin.ExecContext(cleanupCtx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
-			t.Errorf("drop temp schema: %v", err)
-		}
-	})
-	scoped := cfg.Copy()
-	if scoped.RuntimeParams == nil {
-		scoped.RuntimeParams = make(map[string]string)
-	}
-	scoped.RuntimeParams["search_path"] = schema + ",extensions,public"
-	conn := stdlib.OpenDB(*scoped)
-	t.Cleanup(func() { _ = conn.Close() })
-
-	rawSQL, err := os.ReadFile(filepath.Join("..", "store", "migrations", "0001_baseline.sql"))
-	if err != nil {
-		t.Fatalf("read baseline SQL: %v", err)
-	}
-	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`); err != nil {
-		t.Fatalf("create schema_migrations: %v", err)
-	}
-	if _, err := conn.ExecContext(ctx, string(rawSQL)); err != nil {
-		t.Fatalf("apply baseline schema: %v", err)
-	}
-	return conn
 }
 
 func seedEventkitProject(t *testing.T, ctx context.Context, db *sql.DB, tenantID, spaceID, projectID, memberID string) {
@@ -95,7 +53,7 @@ func seedEventkitProject(t *testing.T, ctx context.Context, db *sql.DB, tenantID
 
 func TestAppendProjectAuditAndOutboxTxAndPipelineLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := openEventkitTestDB(t, ctx)
+	db := pgfixture.Open(t, ctx)
 	const (
 		tenantID  = "tenant-eventkit"
 		spaceID   = "space-eventkit"
@@ -177,6 +135,16 @@ func TestAppendProjectAuditAndOutboxTxAndPipelineLifecycleOnPostgres(t *testing.
 	}
 	if !customerVisible || !strings.Contains(privateChanges, `"field"`) {
 		t.Fatalf("unexpected audit/outbox persistence: customerVisible=%t privateChanges=%s", customerVisible, privateChanges)
+	}
+
+	var suppressed bool
+	if err := db.QueryRowContext(ctx, `SELECT (`+eventkit.CustomerOutboxSnapshotSQL+`) IS NULL
+		FROM (SELECT event_id, event_type, NULL::jsonb AS customer_payload, payload FROM event_outbox WHERE event_id = $1) o`,
+		entry.EventID).Scan(&suppressed); err != nil {
+		t.Fatalf("verify customer snapshot requirement: %v", err)
+	}
+	if !suppressed {
+		t.Fatal("a work-item event without a customer snapshot exposed its internal envelope")
 	}
 
 	// Verify event_outbox insert failure records error status on the producer span and rolls back audit_events.

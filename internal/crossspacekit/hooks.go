@@ -4,35 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"time"
+	"ones.local/backend/internal/eventkit"
 )
 
-type EventResource struct {
-	Type     string `json:"type"`
-	ID       string `json:"id"`
-	Revision int64  `json:"revision,omitempty"`
-}
-
-type EventActor struct {
-	Kind                string `json:"kind"`
-	MemberID            string `json:"memberId,omitempty"`
-	AppID               string `json:"applicationId,omitempty"`
-	InstallationID      string `json:"installationId,omitempty"`
-	AutomationRunID     string `json:"automationRunId,omitempty"`
-	CrossSpaceSyncJobID string `json:"crossSpaceSyncJobId,omitempty"`
-	WorkItemTypeReuseID string `json:"workItemTypeReuseId,omitempty"`
-}
-
 type Event struct {
-	EventID                    string              `json:"event_id"`
-	Type                       string              `json:"type"`
-	SchemaVersion              int                 `json:"schema_version"`
-	OccurredAt                 time.Time           `json:"occurred_at"`
-	TenantID                   string              `json:"tenant_id"`
-	ProjectID                  string              `json:"project_id"`
-	Actor                      EventActor          `json:"actor"`
-	Resource                   EventResource       `json:"resource"`
-	Data                       any                 `json:"data"`
+	eventkit.ProjectEvent
 	ChangedRoleIDs             []string            `json:"-"`
 	PreviousRoleAssignments    map[string][]string `json:"-"`
 	HasPreviousRoleAssignments bool                `json:"-"`

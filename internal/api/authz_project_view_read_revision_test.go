@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/viewskit"
 )
 
 func TestAuthorizationProjectViewCursorIgnoresProtectedSettingsOnPostgres(t *testing.T) {
@@ -22,7 +22,7 @@ func TestAuthorizationProjectViewCursorIgnoresProtectedSettingsOnPostgres(t *tes
 	collection := projectPath + "/views"
 	observe := func(auth, viewID, cursor string) testworld.Query {
 		return world.query(http.MethodPost, auth, "", func(_ string) (string, any) {
-			return projectPath + "/records:query", store.RecordQueryInput{
+			return projectPath + "/records:query", queryworkitem.RecordQueryInput{
 				ViewID: viewID, TypeIDs: []string{"ticket-world"}, Sort: "title_asc", Limit: 1, Cursor: cursor,
 			}
 		})
@@ -69,15 +69,15 @@ func TestAuthorizationProjectViewCursorIgnoresProtectedSettingsOnPostgres(t *tes
 		}
 	}
 
-	view := configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodPost, collection, world.owner, store.ViewInput{
+	view := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPost, collection, world.owner, viewskit.ViewInput{
 		Name: "Saved reference", Visibility: "shared", TypeID: "ticket-world", Mode: "list", Columns: &[]string{"rank-world"},
 	}, http.StatusCreated)
 	before := firstPage(world.reader, view.ID)
 	cursor := cursorAt(before)
 	ownerBefore := page(firstPage(world.owner, view.ID), first.ID)
-	edit := store.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.Revision, ReplaceCriteria: true}
+	edit := viewskit.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.Revision, ReplaceCriteria: true}
 	edit.Columns = &[]string{"rank-world", "notes-world"}
-	view = configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodPut, collection+"/"+view.ID, world.owner, edit, http.StatusOK)
+	view = configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPut, collection+"/"+view.ID, world.owner, edit, http.StatusOK)
 	ownerAfter := page(firstPage(world.owner, view.ID), first.ID)
 	if ownerAfter.ViewRevision == ownerBefore.ViewRevision || !bytes.Contains(firstPage(world.owner, view.ID).Body, []byte("first hidden note")) {
 		t.Fatal("the authorized owner did not see the changed saved column")
@@ -88,7 +88,7 @@ func TestAuthorizationProjectViewCursorIgnoresProtectedSettingsOnPostgres(t *tes
 	world.http.request(http.MethodPut, collection+"/"+view.ID, world.owner, edit, http.StatusOK)
 	assertVisibleStale(view.ID, cursor)
 
-	fixed := configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodPost, collection, world.owner, store.ViewInput{
+	fixed := configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPost, collection, world.owner, viewskit.ViewInput{
 		Name: "Fixed references", Visibility: "shared", TypeID: "ticket-world", Mode: "list", Scope: "fixed",
 		RecordIDs: &[]string{first.ID, second.ID}, Columns: &[]string{"rank-world"},
 	}, http.StatusCreated)
@@ -96,13 +96,13 @@ func TestAuthorizationProjectViewCursorIgnoresProtectedSettingsOnPostgres(t *tes
 	cursor = cursorAt(before)
 	mutate := func(id string, add bool) {
 		t.Helper()
-		input := store.FixedViewMembershipInput{Revision: fixed.MembershipRevision}
+		input := viewskit.FixedViewMembershipInput{Revision: fixed.MembershipRevision}
 		if add {
 			input.AddRecordIDs = []string{id}
 		} else {
 			input.RemoveRecordIDs = []string{id}
 		}
-		fixed = configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodPatch, collection+"/"+fixed.ID+"/fixed-membership",
+		fixed = configurationHTTPDecode[viewskit.ProjectViewSettings](world.http, http.MethodPatch, collection+"/"+fixed.ID+"/fixed-membership",
 			world.owner, input, http.StatusOK)
 	}
 	ownerBefore = page(firstPage(world.owner, fixed.ID), first.ID)

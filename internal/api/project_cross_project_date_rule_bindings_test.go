@@ -11,9 +11,10 @@ import (
 	"testing"
 
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type projectCrossProjectDateRuleBindingsTestStore struct {
@@ -28,8 +29,8 @@ type projectCrossProjectDateRuleBindingsTestStore struct {
 	err            error
 	state          planningkit.ProjectCrossProjectDateRuleBindings
 	replace        planningkit.ReplaceProjectCrossProjectDateRuleBindingsInput
-	createRequest  store.CreateProjectInput
-	previewRequest store.CreateProjectInput
+	createRequest  configmodel.CreateProjectInput
+	previewRequest configmodel.CreateProjectInput
 }
 
 func (s *projectCrossProjectDateRuleBindingsTestStore) ResolveApplicationToken(ctx context.Context, token string) (authz.InstallationBearer, error) {
@@ -68,11 +69,11 @@ const testProjectDateRuleBindingJSON = `{"workflowId":"work","key":"upstream","p
 func TestProjectCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 	t.Parallel()
 	data := &projectCrossProjectDateRuleBindingsTestStore{
-		state: store.ProjectCrossProjectDateRuleBindings{
+		state: planningkit.ProjectCrossProjectDateRuleBindings{
 			Revision: 2, ConfigRevision: 6,
-			Bindings:    []store.ProjectCrossProjectDateRuleBinding{},
-			Slots:       []store.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
-			Unavailable: []store.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
+			Bindings:    []planningkit.CrossProjectDateRuleBinding{},
+			Slots:       []planningkit.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
+			Unavailable: []planningkit.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
 		},
 	}
 	server := testServer(t, data)
@@ -123,19 +124,19 @@ func TestProjectCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 	}
 	const input = `{"expectedRevision":2,"expectedConfigRevision":6,"bindings":[` + testProjectDateRuleBindingJSON + `]}`
 	response := request(http.MethodPut, testToken, input)
-	binding := store.ProjectCrossProjectDateRuleBinding{WorkflowID: "work", Key: "upstream", CrossProjectPlanEndpoint: store.CrossProjectPlanEndpoint{
+	binding := planningkit.CrossProjectDateRuleBinding{WorkflowID: "work", Key: "upstream", CrossProjectPlanEndpoint: planningkit.CrossProjectPlanEndpoint{
 		ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":confirm",
 	}}
 	if response.Code != http.StatusOK || data.replaceCalls != 1 || data.replace.ExpectedRevision != 2 ||
 		data.replace.ExpectedConfigRevision == nil || *data.replace.ExpectedConfigRevision != 6 ||
-		!slices.Equal(data.replace.Bindings, []store.ProjectCrossProjectDateRuleBinding{binding}) {
+		!slices.Equal(data.replace.Bindings, []planningkit.CrossProjectDateRuleBinding{binding}) {
 		t.Fatalf("unexpected replacement: %d %s, %+v", response.Code, response.Body, data.replace)
 	}
 	response = request(http.MethodPut, testToken, `{"expectedRevision":2,"bindings":[]}`)
 	if response.Code != http.StatusOK || data.replaceCalls != 2 || data.replace.Bindings == nil || len(data.replace.Bindings) != 0 {
 		t.Fatalf("empty replacement did not reach store: %d %s", response.Code, response.Body)
 	}
-	data.err = &store.Error{Status: http.StatusConflict, Code: "stale_project_cross_project_date_rule_bindings_revision", Message: "reload bindings"}
+	data.err = &errs.Error{Status: http.StatusConflict, Code: "stale_project_cross_project_date_rule_bindings_revision", Message: "reload bindings"}
 	response = request(http.MethodPut, testToken, input)
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"stale_project_cross_project_date_rule_bindings_revision"`) {
 		t.Fatalf("binding conflict was not preserved: %d %s", response.Code, response.Body)
@@ -145,8 +146,8 @@ func TestProjectCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 func TestProjectCreationCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 	t.Parallel()
 	data := &projectCrossProjectDateRuleBindingsTestStore{
-		state: store.ProjectCrossProjectDateRuleBindings{
-			Slots: []store.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
+		state: planningkit.ProjectCrossProjectDateRuleBindings{
+			Slots: []planningkit.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
 		},
 	}
 	server := testServer(t, data)
@@ -168,15 +169,15 @@ func TestProjectCreationCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 		}
 	}
 	// A legal set with long identifiers can exceed the old project request limit.
-	bindings := make([]store.ProjectCrossProjectDateRuleBinding, 128)
+	bindings := make([]planningkit.CrossProjectDateRuleBinding, 128)
 	peerID, rootID := strings.Repeat("p", 128), httpTestPeerRecordID
 	for i := range bindings {
-		bindings[i] = store.ProjectCrossProjectDateRuleBinding{
+		bindings[i] = planningkit.CrossProjectDateRuleBinding{
 			WorkflowID: fmt.Sprintf("%s%03d", strings.Repeat("w", 125), i/16), Key: fmt.Sprintf("%s%03d", strings.Repeat("k", 125), i%16),
-			CrossProjectPlanEndpoint: store.CrossProjectPlanEndpoint{ProjectID: peerID, RootRecordID: rootID, ActivityID: "node:" + rootID + ":" + strings.Repeat("n", 128)},
+			CrossProjectPlanEndpoint: planningkit.CrossProjectPlanEndpoint{ProjectID: peerID, RootRecordID: rootID, ActivityID: "node:" + rootID + ":" + strings.Repeat("n", 128)},
 		}
 	}
-	requestBody := store.CreateProjectInput{Name: "Example", SpaceID: "space-a", CrossProjectDateRuleBindings: bindings}
+	requestBody := configmodel.CreateProjectInput{Name: "Example", SpaceID: "space-a", CrossProjectDateRuleBindings: bindings}
 	previewBody, err := json.Marshal(requestBody)
 	if err != nil {
 		t.Fatal(err)

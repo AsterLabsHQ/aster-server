@@ -6,41 +6,43 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/metricsfixture"
+	"ones.local/backend/internal/viewskit"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	const typeID, relationID = "ticket-world", "chart-links"
 	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
-	draft.Configuration.Relations = append(draft.Configuration.Relations, store.Relation{
+	draft.Configuration.Relations = append(draft.Configuration.Relations, configmodel.Relation{
 		ID: relationID, Name: "Chart links", ReverseName: "Chart anchor", SourceTypeID: typeID, TargetTypeID: typeID,
 	})
 	for i := range draft.Configuration.Types {
 		if draft.Configuration.Types[i].ID == typeID {
-			draft.Configuration.Types[i].DetailMetricCharts = []store.ProjectDetailMetricChart{{
+			draft.Configuration.Types[i].DetailMetricCharts = []configmodel.ProjectDetailMetricChart{{
 				Key: "linked-count", Name: "Linked count",
-				Source:  store.ProjectDetailMetricSource{Kind: "relation", RelationID: relationID, Direction: "forward"},
-				Query:   store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
-				Display: store.MetricChartDisplay{Type: "table"},
+				Source:  configmodel.ProjectDetailMetricSource{Kind: "relation", RelationID: relationID, Direction: "forward"},
+				Query:   viewskit.PanoramaMetricQueryInput{Measures: []viewskit.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}},
+				Display: viewskit.MetricChartDisplay{Type: "table"},
 			}}
 		}
 	}
 	saved := authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
+		configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 			Configuration: draft.Configuration})).require(t)
 	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.PublishProjectDefinitionDraftInput{Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision})).require(t)
+		configmodel.PublishProjectDefinitionDraftInput{Revision: saved.Revision, BaseProjectRevision: saved.BaseProjectRevision})).require(t)
 	anchor := world.ticket("Detail chart anchor", "Private anchor note", "1", false)
 	first := world.ticket("Detail chart candidate", "Private candidate note", "2", false)
 	second := world.ticket("Detail chart second candidate", "", "3", false)
-	for _, candidate := range []store.Record{first, second} {
+	for _, candidate := range []workitemkit.Record{first, second} {
 		authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID,
-			store.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: candidate.ID})).require(t)
+			workitemkit.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: candidate.ID})).require(t)
 	}
 	editorCaller := authzWorldResult(metricsfixture.MemberCaller(world.editor.TenantID, world.editor.MemberID)).require(t)
 	charts := authzWorldResult(metricsfixture.New(world.db).RecordDetailMetricCharts(world.ctx, editorCaller, world.project.ID, anchor.ID)).require(t)
@@ -72,7 +74,7 @@ func TestAuthorizationDetailMetricRevisionNoninterferenceOnPostgres(t *testing.T
 		len(firstPage.Items) != 1 || !firstPage.Items[0].Record.Revision.Valid() {
 		t.Fatalf("invalid drilldown fixture: %v, %s", err, before[0].Body)
 	}
-	for _, record := range []store.Record{anchor, first} {
+	for _, record := range []workitemkit.Record{anchor, first} {
 		path := base + record.ID
 		current := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
 		changed := configurationHTTPDecode[domainworkitem.WorkItemSnapshot](world.http, http.MethodPatch, path, world.owner, map[string]any{

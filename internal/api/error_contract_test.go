@@ -14,7 +14,6 @@ import (
 
 	contract "ones.local/backend/api"
 	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/store"
 )
 
 func TestOpenAPIErrorSchemaMatchesE6Envelope(t *testing.T) {
@@ -134,10 +133,10 @@ func TestE6HTTPContractHeadersDetailsAndConcealedDenials(t *testing.T) {
 		})
 	}
 
-	// Verify store.Error and errs.Error are identical types (zero-conversion alias).
+	// Verify errs.Error and errs.Error are identical types (zero-conversion alias).
 	var err error = errs.NotFound(errs.CodeProjectNotFound, "not found")
-	var legacy *store.Error
+	var legacy *errs.Error
 	if !errors.As(err, &legacy) || legacy.Code != errs.CodeProjectNotFound {
-		t.Fatalf("store.Error alias did not match *errs.Error: %v", err)
+		t.Fatalf("errs.Error alias did not match *errs.Error: %v", err)
 	}
 }

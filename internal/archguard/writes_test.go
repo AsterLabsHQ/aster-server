@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"ones.local/backend/internal/archmap"
 )
 
 func TestArchitectureRejectsCrossOwnerSQL(t *testing.T) {
@@ -94,7 +96,7 @@ func insert(ctx context.Context, tx *sql.Tx) *sql.Row {
 `)
 	check()
 
-	const pathSQL = "internal/store/migrations/0001_baseline.sql"
+	const pathSQL = archmap.ActiveBaselineSQL
 	migration, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(pathSQL)))
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +107,7 @@ func insert(ctx context.Context, tx *sql.Tx) *sql.Row {
 		t.Fatalf("trigger for drift fixture is missing")
 	}
 	writePackageFixture(t, root, pathSQL, strings.Replace(string(migration), before, after, 1))
-	check("active internal/store/migrations/0001_baseline.sql differs from the registered schema digest",
+	check("active "+archmap.ActiveBaselineSQL+" differs from the registered schema digest",
 		"active trigger records.records_sync_field_clocks differs from the register")
 }
 
@@ -126,6 +128,63 @@ func copyArchitectureFixture(t *testing.T) string {
 		writePackageFixture(t, root, file, string(data))
 	}
 	return root
+}
+
+func TestSchemaSQLGuardAcceptsOnlyRegisteredExecutionSites(t *testing.T) {
+	repo := filepath.Join("..", "..")
+	registry, err := checkSQLRegistry(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for _, file := range []string{"go.mod", "go.sum"} {
+		data, err := os.ReadFile(filepath.Join(repo, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writePackageFixture(t, root, file, string(data))
+	}
+	packagePath := filepath.FromSlash(archmap.ActiveSchemaPath)
+	if err := os.CopyFS(filepath.Join(root, packagePath), os.DirFS(filepath.Join(repo, packagePath))); err != nil {
+		t.Fatal(err)
+	}
+	managed := []ManagedPackage{{ImportPath: schemaImport, SQLMode: SQLOwned, Owner: "platform"}}
+	if err := checkPackageWrites(t.Context(), root, managed, registry); err != nil {
+		t.Fatalf("registered schema SQL should pass: %v", err)
+	}
+
+	writePackageFixture(t, root, archmap.ActiveSchemaPath+"/extra.go", `package schema
+
+import (
+	"context"
+	"database/sql"
+)
+
+func assignBaseline() { baselineSQL = "SELECT 1" }
+
+func unrelatedSQL(ctx context.Context, tx *sql.Tx) {
+	_, _ = tx.ExecContext(ctx, demoSQL)
+	_, _ = tx.ExecContext(ctx, "UPDATE tenants SET name = $1", "changed")
+}
+`)
+	const readiness = archmap.ActiveSchemaPath + "/runtime_schema.go"
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(readiness)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePackageFixture(t, root, readiness, strings.Replace(string(data), `"runtime_schema_status"`, `"other_view"`, 1))
+	if err := checkPackageWrites(t.Context(), root, managed, registry); err == nil {
+		t.Fatal("unregistered or mutable schema SQL passed the gate")
+	} else {
+		for _, want := range []string{
+			"migrate.go:", "runtime_schema.go:", "extra.go:",
+			"opaque SQL statement", "cannot update tenants",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("expected %q in guard errors: %v", want, err)
+			}
+		}
+	}
 }
 
 func TestSQLGateRecognizesTypedDatabaseEntrypointsAndOpaqueTargets(t *testing.T) {

@@ -10,10 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/domain/planning"
 	platformdb "ones.local/backend/internal/platform/db"
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/viewskit"
 )
 
 const (
@@ -36,33 +39,33 @@ func benchTreeShapeFor(scale string) benchTreeShape {
 	return benchTreeShape{roots: 64, normalChildren: 18, wideChildren: 80, rootPage: 50, childPage: 50}
 }
 
-func addBenchTreeDefinition(definition *store.ProjectDefinition) {
-	definition.Relations = append(definition.Relations, store.Relation{
+func addBenchTreeDefinition(definition *configmodel.ProjectDefinition) {
+	definition.Relations = append(definition.Relations, configmodel.Relation{
 		ID: benchTreeRelationID, Name: "Benchmark iteration children", ReverseName: "Benchmark iteration parent",
 		SourceTypeID: "iteration", TargetTypeID: "requirement", Hierarchy: true,
 	})
-	definition.HierarchyTrees = append(definition.HierarchyTrees, store.ProjectHierarchyTree{
+	definition.HierarchyTrees = append(definition.HierarchyTrees, configmodel.ProjectHierarchyTree{
 		ID: benchTreeID, Name: "Benchmark delivery hierarchy", RootTypeID: "iteration",
-		Levels: []store.ProjectHierarchyTreeLevel{{Kind: "hierarchy", TypeID: "requirement", RelationID: benchTreeRelationID}},
+		Levels: []configmodel.ProjectHierarchyTreeLevel{{Kind: "hierarchy", TypeID: "requirement", RelationID: benchTreeRelationID}},
 	})
 }
 
-func buildBenchTreeViewSettings(ctx context.Context, db *sql.DB, admin store.Principal, projectID string) (tree, schedule []byte, err error) {
-	viewsService := api.NewViewsService(platformdb.NewTxManager(db), benchRegionalHolidayReader)
-	actor := store.ViewsActor(admin)
+func buildBenchTreeViewSettings(ctx context.Context, db *sql.DB, admin authz.Subject, projectID string) (tree, schedule []byte, err error) {
+	viewsService := api.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx, api.NewCrossSpaceService(db).Hooks())
+	actor := viewskit.Actor{Subject: admin}
 	rootColumns := []string{"__status", "__assignees"}
 	childColumns := []string{"__status", "requirement_priority"}
-	view := store.ViewInput{Name: "Bench Delivery Tree", Visibility: "shared", TypeID: "iteration", Mode: "tree", Columns: &rootColumns,
-		Tree: &store.ProjectTreeViewSettings{TreeID: benchTreeID, Depth: 2, RootSort: "created_desc",
-			Levels: []store.ProjectTreeViewLevel{{Level: 2, Columns: &childColumns}}}}
-	read := func(input store.ViewInput) ([]byte, error) {
+	view := viewskit.ViewInput{Name: "Bench Delivery Tree", Visibility: "shared", TypeID: "iteration", Mode: "tree", Columns: &rootColumns,
+		Tree: &viewskit.ProjectTreeViewSettings{TreeID: benchTreeID, Depth: 2, RootSort: "created_desc",
+			Levels: []viewskit.ProjectTreeViewLevel{{Level: 2, Columns: &childColumns}}}}
+	read := func(input viewskit.ViewInput) ([]byte, error) {
 		saved, err := viewsService.CreateView(ctx, actor, projectID, input)
 		if err != nil {
 			return nil, err
 		}
 		var settings []byte
 		err = db.QueryRowContext(ctx, `SELECT settings FROM project_views WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
-			admin.TenantID, projectID, saved.ID).Scan(&settings)
+			admin.TenantID(), projectID, saved.ID).Scan(&settings)
 		return settings, err
 	}
 	if tree, err = read(view); err != nil {
@@ -72,9 +75,9 @@ func buildBenchTreeViewSettings(ctx context.Context, db *sql.DB, admin store.Pri
 	rootScheduleColumns := []string{"__status", "__schedule"}
 	childScheduleColumns := []string{"__schedule", "requirement_priority"}
 	scheduled := true
-	view.Schedule = &store.ProjectViewScheduleSettings{Columns: &rootScheduleColumns,
-		Levels:     []store.ProjectViewScheduleLevel{{Level: 2, Columns: &childScheduleColumns}},
-		NodeFilter: &store.ProjectViewScheduleNodeFilter{Scheduled: &scheduled}}
+	view.Schedule = &viewskit.ProjectViewScheduleSettings{Columns: &rootScheduleColumns,
+		Levels:     []viewskit.ProjectViewScheduleLevel{{Level: 2, Columns: &childScheduleColumns}},
+		NodeFilter: &viewskit.ProjectViewScheduleNodeFilter{Scheduled: &scheduled}}
 	schedule, err = read(view)
 	return tree, schedule, err
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kerr"
 
 	platformconfig "ones.local/backend/internal/platform/config"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/schema"
 )
 
 // operatorInputError carries a static message approved for the process log.
@@ -53,7 +53,7 @@ func logProcessFailure(err error) {
 	}
 	var postgres *pgconn.PgError
 	var kafka *kerr.Error
-	var schema store.RuntimeSchemaError
+	var schema schema.RuntimeSchemaError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		attrs = append(attrs, slog.String("error_code", "timeout"))

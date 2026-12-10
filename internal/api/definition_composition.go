@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"net/url"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -27,144 +26,59 @@ import (
 	"ones.local/backend/internal/notificationkit"
 	"ones.local/backend/internal/planningkit"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/platform/errs"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/workitemkit"
 )
 
-// NewDefinitionService connects transactional Identity commands, domain/search
-// catalog indexing, domain/views and domain/planning writers, project access,
-// and narrow work-item/event collaborators.
-func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations, opts ...definition.Option) *definition.Service {
-	workItems := newWorkItemPipelineService(tx, nil, crossspacekit.Hooks{})
-	all := make([]definition.Option, 0, len(opts)+12)
-	all = append(all,
+// NewDefinitionService wires definition commands to transaction-bound domain collaborators.
+func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations, hooks crossspacekit.Hooks, opts ...definition.Option) *definition.Service {
+	workItems := newWorkItemPipelineService(tx, hooks)
+	events := newProjectEvents(hooks)
+	options := []definition.Option{
 		definition.WithSpacePermissionGroupMutations(identities),
-		definition.WithProjectBusinessLineAccess(authorizeDefinitionProjectBusinessLines),
+		definition.WithProjectBusinessLineAccess(func(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID string) error {
+			return domainworkitem.AuthorizeProjectWorkItemsReadTx(ctx, tx, definitionWorkItemActor(actor), projectID)
+		}),
 		definition.WithSearchWriter(domainsearch.Writer()),
 		definition.WithNotificationWriter(domainnotification.Writer()),
 		definition.WithViewsWriter(domainviews.Writer()),
-		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx), workItems.Writer().RecordNodeReads)),
+		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(events.appendPlanningEvent), workItems.Writer().RecordNodeReads)),
 		definition.WithRecordNumberSeriesWriter(domainworkitem.PersistRecordNumberSeriesTx),
 		definition.WithTemplateSampleSeeder(workItems.TemplateSampleSeeder()),
 		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),
 		definition.WithWorkflowUpgradeBatchExecutor(workItems.WorkflowUpgradeBatchExecutor()),
-		definition.WithProjectEventAppender(definitionProjectEventAppender(nil)),
-		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{}),
-	)
-	if tx != nil && tx.DB() != nil {
-		all = append(all, definition.WithCrossSpaceHooks(NewCrossSpaceService(tx.DB()).Hooks()))
+		definition.WithProjectEventAppender(func(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, eventType string, resource definitionkit.SpaceEventResource, data any) error {
+			return events.AppendProjectEvent(ctx, tx, definitionWorkItemActor(actor), projectID, eventType,
+				workitemkit.ProjectEventResource{Type: resource.Type, ID: resource.ID, Revision: resource.Revision}, data)
+		}),
+		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{events: events}),
+		definition.WithCrossSpaceHooks(hooks),
 	}
-	all = append(all, opts...)
-	return definition.NewService(tx, all...)
+	return definition.NewService(tx, append(options, opts...)...)
 }
 
-// WithDefinitionStore binds Definition's narrow project-event and work-item
-// collaborators to repo's notification and cross-space event hooks.
-func WithDefinitionStore(repo *store.Store) definition.Option {
-	return func(svc *definition.Service) {
-		workItems := newWorkItemPipelineService(nil, repo, repo.CrossSpaceHooks())
-		definition.WithProjectEventAppender(definitionProjectEventAppender(repo))(svc)
-		definition.WithProjectMemberWorkItemCleanup(definitionProjectMemberCleanup{repo: repo})(svc)
-		definition.WithTemplateSampleSeeder(workItems.TemplateSampleSeeder())(svc)
-		definition.WithWorkflowUpgradeBatchExecutor(workItems.WorkflowUpgradeBatchExecutor())(svc)
-	}
-}
-
-func definitionPrincipal(actor definition.Actor) (store.Principal, error) {
-	principal := store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: actor.RequestID}
-	if actor.Kind() == authz.Installation {
-		var err error
-		principal, err = store.PrincipalFromInstallationBearer(actor.Bearer)
-		if err != nil {
-			return store.Principal{}, invalidDefinitionApplicationToken()
-		}
-		principal.RequestID = actor.RequestID
-	}
-	return principal, nil
-}
-
-func authorizeDefinitionProjectBusinessLines(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID string) error {
-	principal, err := definitionPrincipal(actor)
-	if err != nil {
-		return err
-	}
-	return store.AuthorizeProjectBusinessLinesTx(ctx, tx, principal, projectID)
-}
-
-func definitionProjectEventAppender(repo *store.Store) definition.ProjectEventAppender {
-	return func(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, eventType string, resource definitionkit.SpaceEventResource, data any) error {
-		principal, err := definitionPrincipal(actor)
-		if err != nil {
-			return err
-		}
-		return store.AppendDefinitionProjectEventTx(ctx, tx, repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
-	}
+func definitionWorkItemActor(actor definition.Actor) workitemkit.Actor {
+	return workitemkit.Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID}
 }
 
 type definitionProjectMemberCleanup struct {
-	repo *store.Store
+	events workitemkit.ProjectEventWriter
 }
 
 func (c definitionProjectMemberCleanup) ClearInactiveMemberAssignments(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
-	principal, err := definitionPrincipal(actor)
-	if err != nil {
-		return err
-	}
-	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
-		return store.AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
-	})
-	return domainworkitem.ClearInactiveMemberAssignmentsTx(ctx, tx, events, workitemkit.Actor{
-		Subject:   actor.Subject,
-		Bearer:    actor.Bearer,
-		RequestID: actor.RequestID,
-	}, projectID, memberID)
+	return domainworkitem.ClearInactiveMemberAssignmentsTx(ctx, tx, c.events, definitionWorkItemActor(actor), projectID, memberID)
 }
 
 func (c definitionProjectMemberCleanup) ClearMemberRecordRoles(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
-	principal, err := definitionPrincipal(actor)
-	if err != nil {
-		return err
-	}
-	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
-		return store.AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
-	})
-	return domainworkitem.ClearMemberRecordRolesTx(ctx, tx, events, workitemkit.Actor{
-		Subject:   actor.Subject,
-		Bearer:    actor.Bearer,
-		RequestID: actor.RequestID,
-	}, projectID, memberID)
+	return domainworkitem.ClearMemberRecordRolesTx(ctx, tx, c.events, definitionWorkItemActor(actor), projectID, memberID)
 }
 
 func (c definitionProjectMemberCleanup) ClearMemberNodeAssignees(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
-	principal, err := definitionPrincipal(actor)
-	if err != nil {
-		return err
-	}
-	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
-		return store.AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
-	})
-	return domainworkitem.ClearMemberNodeAssigneesTx(ctx, tx, events, workitemkit.Actor{
-		Subject:   actor.Subject,
-		Bearer:    actor.Bearer,
-		RequestID: actor.RequestID,
-	}, projectID, memberID)
+	return domainworkitem.ClearMemberNodeAssigneesTx(ctx, tx, c.events, definitionWorkItemActor(actor), projectID, memberID)
 }
 
 func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor definition.Actor, projectID, memberID string) error {
-	principal, err := definitionPrincipal(actor)
-	if err != nil {
-		return err
-	}
-	events := workitemkit.ProjectEventWriterFunc(func(ctx context.Context, tx *sql.Tx, _ workitemkit.Actor, projectID, eventType string, resource workitemkit.ProjectEventResource, data any) error {
-		return store.AppendDefinitionProjectEventTx(ctx, tx, c.repo, principal, projectID, eventType, resource.Type, resource.ID, resource.Revision, data)
-	})
 	ctx = notificationkit.WithWriter(ctx, domainnotification.Writer())
-	return domainworkitem.InvalidateMemberNodeVotesTx(ctx, tx, events, domainplanning.NodeStartWriter(), workitemkit.Actor{
-		Subject:   actor.Subject,
-		Bearer:    actor.Bearer,
-		RequestID: actor.RequestID,
-	}, projectID, memberID)
+	return domainworkitem.InvalidateMemberNodeVotesTx(ctx, tx, c.events, domainplanning.NodeStartWriter(), definitionWorkItemActor(actor), projectID, memberID)
 }
 
 func (c definitionProjectMemberCleanup) ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error {
@@ -224,23 +138,11 @@ func (svc service) bindDefinition(method, path string, credentials authz.Credent
 	return authorizationHTTPBinding{
 		entry: entry,
 		handler: svc.authorizeAuthenticated(entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-			requestID := authenticated.actor.RequestID
+			requestID := authenticated.requestID
 			if svc.definition == nil {
 				return svc.storeError(ctx, requestID, errors.New("definition service not configured"))
 			}
-			actor := definition.Actor{Subject: subject, RequestID: requestID}
-			if authenticated.credential == authz.CredentialInstallationToken {
-				var err error
-				actor.Bearer, err = authz.NewInstallationBearer(subject, authenticated.installationTokenDigest)
-				if err != nil {
-					return svc.storeError(ctx, requestID, invalidDefinitionApplicationToken())
-				}
-			}
-			return handle(ctx, actor)
+			return handle(ctx, definition.Actor{Subject: subject, Bearer: authenticated.bearer, RequestID: requestID})
 		}),
 	}
-}
-
-func invalidDefinitionApplicationToken() error {
-	return &errs.Error{Status: http.StatusUnauthorized, Code: "invalid_token", Message: "应用访问令牌无效或已过期"}
 }

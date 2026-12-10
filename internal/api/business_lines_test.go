@@ -10,10 +10,12 @@ import (
 	definitionapi "ones.local/backend/internal/api/definition"
 	workitemqueryapi "ones.local/backend/internal/api/workitemquery"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/definitionkit"
 	domain "ones.local/backend/internal/domain/definition"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
+	"ones.local/backend/internal/platform/errs"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/workitemkit"
 )
 
 type businessLineHTTPStore struct {
@@ -28,7 +30,7 @@ type businessLineHTTPStore struct {
 	roleOverrides             map[string]bool
 	expectedDirectoryRevision *int64
 	skipDefault               bool
-	createForm                *store.RecordBusinessLineCreateForm
+	createForm                *workitemkit.RecordBusinessLineCreateForm
 	query                     string
 }
 
@@ -44,7 +46,7 @@ func (s *businessLineHTTPStore) SpaceBusinessLines(_ context.Context, actor doma
 func (s *businessLineHTTPStore) ReplaceSpaceBusinessLines(_ context.Context, actor domain.Actor, id string, input domain.ReplaceBusinessLineDirectoryInput) (domain.BusinessLineDirectory, error) {
 	s.resource, s.definitionActor, s.directory = id, actor, input
 	if input.Revision != 0 {
-		return domain.BusinessLineDirectory{}, &store.Error{Status: 409, Code: "stale_business_line_directory_revision"}
+		return domain.BusinessLineDirectory{}, &errs.Error{Status: 409, Code: "stale_business_line_directory_revision"}
 	}
 	items := make([]domain.BusinessLine, 0, len(input.Items))
 	for _, item := range input.Items {
@@ -63,7 +65,7 @@ func (s *businessLineHTTPStore) CreateWorkItem(_ context.Context, _ domainworkit
 	s.expectedDirectoryRevision = input.ExpectedBusinessLineDirectoryRevision
 	s.skipDefault = input.SkipBusinessLineDefault
 	if s.expectedDirectoryRevision != nil && *s.expectedDirectoryRevision != 1 {
-		return domainworkitem.Record{}, &store.Error{Status: http.StatusConflict, Code: "stale_business_line_directory_revision"}
+		return domainworkitem.Record{}, &errs.Error{Status: http.StatusConflict, Code: "stale_business_line_directory_revision"}
 	}
 	return domainworkitem.Record{ID: "item", BusinessLineID: input.BusinessLineID}, nil
 }
@@ -274,13 +276,13 @@ func TestBusinessLineCreateFormTransport(t *testing.T) {
 	const path = "/open/v1/projects/project-a/record-types/item-a/create-form"
 	for _, tc := range []struct {
 		name, want string
-		policy     *store.RecordBusinessLineCreateForm
+		policy     *workitemkit.RecordBusinessLineCreateForm
 	}{
 		{"unconfigured", "", nil},
 		{"hidden", `"businessLine":{"createMode":"hidden","directoryRevision":3,"effectiveDefaultRoutingKey":"delivery","options":[]}`,
-			&store.RecordBusinessLineCreateForm{CreateMode: "hidden", DirectoryRevision: 3, EffectiveDefaultRoutingKey: "delivery", Options: []store.BusinessLine{}}},
+			&workitemkit.RecordBusinessLineCreateForm{CreateMode: "hidden", DirectoryRevision: 3, EffectiveDefaultRoutingKey: "delivery", Options: []definitionkit.BusinessLine{}}},
 		{"unresolved", `"defaultIssue":"business_line_default_ambiguous"`,
-			&store.RecordBusinessLineCreateForm{CreateMode: "required", DirectoryRevision: 4, DefaultIssue: "business_line_default_ambiguous", Options: []store.BusinessLine{}}},
+			&workitemkit.RecordBusinessLineCreateForm{CreateMode: "required", DirectoryRevision: 4, DefaultIssue: "business_line_default_ambiguous", Options: []definitionkit.BusinessLine{}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &businessLineHTTPStore{createForm: tc.policy}

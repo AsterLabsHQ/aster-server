@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
 )
 
 func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {
@@ -21,18 +21,18 @@ func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {
 		path     string
 		data     any
 		wrap     func(string) string
-		received func() *store.ProjectDefinition
+		received func() *configmodel.ProjectDefinition
 	}{
 		{"template", "/open/v1/templates/allowed/draft", template,
 			func(configuration string) string {
 				return `{"draftRevision":1,"name":"Delivery","definition":` + configuration + `}`
 			},
-			func() *store.ProjectDefinition { return template.draft.Definition }},
+			func() *configmodel.ProjectDefinition { return template.draft.Definition }},
 		{"project definition", "/open/v1/projects/allowed/definition-draft", project,
 			func(configuration string) string {
 				return `{"revision":0,"baseProjectRevision":4,"configuration":` + configuration + `}`
 			},
-			func() *store.ProjectDefinition { return &project.save.Configuration }},
+			func() *configmodel.ProjectDefinition { return &project.save.Configuration }},
 	} {
 		t.Run(writer.name, func(t *testing.T) {
 			server := testServer(t, writer.data)
@@ -135,7 +135,7 @@ func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {
 
 const testOverallSchedule = `{"dateRangeFieldId":"release-dates","estimateFieldId":"effort","roleIds":["lead","developer"]}`
 
-func assertTransportOverallSchedule(t *testing.T, binding *store.WorkItemOverallSchedule) {
+func assertTransportOverallSchedule(t *testing.T, binding *configmodel.WorkItemOverallSchedule) {
 	t.Helper()
 	if binding == nil || binding.DateRangeFieldID != "release-dates" || binding.EstimateFieldID != "effort" ||
 		!slices.Equal(binding.RoleIDs, []string{"lead", "developer"}) {
@@ -173,7 +173,7 @@ type overallScheduleSchemaHTTPStore struct {
 
 func (s *overallScheduleSchemaHTTPStore) ProjectRecordSchema(context.Context, domainworkitem.Actor, string) (domainworkitem.ProjectRecordSchema, error) {
 	return domainworkitem.ProjectRecordSchema{ConfigRevision: 2, Types: []domainworkitem.RecordSchemaType{
-		{ID: "visible", OverallSchedule: &store.WorkItemOverallSchedule{
+		{ID: "visible", OverallSchedule: &configmodel.WorkItemOverallSchedule{
 			DateRangeFieldID: "release-dates", EstimateFieldID: "effort", RoleIDs: []string{"lead", "developer"},
 		}},
 		{ID: "hidden-binding"},
@@ -195,7 +195,7 @@ func TestOverallScheduleRecordSchemaTransport(t *testing.T) {
 
 const testEnabledTeamWorkload = `{"teamWorkload":{"projectEditors":true,"creator":true,"assignees":true,"applications":false,"roleIds":["developer"],"groupIds":["workload-readers"]}}`
 
-func assertTransportTeamWorkloadRule(t *testing.T, policy *store.WorkItemActionPolicy, enabledSelectors bool) {
+func assertTransportTeamWorkloadRule(t *testing.T, policy *configmodel.WorkItemActionPolicy, enabledSelectors bool) {
 	t.Helper()
 	if policy == nil || policy.TeamWorkload == nil {
 		t.Fatalf("team workload rule was omitted: %+v", policy)

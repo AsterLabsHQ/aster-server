@@ -10,23 +10,22 @@ import (
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/crossspacekit"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
 )
 
 type crossSpaceViewCreateTestStore struct {
 	crossSpaceTestService
 	workItemTestService
-	query    store.CrossSpaceLinkQueryInput
+	query    crossspacekit.CrossSpaceLinkQueryInput
 	created  domainworkitem.CreateWorkItemInput
 	project  string
 	retryKey string
 }
 
 func (s *crossSpaceViewCreateTestStore) ListCrossSpaceRelatedViewCreateOptions(_ context.Context, _ authz.Subject, _ string, _, _ string,
-	input store.CrossSpaceLinkQueryInput) (crossspacekit.CrossSpaceRelatedViewCreateOptions, error) {
+	input crossspacekit.CrossSpaceLinkQueryInput) (crossspacekit.CrossSpaceRelatedViewCreateOptions, error) {
 	s.query = input
 	return crossspacekit.CrossSpaceRelatedViewCreateOptions{Items: []crossspacekit.CrossSpaceRelatedViewCreateOption{{ProjectID: "peer", TypeID: "test-type", ConfigRevision: 5}},
-		Guard: &store.CrossSpaceRelatedViewGuard{ViewID: input.ViewID, SourceID: input.SourceID, Snapshot: strings.Repeat("A", 43), ExpectedConfigRevision: 2,
+		Guard: &crossspacekit.CrossSpaceRelatedViewGuard{ViewID: input.ViewID, SourceID: input.SourceID, Snapshot: strings.Repeat("A", 43), ExpectedConfigRevision: 2,
 			ExpectedCrossSpaceFieldBindingsRevision: 1, ExpectedRelationRevision: 3}}, nil
 }
 
@@ -42,7 +41,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewTransport(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, base+"?viewId=summary&sourceId=primary&limit=3&cursor=next", nil)
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || data.query != (store.CrossSpaceLinkQueryInput{ViewID: "summary", SourceID: "primary", Limit: 3, Cursor: "next"}) ||
+	if response.Code != http.StatusOK || data.query != (crossspacekit.CrossSpaceLinkQueryInput{ViewID: "summary", SourceID: "primary", Limit: 3, Cursor: "next"}) ||
 		!strings.Contains(response.Body.String(), `"guard":{"viewId":"summary","sourceId":"primary","snapshot":`) {
 		t.Fatalf("unexpected options response: %d %s", response.Code, response.Body)
 	}

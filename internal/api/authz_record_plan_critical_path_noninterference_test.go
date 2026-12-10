@@ -5,9 +5,10 @@ import (
 	"net/http"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testing.T) {
@@ -15,21 +16,21 @@ func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testin
 	authzWorldResult(newDefinitionTestService(world.db, world.identity).SetProjectMember(world.ctx, definitionActorForAPITest(t, world.admin), world.project.ID, world.editor.MemberID, "admin")).require(t)
 
 	definition := workItemDeliveryDefinition("donor", "外部交付工作项", "填写说明")
-	definition.Types = append(definition.Types, store.ProjectWorkItemType{
+	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{
 		ID: "public-plan-task", Key: "public-plan-task", Name: "公开工序", IsTask: true,
 	})
 	donor := authzWorldResult(createDefinedProject(world.ctx, world.definitions, world.adminActor,
-		store.CreateProjectInput{Name: "外部依赖项目", SpaceID: world.project.SpaceID}, definition)).require(t)
+		configmodel.CreateProjectInput{Name: "外部依赖项目", SpaceID: world.project.SpaceID}, definition)).require(t)
 	root := world.ticket("本地关键路径", "", "1", false)
-	donorRoot := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, donor.ID, store.CreateRecordInput{
+	donorRoot := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, donor.ID, workitemkit.CreateWorkItemInput{
 		TypeID: "ticket-donor", Title: "外部计划",
 		Values: map[string]json.RawMessage{"state-donor": json.RawMessage(`"done-donor"`)},
 	}, "")).require(t)
-	createTask := func(projectID, rootID, title, start, due string) store.Record {
+	createTask := func(projectID, rootID, title, start, due string) workitemkit.Record {
 		t.Helper()
-		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, projectID, store.CreateRecordInput{
+		return authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, projectID, workitemkit.CreateWorkItemInput{
 			TypeID: "public-plan-task", OwnerID: rootID, Title: title,
-			Schedule: &store.Schedule{StartDate: start, DueDate: due},
+			Schedule: &workitemkit.Schedule{StartDate: start, DueDate: due},
 		}, "")).require(t)
 	}
 	localTask := createTask(world.project.ID, root.ID, "本地任务", "2026-06-03", "2026-06-05")

@@ -10,8 +10,9 @@ import (
 
 	panoramaapi "ones.local/backend/internal/api/panorama"
 	"ones.local/backend/internal/authz"
+	"ones.local/backend/internal/platform/errs"
 	querypanorama "ones.local/backend/internal/query/panorama"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/viewskit"
 )
 
@@ -20,13 +21,13 @@ type panoramaWorkloadNavigationHTTPStore struct {
 	panoramaapi.Reader
 	viewsWriteTestService
 	subject     authz.Subject
-	actor       store.Principal
+	actor       testworld.Actor
 	spaceID     string
 	viewID      string
 	navigation  querypanorama.WorkloadNavigation
-	detail      store.PanoramaView
-	input       *store.PanoramaWorkloadNavigationPublication
-	publication store.PanoramaWorkloadNavigationPublication
+	detail      viewskit.PanoramaView
+	input       *viewskit.PanoramaWorkloadNavigationPublication
+	publication viewskit.PanoramaWorkloadNavigationPublication
 	err         error
 }
 
@@ -39,13 +40,13 @@ func (s *panoramaWorkloadNavigationHTTPStore) PanoramaWorkloadNavigation(_ conte
 	return s.navigation, s.err
 }
 
-func (s *panoramaWorkloadNavigationHTTPStore) PanoramaView(_ context.Context, _ viewskit.Actor, _ string) (store.PanoramaView, error) {
+func (s *panoramaWorkloadNavigationHTTPStore) PanoramaView(_ context.Context, _ viewskit.Actor, _ string) (viewskit.PanoramaView, error) {
 	return s.detail, s.err
 }
 
 func (s *panoramaWorkloadNavigationHTTPStore) SetPanoramaWorkloadNavigation(_ context.Context, actor viewskit.Actor, viewID string,
-	input store.PanoramaWorkloadNavigationPublication,
-) (store.PanoramaWorkloadNavigationPublication, error) {
+	input viewskit.PanoramaWorkloadNavigationPublication,
+) (viewskit.PanoramaWorkloadNavigationPublication, error) {
 	s.actor, s.viewID, s.input = viewsActorPrincipal(actor), viewID, &input
 	return s.publication, s.err
 }
@@ -102,18 +103,18 @@ func TestPanoramaWorkloadNavigationTransport(t *testing.T) {
 		t.Fatalf("malformed settings revision was accepted: %s", response.Body)
 	}
 
-	data.publication = store.PanoramaWorkloadNavigationPublication{Revision: revisionPublished, Published: true}
+	data.publication = viewskit.PanoramaWorkloadNavigationPublication{Revision: revisionPublished, Published: true}
 	response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, publish, testToken, http.StatusOK)
 	if !strings.Contains(response.Body.String(), `"published":true`) || !strings.Contains(response.Body.String(), `"revision":"`+revisionPublished+`"`) ||
 		data.input == nil || !data.input.Published || data.input.Revision != revisionBefore || data.viewID != "portfolio" {
 		t.Fatalf("publication lost desired state or revision: %s", response.Body)
 	}
-	data.publication = store.PanoramaWorkloadNavigationPublication{Revision: revisionWithdrawn, Published: false}
+	data.publication = viewskit.PanoramaWorkloadNavigationPublication{Revision: revisionWithdrawn, Published: false}
 	response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, withdraw, testToken, http.StatusOK)
 	if !strings.Contains(response.Body.String(), `"published":false`) || data.input == nil || data.input.Published || data.input.Revision != revisionPublished {
 		t.Fatalf("explicit false was dropped: %s", response.Body)
 	}
-	for _, issue := range []store.Error{
+	for _, issue := range []errs.Error{
 		{Status: http.StatusForbidden, Code: "space_admin_required"},
 		{Status: http.StatusNotFound, Code: "panorama_view_not_found"},
 		{Status: http.StatusConflict, Code: "stale_panorama_view_revision"},
@@ -126,7 +127,7 @@ func TestPanoramaWorkloadNavigationTransport(t *testing.T) {
 		}
 	}
 	data.err = nil
-	data.detail = store.PanoramaView{ID: "portfolio", WorkloadNavigationPublished: true}
+	data.detail = viewskit.PanoramaView{ID: "portfolio", WorkloadNavigationPublished: true}
 	response = sendPanoramaMetricRequest(t, server, http.MethodGet, testPanoramaMetricView, "", testToken, http.StatusOK)
 	if !strings.Contains(response.Body.String(), `"workloadNavigationPublished":true`) {
 		t.Fatalf("view detail lost its publication marker: %s", response.Body)

@@ -9,10 +9,11 @@ import (
 	"strconv"
 	"strings"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func deterministicBenchToken(prefix, label string) string {
@@ -33,9 +34,9 @@ type Manifest struct {
 	Seed                 int64
 	TenantID             string
 	TenantSlug           string
-	Admin                store.Principal
-	RestrictedMember     store.Principal
-	App                  store.Principal
+	Admin                workitemkit.Actor
+	RestrictedMember     workitemkit.Actor
+	App                  workitemkit.Actor
 	SpaceIDs             []string
 	ProjectIDs           []string
 	LargestProjectID     string
@@ -88,19 +89,24 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	if len(m.MemberIDs) < 2 {
 		return Manifest{}, fmt.Errorf("bench database needs at least 2 members, found %d", len(m.MemberIDs))
 	}
-	m.Admin = store.Principal{TenantID: m.TenantID, MemberID: m.MemberIDs[0]}
-	m.RestrictedMember = store.Principal{TenantID: m.TenantID, MemberID: m.MemberIDs[1]}
+	admin, err := authz.NewMemberSubject(m.TenantID, m.MemberIDs[0])
+	if err != nil {
+		return Manifest{}, fmt.Errorf("identify bench admin: %w", err)
+	}
+	restricted, err := authz.NewMemberSubject(m.TenantID, m.MemberIDs[1])
+	if err != nil {
+		return Manifest{}, fmt.Errorf("identify bench member: %w", err)
+	}
+	m.Admin = workitemkit.Actor{Subject: admin}
+	m.RestrictedMember = workitemkit.Actor{Subject: restricted}
 
 	platform := openplatform.NewService(platformdb.NewTxManager(db))
 	bearer, err := platform.ResolveApplicationToken(ctx, BenchAppAccessToken)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("resolve bench application token: %w", err)
 	}
-	m.App, err = store.PrincipalFromInstallationBearer(bearer)
-	if err != nil {
-		return Manifest{}, fmt.Errorf("identify bench application installation: %w", err)
-	}
-	if m.App.TenantID != m.TenantID {
+	m.App = workitemkit.Actor{Subject: bearer.Subject(), Bearer: bearer}
+	if m.App.TenantID() != m.TenantID {
 		return Manifest{}, fmt.Errorf("bench application token belongs to another tenant")
 	}
 

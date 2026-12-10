@@ -11,10 +11,11 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
 	identityapi "ones.local/backend/internal/api/identity"
 	"ones.local/backend/internal/authz"
 	domainidentity "ones.local/backend/internal/domain/identity"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type tenantDirectoryResponseStore struct {
@@ -33,7 +34,7 @@ func (s *tenantDirectoryResponseStore) TenantMembers(_ context.Context, actor au
 func (s *tenantDirectoryResponseStore) TenantMember(_ context.Context, actor authz.Subject, memberID string) (domainidentity.TenantMember, error) {
 	s.targetID, s.principal = memberID, actor
 	if memberID != "new-member" {
-		return domainidentity.TenantMember{}, &store.Error{Code: "tenant_member_not_found", Status: http.StatusNotFound}
+		return domainidentity.TenantMember{}, &errs.Error{Code: "tenant_member_not_found", Status: http.StatusNotFound}
 	}
 	return domainidentity.TenantMember{
 		ID: memberID, TenantID: actor.TenantID(), Kind: domainidentity.MemberKindHuman, Name: "New", Active: true, Status: "active", Revision: 1,

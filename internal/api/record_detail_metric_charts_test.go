@@ -8,10 +8,12 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
 	contract "ones.local/backend/api"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/platform/errs"
 	querymetrics "ones.local/backend/internal/query/metrics"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 const testDetailChartRecordID = "019951e3-2c18-7000-8000-000000000041"
@@ -28,7 +30,7 @@ type recordDetailChartsHTTPStore struct {
 	calls     int
 }
 
-func (s *recordDetailChartsHTTPStore) captureDetailChart(actor store.Principal, projectID, recordID, chartID string) {
+func (s *recordDetailChartsHTTPStore) captureDetailChart(actor testworld.Actor, projectID, recordID, chartID string) {
 	s.actor, s.projectID, s.recordID, s.chartID = actor, projectID, recordID, chartID
 	s.calls++
 }
@@ -170,7 +172,7 @@ func TestDetailMetricChartDefinitionTransport(t *testing.T) {
 	three := strings.Replace(chartWithSource(`{"kind":"node_subtasks","workflowId":"review","nodeId":"approve","typeId":"step"}`), "delivery-total", "review-tasks", 1)
 	three = strings.Replace(three, `"display":`, `"updateMode":"snapshot","display":`, 1)
 	save(`[`+one+`,`+two+`,`+three+`]`, http.StatusOK)
-	for _, config := range []store.ProjectDefinition{projectStore.save.Configuration, *templateStore.draft.Definition} {
+	for _, config := range []configmodel.ProjectDefinition{projectStore.save.Configuration, *templateStore.draft.Definition} {
 		charts := config.Types[0].DetailMetricCharts
 		if len(charts) != 3 || charts[0].Key != "delivery-total" || charts[0].Source.TypeID != "step" ||
 			charts[1].Source.RelationID != "depends" || charts[1].Source.Direction != "reverse" ||

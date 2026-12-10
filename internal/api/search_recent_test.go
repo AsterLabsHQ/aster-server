@@ -12,8 +12,8 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domainsearch "ones.local/backend/internal/domain/search"
+	"ones.local/backend/internal/platform/errs"
 	querysearch "ones.local/backend/internal/query/search"
-	"ones.local/backend/internal/store"
 )
 
 const (
@@ -157,7 +157,7 @@ func TestRecentSearchItemTransportRejectsInvalidAndApplicationCalls(t *testing.T
 	if len(repo.reports) != 0 || repo.readCalls != 0 {
 		t.Fatalf("requests rejected by transport must not reach storage: %+v", repo.reports)
 	}
-	repo.err = &store.Error{Code: "recent_item_not_found", Message: "item unavailable", Status: http.StatusNotFound}
+	repo.err = &errs.Error{Code: "recent_item_not_found", Message: "item unavailable", Status: http.StatusNotFound}
 	if res := doRecentSearchRequest(server, http.MethodPost, recentSearchItemPath, testToken, good); res.Code != http.StatusNotFound ||
 		!strings.Contains(res.Body.String(), `"code":"recent_item_not_found"`) {
 		t.Fatalf("recent item storage error returned %d %s", res.Code, res.Body)

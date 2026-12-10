@@ -4,9 +4,10 @@ import (
 	"net/http"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationHierarchyParentAddHTTPNoninterferenceOnPostgres(t *testing.T) {
@@ -16,15 +17,15 @@ func TestAuthorizationHierarchyParentAddHTTPNoninterferenceOnPostgres(t *testing
 	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
 	definition.Relations = append(definition.Relations,
-		store.Relation{ID: proposedRelation, Name: "公开父子关系", ReverseName: "公开父项",
+		configmodel.Relation{ID: proposedRelation, Name: "公开父子关系", ReverseName: "公开父项",
 			SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", TargetMax: &one, Hierarchy: true},
-		store.Relation{ID: concealedRelation, Name: "内部父子关系", ReverseName: "内部父项",
+		configmodel.Relation{ID: concealedRelation, Name: "内部父子关系", ReverseName: "内部父项",
 			SourceTypeID: "ticket-world", TargetTypeID: "ticket-world", TargetMax: &one, Hierarchy: true},
 	)
 	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
+		configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
 	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
+		configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
 
 	parent := world.ticket("可见候选父项", "", "1", false)
 	child := world.ticket("可见子项", "", "2", false)
@@ -32,8 +33,8 @@ func TestAuthorizationHierarchyParentAddHTTPNoninterferenceOnPostgres(t *testing
 	projectPath := "/open/v1/projects/" + world.project.ID
 	linkPath := projectPath + "/links"
 	childPath := projectPath + "/records/" + child.ID
-	proposal := store.Link{RelationID: proposedRelation, SourceID: parent.ID, TargetID: child.ID}
-	concealed := store.Link{RelationID: concealedRelation, SourceID: concealedParent.ID, TargetID: child.ID}
+	proposal := workitemkit.Link{RelationID: proposedRelation, SourceID: parent.ID, TargetID: child.ID}
+	concealed := workitemkit.Link{RelationID: concealedRelation, SourceID: concealedParent.ID, TargetID: child.ID}
 
 	world.http.request(http.MethodGet, projectPath+"/records/"+parent.ID, world.reader, nil, http.StatusOK)
 	world.http.expectProblem(http.MethodGet, projectPath+"/records/"+concealedParent.ID, world.reader, nil,

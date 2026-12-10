@@ -157,7 +157,7 @@ func readScheduleViewRows(
 		}
 		slices.SortFunc(settings.Levels, func(a, b ProjectTreeViewLevel) int { return a.Level - b.Level })
 		view.Tree, view.Columns = &settings, view.Schedule.ColumnsForLevel(1)
-		return queryRecordTreeWithScope(ctx, access, tree, view, configRevision, viewRevision, scope, input)
+		return queryRecordTreeWithScope(ctx, access, tree, view, configRevision, viewRevision, scope, "", input)
 	}
 	return readScheduleListRows(ctx, access, view, configRevision, viewRevision, scope, input)
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/go-kratos/kratos/v3/transport"
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/platform/telemetry"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -147,20 +146,25 @@ func currentRequestAccessLog(ctx context.Context) *requestAccessLog {
 	return state
 }
 
-func captureAccessLogActor(ctx context.Context, actor store.Principal) {
+func captureAccessLogMember(ctx context.Context, tenantID, memberID string) {
 	state := currentRequestAccessLog(ctx)
 	if state == nil {
 		return
 	}
-	if actor.IsApplication() {
-		state.actor = []slog.Attr{slog.String("actor_kind", "application")}
-		state.actor = appendAccessLogIdentifier(state.actor, "application_id", actor.AppID)
-		state.actor = appendAccessLogIdentifier(state.actor, "installation_id", actor.InstallationID)
-	} else {
-		state.actor = []slog.Attr{slog.String("actor_kind", "member")}
-		state.actor = appendAccessLogIdentifier(state.actor, "member_id", actor.MemberID)
+	state.actor = []slog.Attr{slog.String("actor_kind", "member")}
+	state.actor = appendAccessLogIdentifier(state.actor, "member_id", memberID)
+	state.actor = appendAccessLogIdentifier(state.actor, "tenant_id", tenantID)
+}
+
+func captureAccessLogInstallation(ctx context.Context, tenantID, appID, installationID string) {
+	state := currentRequestAccessLog(ctx)
+	if state == nil {
+		return
 	}
-	state.actor = appendAccessLogIdentifier(state.actor, "tenant_id", actor.TenantID)
+	state.actor = []slog.Attr{slog.String("actor_kind", "application")}
+	state.actor = appendAccessLogIdentifier(state.actor, "application_id", appID)
+	state.actor = appendAccessLogIdentifier(state.actor, "installation_id", installationID)
+	state.actor = appendAccessLogIdentifier(state.actor, "tenant_id", tenantID)
 }
 
 func captureAccessLogResources(ctx kratoshttp.Context) {

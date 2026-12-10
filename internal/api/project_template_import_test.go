@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
 )
 
 type projectTemplateImportTestStore struct {
 	definitionTestService
 	actor  definition.Actor
 	target string
-	input  store.ProjectTemplateImportInput
+	input  configmodel.ProjectTemplateImportInput
 	hash   string
 	calls  int
 }
@@ -23,13 +23,13 @@ type projectTemplateImportTestStore struct {
 func (s *projectTemplateImportTestStore) PreviewProjectTemplateImport(_ context.Context, actor definition.Actor, target string, input definition.ProjectTemplateImportInput) (definition.ProjectTemplateImportPreview, error) {
 	s.actor, s.target, s.input = actor, target, input
 	s.calls++
-	return definition.ProjectTemplateImportPreview{SourceTemplateID: input.SourceTemplateID, Items: []store.ProjectTemplateImportItem{}}, nil
+	return definition.ProjectTemplateImportPreview{SourceTemplateID: input.SourceTemplateID, Items: []configmodel.ProjectTemplateImportItem{}}, nil
 }
 
 func (s *projectTemplateImportTestStore) ImportProjectTemplate(_ context.Context, actor definition.Actor, target string, input definition.ProjectTemplateImportInput, hash string) (definition.ProjectTemplateDraft, error) {
 	s.actor, s.target, s.input, s.hash = actor, target, input, hash
 	s.calls++
-	return definition.ProjectTemplateDraft{ProjectTemplateDraftSummary: store.ProjectTemplateDraftSummary{DraftRevision: input.ExpectedDraftRevision + 1}}, nil
+	return definition.ProjectTemplateDraft{ProjectTemplateDraftSummary: configmodel.ProjectTemplateDraftSummary{DraftRevision: input.ExpectedDraftRevision + 1}}, nil
 }
 
 func TestProjectTemplateImportRoutes(t *testing.T) {

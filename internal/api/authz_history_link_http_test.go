@@ -7,9 +7,11 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testing.T) {
@@ -18,26 +20,26 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 	const publicRelation, restrictedRelation = "history-public", "history-restricted"
 	draft := world.http.definitionDraft(world.owner, world.project.ID)
 	definition := draft.read().Configuration
-	definition.Fields = append(definition.Fields, store.ProjectField{
+	definition.Fields = append(definition.Fields, configmodel.ProjectField{
 		ID: selector, Key: selector, Name: "受限关联分类", Kind: "select",
-		Options: []store.Option{{ID: "eligible", Label: "可关联"}},
+		Options: []crossspacekit.CandidateFieldOption{{ID: "eligible", Label: "可关联"}},
 	})
 	kind := &definition.Types[0]
-	kind.FieldBindings = append(kind.FieldBindings, store.ProjectFieldBinding{FieldID: selector})
+	kind.FieldBindings = append(kind.FieldBindings, configmodel.ProjectFieldBinding{FieldID: selector})
 	for i := range definition.Forms {
 		if definition.Forms[i].ID == kind.CreateFormID {
-			definition.Forms[i].Fields = append(definition.Forms[i].Fields, store.ProjectFormField{FieldID: selector})
+			definition.Forms[i].Fields = append(definition.Forms[i].Fields, configmodel.ProjectFormField{FieldID: selector})
 		}
 	}
 	definition.Relations = append(definition.Relations,
-		store.Relation{ID: publicRelation, Name: "可见关联", ReverseName: "可见反向关联", SourceTypeID: kind.ID, TargetTypeID: kind.ID},
-		store.Relation{ID: restrictedRelation, Name: "受限关联", ReverseName: "受限反向关联", SourceTypeID: kind.ID, TargetTypeID: kind.ID,
+		configmodel.Relation{ID: publicRelation, Name: "可见关联", ReverseName: "可见反向关联", SourceTypeID: kind.ID, TargetTypeID: kind.ID},
+		configmodel.Relation{ID: restrictedRelation, Name: "受限关联", ReverseName: "受限反向关联", SourceTypeID: kind.ID, TargetTypeID: kind.ID,
 			TargetFieldID: selector, TargetOptionID: "eligible"},
 	)
 	draft.publish(draft.save(definition))
 
 	source := world.ticket("可见来源", "来源记录说明", "1", false)
-	target := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+	target := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
 		TypeID: kind.ID, Title: "可见目标", Values: map[string]json.RawMessage{
 			"state-world": json.RawMessage(`"done-world"`), selector: json.RawMessage(`"eligible"`),
 		},
@@ -50,8 +52,8 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 	if changed := authzWorldResult(result.RowsAffected()).require(t); changed != 1 {
 		t.Fatalf("updated %d relation selectors, want 1", changed)
 	}
-	visible := store.Link{RelationID: publicRelation, SourceID: source.ID, TargetID: target.ID}
-	hidden := store.Link{RelationID: restrictedRelation, SourceID: source.ID, TargetID: target.ID}
+	visible := workitemkit.Link{RelationID: publicRelation, SourceID: source.ID, TargetID: target.ID}
+	hidden := workitemkit.Link{RelationID: restrictedRelation, SourceID: source.ID, TargetID: target.ID}
 	authzWorldResult(world.workItems.CreateLink(world.ctx, workItemActorForAPITest(t, world.admin), world.project.ID, visible)).require(t)
 
 	project := "/open/v1/projects/" + world.project.ID
@@ -106,7 +108,7 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 	adminHistory := authzImportDecode[domainworkitem.RecordHistoryPage](t, world.get(world.owner, path(source.ID)+"/history"), http.StatusOK)
 	for _, kind := range []string{"work_item.linked", "work_item.unlinked"} {
 		if !slices.ContainsFunc(adminHistory.Items, func(item domainworkitem.RecordHistoryEntry) bool {
-			var link store.Link
+			var link workitemkit.Link
 			return item.Type == kind && json.Unmarshal(item.Data, &link) == nil && link == hidden
 		}) {
 			t.Fatalf("administrator history is missing %s for the restricted edge: %+v", kind, adminHistory)

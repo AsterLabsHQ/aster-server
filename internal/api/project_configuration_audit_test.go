@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type projectConfigurationAuditHTTPStore struct {
@@ -92,10 +92,10 @@ func TestProjectConfigurationAuditTransport(t *testing.T) {
 		data.projectID != "project-a" || data.query.Limit != 50 || data.actor.MemberID() != "member" || data.actor.RequestID == "" {
 		t.Fatalf("default audit request was not scoped or normalized: query=%+v actor=%+v status=%d %s", data.query, data.actor, res.Code, res.Body)
 	}
-	data.err = &store.Error{Status: http.StatusForbidden, Code: "project_admin_required", Message: "需要项目管理员权限"}
+	data.err = &errs.Error{Status: http.StatusForbidden, Code: "project_admin_required", Message: "需要项目管理员权限"}
 	assertError(request(listPath, testToken), http.StatusForbidden, "project_admin_required")
 	assertError(request(detailPath, testToken), http.StatusForbidden, "project_admin_required")
-	data.err = &store.Error{Status: http.StatusNotFound, Code: "project_configuration_audit_event_not_found", Message: "审计事件不存在或不可访问"}
+	data.err = &errs.Error{Status: http.StatusNotFound, Code: "project_configuration_audit_event_not_found", Message: "审计事件不存在或不可访问"}
 	assertError(request(detailPath, testToken), http.StatusNotFound, "project_configuration_audit_event_not_found")
 	data.err = nil
 

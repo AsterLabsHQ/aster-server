@@ -1,0 +1,154 @@
+package crossspace_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/workitemkit"
+)
+
+func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	crossSpace := world.CrossSpace
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	const direction = crossspacekit.CrossSpaceSyncSourceToTarget
+	const unmet = "cross_space_flow_prerequisite_unmet"
+	project := func(name string, config configmodel.ProjectDefinition) definitionkit.Project {
+		t.Helper()
+		space, err := world.Definition.CreateSpace(ctx, definitionActor(owner), name+"空间")
+		must(t, err)
+		result, err := createConfiguredProject(ctx, world.Definition, owner, configmodel.CreateProjectInput{Name: name, SpaceID: space.ID}, config)
+		must(t, err)
+		return result
+	}
+	sourceConfig := projectfixture.SampleDefinition()
+	sourceConfig.Types[0].VisibilityRules = []configmodel.WorkItemVisibilityRule{{ID: "private-origin", Name: "来源隐私",
+		Match: "all", Participants: true, Conditions: []configmodel.WorkItemVisibilityCondition{
+			{FieldID: "evidence", Operator: "equals", Value: json.RawMessage(`"private"`)},
+		}}}
+	sourceConfig.Workflows[0].Statuses = append(sourceConfig.Workflows[0].Statuses,
+		configmodel.WorkflowStatus{ID: "queued", Name: "待交付", Category: "in_progress"})
+	sourceConfig.Workflows[0].Transitions = append(sourceConfig.Workflows[0].Transitions,
+		configmodel.ProjectWorkflowTransition{From: "open", To: "queued"}, configmodel.ProjectWorkflowTransition{From: "queued", To: "closed"},
+		configmodel.ProjectWorkflowTransition{From: "closed", To: "open"})
+	targetConfig := projectfixture.SampleDefinition()
+	targetConfig.Workflows[0].Transitions = append(targetConfig.Workflows[0].Transitions, configmodel.ProjectWorkflowTransition{From: "closed", To: "open"})
+	source, target := project("前置判断来源", sourceConfig), project("前置判断接收", targetConfig)
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacekit.CreateCrossSpaceRelationInput{
+		Name: "状态前置关联", ReverseName: "状态前置来源",
+		Source: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
+		Target: crossspacekit.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+	})
+	must(t, err)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, relation.Revision)
+	must(t, err)
+	grant, err := crossSpace.SetCrossSpaceFlowGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, direction,
+		crossspacekit.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
+	must(t, err)
+	configured, err := crossSpace.SetCrossSpaceFlowRules(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction, crossspacekit.CrossSpaceFlowRulesInput{
+		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision, Rules: []crossspacekit.CrossSpaceFlowRule{{
+			Name: "指定流转前置", Mode: crossspacekit.CrossSpaceFlowPrerequisite,
+			Source: crossspacekit.CrossSpaceFlowSource{Kind: crossspacekit.CrossSpaceFlowStatusTransition, WorkflowID: "regular", FromStatusID: "open", ToStatusID: "closed"},
+			Target: crossspacekit.CrossSpaceFlowTarget{WorkflowID: "regular", FromStatusID: "open", ToStatusID: "closed"},
+		}},
+	})
+	must(t, err)
+	create := func(projectID, workflowID, title string) workitemkit.Record {
+		t.Helper()
+		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), projectID, workitemkit.CreateWorkItemInput{TypeID: "bug", WorkflowID: workflowID, Title: title}, "")
+		must(t, err)
+		return item
+	}
+	read := func(projectID, recordID string) workitemkit.Record {
+		t.Helper()
+		item, err := world.WorkItems.Record(ctx, workItemActor(owner), projectID, recordID)
+		must(t, err)
+		return item
+	}
+	transition := func(projectID, recordID, status string) error {
+		t.Helper()
+		item := read(projectID, recordID)
+		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, recordID, workitemkit.UpdateRecordTxInput{Revision: item.Revision, Status: &status})
+		return err
+	}
+	receiver := create(target.ID, "regular", "接收项")
+	blocked := func() {
+		t.Helper()
+		before := read(target.ID, receiver.ID)
+		requireDomainError(t, transition(target.ID, receiver.ID, "closed"), http.StatusConflict, unmet)
+		if after := read(target.ID, receiver.ID); after.Revision != before.Revision || after.Status != before.Status {
+			t.Fatalf("unmet prerequisite changed receiver revision/status: %d/%s -> %d/%s", before.Revision, before.Status, after.Revision, after.Status)
+		}
+	}
+	connect := func(item workitemkit.Record) {
+		t.Helper()
+		_, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, item.ID, crossspacekit.CreateCrossSpaceRecordLinkInput{
+			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: receiver.ID,
+		})
+		must(t, err)
+	}
+	blocked() // At least one matching origin is required.
+	first, second := create(source.ID, "regular", "匹配来源一"), create(source.ID, "regular", "匹配来源二")
+	connect(first)
+	connect(second)
+	connect(create(source.ID, "hotfix", "不参与规则的关联项"))
+	must(t, transition(source.ID, first.ID, "closed"))
+	blocked() // One valid origin does not excuse another incomplete origin.
+	must(t, transition(source.ID, second.ID, "queued"))
+	must(t, transition(source.ID, second.ID, "closed"))
+	blocked() // The same destination status does not prove the configured prior edge.
+	must(t, transition(source.ID, second.ID, "open"))
+	must(t, transition(source.ID, second.ID, "closed"))
+	_, err = db.ExecContext(ctx, `UPDATE spaces SET deleted_at = statement_timestamp(), deleted_by_member_id = $3, lifecycle_revision = 2
+		WHERE (tenant_id, id) = ($1, $2)`, owner.TenantID, source.SpaceID, owner.MemberID)
+	must(t, err)
+	blocked() // The existing gate stays in place while its origins are recycled.
+	_, err = db.ExecContext(ctx, `UPDATE spaces SET deleted_at = NULL, deleted_by_member_id = NULL, lifecycle_revision = 3
+		WHERE (tenant_id, id) = ($1, $2)`, owner.TenantID, source.SpaceID)
+	must(t, err)
+	must(t, transition(target.ID, receiver.ID, "closed"))
+	must(t, transition(target.ID, receiver.ID, "open"))
+	setPrivacy := func(value string) {
+		t.Helper()
+		item := read(source.ID, first.ID)
+		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, first.ID, workitemkit.UpdateRecordTxInput{Revision: item.Revision,
+			Values: map[string]json.RawMessage{"evidence": json.RawMessage(value)}})
+		must(t, err)
+	}
+	setPrivacy(`"private"`)
+	blocked() // Even a project administrator cannot satisfy the gate from a private peer.
+	setPrivacy(`null`)
+	archived, err := world.WorkItems.SetRecordArchived(ctx, workItemActor(owner), source.ID, second.ID, read(source.ID, second.ID).WorkItemRevision, true)
+	must(t, err)
+	blocked()
+	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActor(owner), source.ID, second.ID, archived.WorkItemRevision, false)
+	must(t, err)
+	must(t, transition(target.ID, receiver.ID, "closed"))
+	must(t, transition(target.ID, receiver.ID, "open"))
+	revoked, err := crossSpace.SetCrossSpaceFlowGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, direction,
+		crossspacekit.CrossSpaceFlowGrantInput{ExpectedRevision: grant.Grant.Revision})
+	must(t, err)
+	blocked()
+	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, relation.Revision)
+	must(t, err)
+	blocked()
+	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction,
+		crossspacekit.CrossSpaceFlowRulesInput{ExpectedRevision: configured.Rule.Revision, ExpectedGrantRevision: revoked.Grant.Revision})
+	must(t, err)
+	must(t, transition(target.ID, receiver.ID, "closed"))
+	worked, err := crossSpace.RunNextCrossSpaceSync(ctx)
+	must(t, err)
+	if worked {
+		t.Fatal("a manual status prerequisite unexpectedly produced a synchronization job")
+	}
+}

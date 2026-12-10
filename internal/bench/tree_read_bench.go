@@ -8,7 +8,6 @@ import (
 
 	queryschedule "ones.local/backend/internal/query/schedule"
 	queryviews "ones.local/backend/internal/query/views"
-	"ones.local/backend/internal/store"
 )
 
 func benchTreeReadScenarios(m Manifest) []readScenarioDef {
@@ -18,10 +17,7 @@ func benchTreeReadScenarios(m Manifest) []readScenarioDef {
 			name: "project_tree_page1", label: fmt.Sprintf("树形首屏（%d 个根，显示 2 层）", shape.rootPage),
 			transport: "store", targetP95Ms: 300, explainHierarchy: true,
 			runViews: func(ctx context.Context, views *queryviews.Service, id benchIdentity) ([]time.Duration, int, error) {
-				caller, err := id.viewsCaller()
-				if err != nil {
-					return nil, 0, err
-				}
+				caller := id.viewsCaller()
 				started := time.Now()
 				page, err := views.QueryProjectViewTree(ctx, caller, m.LargestProjectID, m.TreeViewID, shape.viewsTreePageQuery())
 				elapsed := time.Since(started)
@@ -35,10 +31,7 @@ func benchTreeReadScenarios(m Manifest) []readScenarioDef {
 			name: "project_tree_expand_parent", label: fmt.Sprintf("展开父项（%d 个子项的第一页）", shape.wideChildren),
 			transport: "store", targetP95Ms: 150, explainHierarchy: true,
 			runViews: func(ctx context.Context, views *queryviews.Service, id benchIdentity) ([]time.Duration, int, error) {
-				caller, err := id.viewsCaller()
-				if err != nil {
-					return nil, 0, err
-				}
+				caller := id.viewsCaller()
 				started := time.Now()
 				page, err := views.QueryProjectViewTree(ctx, caller, m.LargestProjectID, m.TreeViewID, shape.viewsTreeChildQuery(m.TreeWideParentID))
 				elapsed := time.Since(started)
@@ -52,10 +45,7 @@ func benchTreeReadScenarios(m Manifest) []readScenarioDef {
 			name: "project_schedule_window", label: "排期窗口（工作项行和节点条合计）",
 			transport: "store", targetP95Ms: 500, explainHierarchy: true,
 			runSchedule: func(ctx context.Context, schedule *queryschedule.Service, id benchIdentity) ([]time.Duration, int, error) {
-				caller, err := id.viewsCaller()
-				if err != nil {
-					return nil, 0, err
-				}
+				caller := id.viewsCaller()
 				started := time.Now()
 				page, err := schedule.QueryProjectViewSchedule(ctx, caller, m.LargestProjectID, m.ScheduleViewID, shape.scheduleQuery())
 				elapsed := time.Since(started)
@@ -80,24 +70,21 @@ func (shape benchTreeShape) scheduleQuery() queryschedule.Query {
 	return queryschedule.Query{TreeQuery: shape.viewsTreePageQuery(), StartDate: benchScheduleStartDate, EndDate: benchScheduleEndDate}
 }
 
-func verifyBenchTreeViews(ctx context.Context, repo *store.Store, views *queryviews.Service, schedule *queryschedule.Service, m Manifest) error {
+func verifyBenchTreeViews(ctx context.Context, views *queryviews.Service, schedule *queryschedule.Service, m Manifest) error {
 	identities := []benchIdentity{
-		{name: "admin", principal: m.Admin, token: BenchAdminToken},
-		{name: "restricted_member", principal: m.RestrictedMember, token: BenchRestrictedMemberToken},
-		{name: "app", principal: m.App, token: BenchAppAccessToken, isApp: true},
+		{name: "admin", actor: m.Admin, token: BenchAdminToken},
+		{name: "restricted_member", actor: m.RestrictedMember, token: BenchRestrictedMemberToken},
+		{name: "app", actor: m.App, token: BenchAppAccessToken, isApp: true},
 	}
 	scenarios := benchTreeReadScenarios(m)
 	shape := benchTreeShapeFor(m.ScaleName)
 	for _, identity := range identities {
 		for _, scenario := range scenarios {
-			if _, _, err := scenario.execute(ctx, repo, nil, nil, nil, views, schedule, nil, nil, nil, nil, "", identity); err != nil {
+			if _, _, err := scenario.execute(ctx, nil, nil, nil, views, schedule, nil, nil, nil, nil, "", identity); err != nil {
 				return fmt.Errorf("verify %s as %s: %w", scenario.name, identity.name, err)
 			}
 		}
-		caller, err := identity.viewsCaller()
-		if err != nil {
-			return err
-		}
+		caller := identity.viewsCaller()
 		query := shape.viewsTreeChildQuery(m.TreeWideParentID)
 		first, err := views.QueryProjectViewTree(ctx, caller, m.LargestProjectID, m.TreeViewID, query)
 		if err != nil {

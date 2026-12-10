@@ -8,23 +8,23 @@ import (
 	"testing"
 	"time"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/viewskit"
 )
 
 type panoramaMetricChartRecycleBinHTTPStore struct {
 	panoramaMetricsHTTPStore
-	query    store.RecordPageQuery
+	query    viewskit.RecordPageQuery
 	revision int64
 	calls    int
-	page     store.MetricChartRecycleBinPage
-	entry    store.MetricChartRecycleBinEntry
+	page     viewskit.MetricChartRecycleBinPage
+	entry    viewskit.MetricChartRecycleBinEntry
 	err      error
 }
 
 func (s *panoramaMetricChartRecycleBinHTTPStore) PanoramaMetricChartRecycleBin(_ context.Context, actor viewskit.Actor,
-	viewID string, query store.RecordPageQuery,
-) (store.MetricChartRecycleBinPage, error) {
+	viewID string, query viewskit.RecordPageQuery,
+) (viewskit.MetricChartRecycleBinPage, error) {
 	s.actor, s.viewID, s.query = viewsActorPrincipal(actor), viewID, query
 	s.calls++
 	return s.page, s.err
@@ -32,7 +32,7 @@ func (s *panoramaMetricChartRecycleBinHTTPStore) PanoramaMetricChartRecycleBin(_
 
 func (s *panoramaMetricChartRecycleBinHTTPStore) RestorePanoramaMetricChartFromRecycleBin(_ context.Context, actor viewskit.Actor,
 	viewID, chartID string, revision int64,
-) (store.MetricChartRecycleBinEntry, error) {
+) (viewskit.MetricChartRecycleBinEntry, error) {
 	s.actor, s.viewID, s.chartID, s.revision = viewsActorPrincipal(actor), viewID, chartID, revision
 	s.calls++
 	return s.entry, s.err
@@ -73,25 +73,25 @@ func TestPanoramaMetricChartRecycleBinTransport(t *testing.T) {
 		data.query.Limit != 50 || data.calls != 1 || data.actor.MemberID != "member" || data.viewID != "portfolio" || data.chartID != "" {
 		t.Fatalf("literal recycle bin route lost its scope, no-store or empty result: %s", response.Body)
 	}
-	deleted := store.MetricChartRecycleBinEntry{ID: chartID, Name: "Release metrics", Revision: 7,
-		Owner:     store.MetricChartOwner{Kind: "panorama_view", ID: "portfolio"},
+	deleted := viewskit.MetricChartRecycleBinEntry{ID: chartID, Name: "Release metrics", Revision: 7,
+		Owner:     viewskit.MetricChartOwner{Kind: "panorama_view", ID: "portfolio"},
 		DeletedAt: time.Date(2026, time.November, 28, 9, 30, 0, 0, time.UTC), DeletedByMemberID: "member"}
-	data.page = store.MetricChartRecycleBinPage{Items: []store.MetricChartRecycleBinEntry{deleted}, NextCursor: "next"}
+	data.page = viewskit.MetricChartRecycleBinPage{Items: []viewskit.MetricChartRecycleBinEntry{deleted}, NextCursor: "next"}
 	response = sendPanoramaMetricRequest(t, server, http.MethodGet, list+"?limit=14&cursor=before", "", testToken, http.StatusOK)
-	var page store.MetricChartRecycleBinPage
+	var page viewskit.MetricChartRecycleBinPage
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || len(page.Items) != 1 || page.Items[0] != deleted ||
-		page.NextCursor != "next" || data.query != (store.RecordPageQuery{Limit: 14, Cursor: "before"}) {
+		page.NextCursor != "next" || data.query != (viewskit.RecordPageQuery{Limit: 14, Cursor: "before"}) {
 		t.Fatalf("recycle bin paging or deletion metadata was lost: %v %s", err, response.Body)
 	}
 	data.entry = deleted
 	data.entry.Revision++
 	response = sendPanoramaMetricRequest(t, server, http.MethodPost, restore, body, testToken, http.StatusOK)
-	var entry store.MetricChartRecycleBinEntry
+	var entry viewskit.MetricChartRecycleBinEntry
 	if err := json.Unmarshal(response.Body.Bytes(), &entry); err != nil || entry != data.entry || response.Header().Get("Cache-Control") != "no-store" ||
 		data.chartID != chartID || data.viewID != "portfolio" || data.revision != deleted.Revision || strings.Contains(response.Body.String(), `"query"`) {
 		t.Fatalf("restore lost its scope, revision or metadata projection: %v %s", err, response.Body)
 	}
-	for _, issue := range []store.Error{
+	for _, issue := range []errs.Error{
 		{Status: http.StatusForbidden, Code: "space_admin_required"},
 		{Status: http.StatusNotFound, Code: "metric_chart_not_found"},
 		{Status: http.StatusConflict, Code: "stale_metric_chart_revision"},

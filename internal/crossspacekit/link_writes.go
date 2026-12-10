@@ -119,6 +119,9 @@ type LinkFieldAdjustment struct {
 	Apply func(context.Context) error
 }
 
+// CandidateScopeEvaluator checks the two relation endpoints and any prospective field patch.
+type CandidateScopeEvaluator func(context.Context, *sql.Tx, string, string, LinkRecord, LinkRecord, bool, string, []byte) (bool, error)
+
 // LinkWriteCollaborators operates on work item, project, and event facts in the caller's transaction.
 type LinkWriteCollaborators struct {
 	LockWriteProjects         func(ctx context.Context, tx *sql.Tx, actor Actor, projects []string) (map[string]int64, error)

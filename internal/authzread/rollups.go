@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 
 	"ones.local/backend/internal/authzsql"
@@ -31,18 +33,22 @@ const (
 // RollupScope captures the tenant, project, and caller authorization parameters
 // for read-only formula and rollup queries.
 type RollupScope struct {
-	TenantID  string
-	ProjectID string
-	MemberID  string
-	Admin     bool
+	TenantID         string
+	ProjectID        string
+	MemberID         string
+	Admin            bool
+	Public           bool
+	CaptureTraversal bool
 }
 
 // CalculatedRollup holds one origin record's evaluated rollup output.
 type CalculatedRollup struct {
-	ID       string
-	Value    json.RawMessage
-	Overflow bool
-	Withheld bool
+	ID                string
+	Value             json.RawMessage
+	Overflow          bool
+	Withheld          bool
+	TraversedIDs      []string
+	TraversalOverflow bool
 }
 
 type rollupPair struct {
@@ -114,8 +120,9 @@ func LoadProjectRollups(ctx context.Context, tx *sql.Tx, tenantID, projectID str
 func CalculateRecordRollups(ctx context.Context, tx *sql.Tx, scope RollupScope, recordIDs []string, definition configmodel.ProjectRollup, strictMeasure bool) ([]CalculatedRollup, error) {
 	originQuery := `SELECT r.id FROM unnest($3::uuid[]) requested(id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = ($1, $2, $4, requested.id)
-		WHERE ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)
-	rows, err := tx.QueryContext(ctx, originQuery, scope.TenantID, scope.ProjectID, recordIDs, definition.SourceTypeID, scope.MemberID, scope.Admin)
+		WHERE (($7::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
+		OR (NOT $7::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active) + `))`
+	rows, err := tx.QueryContext(ctx, originQuery, scope.TenantID, scope.ProjectID, recordIDs, definition.SourceTypeID, scope.MemberID, scope.Admin, scope.Public)
 	if err != nil {
 		return nil, err
 	}
@@ -128,9 +135,18 @@ func CalculateRecordRollups(ctx context.Context, tx *sql.Tx, scope RollupScope, 
 		return nil, err
 	}
 	overflow := make(map[string]bool, len(origins))
+	var traversal map[string]map[string]bool
+	var traversalOverflow map[string]bool
+	if scope.CaptureTraversal {
+		traversal = make(map[string]map[string]bool, len(origins))
+		traversalOverflow = make(map[string]bool)
+	}
 	pairs := make([]rollupPair, 0, len(origins))
 	for _, id := range origins {
 		pairs = append(pairs, rollupPair{originID: id, currentID: id})
+		if scope.CaptureTraversal {
+			traversal[id] = map[string]bool{id: true}
+		}
 	}
 	for _, hop := range definition.Path {
 		if len(pairs) == 0 {
@@ -151,6 +167,14 @@ func CalculateRecordRollups(ctx context.Context, tx *sql.Tx, scope RollupScope, 
 				continue
 			}
 			filtered = append(filtered, pair)
+			if scope.CaptureTraversal && !traversalOverflow[pair.originID] {
+				visited := traversal[pair.originID]
+				visited[pair.currentID] = true
+				if len(visited) > maxRollupHopRecords {
+					delete(traversal, pair.originID)
+					traversalOverflow[pair.originID] = true
+				}
+			}
 		}
 		pairs = filtered
 	}
@@ -170,7 +194,12 @@ func CalculateRecordRollups(ctx context.Context, tx *sql.Tx, scope RollupScope, 
 			results = append(results, CalculatedRollup{ID: id, Overflow: true})
 			continue
 		}
-		results = append(results, aggByOrigin[id])
+		result := aggByOrigin[id]
+		if scope.CaptureTraversal {
+			result.TraversalOverflow = traversalOverflow[id]
+			result.TraversedIDs = slices.Sorted(maps.Keys(traversal[id]))
+		}
+		results = append(results, result)
 	}
 	return results, nil
 }
@@ -205,10 +234,11 @@ func runRollupHop(ctx context.Context, tx *sql.Tx, scope RollupScope, pairs []ro
 				WHERE (candidate.tenant_id, candidate.project_id, candidate.type_id, candidate.id) = ($1, $2, $5, reachable.id)
 				LIMIT 1
 			) r ON true
-			WHERE ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `
+			WHERE (($9::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
+			OR (NOT $9::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `))
 			LIMIT $8
 		) reached`
-		rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.TypeID, scope.MemberID, scope.Admin, limit)
+		rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.TypeID, scope.MemberID, scope.Admin, limit, scope.Public)
 	case rollupDescendantsHop:
 		query := `WITH inputs AS (
 			SELECT origin_id, current_id FROM unnest($3::uuid[], $4::uuid[]) AS t(origin_id, current_id)
@@ -234,7 +264,8 @@ func runRollupHop(ctx context.Context, tx *sql.Tx, scope RollupScope, pairs []ro
 						WHERE (edge.tenant_id, edge.project_id) = ($1, $2)
 							AND edge.hierarchy AND edge.source_id = ANY(walk.frontier)
 							AND edge.relation_id COLLATE "C" = ANY($5::text[])
-							AND visited.id IS NULL AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `
+							AND visited.id IS NULL AND (($9::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
+			OR (NOT $9::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `))
 						LIMIT ($8::integer - cardinality(walk.seen))
 					) AS ids OFFSET 0
 				) next
@@ -242,7 +273,7 @@ func runRollupHop(ctx context.Context, tx *sql.Tx, scope RollupScope, pairs []ro
 			)
 			SELECT unnest(deepest.seen) AS id FROM (SELECT seen FROM walk ORDER BY depth DESC LIMIT 1) deepest
 		) reached`
-		rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.RelationIDs, scope.MemberID, scope.Admin, limit)
+		rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.RelationIDs, scope.MemberID, scope.Admin, limit, scope.Public)
 	default:
 		if hop.Direction == rollupReverse {
 			query := `WITH inputs AS (
@@ -263,10 +294,11 @@ func runRollupHop(ctx context.Context, tx *sql.Tx, scope RollupScope, pairs []ro
 					WHERE (candidate.tenant_id, candidate.project_id, candidate.type_id, candidate.id) = ($1, $2, reachable.type_id, reachable.id)
 					LIMIT 1
 				) r ON true
-				WHERE ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `
+				WHERE (($9::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
+			OR (NOT $9::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `))
 				LIMIT $8
 			) reached`
-			rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.RelationID, scope.MemberID, scope.Admin, limit)
+			rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.RelationID, scope.MemberID, scope.Admin, limit, scope.Public)
 		} else {
 			query := `WITH inputs AS (
 				SELECT origin_id, current_id FROM unnest($3::uuid[], $4::uuid[]) AS t(origin_id, current_id)
@@ -286,10 +318,11 @@ func runRollupHop(ctx context.Context, tx *sql.Tx, scope RollupScope, pairs []ro
 					WHERE (candidate.tenant_id, candidate.project_id, candidate.type_id, candidate.id) = ($1, $2, reachable.type_id, reachable.id)
 					LIMIT 1
 				) r ON true
-				WHERE ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `
+				WHERE (($9::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
+			OR (NOT $9::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `))
 				LIMIT $8
 			) reached`
-			rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.RelationID, scope.MemberID, scope.Admin, limit)
+			rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.RelationID, scope.MemberID, scope.Admin, limit, scope.Public)
 		}
 	}
 	if err != nil {
@@ -344,10 +377,11 @@ func aggregateRollupTerminals(ctx context.Context, tx *sql.Tx, scope RollupScope
 		LEFT JOIN field_defs measure ON (measure.tenant_id, measure.project_id, measure.type_id, measure.id)
 			= (r.tenant_id, r.project_id, r.type_id, $6::text) AND measure.kind = 'number'
 		LEFT JOIN LATERAL (
-			SELECT (measure.id IS NOT NULL AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("measure"), authzsql.Param(7), authzsql.Param(8)) + `) AS readable
+			SELECT (measure.id IS NOT NULL AND (($10::boolean AND project_public_field_allows(measure.read_role_ids, measure.read_group_ids))
+				OR (NOT $10::boolean AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("measure"), authzsql.Param(7), authzsql.Param(8)) + `))) AS readable
 		) grant_check ON r.id IS NOT NULL
 		GROUP BY origin.id`
-		rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, origins, pairOrigins, pairTargets, definition.FieldID, scope.MemberID, scope.Admin, strictMeasure)
+		rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, origins, pairOrigins, pairTargets, definition.FieldID, scope.MemberID, scope.Admin, strictMeasure, scope.Public)
 	case rollupStatusCount:
 		query := `WITH terminal AS (
 			SELECT origin_id, target_id FROM unnest($4::uuid[], $5::uuid[]) AS t(origin_id, target_id)

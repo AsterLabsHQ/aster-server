@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/eventkit"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -86,7 +86,7 @@ func TestDeliverableNodeEventAuditOnlyAttestsItsCompletionAndActivations(t *test
 	assert := func(ctx context.Context, tx *sql.Tx, event string, resource ProjectEventResource, data any, allowed bool) {
 		t.Helper()
 		got, requestID, err := workitemkit.DeliverableNodeEventAttribution(ctx, tx, actor.TenantID(), actor.MemberID(), actor.IsApplication(),
-			projectID, event, resource, data, crossspacekit.EventActor{Kind: "member"}, "")
+			projectID, event, resource, data, eventkit.ProjectEventActor{Kind: "member"}, "")
 		if !allowed {
 			if err == nil {
 				t.Fatalf("an unrelated event was attested: %s %v", event, resource)

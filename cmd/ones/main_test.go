@@ -10,7 +10,7 @@ import (
 	"time"
 
 	platformconfig "ones.local/backend/internal/platform/config"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/schema"
 )
 
 func TestWorkflowJobsCommandIgnoresServeMode(t *testing.T) {
@@ -117,7 +117,7 @@ func TestRuntimeSchemaProcessLog(t *testing.T) {
 
 	logProcessFailure(processFailure{
 		operation: "check_runtime_schema",
-		cause:     fmt.Errorf("private connection detail: %w", store.RuntimeSchemaBehind),
+		cause:     fmt.Errorf("private connection detail: %w", schema.RuntimeSchemaBehind),
 	})
 	var event map[string]any
 	if err := json.Unmarshal(output.Bytes(), &event); err != nil {

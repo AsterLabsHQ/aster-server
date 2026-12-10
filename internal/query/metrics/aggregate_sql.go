@@ -349,6 +349,7 @@ type metricRecordSourceJSON struct {
 	SourceIndex int                              `json:"source_index"`
 	ProjectID   string                           `json:"project_id"`
 	TypeID      string                           `json:"type_id"`
+	PublicOnly  bool                             `json:"public_only"`
 	Unrest      bool                             `json:"unrestricted"`
 	Admin       bool                             `json:"admin"`
 	FixedPanoID string                           `json:"fixed_pano_id,omitempty"`
@@ -480,6 +481,7 @@ func buildRecordSourceSpecs(plan metricPlan) ([]metricRecordSourceJSON, bool, er
 			ProjectID:   src.ProjectID(),
 			TypeID:      src.TypeID(),
 			Unrest:      src.Admin() || src.TypeUnrestricted(),
+			PublicOnly:  plan.publicOnly,
 			Admin:       src.Admin(),
 			FixedPanoID: src.FixedViewID(),
 			SrcFilter:   srcFilter,
@@ -584,7 +586,7 @@ func queryPreparedMetrics[V metricViewRevision](
 	if plan.input.Object != "" {
 		var cal querypanorama.WorkCalendar
 		if plan.input.DateRange != nil {
-			cal, err = querypanorama.LoadWorkCalendarTx(ctx, tx, caller.tenantID())
+			cal, err = querypanorama.LoadWorkCalendarTx(ctx, tx, caller.tenantID(), caller.regionalHolidays)
 			if err != nil {
 				return metricResult[V]{}, err
 			}
@@ -593,12 +595,15 @@ func queryPreparedMetrics[V metricViewRevision](
 		objects, err := querypanorama.ExpandMetricObjectsTx(
 			ctx, tx, caller.Subject, plan.sources, plan.input.Object, plan.input.Search,
 			plan.input.IncludeDirectSubtasks, plan.teamMembers, cal, plan.input.DateRange,
-			plan.input.ActualDateRange, usesActual,
+			plan.input.ActualDateRange, usesActual && !plan.publicOnly,
 		)
 		if err != nil {
 			return metricResult[V]{}, err
 		}
-		rows, err = queryObjectBucketsRowsTx(ctx, tx, plan, objects)
+		if plan.publicCapture != nil {
+			plan.publicCapture.objects = objects
+		}
+		rows, err = queryObjectBucketsRowsTx(ctx, tx, plan, objects, false)
 		if err != nil {
 			return metricResult[V]{}, err
 		}
@@ -624,7 +629,7 @@ func queryPreparedMetrics[V metricViewRevision](
 		if simple {
 			rows, err = querySimpleRecordBucketsRowsTx(ctx, tx, caller, plan, specs)
 		} else {
-			rows, err = queryGeneralRecordBucketsRowsTx(ctx, tx, caller, plan, specs)
+			rows, err = queryGeneralRecordBucketsRowsTx(ctx, tx, caller, plan, specs, false)
 		}
 		if err != nil {
 			return metricResult[V]{}, err
@@ -703,7 +708,7 @@ func querySimpleRecordBucketsRowsTx(
 			true AS mc0, true AS mc1, true AS mc2, true AS mc3,
 			true AS mc4, true AS mc5, true AS mc6, true AS mc7
 		FROM jsonb_to_recordset($3::jsonb) AS src(
-			project_id text, type_id text, unrestricted boolean,
+			project_id text, type_id text, unrestricted boolean, public_only boolean,
 			d0_mode text, d0_fid text, d0_opts jsonb,
 			d1_mode text, d1_fid text, d1_opts jsonb,
 			d2_mode text, d2_fid text, d2_opts jsonb,
@@ -712,7 +717,8 @@ func querySimpleRecordBucketsRowsTx(
 			m4_fid text, m5_fid text, m6_fid text, m7_fid text
 		)
 		JOIN records r ON r.tenant_id = $1 AND r.project_id = src.project_id AND r.type_id = src.type_id
-		WHERE ` + lifecycle + ` AND (src.unrestricted OR ` + rowVisible + `)
+		WHERE ` + lifecycle + ` AND ((src.public_only AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
+			OR (NOT src.public_only AND (src.unrestricted OR ` + rowVisible + `)))
 	) `
 	if len(metricDimensions(plan.input)) == 0 {
 		grandQuery := candidatesCTE + `SELECT
@@ -777,6 +783,7 @@ func queryGeneralRecordBucketsRowsTx(
 	caller Caller,
 	plan metricPlan,
 	specs []metricRecordSourceJSON,
+	evidence bool,
 ) (*sql.Rows, error) {
 	qSpec, err := buildRecordQuerySpecJSON(plan)
 	if err != nil {
@@ -793,15 +800,16 @@ func queryGeneralRecordBucketsRowsTx(
 
 	lifecycle := authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active)
 	rowVisible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(2), authzsql.Ref("false"), authzsql.Active)
-	linkRowVisible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(2), authzsql.Ref("src.admin"), authzsql.NotDeleted)
-	taskRowVisible := authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(2), authzsql.Ref("src.admin"), authzsql.NotDeleted)
-	fieldReadable := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(2), authzsql.Ref("src.admin"))
-	searchReadable := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("search_field"), authzsql.Param(2), authzsql.Ref("src.admin"))
-	fwdSelectorReadable := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("selector"), authzsql.Param(2), authzsql.Ref("src.admin"))
-	revSelectorReadable := authzsql.FieldReadable(authzsql.Table("anchor"), authzsql.Table("selector"), authzsql.Param(2), authzsql.Ref("src.admin"))
+	linkRowVisible := `((src.public_only AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.NotDeleted) + `) OR (NOT src.public_only AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(2), authzsql.Ref("src.admin"), authzsql.NotDeleted) + `))`
+	taskRowVisible := `((src.public_only AND ` + authzsql.PublicRowVisible(authzsql.Table("task"), authzsql.NotDeleted) + `) OR (NOT src.public_only AND ` + authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(2), authzsql.Ref("src.admin"), authzsql.NotDeleted) + `))`
+	fieldReadable := `((src.public_only AND project_public_field_allows(filter_field.read_role_ids,filter_field.read_group_ids)) OR (NOT src.public_only AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(2), authzsql.Ref("src.admin")) + `))`
+	searchReadable := `((src.public_only AND project_public_field_allows(search_field.read_role_ids,search_field.read_group_ids)) OR (NOT src.public_only AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("search_field"), authzsql.Param(2), authzsql.Ref("src.admin")) + `))`
+	fwdSelectorReadable := `((src.public_only AND project_public_field_allows(selector.read_role_ids,selector.read_group_ids)) OR (NOT src.public_only AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("selector"), authzsql.Param(2), authzsql.Ref("src.admin")) + `))`
+	revSelectorReadable := `((src.public_only AND project_public_field_allows(selector.read_role_ids,selector.read_group_ids)) OR (NOT src.public_only AND ` + authzsql.FieldReadable(authzsql.Table("anchor"), authzsql.Table("selector"), authzsql.Param(2), authzsql.Ref("src.admin")) + `))`
 
 	candidatesCTE := `WITH candidates AS NOT MATERIALIZED (
-		SELECT ` + sqlRecordDimProjection + `, ` + sqlRecordMeasureValues + `,
+		SELECT r.project_id,r.type_id,r.id AS record_id,src.source_index,
+			` + sqlRecordDimProjection + `, ` + sqlRecordMeasureValues + `,
 			(q.mf0 IS NULL OR ` + sqlRecordOpFilterPrefix + `q.mf0` + sqlRecordOpFilterMid1 + `src.col_opts` + sqlRecordOpFilterMid2 + `src.col_fields` + sqlRecordOpFilterEnd + `) AS mc0,
 			(q.mf1 IS NULL OR ` + sqlRecordOpFilterPrefix + `q.mf1` + sqlRecordOpFilterMid1 + `src.col_opts` + sqlRecordOpFilterMid2 + `src.col_fields` + sqlRecordOpFilterEnd + `) AS mc1,
 			(q.mf2 IS NULL OR ` + sqlRecordOpFilterPrefix + `q.mf2` + sqlRecordOpFilterMid1 + `src.col_opts` + sqlRecordOpFilterMid2 + `src.col_fields` + sqlRecordOpFilterEnd + `) AS mc2,
@@ -823,7 +831,8 @@ func queryGeneralRecordBucketsRowsTx(
 			mf4 jsonb, mf5 jsonb, mf6 jsonb, mf7 jsonb
 		)
 		CROSS JOIN jsonb_to_recordset($3::jsonb) AS src(
-			project_id text, type_id text, unrestricted boolean, admin boolean,
+			source_index integer,
+			project_id text, type_id text, unrestricted boolean, public_only boolean, admin boolean,
 			fixed_pano_id text, src_filter jsonb, parent jsonb,
 			col_fields jsonb, col_opts jsonb,
 			d0_mode text, d0_fid text, d0_opts jsonb,
@@ -854,7 +863,8 @@ func queryGeneralRecordBucketsRowsTx(
 		)
 		JOIN records r ON r.tenant_id = $1 AND r.project_id = src.project_id AND r.type_id = src.type_id
 		WHERE ` + lifecycle + `
-		AND (src.unrestricted OR ` + rowVisible + `)
+		AND ((src.public_only AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
+			OR (NOT src.public_only AND (src.unrestricted OR ` + rowVisible + `)))
 		AND (COALESCE(src.fixed_pano_id, '') = '' OR EXISTS (SELECT 1 FROM panorama_view_records pinned
 			WHERE (pinned.tenant_id, pinned.view_id, pinned.project_id, pinned.record_id) = (r.tenant_id, src.fixed_pano_id, r.project_id, r.id)))
 		AND (COALESCE(p.fixed_project_view_id, '') = '' OR EXISTS (SELECT 1 FROM project_view_records pv
@@ -959,6 +969,11 @@ func queryGeneralRecordBucketsRowsTx(
 		AND (q.metric_filter IS NULL OR ` + sqlRecordOpFilterPrefix + `q.metric_filter` + sqlRecordOpFilterMid1 + `src.col_opts` + sqlRecordOpFilterMid2 + `src.col_fields` + sqlRecordOpFilterEnd + `)
 	) `
 
+	if evidence {
+		return tx.QueryContext(ctx, candidatesCTE+`SELECT DISTINCT project_id,type_id,record_id,
+			''::text,''::text,source_index FROM candidates LIMIT $5`,
+			caller.tenantID(), caller.memberID(), string(rawSpecs), string(rawQ), maxMetricSnapshotRecords+1)
+	}
 	if len(metricDimensions(plan.input)) == 0 {
 		grandQuery := candidatesCTE + `SELECT
 			NULL::text, NULL::text, NULL::text, NULL::text,
@@ -1000,6 +1015,7 @@ func queryObjectBucketsRowsTx(
 	tx *sql.Tx,
 	plan metricPlan,
 	objects []querypanorama.MetricObjectRow,
+	evidence bool,
 ) (*sql.Rows, error) {
 	if objects == nil {
 		objects = []querypanorama.MetricObjectRow{}
@@ -1062,7 +1078,7 @@ func queryObjectBucketsRowsTx(
 		return nil, err
 	}
 
-	candidatesCTE := `WITH q_spec AS MATERIALIZED (
+	const candidatesCTE = `WITH q_spec AS MATERIALIZED (
 		SELECT * FROM jsonb_to_record($2::jsonb) AS q(
 			d0_mode text, d1_mode text, d2_mode text, d3_mode text,
 			m0_col text, m1_col text, m2_col text, m3_col text,
@@ -1073,7 +1089,8 @@ func queryObjectBucketsRowsTx(
 			mf4 jsonb, mf5 jsonb, mf6 jsonb, mf7 jsonb
 		)
 	), candidates AS NOT MATERIALIZED (
-		SELECT ` + sqlObjectDimProjection + `, ` + sqlObjectMeasureValues + `,
+		SELECT r.project_id,r.record_type_id,r.record_id,r.parent_record_id,r.node_id,r.source_index,
+			` + sqlObjectDimProjection + `, ` + sqlObjectMeasureValues + `,
 			(q.mf0 IS NULL OR ` + sqlObjectOpFilterPrefix + `q.mf0` + sqlObjectOpFilterEnd + `) AS mc0,
 			(q.mf1 IS NULL OR ` + sqlObjectOpFilterPrefix + `q.mf1` + sqlObjectOpFilterEnd + `) AS mc1,
 			(q.mf2 IS NULL OR ` + sqlObjectOpFilterPrefix + `q.mf2` + sqlObjectOpFilterEnd + `) AS mc2,
@@ -1093,6 +1110,11 @@ func queryObjectBucketsRowsTx(
 		WHERE (q.metric_filter IS NULL OR ` + sqlObjectOpFilterPrefix + `q.metric_filter` + sqlObjectOpFilterEnd + `)
 	) `
 
+	if evidence {
+		return tx.QueryContext(ctx, candidatesCTE+`SELECT DISTINCT project_id,record_type_id,record_id,
+			COALESCE(parent_record_id,''),COALESCE(node_id,''),source_index FROM candidates LIMIT $3`,
+			string(rawObjects), string(rawQ), maxMetricSnapshotRecords+1)
+	}
 	if len(metricDimensions(plan.input)) == 0 {
 		grandQuery := candidatesCTE + `SELECT
 			NULL::text, NULL::text, NULL::text, NULL::text,

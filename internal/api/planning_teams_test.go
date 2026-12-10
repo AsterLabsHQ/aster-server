@@ -11,7 +11,8 @@ import (
 
 	"ones.local/backend/internal/authz"
 	domainplanning "ones.local/backend/internal/domain/planning"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
+	"ones.local/backend/internal/testworld"
 )
 
 const testPlanningTeamPath = "/open/v1/planning-teams"
@@ -20,7 +21,7 @@ const testOtherPlanningTeamID = "01978c05-7d00-7000-8000-000000000002"
 
 type planningTeamHTTPStore struct {
 	testStore
-	actor   store.Principal
+	actor   testworld.Actor
 	spaceID string
 	teamID  string
 	created *domainplanning.CreatePlanningTeamInput
@@ -32,7 +33,7 @@ func (s *planningTeamHTTPStore) ResolveApplicationToken(ctx context.Context, tok
 }
 
 func (s *planningTeamHTTPStore) PlanningTeams(_ context.Context, subject authz.Subject, spaceID string) ([]domainplanning.PlanningTeamSummary, error) {
-	s.actor, s.spaceID = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}, spaceID
+	s.actor, s.spaceID = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID()}, spaceID
 	if spaceID == "empty" {
 		return nil, nil
 	}
@@ -40,22 +41,22 @@ func (s *planningTeamHTTPStore) PlanningTeams(_ context.Context, subject authz.S
 }
 
 func (s *planningTeamHTTPStore) PlanningTeam(_ context.Context, subject authz.Subject, id string) (domainplanning.PlanningTeam, error) {
-	s.actor, s.teamID = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID()}, id
+	s.actor, s.teamID = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID()}, id
 	if id != testPlanningTeamID {
-		return domainplanning.PlanningTeam{}, &store.Error{Code: "planning_team_not_found", Status: http.StatusNotFound}
+		return domainplanning.PlanningTeam{}, &errs.Error{Code: "planning_team_not_found", Status: http.StatusNotFound}
 	}
 	return samplePlanningTeam(), nil
 }
 
 func (s *planningTeamHTTPStore) CreatePlanningTeam(_ context.Context, subject authz.Subject, requestID string, input domainplanning.CreatePlanningTeamInput) (domainplanning.PlanningTeam, error) {
-	s.actor, s.created = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}, &input
+	s.actor, s.created = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}, &input
 	return samplePlanningTeam(), nil
 }
 
 func (s *planningTeamHTTPStore) UpdatePlanningTeam(_ context.Context, subject authz.Subject, requestID, id string, input domainplanning.UpdatePlanningTeamInput) (domainplanning.PlanningTeam, error) {
-	s.actor, s.teamID, s.updated = store.Principal{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}, id, &input
+	s.actor, s.teamID, s.updated = testworld.Actor{TenantID: subject.TenantID(), MemberID: subject.MemberID(), RequestID: requestID}, id, &input
 	if input.Revision != 1 {
-		return domainplanning.PlanningTeam{}, &store.Error{Code: "stale_planning_team_revision", Status: http.StatusConflict}
+		return domainplanning.PlanningTeam{}, &errs.Error{Code: "stale_planning_team_revision", Status: http.StatusConflict}
 	}
 	team := samplePlanningTeam()
 	team.Active, team.Revision = input.Active, 2
@@ -191,7 +192,7 @@ func TestPanoramaMetricPlanningTeamTransport(t *testing.T) {
 		{strings.Replace(query, "work_item_team_workload", "work_item_personal_workload", 1), "invalid_panorama_metric_query", http.StatusBadRequest},
 		{query, "planning_team_unavailable", http.StatusNotFound},
 	} {
-		data.adHocError = &store.Error{Code: check.code, Status: check.status}
+		data.adHocError = &errs.Error{Code: check.code, Status: check.status}
 		r := sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, check.body, testToken, check.status)
 		if data.adHoc == nil || !strings.Contains(r.Body.String(), `"code":"`+check.code+`"`) {
 			t.Fatalf("planning team domain error was hidden: %s", r.Body)

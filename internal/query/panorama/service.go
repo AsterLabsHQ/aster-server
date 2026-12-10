@@ -46,13 +46,14 @@ type formulaAccessCache struct {
 }
 
 type readAccess struct {
-	tx            *sql.Tx
-	subject       authz.Subject
-	projectID     string
-	admin         bool
-	projectEditor bool
-	groupAccess   *groupAccessCache
-	formulaAccess *formulaAccessCache
+	tx               *sql.Tx
+	subject          authz.Subject
+	projectID        string
+	admin            bool
+	projectEditor    bool
+	publicMetricOnly bool
+	groupAccess      *groupAccessCache
+	formulaAccess    *formulaAccessCache
 }
 
 func newReadAccess(tx *sql.Tx, subject authz.Subject, projectID string) readAccess {

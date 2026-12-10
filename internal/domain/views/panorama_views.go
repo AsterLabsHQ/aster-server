@@ -145,6 +145,12 @@ func scanPanoramaView(row scanner) (PanoramaView, error) {
 	return view, nil
 }
 
+// FindPanoramaMetricCommandSourceTx loads the authorized panorama definition and
+// its exact row revision for metric-chart source locking.
+func FindPanoramaMetricCommandSourceTx(ctx context.Context, tx *sql.Tx, actor Actor, viewID string) (PanoramaView, error) {
+	return findPanoramaView(ctx, tx, actor, viewID)
+}
+
 func findPanoramaView(ctx context.Context, tx *sql.Tx, actor Actor, viewID string) (PanoramaView, error) {
 	authorization, err := panoramaMemberReadScope(tx, actor)
 	if err != nil {

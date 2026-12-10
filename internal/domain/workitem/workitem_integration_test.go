@@ -3,14 +3,11 @@ package workitem_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +23,7 @@ import (
 	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/platform/errs"
 	platformid "ones.local/backend/internal/platform/id"
+	platformschema "ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/searchkit"
 	"ones.local/backend/internal/testworld/workitemfixture"
 	"ones.local/backend/internal/workitemkit"
@@ -106,23 +104,7 @@ func openWorkItemTestDB(t *testing.T) *sql.DB {
 	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
 
-	ddl, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", "0001_baseline.sql"))
-	mustWI(t, err)
-	tx, err := db.BeginTx(ctx, nil)
-	mustWI(t, err)
-	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(49464612282)`)
-	mustWI(t, err)
-	_, err = tx.ExecContext(ctx, `CREATE TABLE schema_migrations (
-		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-	)`)
-	mustWI(t, err)
-	_, err = tx.ExecContext(ctx, string(ddl))
-	mustWI(t, err)
-	checksum := sha256.Sum256(ddl)
-	_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (name,checksum) VALUES ($1,$2)`, "0001_baseline.sql", hex.EncodeToString(checksum[:]))
-	mustWI(t, err)
-	mustWI(t, tx.Commit())
+	mustWI(t, platformschema.Migrate(ctx, db))
 	return db
 }
 

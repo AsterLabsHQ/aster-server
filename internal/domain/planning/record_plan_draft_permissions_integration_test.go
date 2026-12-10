@@ -1,0 +1,145 @@
+package planning_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/definitionkit/configmodel"
+	"ones.local/backend/internal/domain/planning"
+	"ones.local/backend/internal/platform/schema"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/testworld/pgfixture"
+	"ones.local/backend/internal/testworld/projectfixture"
+	"ones.local/backend/internal/workitemkit"
+)
+
+func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := projectfixture.New(pgfixture.Open(t, ctx))
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	publisher := testworld.Actor{TenantID: admin.TenantID, MemberID: "lin"}
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "草稿权限")
+	must(t, err)
+	config := projectfixture.NodeFlowDefinition()
+	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "task", Key: "task", Name: "任务", IsTask: true})
+	flow := config.Workflows[0].NodeFlow
+	flow.PlanDraftPermissions = &configmodel.ProjectPlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
+	release := publishPlanTemplate(t, repo, admin, space.ID, config)
+	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: "排期发布权限", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
+	must(t, err)
+	for _, actor := range []testworld.Actor{editor, publisher} {
+		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
+		must(t, err)
+	}
+	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "delivery", Title: "交付",
+		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
+	must(t, err)
+	makeTask := func(owner, title string) workitemkit.Record {
+		t.Helper()
+		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemkit.CreateWorkItemInput{TypeID: "task", OwnerID: owner, Title: title}, "")
+		must(t, err)
+		return task
+	}
+	parent := makeTask(root.ID, "工序")
+	child := makeTask(parent.ID, "嵌套任务")
+	getPlan := func(actor testworld.Actor) planning.RecordPlan {
+		t.Helper()
+		plan, err := repo.Planning.RecordPlan(ctx, planningActor(actor), project.ID, root.ID)
+		must(t, err)
+		return plan
+	}
+	editOnly := getPlan(editor)
+	if !editOnly.CanEdit || editOnly.CanPublishDirect == nil || *editOnly.CanPublishDirect {
+		t.Fatalf("unexpected edit-only plan access: %+v", editOnly)
+	}
+	if canPublish := getPlan(publisher).CanPublishDirect; canPublish == nil || !*canPublish {
+		t.Fatalf("publisher affordance missing: %v", canPublish)
+	}
+	day := "2026-12-07"
+	schedule := planning.Schedule{StartDate: day, DueDate: day}
+	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActor(editor), project.ID, root.ID, planning.UpdateRecordPlanInput{RecordRevision: editOnly.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(editOnly),
+		RecordPlanSettings: planning.RecordPlanSettings{Revision: editOnly.Settings.Revision, NodeSchedules: []planning.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: schedule}}}})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
+	_, err = repo.Planning.UpdateRecordPlanDateRules(ctx, planningActor(editor), project.ID, root.ID, planning.UpdateRecordPlanDateRulesInput{RecordRevision: editOnly.WorkItemRevision,
+		Revision: planSettingsRevisionValueFixture(editOnly), Rules: &[]planning.RecordPlanDateRule{}})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
+	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemkit.UpdateRecordTxInput{Revision: child.Revision, Schedule: (*workitemkit.Schedule)(&schedule)})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	workdays := 3
+	duration := planning.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{RowID: "record:" + child.ID,
+		PlannedDuration: &planning.RecordPlanPlannedDuration{Workdays: &workdays}}}
+	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(editor), project.ID, parent.ID, duration)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	_, err = repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(editor), project.ID, parent.ID, planning.ApplyRecordPlanScheduleInput{
+		RecordPlanScheduleInput: duration, PreviewHash: strings.Repeat("0", 64)})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	title := "普通详情改名"
+	child, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemkit.UpdateRecordTxInput{Revision: child.Revision, Title: &title})
+	must(t, err)
+	pred := makeTask(parent.ID, "同层前置任务")
+	dependency := planning.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, editor, project.ID, parent.ID, "record:"+child.ID),
+		Set: []planning.TaskDependency{{PredecessorID: pred.ID, Kind: "finish_to_start"}}}
+	_, err = repo.Planning.UpdateRecordPlanTaskDependencies(ctx, planningActor(editor), project.ID, parent.ID, child.ID, dependency)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	emptyDepDraft, err := repo.Planning.RecordPlanDraft(ctx, planningActor(editor), project.ID, parent.ID)
+	must(t, err)
+	depDraft, err := repo.Planning.SaveRecordPlanDraft(ctx, planningActor(editor), project.ID, parent.ID, planning.SaveRecordPlanDraftInput{
+		Revision: emptyDepDraft.Revision, Changes: []planning.RecordPlanDraftEdit{{RowID: "record:" + child.ID, Dependencies: &[]planning.PlanActivityDependency{{
+			PredecessorID: "record:" + pred.ID, Kind: "finish_to_start",
+		}}}},
+	})
+	must(t, err)
+	editorReview := planning.PreviewRecordPlanDraftInput{Revision: depDraft.Revision}
+	_, err = repo.Planning.PreviewRecordPlanDraft(ctx, planningActor(editor), project.ID, parent.ID, editorReview)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_edit_forbidden")
+	adminDepDraft, err := repo.Planning.RecordPlanDraft(ctx, planningActor(admin), project.ID, parent.ID)
+	must(t, err)
+	depReview := planning.PreviewRecordPlanDraftInput{Revision: adminDepDraft.Revision}
+	depPreview, err := repo.Planning.PreviewRecordPlanDraft(ctx, planningActor(admin), project.ID, parent.ID, depReview)
+	must(t, err)
+	_, err = repo.PlanSchedule.PublishRecordPlanDraft(ctx, planningActor(editor), project.ID, parent.ID, planning.PublishRecordPlanDraftInput{
+		PreviewRecordPlanDraftInput: editorReview, PreviewHash: depPreview.PreviewHash,
+	})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	publisherDepDraft, err := repo.Planning.RecordPlanDraft(ctx, planningActor(publisher), project.ID, parent.ID)
+	must(t, err)
+	_, err = repo.Planning.ResetRecordPlanDraft(ctx, planningActor(publisher), project.ID, parent.ID, planning.ResetRecordPlanDraftInput{Revision: publisherDepDraft.Revision})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_edit_forbidden")
+	depResult, err := repo.PlanSchedule.PublishRecordPlanDraft(ctx, planningActor(admin), project.ID, parent.ID, planning.PublishRecordPlanDraftInput{
+		PreviewRecordPlanDraftInput: depReview, PreviewHash: depPreview.PreviewHash,
+	})
+	must(t, err)
+	if depResult.ChangedCount != 1 {
+		t.Fatalf("administrator did not publish nested dependency: %+v", depResult)
+	}
+	child, err = repo.WorkItems.Record(ctx, workItemActor(publisher), project.ID, child.ID)
+	must(t, err)
+	removed, err := repo.Planning.UpdateRecordPlanTaskDependencies(ctx, planningActor(publisher), project.ID, parent.ID, child.ID, planning.UpdateRecordPlanTaskDependenciesInput{
+		Revision: planActivityRevisionFixture(t, repo, publisher, project.ID, parent.ID, "record:"+child.ID), Remove: []string{pred.ID},
+	})
+	must(t, err)
+	if removed.Revision != child.Revision+1 {
+		t.Fatalf("publisher could not remove nested dependency through live path: %+v", removed)
+	}
+
+	origin := planning.RecordPlanScheduleInput{Direction: "forward", AnchorDate: day}
+	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(publisher), project.ID, root.ID, origin)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	must(t, repo.Identity.GrantTenantAdmin(ctx, admin.TenantID, publisher.MemberID))
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, publisher.MemberID, "admin")
+	must(t, err)
+	preview, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(publisher), project.ID, root.ID, origin)
+	must(t, err)
+	result, err := repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(publisher), project.ID, root.ID,
+		planning.ApplyRecordPlanScheduleInput{RecordPlanScheduleInput: origin, PreviewHash: preview.PreviewHash})
+	must(t, err)
+	if result.ApplicationID == "" || result.ChangedCount == 0 {
+		t.Fatalf("publisher failed to apply live plan: %+v", result)
+	}
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, publisher.MemberID, "editor")
+	must(t, err)
+	_, err = repo.Planning.UndoRecordPlanSchedule(ctx, planningActor(publisher), project.ID, root.ID, result.ApplicationID)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+}

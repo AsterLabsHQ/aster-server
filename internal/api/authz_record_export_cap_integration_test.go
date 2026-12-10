@@ -8,9 +8,10 @@ import (
 	"slices"
 	"testing"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestAuthorizationExportCapCountsOnlyExportableRowsOnPostgres(t *testing.T) {
@@ -18,23 +19,23 @@ func TestAuthorizationExportCapCountsOnlyExportableRowsOnPostgres(t *testing.T) 
 	const typeID, formulaID = "export-cap-item", "export-cap-sort"
 	draft := authzWorldResult(world.definitions.ProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID)).require(t)
 	definition := draft.Configuration
-	definition.Types = append(definition.Types, store.ProjectWorkItemType{
+	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{
 		ID: typeID, Key: typeID, Name: "导出测试工作项",
-		FieldBindings: []store.ProjectFieldBinding{{FieldID: formulaID}},
-		ActionPolicy:  &store.WorkItemActionPolicy{Export: &store.WorkItemActionRule{Assignees: true}},
+		FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: formulaID}},
+		ActionPolicy:  &configmodel.WorkItemActionPolicy{Export: &configmodel.WorkItemActionRule{Assignees: true}},
 	})
-	definition.Fields = append(definition.Fields, store.ProjectField{
+	definition.Fields = append(definition.Fields, configmodel.ProjectField{
 		ID: formulaID, Key: formulaID, Name: "导出排序", Kind: "formula",
-		Formula: &store.FormulaDefinition{
+		Formula: &configmodel.FormulaDefinition{
 			ResultKind: "number",
-			Expression: store.FormulaExpression{Op: "literal", Kind: "number", Value: json.RawMessage("1")},
+			Expression: configmodel.FormulaExpression{Op: "literal", Kind: "number", Value: json.RawMessage("1")},
 		},
 	})
 	draft = authzWorldResult(world.definitions.SaveProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
+		configmodel.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
 	authzWorldResult(world.definitions.PublishProjectDefinitionDraft(world.ctx, world.adminActor, world.project.ID,
-		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
-	allowed := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
+		configmodel.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
+	allowed := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, workitemkit.CreateWorkItemInput{
 		TypeID: typeID, Title: "可导出的工作项", AssigneeIDs: []string{world.editor.MemberID},
 	}, "")).require(t)
 

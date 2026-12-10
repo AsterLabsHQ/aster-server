@@ -15,10 +15,12 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	domain "ones.local/backend/internal/domain/openplatform"
 	queryworkitem "ones.local/backend/internal/query/workitem"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
+	"ones.local/backend/internal/workitemkit"
 )
 
 func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
@@ -33,7 +35,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
-	repo, identity := newIdentityTestRepository(db)
+	identity := newIdentityTestService(db)
 	platform := newOpenPlatformTestService(db)
 	tenant, err := identity.CreateTenant(ctx, domainidentity.CreateTenantInput{
 		Slug: "record-query-scale", Name: "查询容量验收", AdminLogin: "scale-admin", AdminName: "配置管理员",
@@ -41,21 +43,21 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
 	member, err := identity.CreateTenantMember(ctx, identityTestSubject(t, admin), admin.RequestID, domainidentity.CreateTenantMemberInput{
 		Kind: "human", Name: "项目查询成员", Login: "scale-reader",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	memberActor := store.Principal{TenantID: admin.TenantID, MemberID: member.ID}
+	memberActor := testworld.Actor{TenantID: admin.TenantID, MemberID: member.ID}
 	memberToken, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, memberActor), member.ID, domainidentity.IssueMemberAccessTokenInput{Name: "HTTP scale acceptance"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	memberAuth := "Bearer " + memberToken.Token
 
-	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
+	definitions := newDefinitionTestService(db, identity)
 	adminActor := definitionActorForAPITest(t, admin)
 	space, err := definitions.CreateSpace(ctx, adminActor, "多项目发布管理")
 	if err != nil {
@@ -76,7 +78,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	projects := make([]queryworkitem.CrossRecordProjectQuery, 0, projectCount+1)
 	records := make([]string, 0, projectCount)
 	for i := range projectCount + 1 {
-		project, err := createDefinedProject(ctx, definitions, adminActor, store.CreateProjectInput{
+		project, err := createDefinedProject(ctx, definitions, adminActor, configmodel.CreateProjectInput{
 			Name: fmt.Sprintf("交付项目 %03d", i+1), SpaceID: space.ID,
 		}, definition)
 		if err != nil {
@@ -86,7 +88,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 		if i == projectCount {
 			rank = 0
 		}
-		item, err := createAPITestRecord(t, newWorkItemTestService(db, repo), ctx, admin, project.ID, store.CreateRecordInput{
+		item, err := createAPITestRecord(t, newWorkItemTestService(db), ctx, admin, project.ID, workitemkit.CreateWorkItemInput{
 			TypeID: typeID, Title: fmt.Sprintf("发布容量验收 %03d", rank), Values: map[string]json.RawMessage{
 				"state-scale": json.RawMessage(`"done-scale"`), rankFieldID: json.RawMessage(strconv.Itoa(rank)),
 			},
@@ -102,7 +104,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 			continue
 		}
 		records = append(records, item.ID)
-		if _, err := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo)).SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.ID, "viewer"); err != nil {
+		if _, err := newDefinitionTestService(db, identity).SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.ID, "viewer"); err != nil {
 			t.Fatalf("grant member project %d: %v", i+1, err)
 		}
 		if _, err := platform.SetApplicationProjectGrant(ctx, subject, "cross-project-scale-http-test", installation.Installation.ID, project.ID, "viewer"); err != nil {
@@ -112,7 +114,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeTimeout))
 	if err := api.Register(handler, api.Config{
-		Identity: identity, Definition: newDefinitionTestService(db, identity, api.WithDefinitionStore(repo)),
+		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  platform,
 		WorkItemQuery: api.NewWorkItemQueryReader(db),
 	}); err != nil {
@@ -179,7 +181,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	appContinuation := read("OAuth application", appAuth)
 
 	lastProjectID := query.Projects[projectCount-1].ProjectID
-	if err := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo)).RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), lastProjectID, member.ID); err != nil {
+	if err := newDefinitionTestService(db, identity).RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), lastProjectID, member.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := platform.RemoveApplicationProjectGrant(ctx, subject, "cross-project-scale-http-test", installation.Installation.ID, lastProjectID); err != nil {

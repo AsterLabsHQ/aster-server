@@ -54,6 +54,21 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/query/workitems (imports) -> internal/store: direct legacy Store import is forbidden",
 		},
 		{
+			name: "composition root cannot import retired Store",
+			files: map[string]string{
+				"cmd/ones/main.go":        "package main\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go": "package store\n",
+			},
+			reject: "cmd/ones (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "unreferenced Store must remain absent",
+			files: map[string]string{
+				"internal/store/store.go": "package store\n",
+			},
+			reject: "internal/store: retired Store package must remain absent",
+		},
+		{
 			name: "planning HTTP adapter direct Store import",
 			files: map[string]string{
 				"internal/api/planning/handler.go": "package planning\nimport _ \"" + fixtureModule + "/internal/store\"\n",
@@ -268,10 +283,8 @@ func TestPackageGuardKeepsRegisteredCompositionImports(t *testing.T) {
 		"go.mod":                           "module " + fixtureModule + "\n\ngo 1.25.0\n",
 		"cmd/ones/main.go":                 "package main\nimport _ \"" + fixtureModule + "/internal/api\"\nfunc main() {}\n",
 		"cmd/permission-docs/main.go":      "package main\nimport _ \"" + fixtureModule + "/internal/api\"\nfunc main() {}\n",
-		"internal/api/routes.go":           "package api\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+		"internal/api/routes.go":           "package api\nimport _ \"" + fixtureModule + "/internal/domain/planning\"\n",
 		"internal/bench/bench.go":          "package bench\nimport _ \"" + fixtureModule + "/internal/api\"\n",
-		"internal/store/store.go":          "package store\n",
-		"internal/store/store_test.go":     "package store_test\nimport _ \"" + fixtureModule + "/internal/api\"\n",
 		"internal/platform/db/db.go":       "package db\n",
 		"internal/domain/planning/plan.go": "package planning\nimport _ \"" + fixtureModule + "/internal/platform/db\"\n",
 		"internal/query/project/query.go":  "package project\nimport _ \"" + fixtureModule + "/internal/domain/planning\"\n",
@@ -293,7 +306,7 @@ func TestPackageGuardKeepsRegisteredCompositionImports(t *testing.T) {
 	}{
 		"internal/domain/planning": {SQLOwned, "planning"},
 		"internal/query/project":   {SQLReadOnly, ""},
-		"internal/store":           {SQLUnmanaged, ""},
+		"internal/api":             {SQLUnmanaged, ""},
 	}
 	for _, pkg := range managed {
 		name := strings.TrimPrefix(pkg.ImportPath, module+"/")

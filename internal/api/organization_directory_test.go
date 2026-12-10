@@ -15,7 +15,8 @@ import (
 	"ones.local/backend/internal/authz"
 	domain "ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/identitycontract"
+	"ones.local/backend/internal/testworld"
 )
 
 const (
@@ -40,13 +41,13 @@ type organizationDirectoryHTTPStore struct {
 }
 
 func (s *organizationDirectoryHTTPStore) OrganizationDirectory(_ context.Context, actor authz.Subject) (domainidentity.OrganizationDirectory, error) {
-	s.actor = store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID()}
+	s.actor = testworld.Actor{TenantID: actor.TenantID(), MemberID: actor.MemberID()}
 	s.readCalls++
 	return domainidentity.OrganizationDirectory{Departments: []domainidentity.OrganizationDepartment{}, ReportingLines: s.reportingLines()}, nil
 }
 
 func (s *organizationDirectoryHTTPStore) ReplaceOrganizationDirectory(_ context.Context, actor authz.Subject, requestID string, input domainidentity.OrganizationDirectoryInput) (domainidentity.OrganizationDirectory, error) {
-	s.actor, s.input = store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: requestID}, input
+	s.actor, s.input = testworld.Actor{TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: requestID}, input
 	s.replaceCalls++
 	if input.ReportingLines != nil {
 		s.reporting = *input.ReportingLines
@@ -68,7 +69,7 @@ func (s *organizationDirectoryHTTPStore) reportingLines() []domainidentity.Organ
 }
 
 func (s *organizationDirectoryHTTPStore) SearchSpacePermissionGroupDepartments(_ context.Context, actor domain.Actor, spaceID, name string) ([]domain.OrganizationDepartmentOption, error) {
-	s.actor = store.Principal{TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: actor.RequestID}
+	s.actor = testworld.Actor{TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: actor.RequestID}
 	s.searchSpace, s.searchName = spaceID, name
 	s.searchCalls++
 	if name == "审核" {
@@ -218,29 +219,29 @@ type organizationGroupHTTPStore struct {
 	calls   int
 }
 
-func (s *organizationGroupHTTPStore) permissionGroup(spaceID string, ids *[]string) store.TenantPermissionGroup {
+func (s *organizationGroupHTTPStore) permissionGroup(spaceID string, ids *[]string) identitycontract.TenantPermissionGroup {
 	s.spaceID, s.depts = spaceID, ids
 	s.calls++
-	result := store.TenantPermissionGroup{MemberIDs: []string{}}
+	result := identitycontract.TenantPermissionGroup{MemberIDs: []string{}}
 	if ids != nil {
 		result.DepartmentIDs = *ids
 	}
 	return result
 }
 
-func (s *organizationGroupHTTPStore) CreateTenantPermissionGroup(_ context.Context, _ authz.Subject, _ string, input store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
+func (s *organizationGroupHTTPStore) CreateTenantPermissionGroup(_ context.Context, _ authz.Subject, _ string, input identitycontract.CreateTenantPermissionGroupInput) (identitycontract.TenantPermissionGroup, error) {
 	return s.permissionGroup("", input.DepartmentIDs), nil
 }
 
-func (s *organizationGroupHTTPStore) UpdateTenantPermissionGroup(_ context.Context, _ authz.Subject, _, _ string, input store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
+func (s *organizationGroupHTTPStore) UpdateTenantPermissionGroup(_ context.Context, _ authz.Subject, _, _ string, input identitycontract.UpdateTenantPermissionGroupInput) (identitycontract.TenantPermissionGroup, error) {
 	return s.permissionGroup("", input.DepartmentIDs), nil
 }
 
-func (s *organizationGroupHTTPStore) CreateSpaceUserGroup(_ context.Context, _ domain.Actor, spaceID string, input store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
+func (s *organizationGroupHTTPStore) CreateSpaceUserGroup(_ context.Context, _ domain.Actor, spaceID string, input identitycontract.CreateTenantPermissionGroupInput) (identitycontract.TenantPermissionGroup, error) {
 	return s.permissionGroup(spaceID, input.DepartmentIDs), nil
 }
 
-func (s *organizationGroupHTTPStore) UpdateSpaceUserGroup(_ context.Context, _ domain.Actor, spaceID, _ string, input store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error) {
+func (s *organizationGroupHTTPStore) UpdateSpaceUserGroup(_ context.Context, _ domain.Actor, spaceID, _ string, input identitycontract.UpdateTenantPermissionGroupInput) (identitycontract.TenantPermissionGroup, error) {
 	return s.permissionGroup(spaceID, input.DepartmentIDs), nil
 }
 

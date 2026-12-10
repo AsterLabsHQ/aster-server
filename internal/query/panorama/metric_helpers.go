@@ -112,8 +112,8 @@ func (c WorkCalendar) Revision() int64 {
 }
 
 // LoadWorkCalendarTx loads the current tenant work calendar and holiday lookup inside tx.
-func LoadWorkCalendarTx(ctx context.Context, tx *sql.Tx, tenantID string) (WorkCalendar, error) {
-	cal, err := loadTenantWorkCalendar(ctx, tx, tenantID)
+func LoadWorkCalendarTx(ctx context.Context, tx *sql.Tx, tenantID string, readers ...RegionalHolidayReader) (WorkCalendar, error) {
+	cal, err := loadTenantWorkCalendar(ctx, tx, tenantID, readers...)
 	if err != nil {
 		return WorkCalendar{}, err
 	}
@@ -213,6 +213,29 @@ func (s MetricSource) Admin() bool            { return s.raw.access.admin }
 func (s MetricSource) Editor() bool           { return s.raw.access.projectEditor }
 func (s MetricSource) TypeUnrestricted() bool { return s.raw.typeUnrestricted }
 func (s MetricSource) FixedViewID() string    { return s.raw.fixedViewID }
+
+// PublicMetricProjection retains the authorized chart source while dropping
+// all member-specific visibility from object projection.
+func (s MetricSource) PublicMetricProjection() MetricSource {
+	s.raw.access.admin = false
+	s.raw.access.projectEditor = false
+	s.raw.access.publicMetricOnly = true
+	return s
+}
+
+func (s MetricSource) MetricFieldDependencies(columns []string) []string {
+	var fields []string
+	if s.raw.source.Filter != nil {
+		fields = configengine.CollectRecordFilterFields(*s.raw.source.Filter, fields)
+	}
+	for _, column := range columns {
+		id, _, _ := s.ColumnFieldSpec(column)
+		if id != "" {
+			fields = append(fields, id)
+		}
+	}
+	return fields
+}
 
 // CompileSourceFilter compiles the source's native RecordQueryFilter into a JSONB-ready array or nil.
 func (s MetricSource) CompileSourceFilter() (json.RawMessage, error) {
@@ -991,8 +1014,8 @@ func queryMetricObjectParents(
 	}
 	lifecycle := authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active)
 	rowVisible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Ref("false"), authzsql.Active)
-	fieldReadable := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(4), authzsql.Param(5))
-	searchReadable := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("search_field"), authzsql.Param(4), authzsql.Param(5))
+	fieldReadable := `(($12::boolean AND project_public_field_allows(filter_field.read_role_ids,filter_field.read_group_ids)) OR (NOT $12::boolean AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(4), authzsql.Param(5)) + `))`
+	searchReadable := `(($12::boolean AND project_public_field_allows(search_field.read_role_ids,search_field.read_group_ids)) OR (NOT $12::boolean AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("search_field"), authzsql.Param(4), authzsql.Param(5)) + `))`
 	unrestricted := raw.access.admin || raw.typeUnrestricted
 
 	query := `SELECT r.id, r.title, r.status, r.created_at
@@ -1017,7 +1040,8 @@ func queryMetricObjectParents(
 		)
 		JOIN records r ON r.tenant_id = $1 AND r.project_id = $2 AND r.type_id = $3
 		WHERE ` + lifecycle + `
-		AND ($6::boolean OR ` + rowVisible + `)
+		AND (($12::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
+			OR (NOT $12::boolean AND ($6::boolean OR ` + rowVisible + `)))
 		AND ($7::text = '' OR EXISTS (SELECT 1 FROM panorama_view_records pinned
 			WHERE (pinned.tenant_id, pinned.view_id, pinned.project_id, pinned.record_id) = (r.tenant_id, $7::text, r.project_id, r.id)))
 		AND (COALESCE(p.fixed_project_view_id, '') = '' OR EXISTS (SELECT 1 FROM project_view_records pv
@@ -1075,7 +1099,7 @@ func queryMetricObjectParents(
 	rows, err := tx.QueryContext(ctx, query,
 		raw.access.tenantID(), raw.source.ProjectID, raw.source.TypeID,
 		raw.access.memberID(), raw.access.admin, unrestricted,
-		raw.fixedViewID, search, sourceFilterJSON, string(parentJSON), remaining+1)
+		raw.fixedViewID, search, sourceFilterJSON, string(parentJSON), remaining+1, raw.access.publicMetricOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -1113,7 +1137,7 @@ func projectMetricNodes(
 	var sets map[string][]string
 	var linkedEditors, manualEditors []string
 	var managesRestricted bool
-	if !access.admin && hasRestricted && access.subject.Kind() != authz.Installation {
+	if !access.publicMetricOnly && !access.admin && hasRestricted && access.subject.Kind() != authz.Installation {
 		record, err = loadNodeRecord(ctx, tx, tenantID, projectID, parent.recordID)
 		if err != nil {
 			return nil, nil, err
@@ -1164,7 +1188,7 @@ func projectMetricNodes(
 	var eligible []bool
 	for _, node := range flow.NodeFlow.Nodes {
 		if node.Restricted {
-			if node.Completion == automaticNodeCompletion || access.subject.Kind() == authz.Installation {
+			if access.publicMetricOnly || node.Completion == automaticNodeCompletion || access.subject.Kind() == authz.Installation {
 				continue
 			}
 			if !access.admin && !managesRestricted {
@@ -1225,10 +1249,11 @@ func queryMetricSubtasks(
 		JOIN tasks task ON (task.tenant_id,task.project_id,task.owner_id)=(parent.tenant_id,parent.project_id,parent.id)
 		JOIN records child ON (child.tenant_id,child.project_id,child.id)=(task.tenant_id,task.project_id,task.id)
 		LEFT JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(child.tenant_id,child.project_id,child.type_id)
-		WHERE child.archived_at IS NULL AND ` + rowVisible + ` LIMIT $6`
+		WHERE child.archived_at IS NULL AND (($7::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("child"), authzsql.Active) + `)
+			OR (NOT $7::boolean AND ` + rowVisible + `)) LIMIT $6`
 	rows, err := tx.QueryContext(ctx, query,
 		source.access.tenantID(), source.source.ProjectID, parentIDs,
-		source.access.memberID(), source.access.admin, remaining+1)
+		source.access.memberID(), source.access.admin, remaining+1, source.access.publicMetricOnly)
 	if err != nil {
 		return nil, err
 	}

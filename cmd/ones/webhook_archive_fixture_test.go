@@ -21,14 +21,14 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
-	"ones.local/backend/internal/crossspacekit"
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/domain/definition"
 	"ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/openplatform"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/webhook"
 )
 
@@ -79,34 +79,33 @@ func TestWebhookArchiveRecoveryFixture(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	db, suffix := openWebhookArchiveDatabase(t, ctx, mode)
-	archiveMust(t, store.CheckRuntimeSchema(ctx, db))
-	repo := newStore(db, crossspacekit.Hooks{})
+	archiveMust(t, schema.CheckRuntimeSchema(ctx, db))
 	txManager := platformdb.NewTxManager(db)
 	platform := openplatform.NewService(txManager)
-	var owner store.Principal
+	var tenantID, memberID string
 	archiveMust(t, db.QueryRowContext(ctx, `
 		SELECT administrator.tenant_id, administrator.member_id
 		FROM tenants
 		JOIN tenant_admins administrator ON administrator.tenant_id = tenants.id
-		WHERE tenants.slug = $1`, "recovery-"+suffix).Scan(&owner.TenantID, &owner.MemberID))
-	active, err := repo.ActiveTenantMember(ctx, owner)
+		JOIN tenant_members member ON (member.tenant_id, member.id) = (administrator.tenant_id, administrator.member_id)
+		LEFT JOIN users account ON account.id = member.user_id
+		WHERE tenants.slug = $1 AND member.disabled_at IS NULL AND (member.user_id IS NULL OR account.status = 'active')`,
+		"recovery-"+suffix).Scan(&tenantID, &memberID))
+	owner, err := authz.NewMemberSubject(tenantID, memberID)
 	archiveMust(t, err)
-	if !active {
-		t.Fatal("the archive fixture requires its active recovery administrator")
-	}
 	key, err := platformconfig.ParseWebhookSigningKey(os.Getenv("ONES_WEBHOOK_SIGNING_KEY"))
 	if err != nil || len(key) != 32 {
 		t.Fatal("the archive fixture requires its dedicated signing key")
 	}
 	if mode == "seed" {
-		fixture := seedWebhookArchive(t, ctx, db, repo, platform, owner, suffix, key)
+		fixture := seedWebhookArchive(t, ctx, db, platform, owner, suffix, key)
 		writeWebhookArchiveJSON(t, path, fixture)
 		fmt.Println("WEBHOOK_RECOVERY_SEED_OK")
 		return
 	}
 	var fixture webhookArchiveFixture
 	readWebhookArchiveJSON(t, path, &fixture)
-	if fixture.Suffix != suffix || fixture.TenantID != owner.TenantID || len(fixture.Queue) != 3 {
+	if fixture.Suffix != suffix || fixture.TenantID != owner.TenantID() || len(fixture.Queue) != 3 {
 		t.Fatal("Webhook recovery fixture does not belong to this scratch database pair")
 	}
 	assertWebhookArchiveSeedState(t, ctx, db, fixture)
@@ -166,21 +165,21 @@ func openWebhookArchiveDatabase(t *testing.T, ctx context.Context, mode string) 
 	return db, match[2]
 }
 
-func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store, platform *openplatform.Service, owner store.Principal, suffix string, key []byte) webhookArchiveFixture {
+func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform *openplatform.Service, administrator authz.Subject, suffix string, key []byte) webhookArchiveFixture {
 	t.Helper()
-	administrator, err := owner.AuthorizationSubject()
-	archiveMust(t, err)
 	txManager := platformdb.NewTxManager(db)
-	definitions := api.NewDefinitionService(txManager, identity.NewService(txManager), api.WithDefinitionStore(repo))
-	project, err := definitions.CreateProject(ctx, definition.Actor{Subject: administrator, RequestID: owner.RequestID}, definition.CreateProjectInput{Name: "Webhook archive recovery", TemplateID: "software"})
+	hooks := api.NewCrossSpaceService(db).Hooks()
+	definitions := api.NewDefinitionService(txManager, identity.NewService(txManager), hooks)
+	workItems := api.NewWorkItemService(txManager, hooks)
+	project, err := definitions.CreateProject(ctx, definition.Actor{Subject: administrator}, definition.CreateProjectInput{Name: "Webhook archive recovery", TemplateID: "software"})
 	archiveMust(t, err)
 	actor := openplatform.EventActor{Subject: administrator}
 	scopes := []string{openplatform.ApplicationScopeEventsRead, openplatform.ApplicationScopeEventsManage}
-	app, err := platform.CreateApplication(ctx, administrator, owner.RequestID, openplatform.CreateApplicationInput{Name: "Webhook recovery archive", Visibility: "private", Scopes: scopes})
+	app, err := platform.CreateApplication(ctx, administrator, "", openplatform.CreateApplicationInput{Name: "Webhook recovery archive", Visibility: "private", Scopes: scopes})
 	archiveMust(t, err)
-	installation, err := platform.InstallApplication(ctx, administrator, owner.RequestID, openplatform.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	installation, err := platform.InstallApplication(ctx, administrator, "", openplatform.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	archiveMust(t, err)
-	_, err = platform.SetApplicationProjectGrant(ctx, administrator, owner.RequestID, installation.Installation.ID, project.ID, "viewer")
+	_, err = platform.SetApplicationProjectGrant(ctx, administrator, "", installation.Installation.ID, project.ID, "viewer")
 	archiveMust(t, err)
 	seed := make([]byte, 32)
 	_, err = rand.Read(seed)
@@ -195,12 +194,12 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *sto
 	archiveMust(t, err)
 	_, err = platform.ActivateVerifiedWebhook(ctx, actor, prepared)
 	archiveMust(t, err)
-	fixture := webhookArchiveFixture{Suffix: suffix, TenantID: owner.TenantID, ProjectID: project.ID, SubscriptionID: sub.ID,
+	fixture := webhookArchiveFixture{Suffix: suffix, TenantID: administrator.TenantID(), ProjectID: project.ID, SubscriptionID: sub.ID,
 		SecretDigest: webhookArchiveDigest(webhook.DeriveSecret(key, sub.ID, seed))}
 	archiveMust(t, db.QueryRowContext(ctx, `SELECT start_position FROM event_subscriptions WHERE (tenant_id,id)=($1,$2)`,
 		fixture.TenantID, fixture.SubscriptionID).Scan(&fixture.StartPosition))
 	for index, status := range []int{http.StatusNoContent, http.StatusServiceUnavailable, 0} {
-		record := createWebhookArchiveRecord(t, ctx, db, repo, owner, project.ID, fmt.Sprintf("Webhook archive sample %d", index+1))
+		record := createWebhookArchiveRecord(t, ctx, workItems, administrator, project.ID, fmt.Sprintf("Webhook archive sample %d", index+1))
 		job := leaseWebhookArchiveJob(t, ctx, platform, fixture, record.ID, 1)
 		fixture.Messages[index] = webhookArchiveMessageFor(t, job)
 		if status != 0 {
@@ -221,7 +220,7 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *sto
 	if fixture.DispatchPosition != fixture.Queue[2].Position || fixture.StartPosition >= fixture.DispatchPosition {
 		t.Fatal("source dispatch progress did not end at the third event")
 	}
-	unqueued := createWebhookArchiveRecord(t, ctx, db, repo, owner, project.ID, "Webhook archive committed but unqueued")
+	unqueued := createWebhookArchiveRecord(t, ctx, workItems, administrator, project.ID, "Webhook archive committed but unqueued")
 	fixture.UnqueuedRecordID = unqueued.ID
 	archiveMust(t, db.QueryRowContext(ctx, `SELECT position,event_id FROM event_outbox
 		WHERE (tenant_id,project_id,event_type)=($1,$2,'work_item.created') AND payload #>> '{resource,id}'=$3`,
@@ -289,12 +288,9 @@ func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platfo
 	}
 }
 
-func createWebhookArchiveRecord(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store, owner store.Principal, id, title string) domainworkitem.Record {
+func createWebhookArchiveRecord(t *testing.T, ctx context.Context, workItems *domainworkitem.Service, owner authz.Subject, id, title string) domainworkitem.Record {
 	t.Helper()
-	subject, err := owner.AuthorizationSubject()
-	archiveMust(t, err)
-	workItems := api.NewWorkItemService(platformdb.NewTxManager(db), repo)
-	record, err := workItems.CreateRecord(ctx, domainworkitem.Actor{Subject: subject, RequestID: owner.RequestID}, id, domainworkitem.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+	record, err := workItems.CreateRecord(ctx, domainworkitem.Actor{Subject: owner}, id, domainworkitem.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 	archiveMust(t, err)
 	return record
 }

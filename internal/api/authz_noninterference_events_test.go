@@ -13,15 +13,18 @@ import (
 
 	"ones.local/backend/internal/api"
 	notificationapi "ones.local/backend/internal/api/notification"
+	"ones.local/backend/internal/definitionkit"
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
 	domainidentity "ones.local/backend/internal/domain/identity"
 	"ones.local/backend/internal/domain/notification"
 	domain "ones.local/backend/internal/domain/openplatform"
 	domainworkitem "ones.local/backend/internal/domain/workitem"
 	platformdb "ones.local/backend/internal/platform/db"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/schema"
 	"ones.local/backend/internal/testworld"
 	"ones.local/backend/internal/testworld/notificationfixture"
+	"ones.local/backend/internal/workitemkit"
 )
 
 const authzEventVisibleType = "visible-item"
@@ -32,20 +35,20 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	db := nativeHTTPTestDB(t, ctx)
 	channelConfig, err := notificationfixture.NewChannelConfig(nil, "")
 	requireAuthzEventSuccess(t, err)
-	notifications := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, nil)
-	repo, identity := newIdentityTestRepository(db, store.WithNotificationWriter(notificationfixture.Writer()))
-	definitions := newDefinitionTestService(db, identity, api.WithDefinitionStore(repo))
-	workItems := newWorkItemTestService(db, repo)
-	admin, project := newAuthzEventProject(t, repo, definitions, "Inbox noninterference", "project")
-	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	notifications := api.NewNotificationService(platformdb.NewTxManager(db), channelConfig, nil, nil)
+	identity := newIdentityTestService(db)
+	definitions := newDefinitionTestService(db, identity)
+	workItems := newWorkItemTestService(db)
+	admin, project := newAuthzEventProject(t, definitions, "Inbox noninterference", "project")
+	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "lin"}
 	_, err = definitions.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
 	requireAuthzEventSuccess(t, err)
 	credential, err := identity.IssueMemberAccessToken(ctx, identityTestSubject(t, viewer), viewer.MemberID,
 		domainidentity.IssueMemberAccessTokenInput{Name: "Inbox noninterference reader"})
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, repo, identity, newOpenPlatformTestService(db), notifications, credential.Token)
+	probe := newAuthzEventHTTPProbe(t, identity, newOpenPlatformTestService(db), notifications, credential.Token)
 
-	notifyFollower := func(typeID, title string) store.Record {
+	notifyFollower := func(typeID, title string) workitemkit.Record {
 		t.Helper()
 		record := createAuthzEventRecord(t, workItems, admin, project.ID, typeID, title)
 		requireAuthzEventSuccess(t, workItems.SetRecordFollower(ctx, workItemActorForAPITest(t, viewer), project.ID, record.ID, "", true))
@@ -79,11 +82,11 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 			draft.Configuration.Types[i].Visibility = "participants"
 		}
 	}
-	draft, err = definitions.SaveProjectDefinitionDraft(ctx, adminActor, project.ID, store.SaveProjectDefinitionDraftInput{
+	draft, err = definitions.SaveProjectDefinitionDraft(ctx, adminActor, project.ID, configmodel.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
 	})
 	requireAuthzEventSuccess(t, err)
-	_, err = definitions.PublishProjectDefinitionDraft(ctx, adminActor, project.ID, store.PublishProjectDefinitionDraftInput{
+	_, err = definitions.PublishProjectDefinitionDraft(ctx, adminActor, project.ID, configmodel.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	requireAuthzEventSuccess(t, err)
@@ -108,7 +111,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 		mark = captureAuthzWorld(t, "hidden personal read mark", testworld.Query{
 			Fetch: probe(http.MethodPost, markPath),
 		}, http.StatusNotFound, 1)
-		for i, record := range []store.Record{newer, older} {
+		for i, record := range []workitemkit.Record{newer, older} {
 			var page notification.MemberNotificationPage
 			requireAuthzEventSuccess(t, json.Unmarshal(pages[i].Body, &page))
 			if page.UnreadCount != 2 || len(page.Items) != 1 || page.Items[0].RecordID != record.ID ||
@@ -162,8 +165,8 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := nativeHTTPTestDB(t, ctx)
-	repo, identity := newIdentityTestRepository(db)
-	admin, project := newAuthzEventProject(t, repo, newDefinitionTestService(db, identity), "Event feed noninterference", "participants")
+	identity := newIdentityTestService(db)
+	admin, project := newAuthzEventProject(t, newDefinitionTestService(db, identity), "Event feed noninterference", "participants")
 	requireAuthzEventSuccess(t, identity.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	platform := newOpenPlatformTestService(db)
 	subject := openPlatformTestSubject(t, admin)
@@ -178,7 +181,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	token, err := platform.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
 	requireAuthzEventSuccess(t, err)
-	probe := newAuthzEventHTTPProbe(t, repo, identity, platform, nil, token.AccessToken)
+	probe := newAuthzEventHTTPProbe(t, identity, platform, nil, token.AccessToken)
 
 	// Remove definition bootstrap events before subscribing so that enrollment starts at the zero anchor.
 	_, err = db.ExecContext(ctx, `DELETE FROM event_outbox WHERE tenant_id=$1 AND project_id=$2`, admin.TenantID, project.ID)
@@ -207,7 +210,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 		}
 		return pages
 	}
-	workItems := newWorkItemTestService(db, repo)
+	workItems := newWorkItemTestService(db)
 	empty := observeEmpty()
 	hiddenOnly := createAuthzEventRecord(t, workItems, admin, project.ID, authzEventRestrictedType, "Only unavailable event")
 	var hiddenPosition int64
@@ -259,7 +262,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 
 	observe := func() []testworld.Response {
 		t.Helper()
-		want := []store.Record{first, second, third}
+		want := []workitemkit.Record{first, second, third}
 		pages := captureAuthzWorld(t, "application event feed and terminal poll", query, http.StatusOK, len(want)+1)
 		for i, record := range want {
 			var page domain.EventFeedPage
@@ -288,15 +291,15 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, testworld.Equal(withHidden, observe()))
 }
 
-func newAuthzEventProject(t *testing.T, repo *store.Store, spaces *definition.Service, name, restrictedVisibility string) (store.Principal, store.Project) {
+func newAuthzEventProject(t *testing.T, spaces *definition.Service, name, restrictedVisibility string) (testworld.Actor, definitionkit.Project) {
 	t.Helper()
-	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	adminActor := definitionActorForAPITest(t, admin)
 	space, err := spaces.CreateSpace(t.Context(), adminActor, name)
 	requireAuthzEventSuccess(t, err)
-	project, err := createDefinedProject(t.Context(), spaces, adminActor, store.CreateProjectInput{
+	project, err := createDefinedProject(t.Context(), spaces, adminActor, configmodel.CreateProjectInput{
 		Name: name, SpaceID: space.ID,
-	}, store.ProjectDefinition{Types: []store.ProjectWorkItemType{
+	}, configmodel.ProjectDefinition{Types: []configmodel.ProjectWorkItemType{
 		{ID: authzEventVisibleType, Key: authzEventVisibleType, Name: "Visible work item"},
 		{ID: authzEventRestrictedType, Key: authzEventRestrictedType, Name: "Restricted work item", Visibility: restrictedVisibility},
 	}})
@@ -304,14 +307,14 @@ func newAuthzEventProject(t *testing.T, repo *store.Store, spaces *definition.Se
 	return admin, project
 }
 
-func createAuthzEventRecord(t *testing.T, workItems *domainworkitem.Service, actor store.Principal, projectID, typeID, title string) store.Record {
+func createAuthzEventRecord(t *testing.T, workItems *domainworkitem.Service, actor testworld.Actor, projectID, typeID, title string) workitemkit.Record {
 	t.Helper()
-	item, err := createAPITestRecord(t, workItems, t.Context(), actor, projectID, store.CreateRecordInput{TypeID: typeID, Title: title}, "")
+	item, err := createAPITestRecord(t, workItems, t.Context(), actor, projectID, workitemkit.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
 	requireAuthzEventSuccess(t, err)
 	return item
 }
 
-func newAuthzEventHTTPProbe(t *testing.T, repo *store.Store, identity *domainidentity.Service, platform *domain.Service, notifications notificationapi.Service, token string) func(string, string) testworld.Fetch {
+func newAuthzEventHTTPProbe(t *testing.T, identity *domainidentity.Service, platform *domain.Service, notifications notificationapi.Service, token string) func(string, string) testworld.Fetch {
 	t.Helper()
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	requireAuthzEventSuccess(t, api.Register(handler, api.Config{Identity: identity, OpenPlatform: platform, Notifications: notifications}))

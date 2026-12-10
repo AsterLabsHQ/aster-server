@@ -43,6 +43,9 @@ func TestActiveSQLInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	counts := inventory.Counts
+	if inventory.SQLFile != ActiveBaselineSQL {
+		t.Fatalf("active inventory uses %q, want %q", inventory.SQLFile, ActiveBaselineSQL)
+	}
 	if counts.Tables != 178 || counts.Functions != 61 || counts.Triggers != 41 || counts.ForeignKeys != 387 ||
 		!reflect.DeepEqual(counts.TriggerTier, map[string]int{"A": 21, "B": 20, "C": 0}) ||
 		inventory.Ledger.Name != "schema_migrations" {

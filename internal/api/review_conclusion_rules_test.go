@@ -5,7 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/definitionkit/configengine"
+	"ones.local/backend/internal/definitionkit/configmodel"
 )
 
 func TestReviewConclusionRuleConfigurationTransport(t *testing.T) {
@@ -66,10 +67,10 @@ func TestReviewConclusionRuleDraftPreservesPercentPresence(t *testing.T) {
 	config := data.save.Configuration
 	nodeRules := config.Workflows[0].NodeFlow.Nodes[0].Conclusion.Rules
 	resourceRules := config.NodeResources[0].Conclusion.Rules
-	for _, rules := range [][]store.ProjectNodeConclusionRule{nodeRules, resourceRules} {
+	for _, rules := range [][]configmodel.ProjectNodeConclusionRule{nodeRules, resourceRules} {
 		if len(rules) != 3 ||
 			rules[0].Percent != nil || rules[0].Quorum == nil || *rules[0].Quorum != 1 || !rules[0].RequiredElementsOnly ||
-			rules[0].Source != store.NodeConclusionRuleSourceElements ||
+			rules[0].Source != configengine.NodeConclusionRuleSourceElements ||
 			rules[1].Percent == nil || *rules[1].Percent != 0 || rules[1].Quorum != nil ||
 			rules[2].Percent != nil || rules[2].Quorum == nil || *rules[2].Quorum != 2 {
 			t.Fatalf("draft lost threshold presence or the rule inputs: %+v", rules)

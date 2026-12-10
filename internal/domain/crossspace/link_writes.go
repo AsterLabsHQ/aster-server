@@ -212,14 +212,15 @@ func crossSpaceLinkLimit() error {
 }
 
 func requireCrossSpaceCandidateScopes(ctx context.Context, tx *sql.Tx, tenantID, relationID string, source, target linkRecord, draftWitness bool) error {
-	allowed, err := crossSpaceCandidateScopesMatch(ctx, tx, tenantID, relationID, source, target, draftWitness, "", nil)
+	allowed, err := CandidateScopesMatchTx(ctx, tx, tenantID, relationID, source, target, draftWitness, "", nil)
 	if err == nil && !allowed {
 		return crossSpaceLinkUnavailable()
 	}
 	return err
 }
 
-func crossSpaceCandidateScopesMatch(ctx context.Context, tx *sql.Tx, tenantID, relationID string, source, target linkRecord,
+// CandidateScopesMatchTx checks the relation's field-binding policies in the caller's transaction.
+func CandidateScopesMatchTx(ctx context.Context, tx *sql.Tx, tenantID, relationID string, source, target crossspacekit.LinkRecord,
 	draftWitness bool, prospectiveProject string, patch []byte) (bool, error) {
 	// Only the selected peer project's work item is changed in this prospective
 	// evaluation. Its attributes are inputs to the bindings on both endpoints.

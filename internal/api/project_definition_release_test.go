@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"ones.local/backend/internal/definitionkit/configmodel"
 	"ones.local/backend/internal/domain/definition"
-	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/platform/errs"
 )
 
 type projectDefinitionHistoryHTTPStore struct {
@@ -24,23 +25,23 @@ type projectDefinitionHistoryHTTPStore struct {
 
 func (s *projectDefinitionHistoryHTTPStore) ProjectDefinitionReleases(_ context.Context, actor definition.Actor, projectID string, before int64, limit int) (definition.ProjectDefinitionReleasePage, error) {
 	s.actor, s.projectID, s.operation, s.revisions = actor, projectID, "list", [3]int64{before, int64(limit)}
-	return definition.ProjectDefinitionReleasePage{Items: []store.ProjectDefinitionReleaseSummary{definitionReleaseFixture(7)}, NextBeforeRevision: 7}, nil
+	return definition.ProjectDefinitionReleasePage{Items: []configmodel.ProjectDefinitionReleaseSummary{definitionReleaseFixture(7)}, NextBeforeRevision: 7}, nil
 }
 
 func (s *projectDefinitionHistoryHTTPStore) ProjectDefinitionRelease(_ context.Context, actor definition.Actor, projectID string, revision int64) (definition.ProjectDefinitionRelease, error) {
 	s.actor, s.projectID, s.operation, s.revisions = actor, projectID, "read", [3]int64{revision}
 	if revision == 99 {
-		return definition.ProjectDefinitionRelease{}, &store.Error{Status: http.StatusNotFound, Code: "project_definition_release_not_found", Message: "the release is unavailable"}
+		return definition.ProjectDefinitionRelease{}, &errs.Error{Status: http.StatusNotFound, Code: "project_definition_release_not_found", Message: "the release is unavailable"}
 	}
 	return definition.ProjectDefinitionRelease{ProjectDefinitionReleaseSummary: definitionReleaseFixture(revision)}, nil
 }
 
 func (s *projectDefinitionHistoryHTTPStore) CompareProjectDefinitionReleases(_ context.Context, actor definition.Actor, projectID string, from, to int64) (definition.ProjectDefinitionReleaseComparison, error) {
 	s.actor, s.projectID, s.operation, s.revisions = actor, projectID, "compare", [3]int64{from, to}
-	result := definition.ProjectDefinitionReleaseComparison{FromRevision: from, ToRevision: to, Changes: []store.ProjectDefinitionReleaseChange{}}
+	result := definition.ProjectDefinitionReleaseComparison{FromRevision: from, ToRevision: to, Changes: []configmodel.ProjectDefinitionReleaseChange{}}
 	if from != to {
-		result.Changes = append(result.Changes, store.ProjectDefinitionReleaseChange{
-			ProjectDefinitionPublishChange: store.ProjectDefinitionPublishChange{Kind: "type", ID: "delivery", Name: "Delivery", Action: "updated"},
+		result.Changes = append(result.Changes, configmodel.ProjectDefinitionReleaseChange{
+			ProjectDefinitionPublishChange: configmodel.ProjectDefinitionPublishChange{Kind: "type", ID: "delivery", Name: "Delivery", Action: "updated"},
 			Before:                         json.RawMessage(`{"id":"delivery","name":"Task"}`), After: json.RawMessage(`{"id":"delivery","name":"Delivery"}`),
 		})
 	}
@@ -50,13 +51,13 @@ func (s *projectDefinitionHistoryHTTPStore) CompareProjectDefinitionReleases(_ c
 func (s *projectDefinitionHistoryHTTPStore) RestoreProjectDefinitionDraft(_ context.Context, actor definition.Actor, projectID string, source int64, input definition.RestoreProjectDefinitionDraftInput) (definition.ProjectDefinitionDraft, error) {
 	s.actor, s.projectID, s.operation, s.revisions = actor, projectID, "restore", [3]int64{source, input.Revision, input.BaseProjectRevision}
 	if input.BaseProjectRevision != 8 {
-		return definition.ProjectDefinitionDraft{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
+		return definition.ProjectDefinitionDraft{}, &errs.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "the project configuration changed"}
 	}
 	return definition.ProjectDefinitionDraft{ProjectID: projectID, Revision: input.Revision + 1, BaseProjectRevision: input.BaseProjectRevision, RestoredFromRevision: source}, nil
 }
 
-func definitionReleaseFixture(revision int64) store.ProjectDefinitionReleaseSummary {
-	return store.ProjectDefinitionReleaseSummary{Revision: revision, DraftRevision: revision - 1, BaseProjectRevision: revision - 1,
+func definitionReleaseFixture(revision int64) configmodel.ProjectDefinitionReleaseSummary {
+	return configmodel.ProjectDefinitionReleaseSummary{Revision: revision, DraftRevision: revision - 1, BaseProjectRevision: revision - 1,
 		RestoredFromRevision: 2, PublishedAt: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), IsCurrent: revision == 7}
 }
 
