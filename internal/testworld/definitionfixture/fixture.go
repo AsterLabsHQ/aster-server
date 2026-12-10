@@ -82,7 +82,7 @@ func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Ser
 }
 
 func NewPlanningWriter(events planningkit.ProjectEventWriter) planningkit.DateRuleBindingsWriter {
-	return domainplanning.NewDateRuleBindingsWriter(events)
+	return domainplanning.NewDateRuleBindingsWriter(events, domainworkitem.Writer().RecordNodeReads)
 }
 
 var (

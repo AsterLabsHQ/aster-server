@@ -198,16 +198,8 @@ func WithDateRuleBindingsCollaborators(collaborators DateRuleBindingsCollaborato
 	return planning.WithDateRuleBindingsCollaborators(collaborators)
 }
 
-func VerifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
-	return planning.VerifyCrossProjectDateRuleBindingEndpointTx(ctx, tx, actor, endpoint, write)
-}
-
 func WithPersonalPlanCollaborators(collaborators PersonalPlanCollaborators) ServiceOption {
 	return planning.WithPersonalPlanCollaborators(collaborators)
-}
-
-func NewDateRuleBindingsWriter(events ProjectEventWriter) DateRuleBindingsWriter {
-	return planning.NewDateRuleBindingsWriter(events)
 }
 
 func SeedBuiltinHolidayCalendars(ctx context.Context, tx *sql.Tx) error {

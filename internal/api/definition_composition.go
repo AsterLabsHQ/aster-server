@@ -43,7 +43,7 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 		definition.WithProjectBusinessLineAccess(authorizeDefinitionProjectBusinessLines),
 		definition.WithSearchWriter(domainsearch.Writer()),
 		definition.WithViewsWriter(domainviews.Writer()),
-		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx))),
+		definition.WithPlanningWriter(domainplanning.NewDateRuleBindingsWriter(planningkit.ProjectEventWriterFunc(store.AppendPlanningProjectEventTx), workItems.Writer().RecordNodeReads)),
 		definition.WithRecordNumberSeriesWriter(domainworkitem.PersistRecordNumberSeriesTx),
 		definition.WithTemplateSampleSeeder(workItems.TemplateSampleSeeder()),
 		definition.WithProjectRoleDefaultCollaborator(domainworkitem.ProjectRoleDefaultCollaborator()),

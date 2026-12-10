@@ -452,20 +452,23 @@ func (scope configScope) checkRecordHierarchyPublication(ctx context.Context, pr
 
 func scanSavedViewRow(row scanner, withAccessMode bool) (viewskit.SavedView, error) {
 	var view viewskit.SavedView
+	var revision int64
 	var raw []byte
-	var err error
+	targets := []any{&view.ID, &revision, &raw}
 	if withAccessMode {
-		err = row.Scan(&view.ID, &view.Revision, &raw, &view.AccessMode)
-	} else {
-		err = row.Scan(&view.ID, &view.Revision, &raw)
+		targets = append(targets, &view.AccessMode)
 	}
-	if err != nil {
+	if err := row.Scan(targets...); err != nil {
 		return viewskit.SavedView{}, err
 	}
-	if err := json.Unmarshal(raw, &view.ViewInput); err != nil {
+	var settings configengine.StoredProjectViewSettings
+	if err := json.Unmarshal(raw, &settings); err != nil {
 		return viewskit.SavedView{}, err
 	}
+	view.ViewInput, view.TreeBinding = settings.ViewInput, settings.TreeBinding
+	view.RecordIDs, view.Access = nil, nil
 	configengine.NormalizeStoredProjectView(&view)
+	view.Revision = revision
 	return view, nil
 }
 

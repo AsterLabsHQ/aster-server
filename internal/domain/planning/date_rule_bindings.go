@@ -15,19 +15,20 @@ import (
 
 type dateRuleBindingsWriter struct {
 	events planningkit.ProjectEventWriter
+	nodes  workitemkit.RecordNodeReader
 }
 
 // NewDateRuleBindingsWriter returns a transaction-bound
-// planningkit.DateRuleBindingsWriter that locks peer projects and persists
-// project_cross_project_date_rule_bindings inside the caller's *sql.Tx.
-func NewDateRuleBindingsWriter(events planningkit.ProjectEventWriter) planningkit.DateRuleBindingsWriter {
-	return dateRuleBindingsWriter{events: events}
+// planningkit.DateRuleBindingsWriter for peer endpoint verification and
+// binding writes inside the caller's *sql.Tx.
+func NewDateRuleBindingsWriter(events planningkit.ProjectEventWriter, nodes workitemkit.RecordNodeReader) planningkit.DateRuleBindingsWriter {
+	return dateRuleBindingsWriter{events: events, nodes: nodes}
 }
 
 // DateRuleBindingsWriter returns a transaction-bound writer backed by s's
 // configured project event emitter.
 func (s *Service) DateRuleBindingsWriter() planningkit.DateRuleBindingsWriter {
-	return dateRuleBindingsWriter{events: s.projectEvents}
+	return NewDateRuleBindingsWriter(s.projectEvents, s.workItemWriter().RecordNodeReads)
 }
 
 // LockPeerProjects locks the tenant directory and all referenced projects in
@@ -46,17 +47,15 @@ func (w dateRuleBindingsWriter) PersistBindings(ctx context.Context, tx *sql.Tx,
 // VerifyEndpoint checks peer project authorization, endpoint existence, and
 // update policy inside tx without performing any SQL writes.
 func (w dateRuleBindingsWriter) VerifyEndpoint(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
-	return VerifyCrossProjectDateRuleBindingEndpointTx(ctx, tx, actor, endpoint, write)
+	return verifyCrossProjectDateRuleBindingEndpointTx(ctx, tx, w.nodes, actor, endpoint, write)
 }
 
 // VerifyEndpoint implements planningkit.DateRuleBindingsWriter on Service.
 func (s *Service) VerifyEndpoint(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
-	return VerifyCrossProjectDateRuleBindingEndpointTx(ctx, tx, actor, endpoint, write)
+	return verifyCrossProjectDateRuleBindingEndpointTx(ctx, tx, s.workItemWriter().RecordNodeReads, actor, endpoint, write)
 }
 
-// VerifyCrossProjectDateRuleBindingEndpointTx verifies peer project access,
-// plan endpoint existence, and update authority inside tx (read-only SQL).
-func VerifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, ref planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
+func verifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx, nodes workitemkit.RecordNodeReader, actor planningkit.Actor, ref planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
 	var result planningkit.DateRuleBindingVersion
 	endpoint, valid := planningkit.ParseActivityEndpoint(ref.ActivityID)
 	if !valid {
@@ -69,7 +68,7 @@ func VerifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx
 	if form.revision == 0 {
 		return result, planningkit.ProjectCrossProjectDateRuleBindingUnavailable()
 	}
-	access := newPlanAccess(tx, actor, ref.ProjectID, workitemkit.Writer{}, nil)
+	access := newPlanAccess(tx, actor, ref.ProjectID, workitemkit.Writer{RecordNodeReads: nodes}, nil)
 	access.admin, access.projectEditor, access.writing = form.role == "admin", form.role == "editor", write
 	if err := requireCrossProjectPlanEndpoint(ctx, access, ref.RootRecordID, endpoint); err != nil {
 		return result, err

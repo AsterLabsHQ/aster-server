@@ -61,7 +61,9 @@ func NewPlanningService(tx *platformdb.TxManager) *planning.Service {
 		})),
 		planning.WithWorkItemWriter(workItemWriter),
 		planning.WithDateRuleBindingsCollaborators(planningkit.DateRuleBindingsCollaborators{
-			VerifyEndpoint: planning.VerifyCrossProjectDateRuleBindingEndpointTx,
+			VerifyEndpoint: func(ctx context.Context, tx *sql.Tx, actor planningkit.Actor, endpoint planningkit.CrossProjectPlanEndpoint, write bool) (planningkit.DateRuleBindingVersion, error) {
+				return svc.VerifyEndpoint(ctx, tx, actor, endpoint, write)
+			},
 		}),
 		planning.WithPersonalPlanCollaborators(planningkit.PersonalPlanCollaborators{
 			LoadContext: store.LoadRecordNodePersonalPlanContextTx,

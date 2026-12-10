@@ -472,8 +472,11 @@ func loadProjectRoleDefaultBindingsForSimulationTx(ctx context.Context, tx *sql.
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return simulationRoleDefaultBindings{}, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT binding_key, member_id FROM project_role_default_binding_members
-		WHERE (tenant_id, project_id) = ($1, $2) ORDER BY binding_key, position, member_id`, tenantID, projectID)
+	rows, err := tx.QueryContext(ctx, `SELECT b.binding_key, b.member_id
+		FROM project_role_default_binding_members b
+		JOIN tenant_members m ON (m.tenant_id, m.id) = (b.tenant_id, b.member_id)
+		WHERE (b.tenant_id, b.project_id) = ($1, $2) AND m.disabled_at IS NULL
+		ORDER BY b.binding_key COLLATE "C", b.member_id COLLATE "C"`, tenantID, projectID)
 	type bindingRow struct{ key, memberID string }
 	items, err := querySpaceRows(rows, err, func(row scanner) (bindingRow, error) {
 		var r bindingRow

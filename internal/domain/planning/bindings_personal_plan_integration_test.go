@@ -160,7 +160,7 @@ func TestDateRuleBindingsAndPersonalPlanDomainOnPostgres(t *testing.T) {
 			ActivityID:   "record:" + peerRecordID,
 		},
 	}
-	writer := planning.NewDateRuleBindingsWriter(events)
+	writer := svc.DateRuleBindingsWriter()
 	if err := txManager.ReadWrite(ctx, func(tx *sql.Tx) error {
 		if err := writer.LockPeerProjects(ctx, tx, viewer, "", []planningkit.CrossProjectDateRuleBinding{binding}); !errs.HasCode(err, "project_cross_project_date_rule_binding_unavailable") {
 			t.Fatalf("viewer should fail LockPeerProjects as unavailable, got %v", err)
