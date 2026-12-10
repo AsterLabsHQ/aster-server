@@ -41,7 +41,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 		TargetID: "node:" + downstream.ID + ":build", Revision: planActivityRevisionFixture(t, repo, admin, target.ID, downstream.ID, "node:"+downstream.ID+":build"),
 		Predecessor: predecessor, Kind: "finish_to_start", ScheduleLinked: &linked,
 	}
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, downstream.ID, edge)
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, target.ID, downstream.ID, edge)
 	must(t, err)
 	_, err = store.PlanningForTest(repo).UpdateRecordPlan(ctx, admin, target.ID, downstream.ID, store.UpdateRecordPlanInput{
 		RecordRevision: planRootRevisionFixture(t, repo, admin, target.ID, downstream.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, target.ID, downstream.ID),
@@ -233,7 +233,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	relinkedReceipt := apply()
 	linked = false
 	edge.Revision = planActivityRevisionFixture(t, repo, admin, target.ID, downstream.ID, edge.TargetID)
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, downstream.ID, edge)
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, target.ID, downstream.ID, edge)
 	must(t, err)
 	newScope := readState()
 	_, err = undo(undoActor, relinkedReceipt.ApplicationID)

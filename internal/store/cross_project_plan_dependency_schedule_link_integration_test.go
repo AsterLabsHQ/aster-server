@@ -28,12 +28,12 @@ func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: sourceProject, RootRecordID: source.ID, ActivityID: "record:" + source.ID},
 	}
 	patch := func(input store.UpdateCrossProjectPlanDependencyInput) (store.RecordPlanActivityDependencyResult, error) {
-		return repo.UpdateCrossProjectPlanDependency(ctx, actor, targetProject, target.ID, input)
+		return store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, actor, targetProject, target.ID, input)
 	}
 	assertLinked := func(expected bool) {
 		t.Helper()
 		for _, endpoint := range [][2]string{{targetProject, target.ID}, {sourceProject, source.ID}} {
-			page, err := repo.ListCrossProjectPlanDependencies(ctx, actor, endpoint[0], endpoint[1], store.CrossProjectPlanDependencyQuery{})
+			page, err := store.PlanningForTest(repo).ListCrossProjectPlanDependencies(ctx, actor, endpoint[0], endpoint[1], store.CrossProjectPlanDependencyQuery{})
 			must(t, err)
 			if len(page.Items) != 1 || page.Items[0].ScheduleLinked != expected {
 				t.Fatalf("expected scheduleLinked=%t for project %s, got %+v", expected, endpoint[0], page.Items)

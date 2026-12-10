@@ -87,7 +87,3 @@ func validPlanActivityID(value string) bool {
 func validateRecordPlanArray(raw json.RawMessage, limit int, validate func(json.RawMessage) error) error {
 	return planningapi.ValidateRecordPlanArray(raw, limit, validate)
 }
-
-func validatePlanDependencyJSON(raw json.RawMessage, validateID func(string) bool) error {
-	return planningapi.ValidatePlanDependencyJSON(raw, validateID)
-}

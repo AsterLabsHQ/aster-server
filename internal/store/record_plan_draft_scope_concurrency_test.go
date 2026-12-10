@@ -47,12 +47,12 @@ func TestPlanDraftScopedDependencyReplacementRechecksGroupRevocationOnPostgres(t
 	predecessor := "record:" + predecessorRecordID
 	readDraft := func(actor store.Principal) store.RecordPlanDraft {
 		t.Helper()
-		draft, err := repo.RecordPlanDraft(ctx, actor, project.ID, root.ID)
+		draft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		return draft
 	}
 	deps := []store.PlanActivityDependency{{PredecessorID: predecessor, Kind: "finish_to_start"}}
-	staged, err := repo.SaveRecordPlanDraft(ctx, admin, project.ID, root.ID, store.SaveRecordPlanDraftInput{
+	staged, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, admin, project.ID, root.ID, store.SaveRecordPlanDraftInput{
 		Revision: readDraft(admin).Revision,
 		Changes:  []store.RecordPlanDraftEdit{{RowID: target, Dependencies: &deps}},
 	})
@@ -70,7 +70,7 @@ func TestPlanDraftScopedDependencyReplacementRechecksGroupRevocationOnPostgres(t
 	}
 	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, group.ID, http.StatusConflict, "stale_record_plan_draft_revision",
 		func(ctx context.Context) error {
-			_, err := repo.SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, replace)
+			_, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, replace)
 			return err
 		})
 	revoked := readDraft(editor)
@@ -78,7 +78,7 @@ func TestPlanDraftScopedDependencyReplacementRechecksGroupRevocationOnPostgres(t
 		t.Fatalf("revocation did not remove just the protected projection: %+v", revoked)
 	}
 	replace.Revision = revoked.Revision
-	retried, err := repo.SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, replace)
+	retried, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, replace)
 	must(t, err)
 	if len(retried.Changes) != 0 || retried.Revision != revoked.Revision {
 		t.Fatalf("retry disclosed a protected dependency: %+v", retried)
@@ -112,7 +112,7 @@ func TestPlanDraftScopedDependencyReplacementRechecksGroupRevocationOnPostgres(t
 	saveDone := make(chan error, 1)
 	go func() {
 		var err error
-		saved, err = repo.SaveRecordPlanDraft(overlap, editor, project.ID, root.ID, replace)
+		saved, err = store.PlanningForTest(repo).SaveRecordPlanDraft(overlap, editor, project.ID, root.ID, replace)
 		saveDone <- err
 	}()
 	// The draft's plain SELECT can proceed. Its UPDATE blocks only after the

@@ -128,7 +128,7 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	linked := true
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, projectA.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, projectA.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, projectA.ID, root.ID, "record:"+t4.ID),
 		TargetID: "record:" + t4.ID,
 		Predecessor: store.CrossProjectPlanEndpoint{

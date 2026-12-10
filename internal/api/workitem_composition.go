@@ -71,7 +71,7 @@ func NewWorkItemService(tx *platformdb.TxManager, repo *store.Store, opts ...dom
 		domainworkitem.WithRecordFlowWriter(definition.RecordFlowWriter()),
 		domainworkitem.WithReviewWriter(review.Writer()),
 		domainworkitem.WithProjectEvents(workItemProjectEventWriter{repo: repo}),
-		domainworkitem.WithLinkCollaborators(store.WorkItemLinkCollaborators(repo)),
+		domainworkitem.WithLinkCollaborators(store.WorkItemLinkCollaborators(repo, embeddedPlanning.Writer())),
 		domainworkitem.WithPlanningHooks(store.WorkItemPlanningHooks(repo, embeddedPlanning.Writer())),
 	)
 	if crossSpace.Writer.WriteInitialLinks != nil || crossSpace.OnProjectEvent != nil {

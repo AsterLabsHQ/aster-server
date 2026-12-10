@@ -76,13 +76,13 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 	}
 	read := func(actor store.Principal) store.RecordPlanDraft {
 		t.Helper()
-		result, err := repo.RecordPlanDraft(ctx, actor, project.ID, root.ID)
+		result, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		return result
 	}
 	save := func(actor store.Principal, token store.RecordPlanDraftRevision, edits []store.RecordPlanDraftEdit) store.RecordPlanDraft {
 		t.Helper()
-		result, err := repo.SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: token, Changes: edits})
+		result, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: token, Changes: edits})
 		must(t, err)
 		return result
 	}

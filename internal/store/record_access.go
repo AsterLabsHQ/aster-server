@@ -279,14 +279,6 @@ func (access recordAccess) allowsField(ctx context.Context, record Record, grant
 	return access.matchesGroups(ctx, grant.groups, lock)
 }
 
-func (access recordAccess) allowsFieldWrite(ctx context.Context, record Record, field recordFieldAccess, lock bool) (bool, error) {
-	allowed, err := access.allowsField(ctx, record, field.read, lock)
-	if err != nil || !allowed {
-		return allowed, err
-	}
-	return access.allowsField(ctx, record, field.write, lock)
-}
-
 func (access recordAccess) readableFieldIDs(ctx context.Context, record Record) (map[string]bool, error) {
 	if access.admin {
 		return nil, nil
@@ -310,29 +302,4 @@ func (access recordAccess) readableFieldIDs(ctx context.Context, record Record) 
 
 func fieldWriteForbidden() error {
 	return &Error{Code: "field_write_forbidden", Message: "当前身份没有部分字段的读写权限", Status: 403}
-}
-
-func (access recordAccess) checkFieldWrites(ctx context.Context, record Record, values map[string]json.RawMessage) error {
-	if access.admin || len(values) == 0 {
-		return nil
-	}
-	fields, err := access.fieldPolicies(ctx, record.TypeID)
-	if err != nil {
-		return err
-	}
-	for id := range values {
-		// Ordinary shape validation still rejects IDs outside the applicable definitions.
-		field, exists := fields[id]
-		if !exists {
-			continue
-		}
-		allowed, err := access.allowsFieldWrite(ctx, record, field, access.writing)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return fieldWriteForbidden()
-		}
-	}
-	return nil
 }

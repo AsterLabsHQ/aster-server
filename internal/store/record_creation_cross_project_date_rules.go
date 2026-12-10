@@ -166,7 +166,7 @@ func (s *Store) applyCreateRecordDateRules(ctx context.Context, access recordAcc
 	for _, binding := range current {
 		bindings = append(bindings, RecordPlanCrossProjectDateRulePresetBinding{Key: binding.Key, CrossProjectPlanEndpoint: binding.CrossProjectPlanEndpoint})
 	}
-	rules, err := bindCrossProjectDateRulePresets(seed, flow.NodeFlow, bindings)
+	rules, err := bindCrossProjectDateRulePresets(ctx, seed, flow.NodeFlow, bindings)
 	if isCreateRecordDateRuleUnavailable(err) {
 		return markRecordCreateDateRulesPending(ctx, access, *record)
 	}

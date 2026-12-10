@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"slices"
 
-	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/workitemkit"
 )
 
@@ -18,25 +17,6 @@ type (
 	RecordFormWorkflow           = workitemkit.RecordFormWorkflow
 	RecordFormField              = workitemkit.RecordFormField
 )
-
-func visiblePlanTaskRoot(ctx context.Context, access recordAccess, recordID string) (string, error) {
-	var rootID string
-	err := access.tx.QueryRowContext(ctx, `WITH RECURSIVE owners(id, owner_id, path) AS (
-		SELECT t.id,t.owner_id,ARRAY[t.id]
-		FROM tasks t WHERE (t.tenant_id,t.project_id,t.id)=($1,$2,$3)
-		UNION ALL
-		SELECT r.id,t.owner_id,owners.path||r.id
-		FROM owners JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,owners.owner_id)
-		LEFT JOIN tasks t ON (t.tenant_id,t.project_id,t.id)=(r.tenant_id,r.project_id,r.id)
-		WHERE r.archived_at IS NULL AND NOT r.id=ANY(owners.path) AND cardinality(owners.path)<$6
-			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted)+`
-	) SELECT id FROM owners WHERE owner_id IS NULL`, access.actor.TenantID, access.projectID, recordID,
-		access.memberID(), access.admin, maxRecordPlanDescendants+1).Scan(&rootID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return rootID, err
-}
 
 type recordFormAccess struct {
 	revision int64

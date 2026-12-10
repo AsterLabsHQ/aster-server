@@ -29,14 +29,14 @@ func TestRecordPlanDraftRevisionFencesWorkflowPinOnPostgres(t *testing.T) {
 	rowID := "node:" + root.ID + ":intake"
 	readDraft := func() store.RecordPlanDraft {
 		t.Helper()
-		draft, err := repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
+		draft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, editor, project.ID, root.ID)
 		must(t, err)
 		return draft
 	}
 	save := func(revision store.RecordPlanDraftRevision, edit store.RecordPlanDraftEdit) (store.RecordPlanDraft, error) {
 		t.Helper()
 		edit.RowID = rowID
-		return repo.SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, store.SaveRecordPlanDraftInput{
+		return store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, store.SaveRecordPlanDraftInput{
 			Revision: revision, Changes: []store.RecordPlanDraftEdit{edit},
 		})
 	}
@@ -165,13 +165,13 @@ func TestRecordPlanDraftRevisionFencesMilestoneEndpointOnPostgres(t *testing.T) 
 	}
 	readDraft := func() store.RecordPlanDraft {
 		t.Helper()
-		draft, err := repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
+		draft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, editor, project.ID, root.ID)
 		must(t, err)
 		return draft
 	}
 	save := func(revision store.RecordPlanDraftRevision, edit store.RecordPlanDraftEdit) (store.RecordPlanDraft, error) {
 		t.Helper()
-		return repo.SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, store.SaveRecordPlanDraftInput{
+		return store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, store.SaveRecordPlanDraftInput{
 			Revision: revision, Changes: []store.RecordPlanDraftEdit{edit},
 		})
 	}

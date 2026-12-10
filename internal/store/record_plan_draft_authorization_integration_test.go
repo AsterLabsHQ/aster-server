@@ -36,17 +36,17 @@ func TestRecordPlanDraftStoreAuthorizationBoundaryOnPostgres(t *testing.T) {
 	readOnly := issueEventTestPrincipal(t, repo, credential, []string{readScope})
 	writeOnly := issueEventTestPrincipal(t, repo, credential, []string{writeScope})
 
-	empty, err := repo.RecordPlanDraft(ctx, both, project.ID, root.ID)
+	empty, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, both, project.ID, root.ID)
 	must(t, err)
 	if !empty.CanEdit || empty.CanPublish || empty.CanReset {
 		t.Fatalf("unexpected installation draft capabilities: %+v", empty)
 	}
-	readerDraft, err := repo.RecordPlanDraft(ctx, readOnly, project.ID, root.ID)
+	readerDraft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, readOnly, project.ID, root.ID)
 	must(t, err)
 	if readerDraft.CanEdit || readerDraft.CanPublish || readerDraft.CanReset {
 		t.Fatalf("unexpected read-only installation capabilities: %+v", readerDraft)
 	}
-	control, err := repo.RecordPlanDraft(ctx, admin, project.ID, hidden.ID)
+	control, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, admin, project.ID, hidden.ID)
 	must(t, err)
 	if !control.CanPublish || !control.CanReset {
 		t.Fatalf("direct administrator lacks complete authority on the protected root: %+v", control)
@@ -55,7 +55,7 @@ func TestRecordPlanDraftStoreAuthorizationBoundaryOnPostgres(t *testing.T) {
 	input := store.SaveRecordPlanDraftInput{Revision: empty.Revision, Changes: []store.RecordPlanDraftEdit{{
 		RowID: "record:" + task.ID, Dates: &store.RecordPlanDraftDates{StartDate: "2027-01-12", DueDate: "2027-01-12"},
 	}}}
-	staged, err := repo.SaveRecordPlanDraft(ctx, both, project.ID, root.ID, input)
+	staged, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, both, project.ID, root.ID, input)
 	must(t, err)
 	if staged.Revision == empty.Revision || len(staged.Changes) != 1 || staged.Changes[0].RowID != "record:"+task.ID {
 		t.Fatalf("installation did not save the authorized change: %+v", staged)
@@ -74,23 +74,23 @@ func TestRecordPlanDraftStoreAuthorizationBoundaryOnPostgres(t *testing.T) {
 		call func(store.Principal, string) error
 	}{
 		{"read", func(actor store.Principal, id string) error {
-			_, err := repo.RecordPlanDraft(ctx, actor, project.ID, id)
+			_, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, actor, project.ID, id)
 			return err
 		}},
 		{"save", func(actor store.Principal, id string) error {
-			_, err := repo.SaveRecordPlanDraft(ctx, actor, project.ID, id, input)
+			_, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, actor, project.ID, id, input)
 			return err
 		}},
 		{"reset", func(actor store.Principal, id string) error {
-			_, err := repo.ResetRecordPlanDraft(ctx, actor, project.ID, id, store.ResetRecordPlanDraftInput{Revision: staged.Revision})
+			_, err := store.PlanningForTest(repo).ResetRecordPlanDraft(ctx, actor, project.ID, id, store.ResetRecordPlanDraftInput{Revision: staged.Revision})
 			return err
 		}},
 		{"preview", func(actor store.Principal, id string) error {
-			_, err := repo.PreviewRecordPlanDraft(ctx, actor, project.ID, id, review)
+			_, err := store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, actor, project.ID, id, review)
 			return err
 		}},
 		{"publish", func(actor store.Principal, id string) error {
-			_, err := repo.PublishRecordPlanDraft(ctx, actor, project.ID, id, store.PublishRecordPlanDraftInput{
+			_, err := store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, actor, project.ID, id, store.PublishRecordPlanDraftInput{
 				PreviewRecordPlanDraftInput: review, PreviewHash: strings.Repeat("0", 64),
 			})
 			return err

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/testworld"
 )
@@ -23,10 +24,10 @@ func TestAuthorizationPlanDraftHTTPEditorNoninterferenceOnPostgres(t *testing.T)
 	}
 	visibleRow := createTask("public-plan-task", "编辑者可见的计划行")
 	editorQuery := world.get(world.reader, path)
-	editorState := func(label string) ([]testworld.Response, store.RecordPlanDraft) {
+	editorState := func(label string) ([]testworld.Response, planning.RecordPlanDraft) {
 		t.Helper()
 		responses := captureAuthzWorld(t, label, editorQuery, http.StatusOK, 1)
-		var draft store.RecordPlanDraft
+		var draft planning.RecordPlanDraft
 		if err := json.Unmarshal(responses[0].Body, &draft); err != nil {
 			t.Fatal(err)
 		}
@@ -44,35 +45,35 @@ func TestAuthorizationPlanDraftHTTPEditorNoninterferenceOnPostgres(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	adminState := func() store.RecordPlanDraft {
+	adminState := func() planning.RecordPlanDraft {
 		t.Helper()
-		return configurationHTTPDecode[store.RecordPlanDraft](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
+		return configurationHTTPDecode[planning.RecordPlanDraft](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
 	}
-	saveInput := func(revision store.RecordPlanDraftRevision, row, day string) store.SaveRecordPlanDraftInput {
-		return store.SaveRecordPlanDraftInput{
+	saveInput := func(revision planning.RecordPlanDraftRevision, row, day string) planning.SaveRecordPlanDraftInput {
+		return planning.SaveRecordPlanDraftInput{
 			Revision: revision,
-			Changes: []store.RecordPlanDraftEdit{{
+			Changes: []planning.RecordPlanDraftEdit{{
 				RowID: row,
-				Dates: &store.RecordPlanDraftDates{StartDate: day, DueDate: day},
+				Dates: &planning.RecordPlanDraftDates{StartDate: day, DueDate: day},
 			}},
 		}
 	}
-	save := func(auth string, revision store.RecordPlanDraftRevision, row, day string) store.RecordPlanDraft {
+	save := func(auth string, revision planning.RecordPlanDraftRevision, row, day string) planning.RecordPlanDraft {
 		t.Helper()
-		return configurationHTTPDecode[store.RecordPlanDraft](world.http, http.MethodPatch, path, auth,
+		return configurationHTTPDecode[planning.RecordPlanDraft](world.http, http.MethodPatch, path, auth,
 			saveInput(revision, row, day), http.StatusOK)
 	}
-	completeDenials := func(revision store.RecordPlanDraftRevision) []testworld.Response {
+	completeDenials := func(revision planning.RecordPlanDraftRevision) []testworld.Response {
 		t.Helper()
-		review := store.PreviewRecordPlanDraftInput{Revision: revision}
+		review := planning.PreviewRecordPlanDraftInput{Revision: revision}
 		commands := []struct {
 			suffix string
 			input  any
 			code   string
 		}{
-			{":reset", store.ResetRecordPlanDraftInput{Revision: revision}, "record_plan_draft_edit_forbidden"},
+			{":reset", planning.ResetRecordPlanDraftInput{Revision: revision}, "record_plan_draft_edit_forbidden"},
 			{":preview", review, "record_plan_draft_edit_forbidden"},
-			{":publish", store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: review, PreviewHash: strings.Repeat("a", 64)},
+			{":publish", planning.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: review, PreviewHash: strings.Repeat("a", 64)},
 				"record_plan_draft_publish_forbidden"},
 		}
 		var denials []testworld.Response
@@ -124,7 +125,7 @@ func TestAuthorizationPlanDraftHTTPEditorNoninterferenceOnPostgres(t *testing.T)
 		t.Fatal(err)
 	}
 	var cells []struct {
-		Edit store.RecordPlanDraftEdit
+		Edit planning.RecordPlanDraftEdit
 	}
 	if err := json.Unmarshal(raw, &cells); err != nil {
 		t.Fatal(err)

@@ -10,18 +10,19 @@ import (
 
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
+	planningapi "ones.local/backend/internal/api/planning"
 	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/planningkit"
-	"ones.local/backend/internal/store"
 )
 
 type recordPlanBaselineHTTPStore struct {
 	testStore
 	recordPlanTestStoreInterface
+	planningapi.RecordPlanDraftStore
 	created      domainplanning.CreateRecordPlanBaselineInput
 	updated      domainplanning.UpdateRecordPlanBaselineInput
 	batchCreated domainplanning.BatchCreateRecordPlanBaselinesInput
-	published    store.PublishRecordPlanDraftInput
+	published    domainplanning.PublishRecordPlanDraftInput
 	compared     domainplanning.CompareRecordPlanBaselinesInput
 	planOptions  *domainplanning.RecordPlanOptions
 	deleted      bool
@@ -73,9 +74,9 @@ func (s *recordPlanBaselineHTTPStore) BatchCreateRecordPlanBaselines(_ context.C
 	}, nil
 }
 
-func (s *recordPlanBaselineHTTPStore) PublishRecordPlanDraft(_ context.Context, _ store.Principal, _, _ string, input store.PublishRecordPlanDraftInput) (store.RecordPlanDraftPublishResult, error) {
+func (s *recordPlanBaselineHTTPStore) PublishRecordPlanDraft(_ context.Context, _ planningkit.Actor, _, _ string, input domainplanning.PublishRecordPlanDraftInput) (domainplanning.RecordPlanDraftPublishResult, error) {
 	s.published = input
-	return store.RecordPlanDraftPublishResult{Revision: store.RecordPlanDraftRevision(strings.Repeat("b", 64))}, nil
+	return domainplanning.RecordPlanDraftPublishResult{Revision: domainplanning.RecordPlanDraftRevision(strings.Repeat("b", 64))}, nil
 }
 
 func (s *recordPlanBaselineHTTPStore) CompareRecordPlanBaselines(_ context.Context, _ planningkit.Actor, _, recordID string, input domainplanning.CompareRecordPlanBaselinesInput) (domainplanning.RecordPlanBaselineCompareResult, error) {

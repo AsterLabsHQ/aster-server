@@ -79,13 +79,6 @@ func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID
 	return nil
 }
 
-// A dependency edit already advances the target revision. A prerequisite
-// completing elsewhere advances it only if it actually opens a node round.
-// Both calls hold the project write lock and emit activation in the same transaction.
-func reconcileRecordNodeStartAttempts(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string, reuseRevision bool) error {
-	return reconcileRecordNodeStartAttemptsWithCauses(ctx, tx, actor, projectID, recordID, reuseRevision, false, nil)
-}
-
 func reconcileRecordNodeStartAttemptsWithCauses(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string,
 	reuseRevision, collectCause bool, command *nodeStartReconciliation) error {
 	record, err := findRecord(ctx, tx, actor.TenantID, projectID, recordID)

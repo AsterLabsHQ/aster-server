@@ -55,7 +55,7 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 			item, err := createRecordForTest(repo, ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "按审核路径收集证据",
 				RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 			must(t, err)
-			_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, project.ID, item.ID, store.UpdateCrossProjectPlanDependencyInput{
+			_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, project.ID, item.ID, store.UpdateCrossProjectPlanDependencyInput{
 				Revision: planActivityRevisionFixture(t, repo, admin, project.ID, item.ID, "node:"+item.ID+":"+tc.selected), Kind: "finish_to_start", TargetID: "node:" + item.ID + ":" + tc.selected,
 				Predecessor: store.CrossProjectPlanEndpoint{ProjectID: upstream.ID, RootRecordID: source.ID, ActivityID: "record:" + source.ID},
 			})

@@ -50,7 +50,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	}
 	updateEdge := func(input store.UpdateCrossProjectPlanDependencyInput) store.RecordPlanActivityDependencyResult {
 		t.Helper()
-		result, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, downstream.ID, input)
+		result, err := store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, target.ID, downstream.ID, input)
 		must(t, err)
 		return result
 	}
@@ -222,7 +222,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	external := create(source, "date-task", "另一个跨项目输入")
 	branchBuild := "node:" + branch.ID + ":build"
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, third.ID, branch.ID, store.UpdateCrossProjectPlanDependencyInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, third.ID, branch.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: branchBuild, Revision: planActivityRevisionFixture(t, repo, admin, third.ID, branch.ID, branchBuild), Predecessor: peer(source, external), Kind: "finish_to_start", ScheduleLinked: &linked,
 	})
 	must(t, err)

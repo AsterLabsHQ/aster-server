@@ -97,6 +97,26 @@ type (
 	RecordPlanBaselineCompareSummary                = planningkit.RecordPlanBaselineCompareSummary
 	RecordPlanBaselineCompareRow                    = planningkit.RecordPlanBaselineCompareRow
 	RecordPlanBaselineCompareResult                 = planningkit.RecordPlanBaselineCompareResult
+	RecordPlanDraftRevision                         = planningkit.RecordPlanDraftRevision
+	RecordPlanDraftDates                            = planningkit.RecordPlanDraftDates
+	RecordPlanDraftEstimate                         = planningkit.RecordPlanDraftEstimate
+	RecordPlanScheduleChange                        = planningkit.RecordPlanScheduleChange
+	RecordPlanScheduleDuration                      = planningkit.RecordPlanScheduleDuration
+	RecordPlanScheduleInput                         = planningkit.RecordPlanScheduleInput
+	RecordPlanScheduleItem                          = planningkit.RecordPlanScheduleItem
+	RecordPlanSchedulePreview                       = planningkit.RecordPlanSchedulePreview
+	RecordPlanScheduleApplyResult                   = planningkit.RecordPlanScheduleApplyResult
+	CrossProjectPlanDependency                      = planningkit.CrossProjectPlanDependency
+	CrossProjectPlanDependencyQuery                 = planningkit.CrossProjectPlanDependencyQuery
+	CrossProjectPlanDependencyPage                  = planningkit.CrossProjectPlanDependencyPage
+	UpdateCrossProjectPlanDependencyInput           = planningkit.UpdateCrossProjectPlanDependencyInput
+	CrossProjectPlanDateRule                        = planningkit.CrossProjectPlanDateRule
+	CrossProjectPlanDateRuleQuery                   = planningkit.CrossProjectPlanDateRuleQuery
+	CrossProjectPlanDateRulePage                    = planningkit.CrossProjectPlanDateRulePage
+	UpdateCrossProjectPlanDateRuleInput             = planningkit.UpdateCrossProjectPlanDateRuleInput
+	RecordPlanCrossProjectDateRulePresetBinding     = planningkit.RecordPlanCrossProjectDateRulePresetBinding
+	ApplyRecordPlanCrossProjectDateRulePresetsInput = planningkit.ApplyRecordPlanCrossProjectDateRulePresetsInput
+	RecordPlanCrossProjectDateRulePresetsResult     = planningkit.RecordPlanCrossProjectDateRulePresetsResult
 )
 
 // RecordPlan holds the projected plan tree, settings, critical path, and metadata for one work item.
@@ -558,7 +578,7 @@ func recordActionForbidden() error {
 }
 
 func invalidApplicationToken() error {
-	return unauthorized("invalid_application_token", "应用访问令牌无效或已过期")
+	return unauthorized("invalid_token", "应用访问令牌无效或已过期")
 }
 
 func validSchedule(schedule *Schedule) bool {

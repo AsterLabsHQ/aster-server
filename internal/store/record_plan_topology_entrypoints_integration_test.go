@@ -51,7 +51,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 
 	read := func(actor store.Principal) store.RecordPlanDraft {
 		t.Helper()
-		draft, err := repo.RecordPlanDraft(ctx, actor, local.ID, root.ID)
+		draft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, actor, local.ID, root.ID)
 		must(t, err)
 		return draft
 	}
@@ -59,7 +59,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 	if !empty.CanEdit || !empty.CanReset || empty.CanPublish {
 		t.Fatalf("project administrator received unexpected draft capabilities: %+v", empty)
 	}
-	staged, err := repo.SaveRecordPlanDraft(ctx, limited, local.ID, root.ID, store.SaveRecordPlanDraftInput{
+	staged, err := store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, limited, local.ID, root.ID, store.SaveRecordPlanDraftInput{
 		Revision: empty.Revision, Changes: []store.RecordPlanDraftEdit{{
 			RowID: "record:" + child.ID, Dates: &store.RecordPlanDraftDates{StartDate: nextDay, DueDate: nextDay},
 		}},
@@ -92,9 +92,9 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 		got = append(got, problem(applied, err, "record_plan_schedule_authority_required"))
 		undo, err := repo.UndoRecordPlanSchedule(ctx, limited, local.ID, root.ID, "00000000-0000-7000-8000-000000000019")
 		got = append(got, problem(undo, err, "record_plan_schedule_authority_required"))
-		preview, err := repo.PreviewRecordPlanDraft(ctx, limited, local.ID, root.ID, review)
+		preview, err := store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, limited, local.ID, root.ID, review)
 		got = append(got, problem(preview, err, "record_plan_draft_edit_forbidden"))
-		published, err := repo.PublishRecordPlanDraft(ctx, limited, local.ID, root.ID, store.PublishRecordPlanDraftInput{
+		published, err := store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, limited, local.ID, root.ID, store.PublishRecordPlanDraftInput{
 			PreviewRecordPlanDraftInput: review, PreviewHash: dummyHash,
 		})
 		return append(got, problem(published, err, "record_plan_draft_publish_forbidden"))
@@ -105,7 +105,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 		t.Fatalf("tenant and direct project administrator did not receive full draft authority: %+v", complete)
 	}
 	adminReview := store.PreviewRecordPlanDraftInput{Revision: complete.Revision, Direction: "forward"}
-	positive, err := repo.PreviewRecordPlanDraft(ctx, admin, local.ID, root.ID, adminReview)
+	positive, err := store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, admin, local.ID, root.ID, adminReview)
 	must(t, err)
 	if positive.PreviewHash == "" || len(positive.Items) == 0 {
 		t.Fatalf("topology-authorized actor did not receive a complete preview: %+v", positive)
@@ -118,7 +118,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 	}
 	scheduleLinked := true
 	link.ScheduleLinked = &scheduleLinked
-	added, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, local.ID, root.ID, link)
+	added, err := store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, local.ID, root.ID, link)
 	must(t, err)
 	if after := observe(); !reflect.DeepEqual(before, after) {
 		t.Fatalf("hidden incident scope changed identical denials: before=%+v after=%+v", before, after)
@@ -132,16 +132,16 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 		t.Fatalf("the authorized control could not observe the actual linked graph: %+v", scope)
 	}
 	adminReview.Revision = read(admin).Revision
-	_, err = repo.PreviewRecordPlanDraft(ctx, admin, local.ID, root.ID, adminReview)
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, admin, local.ID, root.ID, adminReview)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 
 	link.Revision, link.Kind, link.Remove, link.ScheduleLinked = added.ActivityRevision, "", true, nil
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, local.ID, root.ID, link)
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, local.ID, root.ID, link)
 	must(t, err)
 	adminReview.Revision = read(admin).Revision
-	positive, err = repo.PreviewRecordPlanDraft(ctx, admin, local.ID, root.ID, adminReview)
+	positive, err = store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, admin, local.ID, root.ID, adminReview)
 	must(t, err)
-	published, err := repo.PublishRecordPlanDraft(ctx, admin, local.ID, root.ID, store.PublishRecordPlanDraftInput{
+	published, err := store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, admin, local.ID, root.ID, store.PublishRecordPlanDraftInput{
 		PreviewRecordPlanDraftInput: adminReview, PreviewHash: positive.PreviewHash,
 	})
 	must(t, err)

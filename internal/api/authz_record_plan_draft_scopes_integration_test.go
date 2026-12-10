@@ -63,53 +63,53 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 	draftPath := planPath + "/draft"
 	missingDraftPath := "/open/v1/projects/" + project.ID + "/records/019d2711-2d00-7000-8000-0000000000ff/plan/draft"
 	const firstDay, secondDay = "2027-01-12", "2027-01-15"
-	changes := func(day string) []store.RecordPlanDraftEdit {
-		return []store.RecordPlanDraftEdit{{
+	changes := func(day string) []domainplanning.RecordPlanDraftEdit {
+		return []domainplanning.RecordPlanDraftEdit{{
 			RowID: "record:" + task.ID,
-			Dates: &store.RecordPlanDraftDates{StartDate: day, DueDate: day},
+			Dates: &domainplanning.RecordPlanDraftDates{StartDate: day, DueDate: day},
 		}}
 	}
-	readDraft := func(auth string) store.RecordPlanDraft {
+	readDraft := func(auth string) domainplanning.RecordPlanDraft {
 		t.Helper()
-		return configurationHTTPDecode[store.RecordPlanDraft](h, http.MethodGet, draftPath, auth, nil, http.StatusOK)
+		return configurationHTTPDecode[domainplanning.RecordPlanDraft](h, http.MethodGet, draftPath, auth, nil, http.StatusOK)
 	}
-	saveDraft := func(revision store.RecordPlanDraftRevision, day string) store.RecordPlanDraft {
+	saveDraft := func(revision domainplanning.RecordPlanDraftRevision, day string) domainplanning.RecordPlanDraft {
 		t.Helper()
-		return configurationHTTPDecode[store.RecordPlanDraft](h, http.MethodPatch, draftPath, readWrite,
-			store.SaveRecordPlanDraftInput{Revision: revision, Changes: changes(day)}, http.StatusOK)
+		return configurationHTTPDecode[domainplanning.RecordPlanDraft](h, http.MethodPatch, draftPath, readWrite,
+			domainplanning.SaveRecordPlanDraftInput{Revision: revision, Changes: changes(day)}, http.StatusOK)
 	}
 	placeholderHash := strings.Repeat("0", 64)
-	assertDeniedMutations := func(h configurationHTTP, path, auth string, revision store.RecordPlanDraftRevision) {
+	assertDeniedMutations := func(h configurationHTTP, path, auth string, revision domainplanning.RecordPlanDraftRevision) {
 		h.t.Helper()
 		h.expectProblem(http.MethodPatch, path, auth,
-			store.SaveRecordPlanDraftInput{Revision: revision, Changes: changes(firstDay)}, http.StatusForbidden, "insufficient_scope")
+			domainplanning.SaveRecordPlanDraftInput{Revision: revision, Changes: changes(firstDay)}, http.StatusForbidden, "insufficient_scope")
 		h.expectProblem(http.MethodPost, path+":reset", auth,
-			store.ResetRecordPlanDraftInput{Revision: revision}, http.StatusForbidden, "insufficient_scope")
+			domainplanning.ResetRecordPlanDraftInput{Revision: revision}, http.StatusForbidden, "insufficient_scope")
 		h.expectProblem(http.MethodPost, path+":publish", auth,
-			store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: store.PreviewRecordPlanDraftInput{Revision: revision},
+			domainplanning.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: domainplanning.PreviewRecordPlanDraftInput{Revision: revision},
 				PreviewHash: placeholderHash}, http.StatusForbidden, "insufficient_scope")
 	}
-	assertScopeDenials := func(h configurationHTTP, current, mismatch store.RecordPlanDraftRevision) {
+	assertScopeDenials := func(h configurationHTTP, current, mismatch domainplanning.RecordPlanDraftRevision) {
 		h.t.Helper()
 		h.expectProblem(http.MethodGet, draftPath, writeOnly, nil, http.StatusForbidden, "insufficient_scope")
-		for _, revision := range []store.RecordPlanDraftRevision{current, mismatch} {
+		for _, revision := range []domainplanning.RecordPlanDraftRevision{current, mismatch} {
 			assertDeniedMutations(h, draftPath, readOnly, revision)
 			assertDeniedMutations(h, draftPath, writeOnly, revision)
 			h.expectProblem(http.MethodPost, draftPath+":preview", readOnly,
-				store.PreviewRecordPlanDraftInput{Revision: revision}, http.StatusForbidden, "record_plan_draft_edit_forbidden")
+				domainplanning.PreviewRecordPlanDraftInput{Revision: revision}, http.StatusForbidden, "record_plan_draft_edit_forbidden")
 			h.expectProblem(http.MethodPost, draftPath+":preview", writeOnly,
-				store.PreviewRecordPlanDraftInput{Revision: revision}, http.StatusForbidden, "insufficient_scope")
+				domainplanning.PreviewRecordPlanDraftInput{Revision: revision}, http.StatusForbidden, "insufficient_scope")
 		}
 	}
-	assertInstallationCompleteDenials := func(h configurationHTTP, revision store.RecordPlanDraftRevision) {
+	assertInstallationCompleteDenials := func(h configurationHTTP, revision domainplanning.RecordPlanDraftRevision) {
 		h.t.Helper()
-		review := store.PreviewRecordPlanDraftInput{Revision: revision}
-		h.expectProblem(http.MethodPost, draftPath+":reset", readWrite, store.ResetRecordPlanDraftInput{Revision: revision},
+		review := domainplanning.PreviewRecordPlanDraftInput{Revision: revision}
+		h.expectProblem(http.MethodPost, draftPath+":reset", readWrite, domainplanning.ResetRecordPlanDraftInput{Revision: revision},
 			http.StatusForbidden, "record_plan_draft_edit_forbidden")
 		h.expectProblem(http.MethodPost, draftPath+":preview", readWrite, review,
 			http.StatusForbidden, "record_plan_draft_edit_forbidden")
 		h.expectProblem(http.MethodPost, draftPath+":publish", readWrite,
-			store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: review, PreviewHash: placeholderHash},
+			domainplanning.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: review, PreviewHash: placeholderHash},
 			http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	}
 
@@ -126,22 +126,22 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 	if !emptyForAdmin.CanEdit || !emptyForAdmin.CanPublish || !emptyForAdmin.CanReset {
 		t.Fatalf("direct project administrator lost complete draft capabilities: %+v", emptyForAdmin)
 	}
-	mismatch := store.RecordPlanDraftRevision(placeholderHash)
+	mismatch := domainplanning.RecordPlanDraftRevision(placeholderHash)
 	t.Run("absent head", func(t *testing.T) {
 		h := h
 		h.t = t
 		assertScopeDenials(h, empty.Revision, mismatch)
 		assertInstallationCompleteDenials(h, empty.Revision)
 		assertInstallationCompleteDenials(h, mismatch)
-		reset := configurationHTTPDecode[store.RecordPlanDraft](h, http.MethodPost, draftPath+":reset", world.owner,
-			store.ResetRecordPlanDraftInput{Revision: emptyForAdmin.Revision}, http.StatusOK)
+		reset := configurationHTTPDecode[domainplanning.RecordPlanDraft](h, http.MethodPost, draftPath+":reset", world.owner,
+			domainplanning.ResetRecordPlanDraftInput{Revision: emptyForAdmin.Revision}, http.StatusOK)
 		if !reflect.DeepEqual(reset, emptyForAdmin) {
 			t.Fatalf("reset should keep an empty draft unchanged: %+v", reset)
 		}
-		review := store.PreviewRecordPlanDraftInput{Revision: emptyForAdmin.Revision}
+		review := domainplanning.PreviewRecordPlanDraftInput{Revision: emptyForAdmin.Revision}
 		h.expectProblem(http.MethodPost, draftPath+":preview", world.owner, review, http.StatusBadRequest, "invalid_record_plan_draft")
 		h.expectProblem(http.MethodPost, draftPath+":publish", world.owner,
-			store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: review, PreviewHash: placeholderHash},
+			domainplanning.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: review, PreviewHash: placeholderHash},
 			http.StatusBadRequest, "invalid_record_plan_draft")
 	})
 	t.Run("absent root", func(t *testing.T) {
@@ -154,8 +154,8 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 
 	taskRow := "record:" + task.ID
 	adminOnlyAssignees := []string{world.admin.MemberID}
-	adminStaged := configurationHTTPDecode[store.RecordPlanDraft](h, http.MethodPatch, draftPath, world.owner,
-		store.SaveRecordPlanDraftInput{Revision: emptyForAdmin.Revision, Changes: []store.RecordPlanDraftEdit{{
+	adminStaged := configurationHTTPDecode[domainplanning.RecordPlanDraft](h, http.MethodPatch, draftPath, world.owner,
+		domainplanning.SaveRecordPlanDraftInput{Revision: emptyForAdmin.Revision, Changes: []domainplanning.RecordPlanDraftEdit{{
 			RowID: taskRow, Assignees: &adminOnlyAssignees,
 		}}}, http.StatusOK)
 	if len(adminStaged.Changes) != 1 || !reflect.DeepEqual(adminStaged.Changes[0].Assignees, &adminOnlyAssignees) {
@@ -175,9 +175,9 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 		assertInstallationCompleteDenials(h, populated.Revision)
 		assertInstallationCompleteDenials(h, empty.Revision)
 		h.expectProblem(http.MethodPatch, draftPath, readWrite,
-			store.SaveRecordPlanDraftInput{Revision: empty.Revision, Changes: changes(secondDay)}, http.StatusConflict, "stale_record_plan_draft_revision")
+			domainplanning.SaveRecordPlanDraftInput{Revision: empty.Revision, Changes: changes(secondDay)}, http.StatusConflict, "stale_record_plan_draft_revision")
 		h.expectProblem(http.MethodPost, draftPath+":reset", world.owner,
-			store.ResetRecordPlanDraftInput{Revision: emptyForAdmin.Revision}, http.StatusConflict, "stale_record_plan_draft_revision")
+			domainplanning.ResetRecordPlanDraftInput{Revision: emptyForAdmin.Revision}, http.StatusConflict, "stale_record_plan_draft_revision")
 	})
 	if read := readDraft(readOnly); !reflect.DeepEqual(read, emptyForReader) {
 		t.Fatalf("read-only token observed a staged draft: %+v", read)
@@ -190,30 +190,30 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 		adminDraft.Changes[0].Dates == nil || adminDraft.Changes[0].Dates.StartDate != firstDay {
 		t.Fatal("installation save lost the protected slot on the same task")
 	}
-	adminDraft = configurationHTTPDecode[store.RecordPlanDraft](h, http.MethodPatch, draftPath, world.owner,
-		store.SaveRecordPlanDraftInput{Revision: adminDraft.Revision, Changes: []store.RecordPlanDraftEdit{{
+	adminDraft = configurationHTTPDecode[domainplanning.RecordPlanDraft](h, http.MethodPatch, draftPath, world.owner,
+		domainplanning.SaveRecordPlanDraftInput{Revision: adminDraft.Revision, Changes: []domainplanning.RecordPlanDraftEdit{{
 			RowID: taskRow, Revert: []string{"assignees"},
 		}}}, http.StatusOK)
 	if read := readDraft(readWrite); !reflect.DeepEqual(read, populated) {
 		t.Fatalf("installation observed the removal of an inaccessible slot: %+v", read)
 	}
-	review := store.PreviewRecordPlanDraftInput{Revision: adminDraft.Revision}
-	preview := configurationHTTPDecode[store.RecordPlanDraftPreview](h, http.MethodPost, draftPath+":preview", world.owner, review, http.StatusOK)
+	review := domainplanning.PreviewRecordPlanDraftInput{Revision: adminDraft.Revision}
+	preview := configurationHTTPDecode[domainplanning.RecordPlanDraftPreview](h, http.MethodPost, draftPath+":preview", world.owner, review, http.StatusOK)
 	if preview.PreviewHash == "" || preview.Revision != adminDraft.Revision {
 		t.Fatalf("administrator preview did not return a current publication proof: %+v", preview)
 	}
-	publication := store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: review, PreviewHash: preview.PreviewHash}
+	publication := domainplanning.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: review, PreviewHash: preview.PreviewHash}
 	h.expectProblem(http.MethodPost, draftPath+":publish", writeOnly, publication, http.StatusForbidden, "insufficient_scope")
 	h.expectProblem(http.MethodPost, draftPath+":publish", readWrite, publication, http.StatusForbidden, "record_plan_draft_publish_forbidden")
-	published := configurationHTTPDecode[store.RecordPlanDraftPublishResult](h, http.MethodPost, draftPath+":publish", world.owner,
+	published := configurationHTTPDecode[domainplanning.RecordPlanDraftPublishResult](h, http.MethodPost, draftPath+":publish", world.owner,
 		publication, http.StatusOK)
 	if published.ChangedCount != 1 || published.Revision == adminDraft.Revision {
 		t.Fatalf("administrator publication failed to advance the draft: %+v", published)
 	}
 	saveDraft(readDraft(readWrite).Revision, secondDay)
 	populatedAgain := readDraft(world.owner)
-	reset := configurationHTTPDecode[store.RecordPlanDraft](h, http.MethodPost, draftPath+":reset", world.owner,
-		store.ResetRecordPlanDraftInput{Revision: populatedAgain.Revision}, http.StatusOK)
+	reset := configurationHTTPDecode[domainplanning.RecordPlanDraft](h, http.MethodPost, draftPath+":reset", world.owner,
+		domainplanning.ResetRecordPlanDraftInput{Revision: populatedAgain.Revision}, http.StatusOK)
 	if reset.Revision == populatedAgain.Revision || len(reset.Changes) != 0 {
 		t.Fatalf("administrator reset did not clear only the draft: %+v", reset)
 	}

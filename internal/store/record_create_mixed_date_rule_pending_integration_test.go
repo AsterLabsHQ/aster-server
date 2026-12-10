@@ -95,7 +95,7 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 	}
 	readRules := func(projectID, recordID string) []store.CrossProjectPlanDateRule {
 		t.Helper()
-		page, err := repo.ListCrossProjectPlanDateRules(ctx, admin, projectID, recordID, store.CrossProjectPlanDateRuleQuery{})
+		page, err := store.PlanningForTest(repo).ListCrossProjectPlanDateRules(ctx, admin, projectID, recordID, store.CrossProjectPlanDateRuleQuery{})
 		must(t, err)
 		return page.Items
 	}
@@ -117,7 +117,7 @@ func TestCreateWorkItemWithOutgoingDateDefaultsWaitsForAdministratorOnPostgres(t
 		t.Fatalf("administrator did not receive a current mixed-rule pending entry: %+v", pending)
 	}
 
-	must(t, repo.ApplyRecordPlanPendingDateRules(ctx, admin, localProject.ID, created.ID, pending.Revision))
+	must(t, store.PlanningForTest(repo).ApplyRecordPlanPendingDateRules(ctx, admin, localProject.ID, created.ID, pending.Revision))
 	applied := readLocalPlan(admin)
 	if applied.PendingCrossProjectDateRules != nil || len(applied.Settings.NodeSchedules) != 1 || applied.Settings.NodeSchedules[0].NodeID != "build" {
 		t.Fatalf("administrator did not apply the exact local node and clear the pending entry: %+v", applied.Settings)

@@ -234,7 +234,7 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 			addDependency := func(receiverProject store.Project, receiver store.Record, originProject store.Project, originRecord store.Record, activityID string) {
 				t.Helper()
 				f.nodeState(t, receiverProject, receiver, causeProofNode, "active")
-				_, err := f.UpdateCrossProjectPlanDependency(ctx, f.owner, receiverProject.ID, receiver.ID, store.UpdateCrossProjectPlanDependencyInput{
+				_, err := store.PlanningForTest(f.Store).UpdateCrossProjectPlanDependency(ctx, f.owner, receiverProject.ID, receiver.ID, store.UpdateCrossProjectPlanDependencyInput{
 					TargetID: "node:" + receiver.ID + ":" + causeProofNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, receiverProject.ID, receiver.ID, "node:"+receiver.ID+":"+causeProofNode), Kind: "finish_to_finish",
 					Predecessor: store.CrossProjectPlanEndpoint{ProjectID: originProject.ID, RootRecordID: originRecord.ID, ActivityID: activityID},
 				})
@@ -269,7 +269,7 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 		ctx := t.Context()
 		origin := f.create(t, source, causeTaskKind, "可重新开启的部署")
 		receiver := f.create(t, middle, causeReviewKind, "等待部署后才开始验收")
-		_, err := f.UpdateCrossProjectPlanDependency(ctx, f.owner, middle.ID, receiver.ID, store.UpdateCrossProjectPlanDependencyInput{
+		_, err := store.PlanningForTest(f.Store).UpdateCrossProjectPlanDependency(ctx, f.owner, middle.ID, receiver.ID, store.UpdateCrossProjectPlanDependencyInput{
 			TargetID: "node:" + receiver.ID + ":" + causeProofNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, middle.ID, receiver.ID, "node:"+receiver.ID+":"+causeProofNode), Kind: "finish_to_start",
 			Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: origin.ID, ActivityID: "record:" + origin.ID},
 		})
@@ -330,7 +330,7 @@ func TestAutomationCausationThroughLocalTaskDependencyOnPostgres(t *testing.T) {
 	}
 	first, second := createTask("等待外部部署的前置任务"), createTask("等待本地前置任务的验收任务")
 	f.nodeState(t, target, first, causeProofNode, "active")
-	_, err := f.UpdateCrossProjectPlanDependency(ctx, f.owner, target.ID, first.ID, store.UpdateCrossProjectPlanDependencyInput{
+	_, err := store.PlanningForTest(f.Store).UpdateCrossProjectPlanDependency(ctx, f.owner, target.ID, first.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: "node:" + first.ID + ":" + causeProofNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, target.ID, first.ID, "node:"+first.ID+":"+causeProofNode), Kind: "finish_to_finish",
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
 	})
@@ -373,7 +373,7 @@ func TestAutomationCausationAtMixedScopeStartGateOnPostgres(t *testing.T) {
 		must(t, err)
 		f.activate(t, target, local)
 		f.nodeState(t, target, local, causeProofNode, "active")
-		_, err = f.UpdateCrossProjectPlanDependency(ctx, f.owner, target.ID, local.ID, store.UpdateCrossProjectPlanDependencyInput{
+		_, err = store.PlanningForTest(f.Store).UpdateCrossProjectPlanDependency(ctx, f.owner, target.ID, local.ID, store.UpdateCrossProjectPlanDependencyInput{
 			TargetID: "node:" + local.ID + ":" + causeProofNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, target.ID, local.ID, "node:"+local.ID+":"+causeProofNode), Kind: "finish_to_finish",
 			Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: manual.ID, ActivityID: "record:" + manual.ID},
 		})
@@ -384,7 +384,7 @@ func TestAutomationCausationAtMixedScopeStartGateOnPostgres(t *testing.T) {
 			TargetID: targetNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, target.ID, receiver.ID, targetNode), Set: []store.PlanActivityDependency{{PredecessorID: "record:" + local.ID, Kind: "finish_to_start"}},
 		})
 		must(t, err)
-		_, err = f.UpdateCrossProjectPlanDependency(ctx, f.owner, target.ID, receiver.ID, store.UpdateCrossProjectPlanDependencyInput{
+		_, err = store.PlanningForTest(f.Store).UpdateCrossProjectPlanDependency(ctx, f.owner, target.ID, receiver.ID, store.UpdateCrossProjectPlanDependencyInput{
 			TargetID: targetNode, Revision: dependency.ActivityRevision, Kind: "finish_to_start",
 			Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: automated.ID, ActivityID: "record:" + automated.ID},
 		})

@@ -360,10 +360,10 @@ func TestAuthorizationPlanDraftHTTPReadOnlyNoninterferenceOnPostgres(t *testing.
 	task := authzWorldResult(createAPITestRecord(world.http.t, world.workItems, world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
 		TypeID: "private-plan-task", Title: "不可读的隐藏计划行", OwnerID: root.ID,
 	}, "")).require(t)
-	ownerDraft := configurationHTTPDecode[store.RecordPlanDraft](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
-	dates := store.RecordPlanDraftDates{StartDate: "2026-02-02", DueDate: "2026-02-03"}
-	written := configurationHTTPDecode[store.RecordPlanDraft](world.http, http.MethodPatch, path, world.owner,
-		store.SaveRecordPlanDraftInput{Revision: ownerDraft.Revision, Changes: []store.RecordPlanDraftEdit{{RowID: "record:" + task.ID, Dates: &dates}}}, http.StatusOK)
+	ownerDraft := configurationHTTPDecode[domainplanning.RecordPlanDraft](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
+	dates := domainplanning.RecordPlanDraftDates{StartDate: "2026-02-02", DueDate: "2026-02-03"}
+	written := configurationHTTPDecode[domainplanning.RecordPlanDraft](world.http, http.MethodPatch, path, world.owner,
+		domainplanning.SaveRecordPlanDraftInput{Revision: ownerDraft.Revision, Changes: []domainplanning.RecordPlanDraftEdit{{RowID: "record:" + task.ID, Dates: &dates}}}, http.StatusOK)
 	if written.Revision == ownerDraft.Revision || len(written.Changes) != 1 {
 		t.Fatal("the draft fixture did not record the hidden edit")
 	}

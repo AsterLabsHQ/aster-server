@@ -81,9 +81,6 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	member := func(method, path string, handler func(kratoshttp.Context, store.Principal) error) authorizationHTTPBinding {
 		return gated(method, path, authz.MemberCredentials, ignoreSessionToken(handler))
 	}
-	memberOrInstallation := func(method, path string, handler func(kratoshttp.Context, store.Principal) error, applicationScopes ...[]string) authorizationHTTPBinding {
-		return gated(method, path, authz.MemberOrInstallationCredentials, ignoreSessionToken(handler), applicationScopes...)
-	}
 	definitionHandler := svc.definitionHandler()
 	definitionMember := func(method, path string, handler func(kratoshttp.Context, definition.Actor) error) authorizationHTTPBinding {
 		return svc.bindDefinition(method, path, authz.MemberCredentials, handler)
@@ -113,6 +110,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		planningapi.WithNodeTasks(svc.nodeTasks),
 		planningapi.WithRecordPlan(svc.recordPlan),
 		planningapi.WithPlanBaselines(svc.planBaselines),
+		planningapi.WithRecordPlanDraft(svc.recordPlanDraft),
+		planningapi.WithCrossProjectPlan(svc.crossProjectPlan),
 		planningapi.WithService(svc.planning),
 		planningapi.WithErrorCodeObserver(captureAccessLogErrorCode),
 		planningapi.WithFailureLogger(logRequestFailure),
@@ -632,13 +631,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	for _, route := range planningHandler.RecordPlanDependencyRoutes() {
 		bindings = append(bindings, mountPlanningActor(route))
 	}
+	for _, route := range planningHandler.CrossProjectPlanRoutes() {
+		bindings = append(bindings, mountPlanningActor(route))
+	}
 	bindings = append(bindings,
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies", svc.listCrossProjectPlanDependencies, workItemsRead),
-		memberOrInstallation(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies", svc.updateCrossProjectPlanDependency, workItemsReadWrite),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules", svc.listCrossProjectPlanDateRules, workItemsRead),
-		memberOrInstallation(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules", svc.updateCrossProjectPlanDateRule, workItemsReadWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules:apply-presets", svc.applyRecordPlanCrossProjectDateRulePresets, workItemsReadWrite),
-		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules/pending:apply", svc.applyRecordPlanPendingDateRules),
 		member(http.MethodPost, "/open/v1/cross-project-plan-schedules:preview", svc.previewCrossProjectPlanSchedule),
 		member(http.MethodPost, "/open/v1/cross-project-plan-schedules:apply", svc.applyCrossProjectPlanSchedule),
 		member(http.MethodPost, "/open/v1/cross-project-plan-schedules:undo", svc.undoCrossProjectPlanSchedule),
@@ -646,12 +642,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview", svc.previewRecordPlanSchedule),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply", svc.applyRecordPlanSchedule),
 		member(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo", svc.undoRecordPlanSchedule),
-		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/plan/draft", svc.recordPlanDraft, workItemsRead),
-		memberOrInstallation(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}/plan/draft", svc.saveRecordPlanDraft, workItemsReadWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:reset", svc.resetRecordPlanDraft, workItemsReadWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:preview", svc.previewRecordPlanDraft, workItemsReadWrite),
-		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:publish", svc.publishRecordPlanDraft, workItemsReadWrite),
 	)
+	for _, route := range planningHandler.RecordPlanDraftRoutes() {
+		bindings = append(bindings, mountPlanningActor(route))
+	}
 	for _, route := range planningHandler.RecordPlanBaselineRoutes() {
 		bindings = append(bindings, mountPlanningActor(route))
 	}

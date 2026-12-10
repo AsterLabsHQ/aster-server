@@ -18,12 +18,11 @@ import (
 )
 
 var (
-	errMissingWorkItemRecordCommandWriter = errors.New("workitem record command writer is required")
-	errMissingWorkItemIdempotencyWriter   = errors.New("workitem idempotency receipt writer is required")
-	errMissingWorkItemRecordNodeReader    = errors.New("workitem record node reader is required")
-	errMissingWorkItemRecordPipeline      = errors.New("workitem record pipeline is required")
-	defaultTestWorkItemWriter             workitemkit.Writer
-	defaultTestWorkItemPipelineFactory    func(*Store) workitemkit.RecordPipeline
+	errMissingWorkItemIdempotencyWriter = errors.New("workitem idempotency receipt writer is required")
+	errMissingWorkItemRecordNodeReader  = errors.New("workitem record node reader is required")
+	errMissingWorkItemRecordPipeline    = errors.New("workitem record pipeline is required")
+	defaultTestWorkItemWriter           workitemkit.Writer
+	defaultTestWorkItemPipelineFactory  func(*Store) workitemkit.RecordPipeline
 )
 
 // WithWorkItemWriter injects transaction-bound workitem write contracts owned
@@ -116,10 +115,6 @@ func workItemWriterFrom[T comparable](ctx context.Context, pick func(workitemkit
 		return zero, missing
 	}
 	return writer, nil
-}
-
-func recordCommandWriterFrom(ctx context.Context) (workitemkit.RecordCommandWriter, error) {
-	return workItemWriterFrom(ctx, func(w workitemkit.Writer) workitemkit.RecordCommandWriter { return w.RecordCommands }, errMissingWorkItemRecordCommandWriter)
 }
 
 func idempotencyReceiptWriterFrom(ctx context.Context) (workitemkit.IdempotencyReceiptWriter, error) {
@@ -700,9 +695,8 @@ func WorkItemPlanningHooks(repo *Store, planningWriters ...planningkit.Writer) w
 				return requireRecordPlanLivePublication(ctx, access, storeRecordFromWorkItem(record), flow)
 			},
 			TrimReviewElementDeliverableBinding: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error {
-				_, err := tx.ExecContext(ctx, `UPDATE record_plan_generated_deliverables SET binding_state='trimmed',trimmed_node_attempt=$4
-					WHERE (tenant_id,project_id,deliverable_id)=($1,$2,$3)`, tenantID, projectID, deliverableID, attempt)
-				return err
+				ctx = bindCtx(ctx)
+				return trimReviewElementDeliverableBinding(ctx, tx, tenantID, projectID, deliverableID, attempt)
 			},
 			PrepareAddReviewElementDeliverable: func(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID string, admin, writing bool, source workitemkit.Record, flowConfigRevision, workflowEpoch int64, node ProjectWorkflowNode, elementKey string) (func(context.Context) (string, error), error) {
 				ctx = bindCtx(ctx)
@@ -748,11 +742,24 @@ func WorkItemPlanningHooks(repo *Store, planningWriters ...planningkit.Writer) w
 
 // WorkItemLinkCollaborators exposes narrow transaction-bound hooks into
 // unextracted plan deliverable publication checks and detail-tree queries.
-func WorkItemLinkCollaborators(repo *Store) workitemkit.LinkCollaborators {
+func WorkItemLinkCollaborators(repo *Store, planningWriters ...planningkit.Writer) workitemkit.LinkCollaborators {
+	var boundPlanning planningkit.Writer
+	for _, w := range planningWriters {
+		if w.PlanCore != nil {
+			boundPlanning = w
+			break
+		}
+	}
 	return workitemkit.LinkCollaborators{
 		RequireDeliverableLinkPublication: func(ctx context.Context, tx *sql.Tx, actor workitemkit.Actor, projectID string, admin bool, configRevision int64, link workitemkit.Link) error {
 			if admin {
 				return nil
+			}
+			if boundPlanning.PlanCore != nil && planningkit.WriterFrom(ctx).PlanCore == nil {
+				ctx = planningkit.WithWriter(ctx, boundPlanning)
+			}
+			if repo != nil {
+				ctx = repo.withPlanningWriter(ctx)
 			}
 			principal, err := principalFromWorkItemActor(actor)
 			if err != nil {
@@ -953,18 +960,12 @@ func recordNodeWaitingForStart(flow recordFlowSnapshot, state recordNodeState, c
 func recordNodeAssigneesFromEditors(roles map[string][]string, node ProjectWorkflowNode, explicit, editors []string) map[string]bool {
 	return workitemkit.RecordNodeAssigneesFromEditors(roles, node, explicit, editors)
 }
-func assignableRecordNodeMembers(node ProjectWorkflowNode, roles map[string][]string, editors []string) []string {
-	return workitemkit.AssignableRecordNodeMembers(node, roles, editors)
-}
 func resolveNodeAssigneeDefaults(node ProjectWorkflowNode, record Record, businessLineKey string, bindings map[string][]string) ([]string, error) {
 	res, err := workitemkit.ResolveNodeAssigneeDefaults(node, workItemRecordFrom(record), businessLineKey, bindings)
 	return res, storeWorkItemErr(err)
 }
 func recordNodeAssigneePhaseEditable(node ProjectWorkflowNode, record Record, flow recordFlowSnapshot, phase string, managesRestricted bool) bool {
 	return workitemkit.RecordNodeAssigneePhaseEditable(node, workItemRecordFrom(record), flow, phase, managesRestricted)
-}
-func editableRecordNodeAssignees(node ProjectWorkflowNode, record Record, flow recordFlowSnapshot, phase string, managesRestricted bool) bool {
-	return workitemkit.EditableRecordNodeAssignees(node, workItemRecordFrom(record), flow, phase, managesRestricted)
 }
 func containsNodeRole(roleIDs []string, roles map[string][]string, memberID string) bool {
 	return workitemkit.ContainsNodeRole(roleIDs, roles, memberID)
@@ -1148,14 +1149,6 @@ func readHistoricalRecordBusinessLineRoutingKey(ctx context.Context, tx *sql.Tx,
 	return reader.ReadHistoricalRecordBusinessLineRoutingKeyTx(ctx, tx, tenantID, projectID, recordID)
 }
 
-func validateNewFieldMembers(ctx context.Context, tx *sql.Tx, tenantID, projectID string, members map[string]struct{}) error {
-	reader, err := recordNodeReaderFrom(ctx)
-	if err != nil {
-		return err
-	}
-	return reader.ValidateNewFieldMembersTx(ctx, tx, tenantID, projectID, members)
-}
-
 func resolveBusinessLineNodeGrant(ctx context.Context, access recordAccess, record Record) (string, error) {
 	reader, err := recordNodeReaderFrom(ctx)
 	if err != nil {
@@ -1174,20 +1167,6 @@ func canManageRestrictedRecordNode(ctx context.Context, access recordAccess, rec
 	}
 	role, err := resolveBusinessLineNodeGrant(ctx, access, record)
 	return role == businessLineNodeSuperAdmin, err
-}
-
-func validateRecordNodeAssigneeMembers(ctx context.Context, access recordAccess, record Record, node ProjectWorkflowNode, members []string) error {
-	if len(members) == 0 {
-		return nil
-	}
-	editors, err := recordNodeAssignableEditors(ctx, access.tx, access.actor.TenantID, access.projectID, record.ID, members)
-	if err != nil {
-		return err
-	}
-	if len(assignableRecordNodeMembers(node, record.RoleAssignments, editors)) != len(members) {
-		return invalid("invalid_node_assignee", "节点负责人须为分配范围内具有项目写权限的有效成员")
-	}
-	return nil
 }
 
 func lookupIdempotencyReceipt(ctx context.Context, tx *sql.Tx, scope idempotencyReceiptScope) (*storedIdempotencyReceipt, error) {
@@ -1216,26 +1195,6 @@ func saveIdempotencyReceipt(ctx context.Context, tx *sql.Tx, scope idempotencyRe
 	})
 }
 
-func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64, memberID string, before Record, input UpdateRecordInput, form *RecordTransitionForm, removedLinks []Link) (map[string]json.RawMessage, []RecordHistoryChange, error) {
-	pipeline, err := recordPipelineFrom(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	return pipeline.PrepareRecordValuesTx(ctx, tx, tenantID, projectID, revision, memberID, workItemRecordFrom(before), workitemkit.UpdateRecordTxInput{
-		ExpectedConfigRevision:  input.ExpectedConfigRevision,
-		Revision:                input.Revision,
-		Title:                   input.Title,
-		BusinessLineID:          input.BusinessLineID,
-		Values:                  input.Values,
-		Status:                  input.Status,
-		AssigneeIDs:             input.AssigneeIDs,
-		Schedule:                (*workitemkit.Schedule)(input.Schedule),
-		RoleAssignments:         input.RoleAssignments,
-		RoleAppearanceOverrides: input.RoleAppearanceOverrides,
-		TransitionValues:        input.TransitionValues,
-	}, form, removedLinks)
-}
-
 func projectNodeFlowForAccess(ctx context.Context, access recordAccess, record Record, flow recordFlowSnapshot, state recordNodeState) (RecordNodeFlow, error) {
 	pipeline, err := recordPipelineFrom(ctx)
 	if err != nil {
@@ -1260,18 +1219,6 @@ func projectRecordNodeAssignees(ctx context.Context, access recordAccess, record
 	return pipeline.ProjectRecordNodeAssigneesTx(ctx, access.tx, accessCtx, workItemRecordFrom(record), flow, result)
 }
 
-func reconcileDeliverableAutomaticNodes(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, recordIDs ...string) (map[string]bool, error) {
-	pipeline, err := recordPipelineFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	wiActor, err := workItemActorFromPrincipal(actor)
-	if err != nil {
-		return nil, err
-	}
-	return pipeline.ReconcileDeliverableAutomaticNodesTx(ctx, tx, wiActor, projectID, recordIDs...)
-}
-
 func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, evidence deliverableCauseEvidence, recordIDs ...string) (map[string]bool, error) {
 	pipeline, err := recordPipelineFrom(ctx)
 	if err != nil {
@@ -1282,69 +1229,4 @@ func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx,
 		return nil, err
 	}
 	return pipeline.ReconcileDeliverableNodesWithCauseEvidenceTx(ctx, tx, wiActor, projectID, evidence, recordIDs...)
-}
-
-func insertRecordLinkWithEvent(ctx context.Context, access recordAccess, link Link, definition Relation) error {
-	pipeline, err := recordPipelineFrom(ctx)
-	if err != nil {
-		return err
-	}
-	accessCtx, err := workItemAccessFromRecordAccess(access)
-	if err != nil {
-		return err
-	}
-	return pipeline.InsertRecordLinkWithEventTx(ctx, access.tx, accessCtx, link, definition)
-}
-
-func deleteAuthorizedLinkInTransaction(ctx context.Context, access recordAccess, link Link, revision int64) error {
-	pipeline, err := recordPipelineFrom(ctx)
-	if err != nil {
-		return err
-	}
-	accessCtx, err := workItemAccessFromRecordAccess(access)
-	if err != nil {
-		return err
-	}
-	return pipeline.DeleteAuthorizedLinkTx(ctx, access.tx, accessCtx, link, revision)
-}
-
-func validateLink(ctx context.Context, access recordAccess, link Link, creating bool) (Relation, error) {
-	pipeline, err := recordPipelineFrom(ctx)
-	if err != nil {
-		return Relation{}, err
-	}
-	accessCtx, err := workItemAccessFromRecordAccess(access)
-	if err != nil {
-		return Relation{}, err
-	}
-	return pipeline.ValidateLinkTx(ctx, access.tx, accessCtx, link, creating)
-}
-
-func validateLinkDefinition(ctx context.Context, access recordAccess, link Link, creating bool) (Relation, error) {
-	pipeline, err := recordPipelineFrom(ctx)
-	if err != nil {
-		return Relation{}, err
-	}
-	accessCtx, err := workItemAccessFromRecordAccess(access)
-	if err != nil {
-		return Relation{}, err
-	}
-	return pipeline.ValidateLinkDefinitionTx(ctx, access.tx, accessCtx, link, creating)
-}
-
-func writeRecordNodeAssignees(ctx context.Context, access recordAccess, record *Record, nodeID string, before, members []string, state *recordNodeState, current int, phase string) error {
-	pipeline, err := recordPipelineFrom(ctx)
-	if err != nil {
-		return err
-	}
-	accessCtx, err := workItemAccessFromRecordAccess(access)
-	if err != nil {
-		return err
-	}
-	rec := workItemRecordFrom(*record)
-	if err := pipeline.WriteRecordNodeAssigneesTx(ctx, access.tx, accessCtx, &rec, nodeID, before, members, state, current, phase); err != nil {
-		return err
-	}
-	*record = storeRecordFromWorkItem(rec)
-	return nil
 }

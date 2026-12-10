@@ -69,7 +69,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	}
 	link := func(target, source store.CrossProjectPlanEndpoint, linked *bool) store.RecordPlanActivityDependencyResult {
 		t.Helper()
-		result, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ProjectID, target.RootRecordID, store.UpdateCrossProjectPlanDependencyInput{
+		result, err := store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, target.ProjectID, target.RootRecordID, store.UpdateCrossProjectPlanDependencyInput{
 			TargetID: target.ActivityID, Revision: planActivityRevisionFixture(t, repo, admin, target.ProjectID, target.RootRecordID, target.ActivityID), Predecessor: source, Kind: "finish_to_start", ScheduleLinked: linked,
 		})
 		must(t, err)
@@ -118,7 +118,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	}
 
 	offset := 0
-	_, err = repo.UpdateCrossProjectPlanDateRule(ctx, admin, peer.ID, branch.ID, store.UpdateCrossProjectPlanDateRuleInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDateRule(ctx, admin, peer.ID, branch.ID, store.UpdateCrossProjectPlanDateRuleInput{
 		TargetID: c.ActivityID, Source: b, Revision: planActivityRevisionFixture(t, repo, admin, peer.ID, branch.ID, c.ActivityID), SourceDate: "finish", TargetDate: "start", OffsetWorkdays: &offset,
 		Plans: []store.CrossProjectPlanReference{ref(a), ref(b), ref(c)},
 	})
@@ -161,7 +161,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	link(a, c, &linked)
 	_, err = discover(reader, a)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_cycle")
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, source.ID, upstream.ID, store.UpdateCrossProjectPlanDependencyInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, source.ID, upstream.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: a.ActivityID, Revision: planActivityRevisionFixture(t, repo, admin, source.ID, upstream.ID, a.ActivityID), Predecessor: c, Remove: true,
 	})
 	must(t, err)
@@ -179,7 +179,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	} else {
 		requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	}
-	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, middle.ID, store.UpdateCrossProjectPlanDependencyInput{
+	_, err = store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, admin, target.ID, middle.ID, store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: b.ActivityID, Revision: planActivityRevisionFixture(t, repo, admin, target.ID, middle.ID, b.ActivityID), Predecessor: pinned, Remove: true,
 	})
 	must(t, err)

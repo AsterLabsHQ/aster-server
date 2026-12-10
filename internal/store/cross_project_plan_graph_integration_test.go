@@ -41,7 +41,7 @@ func TestCrossProjectPlanDependencyCyclesOnPostgres(t *testing.T) {
 		return endpoint{projectID, rootID, create(projectID, "task", rootID, title)}
 	}
 	cross := func(predecessor, target endpoint) error {
-		_, err := repo.UpdateCrossProjectPlanDependency(ctx, actor, target.projectID, target.rootID,
+		_, err := store.PlanningForTest(repo).UpdateCrossProjectPlanDependency(ctx, actor, target.projectID, target.rootID,
 			store.UpdateCrossProjectPlanDependencyInput{
 				TargetID: "record:" + target.task.ID,
 				Revision: planActivityRevisionFixture(t, repo, actor, target.projectID, target.rootID, "record:"+target.task.ID),

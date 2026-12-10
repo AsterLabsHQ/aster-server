@@ -91,9 +91,10 @@ const (
 
 func workItemActor(actor Actor) workitemkit.Actor {
 	return workitemkit.Actor{
-		Subject:   actor.Subject,
-		Bearer:    actor.Bearer,
-		RequestID: actor.RequestID,
+		Subject:        actor.Subject,
+		SystemTenantID: actor.SystemTenantID,
+		Bearer:         actor.Bearer,
+		RequestID:      actor.RequestID,
 	}
 }
 

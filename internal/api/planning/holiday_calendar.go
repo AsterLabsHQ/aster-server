@@ -137,6 +137,8 @@ type Service interface {
 	NodeTasksStore
 	RecordPlanStore
 	PlanBaselinesStore
+	RecordPlanDraftStore
+	CrossProjectPlanStore
 }
 
 // Route pairs one authorization boundary entry with its authenticated handler.
@@ -236,6 +238,24 @@ func WithPlanBaselines(store PlanBaselinesStore) Option {
 	}
 }
 
+// WithRecordPlanDraft configures the shared plan draft store on Handler.
+func WithRecordPlanDraft(store RecordPlanDraftStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.planDraft = store
+		}
+	}
+}
+
+// WithCrossProjectPlan configures the cross-project plan store on Handler.
+func WithCrossProjectPlan(store CrossProjectPlanStore) Option {
+	return func(h *Handler) {
+		if store != nil {
+			h.crossProjectPlan = store
+		}
+	}
+}
+
 // WithService configures all planning sub-stores backed by svc unless already set.
 func WithService(svc Service) Option {
 	return func(h *Handler) {
@@ -272,6 +292,12 @@ func WithService(svc Service) Option {
 		if h.planBaselines == nil {
 			h.planBaselines = svc
 		}
+		if h.planDraft == nil {
+			h.planDraft = svc
+		}
+		if h.crossProjectPlan == nil {
+			h.crossProjectPlan = svc
+		}
 	}
 }
 
@@ -297,6 +323,8 @@ type Handler struct {
 	nodeTasks        NodeTasksStore
 	recordPlan       RecordPlanStore
 	planBaselines    PlanBaselinesStore
+	planDraft        RecordPlanDraftStore
+	crossProjectPlan CrossProjectPlanStore
 	observeErrorCode func(context.Context, string)
 	logFailure       func(context.Context, string, string, error)
 }

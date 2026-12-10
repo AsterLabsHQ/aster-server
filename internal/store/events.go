@@ -195,33 +195,3 @@ func snapshotCustomerEvent(ctx context.Context, tx *sql.Tx, event eventEnvelope,
 	}
 	return snapshot, nil
 }
-
-func (s *Store) writeProjectWithTenantGuard(ctx context.Context, principal Principal, projectID, applicationScope string, guardTenant bool, fn func(*sql.Tx, int64) error) error {
-	return s.writeProjectWithTenantGuardOptions(ctx, principal, projectID, applicationScope, guardTenant, nil, fn)
-}
-
-func (s *Store) writeProjectWithTenantGuardOptions(ctx context.Context, principal Principal, projectID, applicationScope string,
-	guardTenant bool, options *sql.TxOptions, fn func(*sql.Tx, int64) error,
-) error {
-	tx, err := s.db.BeginTx(ctx, options)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if guardTenant {
-		if err := lockTenantDirectory(ctx, tx, principal.TenantID, false); err != nil {
-			return err
-		}
-	}
-	revision, err := projectRevisionForScope(ctx, tx, principal, projectID, applicationScope, true)
-	if err != nil {
-		return err
-	}
-	if revision == 0 {
-		return conflict("project_unpublished", "项目配置尚未发布")
-	}
-	if err := fn(tx, revision); err != nil {
-		return err
-	}
-	return tx.Commit()
-}

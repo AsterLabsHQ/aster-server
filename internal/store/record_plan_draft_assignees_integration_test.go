@@ -56,13 +56,13 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 	}
 	getDraft := func(actor store.Principal) store.RecordPlanDraft {
 		t.Helper()
-		draft, err := repo.RecordPlanDraft(ctx, actor, project.ID, root.ID)
+		draft, err := store.PlanningForTest(repo).RecordPlanDraft(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		return draft
 	}
 	save := func(actor store.Principal, revision store.RecordPlanDraftRevision, changes ...store.RecordPlanDraftEdit) (store.RecordPlanDraft, error) {
 		t.Helper()
-		return repo.SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: revision, Changes: changes})
+		return store.PlanningForTest(repo).SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: revision, Changes: changes})
 	}
 	empty := getDraft(editor)
 	_, err = save(editor, empty.Revision, store.RecordPlanDraftEdit{RowID: build, Assignees: &[]string{publisher.MemberID}})
@@ -89,14 +89,14 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 	publish := func() {
 		t.Helper()
 		request := store.PreviewRecordPlanDraftInput{Revision: getDraft(admin).Revision}
-		preview, err := repo.PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
+		preview, err := store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
 		must(t, err)
-		_, err = repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PublishRecordPlanDraftInput{
+		_, err = store.PlanningForTest(repo).PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PublishRecordPlanDraftInput{
 			PreviewRecordPlanDraftInput: request, PreviewHash: preview.PreviewHash,
 		})
 		must(t, err)
 	}
-	_, err = repo.PreviewRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: getDraft(publisher).Revision})
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: getDraft(publisher).Revision})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_edit_forbidden")
 	publish()
 	if !slices.Equal(row(intake).AssigneeIDs, []string{editor.MemberID, publisher.MemberID}) ||
@@ -130,14 +130,14 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	_, err = repo.PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: getDraft(admin).Revision})
+	_, err = store.PlanningForTest(repo).PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: getDraft(admin).Revision})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_node_assignee")
 	hidden := getDraft(editor)
 	if hidden.CanEdit || hidden.CanPublish || hidden.CanReset || hidden.Revision == head.Revision ||
 		len(hidden.Changes) != 0 || len(row(build).AssigneeIDs) != 0 {
 		t.Fatal("draft review must use current role scope and hide staged assignees after authorization changes")
 	}
-	_, err = repo.ResetRecordPlanDraft(ctx, admin, project.ID, root.ID, store.ResetRecordPlanDraftInput{Revision: getDraft(admin).Revision})
+	_, err = store.PlanningForTest(repo).ResetRecordPlanDraft(ctx, admin, project.ID, root.ID, store.ResetRecordPlanDraftInput{Revision: getDraft(admin).Revision})
 	must(t, err)
 	cleared := getDraft(editor)
 	if cleared.Revision != hidden.Revision || len(cleared.Changes) != 0 || cleared.CanEdit || cleared.CanPublish || cleared.CanReset {
