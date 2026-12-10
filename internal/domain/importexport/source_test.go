@@ -41,7 +41,7 @@ func TestRecordImportOnesSourceAdapterRoundTrip(t *testing.T) {
 	schema := minimalImportSchema()
 	csvBody := "__title,priority\n名称,优先级\n适配器标题,high\n"
 	var rows [][]string
-	mode, headerRows, cols, total, err := parseRecordImportStreamWithSource(src, schema, RecordImportFormatCSV, strings.NewReader(csvBody), func(_ int, cells []string) error {
+	mode, headerRows, cols, total, err := parseRecordImportStreamWithSource(t.Context(), src, schema, RecordImportFormatCSV, strings.NewReader(csvBody), func(_ int, cells []string) error {
 		rows = append(rows, slices.Clone(cells))
 		return nil
 	})

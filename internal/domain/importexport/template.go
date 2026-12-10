@@ -117,6 +117,13 @@ func buildRecordImportXLSXTemplate(targets []recordImportTarget) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
+	percentageColStyle, err := file.NewStyle(&excelize.Style{
+		NumFmt:     49, // '@' text format prevents spreadsheet auto-scaling of typed percentages
+		Protection: &excelize.Protection{Locked: false},
+	})
+	if err != nil {
+		return nil, err
+	}
 	headerIDStyle, err := file.NewStyle(&excelize.Style{
 		Font:       &excelize.Font{Bold: true, Color: "#4E5969"},
 		Fill:       excelize.Fill{Type: "pattern", Color: []string{"#F2F3F5"}, Pattern: 1},
@@ -248,6 +255,13 @@ func buildRecordImportXLSXTemplate(targets []recordImportTarget) ([]byte, error)
 	if len(targets) > 0 {
 		if err := sw.SetColStyle(1, len(targets), unlockedStyle); err != nil {
 			return nil, err
+		}
+		for i, target := range targets {
+			if target.FieldKind == "percentage" {
+				if err := sw.SetColStyle(i+1, i+1, percentageColStyle); err != nil {
+					return nil, err
+				}
+			}
 		}
 		if err := sw.SetColWidth(1, len(targets), 20); err != nil {
 			return nil, err

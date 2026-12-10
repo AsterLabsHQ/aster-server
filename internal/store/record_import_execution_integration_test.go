@@ -857,3 +857,70 @@ func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testi
 		t.Fatalf("expected 2 hierarchy links (root->child->grandchild), got %d", linkCount)
 	}
 }
+
+func TestRecordImportXLSXPercentageExecutionOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	importer := importExportServiceForTest(db, repo)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	must(t, identityServiceForTest(repo).GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+
+	space, err := definitionServiceForTest(repo).CreateSpace(ctx, definitionActorForTest(admin), "百分比导入空间")
+	must(t, err)
+	draft := sampleProjectDefinition()
+	draft.Revision = 1
+	draft.Fields = append(draft.Fields, store.ProjectField{ID: "completion_pct", Key: "completion_pct", Name: "完成进度", Kind: "percentage"})
+	for i := range draft.Types {
+		if draft.Types[i].ID == "bug" {
+			draft.Types[i].FieldBindings = append(draft.Types[i].FieldBindings, store.ProjectFieldBinding{FieldID: "completion_pct"})
+		}
+	}
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
+	must(t, err)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
+	must(t, err)
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name:    "百分比导入项目",
+		SpaceID: space.ID,
+	}, release.Revision)
+	must(t, err)
+
+	wb := excelize.NewFile()
+	defer func() { _ = wb.Close() }()
+	must(t, wb.SetSheetRow("Sheet1", "A1", &[]any{"__title", "completion_pct"}))
+	must(t, wb.SetSheetRow("Sheet1", "A2", &[]any{"名称", "完成进度"}))
+	pctStyle, err := wb.NewStyle(&excelize.Style{NumFmt: 9})
+	must(t, err)
+	must(t, wb.SetCellValue("Sheet1", "A3", "Excel百分比项"))
+	must(t, wb.SetCellValue("Sheet1", "B3", 0.5))
+	must(t, wb.SetCellStyle("Sheet1", "B3", "B3", pctStyle))
+	var xlsxBuf bytes.Buffer
+	must(t, wb.Write(&xlsxBuf))
+
+	sess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportfixture.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "percent.xlsx",
+		Content:  bytes.NewReader(xlsxBuf.Bytes()),
+	})
+	must(t, err)
+	prev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
+	must(t, err)
+	if prev.CreatableRows != 1 || prev.ErrorRows != 0 {
+		t.Fatalf("expected clean percentage preview, got %+v", prev)
+	}
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID, importexportfixture.ApplyRecordImportInput{
+		PreviewHash:    prev.PreviewHash,
+		IdempotencyKey: "pct-1",
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, importer, 5)
+
+	var createdID string
+	must(t, db.QueryRowContext(ctx, `SELECT created_record_id::text FROM record_import_rows WHERE import_id=$1::uuid AND row_number=3`, sess.ID).Scan(&createdID))
+	rec, err := readWorkItemRecord(repo, ctx, admin, project.ID, createdID)
+	must(t, err)
+	if got := strings.TrimSpace(string(rec.Values["completion_pct"])); got != "50" {
+		t.Fatalf("expected Excel 50%% cell (0.5 + NumFmt 9) to be stored as 50, got %q", got)
+	}
+}

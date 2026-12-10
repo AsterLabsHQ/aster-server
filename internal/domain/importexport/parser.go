@@ -2,7 +2,7 @@ package importexport
 
 import (
 	"bufio"
-	"bytes"
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 
@@ -39,15 +38,21 @@ func importRowLimitError() error {
 // file without materializing all rows in memory. Enforces the 10 MB file size
 // limit and 200 column limit strictly without truncation.
 func StreamRecordImportFile(format string, reader io.Reader, onRow func(rowNumber int, cells []string) error) error {
+	return StreamRecordImportFileContext(context.Background(), format, reader, onRow)
+}
+
+// StreamRecordImportFileContext streams rows from a UTF-8 CSV or XLSX file
+// while honoring context cancellation and strict expansion bounds.
+func StreamRecordImportFileContext(ctx context.Context, format string, reader io.Reader, onRow func(rowNumber int, cells []string) error) error {
 	normalized, err := normalizeRecordImportFormat(format, "")
 	if err != nil {
 		return err
 	}
 	switch normalized {
 	case RecordImportFormatCSV:
-		return streamRecordImportCSV(reader, onRow)
+		return streamRecordImportCSV(ctx, reader, onRow)
 	case RecordImportFormatXLSX:
-		return streamRecordImportXLSX(reader, onRow)
+		return streamRecordImportXLSX(ctx, reader, onRow)
 	default:
 		return invalid("invalid_import_format", "文件格式仅支持 xlsx 或 csv")
 	}
@@ -77,7 +82,7 @@ func (r *byteLimitReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func streamRecordImportCSV(reader io.Reader, onRow func(rowNumber int, cells []string) error) error {
+func streamRecordImportCSV(ctx context.Context, reader io.Reader, onRow func(rowNumber int, cells []string) error) error {
 	limited := &byteLimitReader{reader: reader, limit: MaxRecordImportBytes}
 	buffered := bufio.NewReaderSize(limited, 32*1024)
 	if bom, err := buffered.Peek(3); err == nil && len(bom) == 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF {
@@ -88,7 +93,12 @@ func streamRecordImportCSV(reader io.Reader, onRow func(rowNumber int, cells []s
 	csvReader.LazyQuotes = false
 
 	rowNumber := 0
+	consecutiveEmpty := 0
+	var totalExpandedBytes int64
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		cells, err := csvReader.Read()
 		if errors.Is(err, io.EOF) {
 			break
@@ -104,73 +114,37 @@ func streamRecordImportCSV(reader io.Reader, onRow func(rowNumber int, cells []s
 			return invalid("invalid_import_file", "CSV 文件格式无效，请确认编码为 UTF-8 且引号匹配")
 		}
 		rowNumber++
-		if len(cells) > MaxRecordImportColumns {
-			return importColumnLimitError()
-		}
-		for _, cell := range cells {
-			if !utf8.ValidString(cell) || strings.ContainsRune(cell, 0) {
-				return invalid("invalid_import_file", "CSV 文件包含无效的 UTF-8 字符或空字节")
-			}
-		}
-		if err := onRow(rowNumber, cells); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func streamRecordImportXLSX(reader io.Reader, onRow func(rowNumber int, cells []string) error) error {
-	raw, err := io.ReadAll(io.LimitReader(reader, MaxRecordImportBytes+1))
-	if err != nil {
-		return invalid("invalid_import_file", "无法读取上传的 Excel 文件")
-	}
-	if int64(len(raw)) > MaxRecordImportBytes {
-		return importFileTooLargeError()
-	}
-	if len(raw) == 0 {
-		return invalid("empty_import_file", "导入文件为空")
-	}
-	file, err := excelize.OpenReader(bytes.NewReader(raw), excelize.Options{
-		RawCellValue:      true,
-		UnzipSizeLimit:    recordImportUnzipSizeLimit,
-		UnzipXMLSizeLimit: recordImportUnzipXMLSizeLimit,
-	})
-	if err != nil {
-		return invalid("invalid_import_file", "无法解析 Excel 文件，请上传有效的 .xlsx 文件")
-	}
-	defer func() { _ = file.Close() }()
-
-	sheetName := firstVisibleImportSheet(file)
-	if sheetName == "" {
-		return invalid("empty_import_file", "Excel 文件不包含可用的工作表")
-	}
-	rows, err := file.Rows(sheetName)
-	if err != nil {
-		return invalid("invalid_import_file", "无法读取 Excel 工作表内容")
-	}
-	defer func() { _ = rows.Close() }()
-
-	rowNumber := 0
-	for rows.Next() {
-		rowNumber++
-		cells, err := rows.Columns()
-		if err != nil {
-			return invalid("invalid_import_file", "读取 Excel 行数据失败")
+		if rowNumber > recordImportMaxPhysicalRows {
+			return importEmptyRowGapError()
 		}
 		if len(cells) > MaxRecordImportColumns {
 			return importColumnLimitError()
 		}
+		var rowBytes int64
 		for _, cell := range cells {
-			if !utf8.ValidString(cell) || strings.ContainsRune(cell, 0) {
-				return invalid("invalid_import_file", "Excel 单元格包含无效字符")
+			if err := validateImportCellContent(cell); err != nil {
+				return err
 			}
+			rowBytes += int64(len(cell))
+			if rowBytes > recordImportMaxRowExpandedBytes {
+				return importExpandedSizeLimitError()
+			}
+		}
+		totalExpandedBytes += rowBytes
+		if totalExpandedBytes > recordImportMaxTotalExpandedBytes {
+			return importExpandedSizeLimitError()
+		}
+		if isImportRowEmpty(cells) {
+			consecutiveEmpty++
+			if consecutiveEmpty > recordImportMaxConsecutiveEmptyRows {
+				return importEmptyRowGapError()
+			}
+		} else {
+			consecutiveEmpty = 0
 		}
 		if err := onRow(rowNumber, cells); err != nil {
 			return err
 		}
-	}
-	if err := rows.Error(); err != nil {
-		return invalid("invalid_import_file", "流式读取 Excel 失败")
 	}
 	return nil
 }
@@ -213,14 +187,14 @@ func trimTrailingEmptyCells(cells []string, minLen int) []string {
 func parseRecordImportStream(schema recordImportSchemaContext, format string, reader io.Reader,
 	onDataRow func(rowNumber int, cells []string) error,
 ) (headerMode string, headerRows int, columns []RecordImportColumn, totalRows int, err error) {
-	return parseRecordImportStreamWithSource(onesRecordImportSource{}, schema, format, reader, onDataRow)
+	return parseRecordImportStreamWithSource(context.Background(), onesRecordImportSource{}, schema, format, reader, onDataRow)
 }
 
 // parseRecordImportStreamWithSource streams a CSV or XLSX file, matches headers
 // via the selected source adapter against the work item type schema, enforces
 // the 5000 data row and 200 column limits without truncation, and invokes
 // onDataRow for each non-empty data row.
-func parseRecordImportStreamWithSource(source recordImportSource, schema recordImportSchemaContext, format string, reader io.Reader,
+func parseRecordImportStreamWithSource(ctx context.Context, source recordImportSource, schema recordImportSchemaContext, format string, reader io.Reader,
 	onDataRow func(rowNumber int, cells []string) error,
 ) (headerMode string, headerRows int, columns []RecordImportColumn, totalRows int, err error) {
 	var row1, row2 []string
@@ -245,7 +219,7 @@ func parseRecordImportStreamWithSource(source recordImportSource, schema recordI
 		return nil
 	}
 
-	err = StreamRecordImportFile(format, reader, func(rowNum int, cells []string) error {
+	err = StreamRecordImportFileContext(ctx, format, reader, func(rowNum int, cells []string) error {
 		if !row1Set {
 			trimmed := trimTrailingEmptyCells(cells, 0)
 			if isImportRowEmpty(trimmed) {

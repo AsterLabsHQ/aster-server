@@ -420,7 +420,7 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor Actor, projectID
 
 		batch := make([]stagedImportRow, 0, recordImportInsertBatchSize)
 		rowIndex := 0
-		headerMode, headerRows, columns, totalRows, err := parseRecordImportStreamWithSource(source, schema, fileFormat, input.Content, func(rowNumber int, cells []string) error {
+		headerMode, headerRows, columns, totalRows, err := parseRecordImportStreamWithSource(ctx, source, schema, fileFormat, input.Content, func(rowNumber int, cells []string) error {
 			rowIndex++
 			rowCells := cells
 			if rowCells == nil {
