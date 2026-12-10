@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.7
 # Build from the backend module directory as build context:
 #   docker build -f deploy/docker/backend.Dockerfile -t ones-backend:local backend
-# Base images are pinned to exact multi-arch OCI manifest index digests matching go.mod (go 1.26.11).
+# Base images are pinned to exact multi-arch OCI manifest index digests. The builder matches go.mod.
 
-ARG GO_IMAGE=golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a
+ARG GO_IMAGE=golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183
 ARG ALPINE_IMAGE=alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
 
 FROM ${GO_IMAGE} AS builder
