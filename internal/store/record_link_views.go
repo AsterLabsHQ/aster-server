@@ -111,11 +111,11 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 						return configuredDetailLinkView{}, fmt.Errorf("resolve published related view aggregate columns: %w", err)
 					}
 				}
-				view, operandState, err := resolveRelatedViewAnchorOperands(ctx, access, record, view)
+				anchorRevision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
-				anchorRevision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
+				view, operandState, err := resolveRelatedViewAnchorOperands(ctx, access, record, anchorRevision, view)
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}

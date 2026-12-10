@@ -253,6 +253,14 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	}
 	setWorkerSpaceRecycled(t, ctx, db, owner, target.SpaceID, false)
 	pull(customer, sourceFeed.ID, 3)
+	// Member without counterpart project membership cannot list or replay cross-space webhook deliveries.
+	auditorDeliveries, err := openPlatformTestService(repo).WebhookDeliveries(ctx, openPlatformEventActor(auditor), webhook.ID, openplatformfixture.WebhookDeliveryQuery{})
+	must(t, err)
+	if len(auditorDeliveries.Items) != 0 {
+		t.Fatalf("member without counterpart membership saw cross-space deliveries: %+v", auditorDeliveries)
+	}
+	_, err = openPlatformTestService(repo).ReplayWebhookDelivery(ctx, openPlatformEventActor(auditor), webhook.ID, failed.ID)
+	requireDomainError(t, err, http.StatusNotFound, "webhook_delivery_not_found")
 	valid, err = openPlatformTestService(repo).CheckWebhookDelivery(ctx, inFlight)
 	must(t, err)
 	if !valid {

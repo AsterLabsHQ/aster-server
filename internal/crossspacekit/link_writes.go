@@ -73,10 +73,11 @@ type RelatedViewAttachPreview struct {
 
 type RelatedViewAttachPreviewItem struct {
 	RelatedViewAttachTarget
-	Title          string                       `json:"title"`
-	Revision       int64                        `json:"revision"`
-	ConfigRevision int64                        `json:"configRevision"`
-	Changes        []RelatedViewFieldAdjustment `json:"changes"`
+	Title            string                       `json:"title"`
+	Revision         string                       `json:"revision"`
+	InternalRevision int64                        `json:"-"`
+	ConfigRevision   int64                        `json:"configRevision"`
+	Changes          []RelatedViewFieldAdjustment `json:"changes"`
 }
 
 type RelatedViewFieldAdjustment struct {

@@ -19122,7 +19122,7 @@ components:
             required: [project, record, typeName]
             properties:
               project: { $ref: '#/components/schemas/Project' }
-              record: { $ref: '#/components/schemas/Record' }
+              record: { $ref: '#/components/schemas/WorkItemSnapshot' }
               typeName: { type: string }
         nextCursor: { type: string }
     FieldOption:
@@ -19666,7 +19666,7 @@ components:
               projectId: { $ref: '#/components/schemas/Id' }
               recordId: { $ref: '#/components/schemas/WorkItemId' }
               title: { type: string }
-              revision: { $ref: '#/components/schemas/Revision' }
+              revision: { $ref: '#/components/schemas/WorkItemRevision' }
               configRevision: { $ref: '#/components/schemas/Revision' }
               changes:
                 type: array
@@ -19776,7 +19776,7 @@ components:
             typeId: { $ref: '#/components/schemas/Id' }
             title: { type: string }
             status: { $ref: '#/components/schemas/Id' }
-            revision: { $ref: '#/components/schemas/Revision' }
+            revision: { $ref: '#/components/schemas/WorkItemRevision' }
             statusLabel:
               type: string
               description: Status name from the counterpart's pinned workflow when the view includes a status column.
@@ -25373,7 +25373,7 @@ components:
         types: { type: array, items: { $ref: '#/components/schemas/RecordType' } }
         modules: { type: array, items: { $ref: '#/components/schemas/ProjectModule' } }
         relations: { type: array, items: { $ref: '#/components/schemas/Relation' } }
-        records: { type: array, items: { $ref: '#/components/schemas/Record' } }
+        records: { type: array, items: { $ref: '#/components/schemas/WorkItemSnapshot' } }
         members: { type: array, items: { $ref: '#/components/schemas/Member' } }
         links: { type: array, items: { $ref: '#/components/schemas/Link' } }
     RecordImportColumn:

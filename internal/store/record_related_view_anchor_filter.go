@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"ones.local/backend/internal/authzsql"
@@ -84,7 +83,8 @@ func validateRelatedViewAnchorOperands(source ProjectDetailRelatedViewSource, an
 	return nil
 }
 
-func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record Record, view ProjectDetailRelatedView,
+func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record Record, anchorRevision WorkItemRevision,
+	view ProjectDetailRelatedView,
 ) (ProjectDetailRelatedView, string, error) {
 	ids := relatedViewAnchorOperandIDs(view.Sources)
 	if len(ids) == 0 {
@@ -139,9 +139,9 @@ func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, 
 			}
 		})
 	}
-	// Only availability and revision enter cursor/guard state; field data never does.
+	// Only availability and caller-scoped revision enter cursor/guard state; field data never does.
 	var stamp strings.Builder
-	stamp.WriteString(strconv.FormatInt(record.Revision, 10))
+	stamp.WriteString(string(anchorRevision))
 	stamp.WriteByte(0)
 	for _, id := range ids {
 		if values[id] != nil {

@@ -30,10 +30,22 @@ func (h *Handler) MyWork(ctx kratoshttp.Context, actor domain.Actor) error {
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
-	if page.Items == nil {
-		page.Items = []domain.MyWorkItem{}
+	type myWorkItemSnapshot struct {
+		domain.MyWorkItem
+		Record domain.WorkItemSnapshot `json:"record"`
 	}
-	return ctx.JSON(http.StatusOK, page)
+	type myWorkPageSnapshot struct {
+		Items      []myWorkItemSnapshot `json:"items"`
+		NextCursor string               `json:"nextCursor,omitempty"`
+	}
+	items := make([]myWorkItemSnapshot, len(page.Items))
+	for i, item := range page.Items {
+		items[i] = myWorkItemSnapshot{
+			MyWorkItem: item,
+			Record:     domain.WorkItemSnapshot{Record: item.Record, Revision: item.Record.WorkItemRevision},
+		}
+	}
+	return ctx.JSON(http.StatusOK, myWorkPageSnapshot{Items: items, NextCursor: page.NextCursor})
 }
 
 // Workspace handles GET /open/v1/projects/{projectId}/workspace.
@@ -45,7 +57,14 @@ func (h *Handler) Workspace(ctx kratoshttp.Context, actor domain.Actor) error {
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, result)
+	records := make([]domain.WorkItemSnapshot, len(result.Records))
+	for i, item := range result.Records {
+		records[i] = domain.WorkItemSnapshot{Record: item, Revision: item.WorkItemRevision}
+	}
+	return ctx.JSON(http.StatusOK, struct {
+		domain.Workspace
+		Records []domain.WorkItemSnapshot `json:"records"`
+	}{Workspace: result, Records: records})
 }
 
 // Record handles GET /open/v1/projects/{projectId}/records/{recordId}.

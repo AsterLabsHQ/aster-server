@@ -339,6 +339,16 @@ func (s *Service) deactivateTenantMember(ctx context.Context, tx *sql.Tx, actor 
 		WHERE tenant_id = $1 AND member_id = $2 AND revoked_at IS NULL`, actor.TenantID(), member.ID); err != nil {
 		return err
 	}
+	if member.Kind == MemberKindHuman {
+		if _, err := tx.ExecContext(ctx, `UPDATE member_access_tokens SET revoked_at = GREATEST(clock_timestamp(), created_at)
+			WHERE tenant_id = $1 AND member_id = $2 AND revoked_at IS NULL`, actor.TenantID(), member.ID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE user_password_setups SET revoked_at = GREATEST(clock_timestamp(), created_at)
+			WHERE tenant_id = $1 AND member_id = $2 AND consumed_at IS NULL AND revoked_at IS NULL`, actor.TenantID(), member.ID); err != nil {
+			return err
+		}
+	}
 	if len(projects) != 0 && s.deactivateProjectMember == nil {
 		return errors.New("identity: project member deactivation is not configured")
 	}

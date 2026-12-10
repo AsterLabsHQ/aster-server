@@ -310,7 +310,8 @@ func recordHistoryFlowHiddenFields(ctx context.Context, access recordAccess, rec
 
 func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record Record, readable map[string]bool, pinnedHiddenFields map[string]bool, entry *RecordHistoryEntry) error {
 	memberID := access.memberID()
-	if !access.admin && (memberID == "" || entry.Actor.ID != memberID) {
+	redactPersonalOpinion := !access.admin && (memberID == "" || entry.Actor.ID != memberID)
+	if redactPersonalOpinion {
 		entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
 			return change.Field == nodeReviewOpinionHistoryField || change.Field == nodeConfirmationOverrideReasonField
 		})
@@ -337,50 +338,71 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 		entry.Data, err = json.Marshal(step)
 		return err
 	}
-	if readable == nil {
-		return nil
+	if readable != nil {
+		entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
+			if change.FieldID == "" {
+				return false
+			}
+			if !readable[change.FieldID] {
+				return true
+			}
+			switch entry.Type {
+			case "work_item.status_changed", "work_item.node_completed":
+				return pinnedHiddenFields[change.FieldID]
+			default:
+				return false
+			}
+		})
 	}
-	entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
-		if change.FieldID == "" {
-			return false
-		}
-		if !readable[change.FieldID] {
-			return true
-		}
-		switch entry.Type {
-		case "work_item.status_changed", "work_item.node_completed":
-			return pinnedHiddenFields[change.FieldID]
-		default:
-			return false
-		}
-	})
-	if entry.Type != "work_item.created" && entry.Type != "work_item.updated" {
+	return projectRecordHistoryData(ctx, access, readable, redactPersonalOpinion, entry)
+}
+
+func projectRecordHistoryData(ctx context.Context, access recordAccess, readable map[string]bool, redactPersonalOpinion bool, entry *RecordHistoryEntry) error {
+	if len(entry.Data) == 0 {
 		return nil
 	}
 	var data map[string]json.RawMessage
 	if err := json.Unmarshal(entry.Data, &data); err != nil {
 		return err
 	}
-	if fieldIDs := data["fieldIds"]; len(fieldIDs) > 0 {
-		var ids []string
-		if err := json.Unmarshal(fieldIDs, &ids); err != nil {
-			return err
+	// Never expose raw internal records.revision in history details.
+	delete(data, "recordRevision")
+	switch entry.Type {
+	case "work_item.node_confirmed":
+		if redactPersonalOpinion {
+			delete(data, "conclusionId")
+			delete(data, "conclusionRevised")
 		}
-		ids = slices.DeleteFunc(ids, func(id string) bool { return !readable[id] })
-		data["fieldIds"], _ = json.Marshal(ids)
-	}
-	if rawID := data["ownerId"]; len(rawID) > 0 {
-		var ownerID string
-		if err := json.Unmarshal(rawID, &ownerID); err != nil {
-			return err
+	case "work_item.task_dependencies_updated", "work_item.plan_activity_dependencies_updated",
+		"work_item.plan_draft_dependencies_updated", "work_item.cross_project_plan_dependencies_updated":
+		if readable != nil {
+			entry.Data = json.RawMessage("{}")
+			return nil
 		}
-		if ownerID != "" {
-			if err := access.requireVisible(ctx, ownerID); err != nil {
-				var domain *errs.Error
-				if !errors.As(err, &domain) || domain.Code != "record_not_found" {
+	case "work_item.created", "work_item.updated":
+		if readable != nil {
+			if fieldIDs := data["fieldIds"]; len(fieldIDs) > 0 {
+				var ids []string
+				if err := json.Unmarshal(fieldIDs, &ids); err != nil {
 					return err
 				}
-				delete(data, "ownerId")
+				ids = slices.DeleteFunc(ids, func(id string) bool { return !readable[id] })
+				data["fieldIds"], _ = json.Marshal(ids)
+			}
+			if rawID := data["ownerId"]; len(rawID) > 0 {
+				var ownerID string
+				if err := json.Unmarshal(rawID, &ownerID); err != nil {
+					return err
+				}
+				if ownerID != "" {
+					if err := access.requireVisible(ctx, ownerID); err != nil {
+						var domain *errs.Error
+						if !errors.As(err, &domain) || domain.Code != "record_not_found" {
+							return err
+						}
+						delete(data, "ownerId")
+					}
+				}
 			}
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	"ones.local/backend/internal/authzsql"
 	"ones.local/backend/internal/crossspacekit"
 	"ones.local/backend/internal/workitemkit"
 )
@@ -70,8 +71,12 @@ func planRelatedViewFieldAdjustments(ctx context.Context, access recordAccess, r
 	if err != nil {
 		return RelatedViewAttachPreviewItem{}, err
 	}
+	workItemRevision, err := access.workItemRevision(ctx, record.ID, authzsql.Active)
+	if err != nil {
+		return RelatedViewAttachPreviewItem{}, err
+	}
 	item := RelatedViewAttachPreviewItem{RelatedViewAttachTarget: RelatedViewAttachTarget{ProjectID: access.projectID, RecordID: record.ID},
-		Title: record.Title, Revision: record.Revision, ConfigRevision: revision, Changes: []RelatedViewFieldAdjustment{}}
+		Title: record.Title, Revision: string(workItemRevision), InternalRevision: record.Revision, ConfigRevision: revision, Changes: []RelatedViewFieldAdjustment{}}
 	if !needsAdjustment {
 		return item, nil
 	}
@@ -291,7 +296,7 @@ func writeRelatedViewFieldAdjustments(ctx context.Context, access recordAccess, 
 		ConfigRevision: item.ConfigRevision,
 		RecordID:       item.RecordID,
 		Input: workitemkit.UpdateRecordTxInput{
-			Revision:               item.Revision,
+			Revision:               item.InternalRevision,
 			Values:                 values,
 			ExpectedConfigRevision: &configRev,
 		},

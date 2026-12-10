@@ -32,6 +32,12 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 	crossSortedBefore := captureAuthzWorld(t, "sorted work item query", crossSortedQuery, http.StatusOK, 2)
 	detailBefore := captureAuthzWorld(t, "visible item", itemQuery, http.StatusOK, 1)
 	listBefore := captureAuthzWorld(t, "sparse work item query", listQuery, http.StatusOK, 2)
+	workspaceQuery := world.get(world.reader, projectPath+"/workspace")
+	myWorkQuery := world.get(world.reader, "/open/v1/my-work")
+	linksQuery := world.get(world.reader, itemPath+"/links")
+	workspaceBefore := captureAuthzWorld(t, "workspace before hidden patch", workspaceQuery, http.StatusOK, 1)
+	myWorkBefore := captureAuthzWorld(t, "my-work before hidden patch", myWorkQuery, http.StatusOK, 1)
+	linksBefore := captureAuthzWorld(t, "links before hidden patch", linksQuery, http.StatusOK, 1)
 	decode := func(raw []byte) domainworkitem.WorkItemSnapshot {
 		t.Helper()
 		var result domainworkitem.WorkItemSnapshot
@@ -86,6 +92,29 @@ func TestWorkItemRevisionCoreHTTPNoninterferenceOnPostgres(t *testing.T) {
 	crossSortedAfter := captureAuthzWorld(t, "after hidden patch sorted query", crossSortedQuery, http.StatusOK, 2)
 	if err := testworld.Equal(crossSortedBefore, crossSortedAfter); err != nil {
 		t.Fatal(err)
+	}
+	workspaceAfter := captureAuthzWorld(t, "after hidden patch workspace", workspaceQuery, http.StatusOK, 1)
+	if err := testworld.Equal(workspaceBefore, workspaceAfter); err != nil {
+		t.Fatal(err)
+	}
+	myWorkAfter := captureAuthzWorld(t, "after hidden patch my-work", myWorkQuery, http.StatusOK, 1)
+	if err := testworld.Equal(myWorkBefore, myWorkAfter); err != nil {
+		t.Fatal(err)
+	}
+	linksAfter := captureAuthzWorld(t, "after hidden patch links", linksQuery, http.StatusOK, 1)
+	if err := testworld.Equal(linksBefore, linksAfter); err != nil {
+		t.Fatal(err)
+	}
+	var workspacePayload struct {
+		Records []domainworkitem.WorkItemSnapshot `json:"records"`
+	}
+	if err := json.Unmarshal(workspaceAfter[0].Body, &workspacePayload); err != nil || len(workspacePayload.Records) < 2 {
+		t.Fatalf("workspace did not return WorkItemSnapshot records: %v, %s", err, workspaceAfter[0].Body)
+	}
+	for _, rec := range workspacePayload.Records {
+		if !rec.Revision.Valid() {
+			t.Fatalf("workspace returned invalid scoped revision: %+v", rec.Revision)
+		}
 	}
 
 	checkCode(patch(world.reader, owner.Revision, "values", map[string]string{"notes-world": "attempt"}, http.StatusForbidden), "field_write_forbidden")

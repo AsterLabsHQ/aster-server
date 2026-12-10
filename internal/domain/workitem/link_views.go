@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -158,11 +157,11 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 						return configuredDetailLinkView{}, fmt.Errorf("resolve published related view aggregate columns: %w", err)
 					}
 				}
-				view, operandState, err := resolveRelatedViewAnchorOperands(ctx, access, record, view)
+				anchorRevision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
-				anchorRevision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
+				view, operandState, err := resolveRelatedViewAnchorOperands(ctx, access, record, anchorRevision, view)
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
@@ -370,7 +369,8 @@ func relatedViewAnchorOperandIDs(sources []configmodel.ProjectDetailRelatedViewS
 	return slices.Sorted(maps.Keys(ids))
 }
 
-func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record linkRecord, view configmodel.ProjectDetailRelatedView,
+func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record linkRecord, anchorRevision WorkItemRevision,
+	view configmodel.ProjectDetailRelatedView,
 ) (configmodel.ProjectDetailRelatedView, string, error) {
 	ids := relatedViewAnchorOperandIDs(view.Sources)
 	if len(ids) == 0 {
@@ -426,9 +426,9 @@ func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, 
 			}
 		})
 	}
-	// Only availability and revision enter cursor/guard state; field data never does.
+	// Only availability and caller-scoped revision enter cursor/guard state; field data never does.
 	var stamp strings.Builder
-	stamp.WriteString(strconv.FormatInt(record.Revision, 10))
+	stamp.WriteString(string(anchorRevision))
 	stamp.WriteByte(0)
 	for _, id := range ids {
 		if values[id] != nil {
